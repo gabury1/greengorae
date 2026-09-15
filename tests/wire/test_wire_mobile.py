@@ -309,11 +309,12 @@ def test_wire_mobile_update_business_hours(wire_app, client):
     assert_wire("mobile_update_business_hours", response)
 
 
-# 존 목록은 앱이 `zone_id` 를 얻는 유일한 길이다. 이 스냅샷의 계약은 다섯이다:
+# 존 목록은 앱이 `zone_id` 를 얻는 유일한 길이다. 이 스냅샷의 계약은 여섯이다:
 # 존 한 줄이 `zone` 봉투 없이 펴져 나가는 것 · 에어컨이 `id`·`name` 둘만 드는 것 ·
 # `protocol`(IR 프로토콜 이름)이 **어디에도 없는** 것(D13) · 존 대표 온도 `temperature_c`
-# 가 이 갈래에만 실리는 것(대시보드 목록에는 그 칸이 없다) · 그리고 지금 설정값과 다음
-# 전환 시각 두 칸이 **비어 있어도 키로 남는 것**(생략되면 앱이 두 부재를 못 가른다).
+# 가 이 갈래에만 실리는 것(대시보드 목록에는 그 칸이 없다) · 지금 설정값과 다음 전환 시각
+# 두 칸이 **비어 있어도 키로 남는 것**(생략되면 앱이 두 부재를 못 가른다) · 그리고 구역
+# 미배정 대수가 존 줄이 아니라 **봉투**에 한 칸으로 붙는 것.
 
 
 def test_wire_mobile_list_zones(wire_app, client):
@@ -353,7 +354,9 @@ def test_wire_mobile_list_zones(wire_app, client):
                     setpoint_c=26,
                     next_switch_at=time(22, 0),
                 )
-            ]
+            ],
+            # 0 이 아닌 값을 먹인다 — 기본값 그대로면 이 칸이 실제로 접혀 나오는지 못 잰다.
+            unassigned_aircon_count=2,
         ),
     )
 

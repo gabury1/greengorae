@@ -119,6 +119,13 @@ def test_존이_없는_매장은_빈_목록이다():
     assert MobileZoneListResult.of(ZoneListResult(items=[])).items == []
 
 
+def test_미배정_대수가_봉투에_그대로_실린다():
+    # 존 줄이 아니라 목록 전체에 하나 붙는 값이다 — 접히면서 떨어지면 앱이 그 줄을 못 그린다.
+    folded = MobileZoneListResult.of(ZoneListResult(items=[], unassigned_aircon_count=3))
+
+    assert folded.unassigned_aircon_count == 3
+
+
 def test_모드_배지는_대시보드와_같은_모양을_쓴다():
     # 이미 얇고(모드·시작·복귀 셋) 두 채널이 같은 배지를 그린다 — 두 벌로 가르지 않는다.
     badge = MobileZoneListResult.of(ZoneListResult(items=[_item()])).items[0].operation_mode

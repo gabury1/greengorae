@@ -20,6 +20,7 @@ from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
+from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.contracts.zone import ZoneScheduleRunView, ZoneWithModeView
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
@@ -138,6 +139,12 @@ class ZoneListResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     items: list[ZoneListItemResult]  # 매장의 존 전부. 없으면 빈 리스트
+    # 어느 존에도 안 걸린 매장 에어컨 대수. 존 줄이 아니라 **목록 전체에 하나** 붙는 값이라
+    # 봉투가 든다. 재료는 대표 온도와 같은 조회라 문장이 하나도 안 는다.
+    #
+    # **직렬화에서 뺀다(`exclude=True`).** 근거는 `ZoneListItemResult.temperature_c` 와
+    # 같다 — 이 타입이 대시보드 응답 본문 그 자체라, 실리는 순간 그쪽 계약이 바뀐다.
+    unassigned_aircon_count: int = Field(default=0, exclude=True)
 
 
 class MobileZoneAirconResult(BaseModel):
@@ -230,11 +237,22 @@ class MobileZoneListResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     items: list[MobileZoneListItemResult]  # 매장의 존 전부. 없으면 빈 리스트
+    # 어느 존에도 안 걸린 매장 에어컨 대수 — 앱이 *"구역에 없는 에어컨 N대"* 한 줄을 그리고
+    # **0이면 그 줄을 감춘다.** 늘 0인 값이 아니다: 새로 등록된 에어컨은 예외 없이 미배정으로
+    # 태어나고(팩토리 둘 `Aircon.register`·`Aircon.register_as_submitted` 가 `zone_id` 를
+    # 받지도 세우지도 않는다), 배정 해제와 존 삭제로도 생긴다.
+    #
+    # **대시보드 응답에는 이 칸이 없다** — `ZoneListResult.unassigned_aircon_count` 의
+    # `exclude` 가 그 자리를 막는다.
+    unassigned_aircon_count: int
 
     @classmethod
     def of(cls, result: ZoneListResult) -> "MobileZoneListResult":
         """채널을 모르는 목록을 점주 앱 모양으로 접는다."""
-        return cls(items=[MobileZoneListItemResult.of(item) for item in result.items])
+        return cls(
+            items=[MobileZoneListItemResult.of(item) for item in result.items],
+            unassigned_aircon_count=result.unassigned_aircon_count,
+        )
 
 
 class ListZonesUsecase:
@@ -257,7 +275,8 @@ class ListZonesUsecase:
         # 에 얹으면 import-linter 독립성 계약 노드 하나가 두 축을 함께 뜻하게 된다.
         self.zone_queries = zone_queries
         self.zone_mode_queries = zone_mode_queries
-        # 대표 온도의 재료는 **에어컨별 최신 리딩**이라 매장 축 조회에서 온다. 존 축 포트에
+        # 대표 온도와 구역 미배정 대수의 재료는 **에어컨별 최신 리딩**이라 매장 축 조회에서
+        # 온다(한 문장을 둘이 나눠 쓴다). 존 축 포트에
         # 얹지 않은 것은 그 리딩이 존이 아니라 에어컨에 달려 있어서고(`aircons.zone_id` 로
         # 묶는다), 이 조회가 이미 매장 전체를 한 번에 내므로 존마다 묻는 자리가 안 생긴다.
         self.store_queries = store_queries
@@ -279,10 +298,11 @@ class ListZonesUsecase:
         2. 매장의 존을 배정 에어컨까지 묶어 조회한다.
         3. 같은 매장의 존별 현재 모드를 **한 번에** 조회해 존 축으로 접는다 — 존마다
            물으면 N+1 이고 그 N 은 화면이 그리는 존 수 그대로다.
-        4. 같은 매장의 에어컨별 최신 리딩을 **한 번에** 조회해 존별 대표 온도로 접는다.
+        4. 같은 매장의 에어컨별 최신 리딩을 **한 번에** 조회한다 — 존별 대표 온도와 구역
+           미배정 대수가 이 한 목록에서 나온다.
         5. 그 시각을 매장 벽시계로 접어(`to_kst`) 존별 지금 구간·다음 전환을 **한 번에**
            조회한다 — 요일과 시각이 판정 좌표라 UTC 로 물으면 자정 언저리에 하루가 어긋난다.
-        6. 하나씩 결과 타입으로 옮겨 봉투에 담는다.
+        6. 하나씩 결과 타입으로 옮겨 봉투에 담고, 봉투에 미배정 대수를 함께 싣는다.
 
         존이 없는 매장은 빈 목록이다 — 정상이라 예외로 올리지 않는다. **없는 매장도 빈
         목록**이다: 존재 판정은 조회 갈래의 일이 아니다(`ZoneQueries` 계약).
@@ -297,11 +317,15 @@ class ListZonesUsecase:
         안 하는 구간"* 이고, `next_switch_at` 이 비면 *"그 요일 끝까지 안 바뀜"* 이다 — 한
         줄에서 둘 다 빌 수 있고 그것도 정상이다(시간표를 아직 안 짠 존).
 
+        구역 미배정 대수는 존 줄이 아니라 **봉투**에 실린다 — 어느 존에도 안 걸린 에어컨은
+        그릴 줄이 없어서다. 배정이 다 끝난 매장은 0 이고, 그것도 정상이다.
+
         Args:
             store_id: 목록의 경계가 되는 매장.
 
         Returns:
-            존 상세와 모드 배지를 담은 봉투. `items` 의 정렬은 생성순이다 — 정하는 것은
+            존 상세와 모드 배지, 그리고 구역 미배정 에어컨 대수를 담은 봉투.
+            `items` 의 정렬은 생성순이다 — 정하는 것은
             조회 어댑터 `PostgresZoneQueries.find_zones_with_aircons` 이고(`zones.created_at`
             오름차순), 이 유즈케이스는 `ZoneRepository` 를 아예 안 만진다.
         """
@@ -311,7 +335,10 @@ class ListZonesUsecase:
             view.zone_id: ZoneModeBadgeResult.of(view)
             for view in self.zone_mode_queries.find_modes_by_store(store_id=store_id, now=now)
         }
-        temperatures = self._temperatures(store_id, now)
+        # 이 목록을 **여기서 한 번** 읽는다 — 대표 온도와 미배정 대수가 같은 재료를 쓰므로
+        # 각자 읽게 두면 같은 화면을 그리는 데 문장이 둘이 된다.
+        snapshots = self.store_queries.list_store_aircon_snapshots(str(store_id))
+        temperatures = self._temperatures(snapshots, now)
         runs = self._runs(store_id, now)
         items: list[ZoneListItemResult] = []
         for view in views:
@@ -327,17 +354,23 @@ class ListZonesUsecase:
                     next_switch_at=run.next_switch_at if run is not None else None,
                 )
             )
-        return ZoneListResult(items=items)
+        return ZoneListResult(
+            items=items,
+            # 미배정은 같은 목록을 한 번 더 훑어 센다 — 존 축으로 접지 않는 값이라
+            # `_temperatures` 에 얹으면 그 함수가 두 가지를 돌려주게 된다.
+            unassigned_aircon_count=sum(1 for snapshot in snapshots if snapshot.zone_id is None),
+        )
 
-    def _temperatures(self, store_id: UUID, now: datetime) -> dict[UUID, float]:
-        """존별 대표 온도 — 매장 에어컨 리딩을 한 번 읽어 존 축으로 접는다.
+    def _temperatures(self, snapshots: list[StoreAirconSnapshotView], now: datetime) -> dict[UUID, float]:
+        """존별 대표 온도 — 이미 읽어 둔 매장 에어컨 리딩을 존 축으로 접는다.
 
         본문에 두지 않고 갈라 둔 것은 `execute` 의 조립 식이 읽히지 않게 되기 때문이다.
+        조회를 안 내고 **읽은 것을 받는** 것은 미배정 대수가 같은 목록을 쓰기 때문이다.
         잴 값이 하나도 없는 존은 **키가 아예 없다** — 부르는 쪽이 `get` 으로 `None` 을 받아
         그 자리를 비운다. 여기서 `None` 을 담으면 "0대"와 "평균 미상"이 같은 모양이 된다.
         """
         readings: dict[UUID, list[float]] = {}
-        for snapshot in self.store_queries.list_store_aircon_snapshots(str(store_id)):
+        for snapshot in snapshots:
             # 미배정 에어컨(`zone_id` 없음)과 온도가 없는 에어컨은 셈에서 빠진다.
             if snapshot.zone_id is None or snapshot.latest_temperature_c is None:
                 continue

@@ -646,6 +646,60 @@ def test_점주_앱_한_줄이_설정값과_다음_전환을_싣고_대시보드
     assert "next_switch_at" not in dumped
 
 
+# 구역에 안 걸린 에어컨 대수 — 목록 봉투가 *"구역에 없는 에어컨 2대"* 한 줄을 든다.
+#
+# 존 줄이 아니라 봉투에 실리는 것은 그 에어컨들에 그릴 줄이 없어서고, 재료가 대표 온도와
+# **같은 조회**라 문장이 하나도 안 는다. 늘 0인 값이 아니다 — 에어컨은 미배정으로 태어나고
+# 배정 해제와 존 삭제로도 생긴다.
+
+
+def test_구역에_안_걸린_에어컨을_센다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [
+        _reading(zone.id, 24.0),
+        _reading(None, 30.0),
+        # 리딩이 없는 에어컨도 배정은 안 됐다 — 셈은 온도가 아니라 구역으로 가른다.
+        _reading(None, None),
+    ]
+
+    listed = _list(world, store_id)
+
+    assert listed.unassigned_aircon_count == 2
+
+
+def test_전부_배정됐으면_미배정이_0이다(world, store_id):
+    """0 도 정상 상태다 — 앱은 그때 그 줄을 감춘다."""
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 24.0)]
+
+    listed = _list(world, store_id)
+
+    assert listed.unassigned_aircon_count == 0
+
+
+def test_미배정_대수와_대표_온도가_에어컨을_한_번만_묻는다(world, store_id):
+    """둘이 같은 재료를 쓴다 — 각자 읽으면 한 화면을 그리는 데 문장이 둘이 된다."""
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 24.0), _reading(None, 30.0)]
+
+    listed = _list(world, store_id)
+
+    assert (listed.items[0].temperature_c, listed.unassigned_aircon_count) == (24.0, 1)
+    assert world["store_queries"].snapshot_calls == 1
+
+
+def test_점주_앱_목록이_미배정_대수를_싣고_대시보드_목록은_안_싣는다(world, store_id):
+    """새 값은 모바일 갈래에만 나간다 — 대시보드 응답 모양은 이 작업으로 안 바뀐다."""
+    _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [_reading(None, 30.0), _reading(None, 28.0)]
+
+    listed = _list(world, store_id)
+    folded = MobileZoneListResult.of(listed)
+
+    assert folded.unassigned_aircon_count == 2
+    assert "unassigned_aircon_count" not in listed.model_dump()
+
+
 def test_상세가_배정_0대인_존도_낸다(world, store_id):
     zone = _open_zone(world, store_id)
 

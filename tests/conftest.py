@@ -679,6 +679,8 @@ class FakeStoreQueries(StoreQueries):
         self.stores: set[UUID] = set()
         # 에어컨별 최신 리딩. 심지 않으면 빈 목록이라 이 자리를 안 쓰는 테스트는 그대로다.
         self.aircon_snapshots: list[StoreAirconSnapshotView] = []
+        # 스냅샷을 몇 번 물었나 — 한 화면을 그리는 데 이 문장이 둘이 되는 것을 재는 자리다.
+        self.snapshot_calls = 0
 
     def exists(self, store_id: UUID) -> bool:
         return store_id in self.stores
@@ -687,6 +689,7 @@ class FakeStoreQueries(StoreQueries):
         # 실물과 같은 계약이라 **문자열** 매장을 받는다(`StoreQueries` 시그니처). 이 대역은
         # 매장 축으로 안 가르므로 심은 것을 그대로 낸다 — 한 테스트가 두 매장을 함께 재는
         # 자리가 아직 없다.
+        self.snapshot_calls += 1
         return list(self.aircon_snapshots)
 
 
