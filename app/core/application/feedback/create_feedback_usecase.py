@@ -109,6 +109,18 @@ class ScheduleAdjustResult(BaseModel):
     setpoint_c: Optional[int] = None
     # 확장 손잡이 — 이 조정이 남긴 이력 묶음. `OFF_RUN` 이면 남긴 것이 없어 None 이다.
     group_id: Optional[UUID] = None
+    # **이 조정이 효력을 잃는 때** — 마지막으로 민 전환점 다음의 전환 시각(KST 벽시계).
+    # 그 뒤에 전환점이 없어 그 요일 끝까지 가면 `None` 이고, `OFF_RUN` 이면 민 것이 없으니
+    # 잃을 효력도 없어 역시 `None` 이다.
+    # 시각이지만 **건드린 좌표가 아니다** — 우리가 안 건드린 다음 전환점이 어디서 이 조정을
+    # 닫는가라는 요약이라, 위 `zone_id` 줄의 "좌표는 안 싣는다" 와 부딪히지 않는다.
+    effective_until: Optional[time] = None
+    # 누른 시각과 `effective_until` 사이에 **냉방이 꺼지는 전환점이 끼어 있는가.** 끼어 있으면
+    # 조정이 닿는 시간이 한 덩어리가 아니라 토막이라, 화면이 끝 시각을 말하면 꺼진 토막까지
+    # 켜는 것으로 읽힌다(본죽 평일 14:30 끄기·16:00 켜기가 그 모양이다). `OFF_RUN` 이면 민
+    # 구간 자체가 없어 거짓이다.
+    # **서버는 여기까지만 낸다** — 이 둘로 어떤 문장을 고를지는 화면이 정한다.
+    interrupted_by_off_run: bool = False
 
 
 class FeedbackReceiptResult(BaseModel):
@@ -149,6 +161,11 @@ class _AdjustPlan(BaseModel):
     # 같은 요일에서 누른 시각 **뒤**에 오는 전환점들, 시각 오름차순. 끄기는 빠져 있다 —
     # 밀 값이 없다. 좌표만 쓴다(값은 락 안에서 다시 본다).
     later: list[ZoneSchedule] = []
+    # 아래 둘은 건드릴 좌표가 아니라 **그 조정이 어디까지 닿는가**이고, 접수증이 그대로
+    # 싣는다(`ScheduleAdjustResult` 의 같은 이름 두 필드). 여기 함께 실리는 것은 재료가 같아서다
+    # — 끄기까지 든 "그 시각 뒤 전환점 전부" 를 `_plan_adjust` 가 한 번 읽어 셋을 다 낸다.
+    effective_until: Optional[time] = None
+    interrupted_by_off_run: bool = False
 
 
 class CreateFeedbackUsecase:
@@ -255,7 +272,7 @@ class CreateFeedbackUsecase:
                     plan, feedback_type=feedback_type, member_id=member_id, group_id=group_id, now=now
                 )
 
-        adjust = self._receipt_adjust(zone_id=zone_id, saved=saved, group_id=group_id)
+        adjust = self._receipt_adjust(zone_id=zone_id, plan=plan, saved=saved, group_id=group_id)
 
         # 4 응답에는 무엇을 접수했는지가 실리지 않는다 — 되짚을 유일한 곳이 이 로그다.
         #   존은 **저장된 값**을 싣는다(안 보냈으면 None) — 요청 값이 아니라 표에 남은 것이
@@ -300,7 +317,8 @@ class CreateFeedbackUsecase:
 
         **값은 여기서 안 정한다.** 조정 폭도 연속 입력 제한도 존 락 뒤라야 뜻이 서고, 그
         자리는 쓰기 슬롯의 콜백이다(모듈 docstring). 여기 남는 것은 *"어느 좌표를 세우고 어느
-        좌표를 미는가"* 뿐이다 — 그 좌표는 벽시계가 정하지 남의 저장이 정하지 않는다.
+        좌표를 미는가"*, 그리고 **그 조정이 어디까지 닿는가** 둘이다 — 어느 쪽도 값이 아니라
+        좌표의 일이고, 그 좌표는 벽시계가 정하지 남의 저장이 정하지 않는다.
         """
         # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
         local = to_kst(now)
@@ -314,12 +332,13 @@ class CreateFeedbackUsecase:
         if run is None or run.setpoint_c is None:
             # 냉방이 꺼진 구간. 접수는 그대로 진행하고, 그 사실이 응답에 실린다.
             return None
+        remaining = self.zone_schedule_service.switches_after(**coordinate)
         # 끄기는 뺀다 — 밀 값이 없다. 그 전환점은 제자리에 남아 구간을 그대로 닫는다.
-        later = [
-            switch
-            for switch in self.zone_schedule_service.switches_after(**coordinate)
-            if switch.setpoint_c is not None
-        ]
+        later = [switch for switch in remaining if switch.setpoint_c is not None]
+        # 조정이 닿는 끝은 **마지막으로 미는 전환점 다음**이다. 밀 것이 하나도 없으면 누른
+        # 시각 자체가 마지막이고, 그 뒤가 아예 없으면 조정은 그 요일 끝까지 간다(`None`).
+        last_at = later[-1].at if later else coordinate["at"]
+        beyond = [switch for switch in remaining if switch.at > last_at]
         return _AdjustPlan(
             store_id=store_id,
             zone_id=zone_id,
@@ -329,6 +348,11 @@ class CreateFeedbackUsecase:
             # 막는다. `run_of` 가 같은 시각을 포함하므로 그 답이 곧 이 판정이다.
             pressed=run if run.at == coordinate["at"] else None,
             later=later,
+            effective_until=beyond[0].at if beyond else None,
+            # 끝에 선 끄기는 조정을 **닫는** 것이지 토막 내는 것이 아니라, 그 앞의 것만 센다.
+            interrupted_by_off_run=any(
+                switch.setpoint_c is None and switch.at < last_at for switch in remaining
+            ),
         )
 
     def _apply_adjust(
@@ -536,6 +560,7 @@ class CreateFeedbackUsecase:
     def _receipt_adjust(
         *,
         zone_id: UUID | None,
+        plan: _AdjustPlan | None,
         saved: list[ZoneSchedule] | None,
         group_id: UUID | None,
     ) -> ScheduleAdjustResult | None:
@@ -545,14 +570,19 @@ class CreateFeedbackUsecase:
         값 위에서 이뤄지므로 그 둘은 갈릴 수 있고, 그때 화면이 배우는 것은 표에 남은 쪽이어야
         한다. 여럿을 저장했어도 화면이 말할 값은 **누른 좌표의 것**이라 첫 칸을 읽는다 —
         뒤엣것들은 같은 폭으로 밀렸을 뿐 서로 값이 다르다.
+
+        **조정이 닿는 끝은 계획에서 읽는다.** 그것은 값이 아니라 좌표가 정하는 사실이고,
+        좌표는 락 안에서 안 움직인다 — 쓰기 슬롯은 받은 좌표의 행을 제자리에서 고칠 뿐이다.
         """
         if zone_id is None:
             return None
-        if not saved:
+        if plan is None or not saved:
             return ScheduleAdjustResult(outcome="OFF_RUN", zone_id=zone_id)
         return ScheduleAdjustResult(
             outcome="APPLIED",
             zone_id=zone_id,
             setpoint_c=saved[0].setpoint_c,
             group_id=group_id,
+            effective_until=plan.effective_until,
+            interrupted_by_off_run=plan.interrupted_by_off_run,
         )

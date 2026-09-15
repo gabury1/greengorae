@@ -27,7 +27,10 @@ from app.common.dependencies import (
     get_zone_schedule_usecase,
 )
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
+from app.core.application.feedback.create_feedback_usecase import (
+    FeedbackReceiptResult,
+    ScheduleAdjustResult,
+)
 from app.core.application.insights import GetRecentEventsUsecase
 from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
 from app.core.application.store.settings.result.temperature_range_result import (
@@ -130,10 +133,23 @@ def test_wire_mobile_home(wire_app, client):
 
 
 def test_wire_mobile_feedback(wire_app, client):
+    # 조정까지 간 누름을 싣는다 — 이 엔드포인트의 계약은 `schedule` 봉투가 지고, 그 안의
+    # 두 요약(`effective_until`·`interrupted_by_off_run`)으로 화면이 문장을 고른다.
     stub(
         wire_app,
         get_create_feedback_usecase,
-        FeedbackReceiptResult(feedback_id=str(AIRCON_UUID), created_at=DT.isoformat()),
+        FeedbackReceiptResult(
+            feedback_id=str(AIRCON_UUID),
+            created_at=DT.isoformat(),
+            schedule=ScheduleAdjustResult(
+                outcome="APPLIED",
+                zone_id=ZONE_UUID,
+                setpoint_c=25,
+                group_id=ZONE_UUID,
+                effective_until=time(20, 0),
+                interrupted_by_off_run=True,
+            ),
+        ),
     )
 
     response = client.post("/api/v1/mobile/feedback", json={"type": "up"})

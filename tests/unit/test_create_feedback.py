@@ -645,6 +645,54 @@ def test_a_press_with_nothing_left_today_plants_just_the_one_switch():
     assert {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}[(TODAY, PRESS_AT)] == 24
 
 
+def test_a_press_over_an_off_run_says_the_stretch_is_broken():
+    """본죽 평일에 12시 누름 — **끝나는 시각은 20:00 이고, 그 사이가 한 번 끊긴다.**
+
+    14:30~16:00 이 꺼진 구간이라, 끝나는 시각 하나만 내면 화면이 *"밤 8시까지 22℃"* 라고
+    말하게 되고 그 문장은 꺼져 있는 90분까지 켜는 것으로 읽힌다. 끊김을 함께 내야 화면이
+    *"오늘 남은 시간"* 쪽으로 갈아탄다.
+    """
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.effective_until == time(20, 0), "마지막으로 민 16:00 의 다음이 끝이다"
+    assert result.schedule.interrupted_by_off_run is True, "14:30 끄기가 안 보였다"
+
+
+def test_a_press_with_no_off_run_ahead_says_the_stretch_is_whole():
+    """끄기가 안 끼면 **같은 끝 시각인데 끊김이 거짓**이다 — 화면이 그때만 시각을 말한다."""
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+        ]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.effective_until == time(20, 0)
+    assert result.schedule.interrupted_by_off_run is False
+
+
+def test_a_press_with_nothing_left_today_has_no_end_to_say():
+    """그날 남은 전환점이 0개면 **끝나는 시각이 없다** — 조정이 그 요일 끝까지 간다."""
+    schedules = FakeZoneScheduleRepository(
+        [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID
+    )
+
+    assert result.schedule.effective_until is None
+    assert result.schedule.interrupted_by_off_run is False
+
+
 # 자정을 넘기는 시각 — UTC 2026-07-04(토) 16:00 이 KST 로는 7/5(일) 01:00 이다.
 # UTC 요일과 KST 요일이 갈리는 구간은 UTC 15:00~23:59(=KST 다음 날 00:00~08:59) 하나뿐이고,
 # 그 구간이 곧 매장 개점 시간대다. `READ_AT`(KST 12:00)은 두 요일이 같아서 요일을 UTC 로
@@ -796,6 +844,9 @@ def test_pressing_in_an_off_run_is_accepted_and_says_so():
     assert result.schedule.outcome == "OFF_RUN"
     assert result.schedule.setpoint_c is None
     assert result.schedule.group_id is None
+    # 민 것이 없으니 효력을 잃을 때도, 그 사이에 끊길 구간도 없다.
+    assert result.schedule.effective_until is None
+    assert result.schedule.interrupted_by_off_run is False
     # 접수는 그대로 간다 — 거절이 아니다.
     assert repository.recorded.zone_id == ZONE_ID
     assert schedules.writes == []
