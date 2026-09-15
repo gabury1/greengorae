@@ -147,12 +147,23 @@ GET  /api/v1/auth/me
 ```text
 GET  /api/v1/mobile/home
 POST /api/v1/mobile/feedback
+POST /api/v1/mobile/feedback/{feedback_id}/expand
 GET  /api/v1/mobile/recent-events
 GET  /api/v1/mobile/settings
 PUT  /api/v1/mobile/settings/business-hours
+PUT  /api/v1/mobile/settings/temperature-range
+GET  /api/v1/mobile/zones
+POST /api/v1/mobile/zones/{zone_id}/operation-mode
 GET  /api/v1/mobile/zones/{zone_id}/schedule
 PATCH /api/v1/mobile/zones/{zone_id}/schedule
 ```
+
+`GET /api/v1/mobile/zones`는 앱이 `zone_id`를 얻는 유일한 경로다 — `POST /mobile/feedback`의
+`zone_id`와 `POST /mobile/zones/{zone_id}/operation-mode`의 경로 인자가 여기서 온다. 매장을
+경로에 두지 않고 세션이 정한다(대시보드는 `/dashboard/stores/{store_id}/zones`로 갈린다).
+같은 유스케이스(`ListZonesUsecase`)를 두 채널이 쓰지만 **응답 모양은 갈린다**: 점주 앱은
+`protocol`(IR 프로토콜 이름) 같은 설치·운영자 값을 받지 않고, 존 한 줄도 `zone` 봉투 없이
+펴서 내려간다(`MobileZoneListResult`).
 
 `dashboard_router.py`는 아래 endpoint가 구현되어 있으며, FastAPI에서 Supabase bearer token과 `members.is_platform_admin`을 검증한다. `POST /api/v1/dashboard/stores/{store_id}/commands`는 `dashboard_ac_control_requests`와 `device_commands`에 기록하고 MQTT `IR_SEND`를 발행한다. `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`는 ACK 된 `device_commands`와 `control_decisions.reasoning.avoided_runtime_min` 기준으로 추정한다.
 

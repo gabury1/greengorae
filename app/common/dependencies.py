@@ -207,6 +207,18 @@ def get_update_mobile_temperature_range_usecase(request: Request) -> UpdateStore
     return get_container(request).update_mobile_temperature_range_usecase
 
 
+def get_mobile_list_zones_usecase(request: Request) -> ListZonesUsecase:
+    """점주 앱 존 목록 유즈케이스 — 대시보드(`get_list_zones_usecase`)와 **같은 인스턴스**다.
+
+    NOTE 컨테이너에 모바일용 필드를 따로 두지 않는다. 이 조회는 두 채널에서 차이가 0이라
+    (`ListZonesUsecase.execute` 가 세션을 아예 모른다) 같은 것을 두 번 조립할 이유가 없다.
+    그런데도 provider 를 가르는 것은 이 레포가 **라우터 표면마다 하나씩** 두기 때문이다 —
+    실측으로도 두 라우터가 함께 무는 팩토리가 하나도 없다. 하나를 나눠 물면 테스트에서 한
+    채널을 대역으로 갈아 끼울 때 다른 채널까지 함께 갈린다.
+    """
+    return get_container(request).list_zones_usecase
+
+
 def get_dashboard_list_stores_usecase(request: Request) -> ListStoresUsecase:
     return get_container(request).list_dashboard_stores_usecase
 
