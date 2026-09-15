@@ -11,17 +11,24 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.common.clock import utc_now
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
+from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.ports.contracts.zone import ZoneWithModeView
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
+
+
+# 대표 온도를 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
+# 남긴다 — 더 내면 화면에 `24.333333` 이 뜨고, 덜 내면 존 사이 차이가 뭉개진다.
+TEMPERATURE_DECIMALS = 1
 
 
 class ZoneModeBadgeResult(BaseModel):
@@ -69,11 +76,29 @@ class ZoneListItemResult(BaseModel):
     # 공유 위험이 없다(`ZoneDetailResult.aircons` 와 같은 자리).
     aircons: list[AirconDetailResult] = []
     operation_mode: ZoneModeBadgeResult  # 모드 배지. 모드를 모르는 존은 없다(기본값이 `AUTO`)
+    # 존 대표 온도(℃) — 배정 에어컨의 stale 아닌 최신 리딩들의 산술 평균이다. 잴 값이 하나도
+    # 없으면 `None` 이고, 화면은 그 자리에 `--` 를 그린다.
+    #
+    # **직렬화에서 뺀다(`exclude=True`).** 이 타입은 대시보드 창구가 응답 본문으로 그대로
+    # 내보내는 모양이라(`list_zones` 는 `response_model` 없이 이것을 흘린다), 실리는 순간
+    # 그쪽 계약이 바뀐다. 이 값을 그리는 화면은 점주 앱뿐이므로, 모바일 갈래가 속성으로
+    # 읽어 자기 칸(`MobileZoneListItemResult.temperature_c`)에 옮겨 담는다.
+    temperature_c: float | None = Field(default=None, exclude=True)
 
     @classmethod
-    def of(cls, detail: ZoneDetailResult, badge: ZoneModeBadgeResult) -> "ZoneListItemResult":
-        """존 상세와 배지를 한 줄로 합친다."""
-        return cls(zone=detail.zone, aircons=detail.aircons, operation_mode=badge)
+    def of(
+        cls,
+        detail: ZoneDetailResult,
+        badge: ZoneModeBadgeResult,
+        temperature_c: float | None,
+    ) -> "ZoneListItemResult":
+        """존 상세와 배지, 대표 온도를 한 줄로 합친다."""
+        return cls(
+            zone=detail.zone,
+            aircons=detail.aircons,
+            operation_mode=badge,
+            temperature_c=temperature_c,
+        )
 
 
 class ZoneListResult(BaseModel):
@@ -140,6 +165,11 @@ class MobileZoneListItemResult(BaseModel):
     # 모드 배지. 대시보드와 **같은 타입을 쓴다** — 이미 얇고(모드·시작·복귀 셋), 두 채널이
     # 같은 배지를 그린다. 모드를 모르는 존은 없다(기본값이 `AUTO`).
     operation_mode: ZoneModeBadgeResult
+    # 존 대표 온도(℃). 잴 값이 하나도 없으면 `None` 이고 앱이 그 자리에 `--` 를 그린다 —
+    # 0.0 으로 위장하지 않는다(그건 "영하에 가까운 실측"과 구분이 안 된다).
+    # **대시보드 한 줄에는 이 칸이 없다** — 그쪽 응답 계약을 안 건드리기로 한 자리다
+    # (`ZoneListItemResult.temperature_c` 의 `exclude`).
+    temperature_c: float | None = None
 
     @classmethod
     def of(cls, item: ZoneListItemResult) -> "MobileZoneListItemResult":
@@ -150,6 +180,7 @@ class MobileZoneListItemResult(BaseModel):
             status=item.zone.status,
             aircons=[MobileZoneAirconResult.of(aircon) for aircon in item.aircons],
             operation_mode=item.operation_mode,
+            temperature_c=item.temperature_c,
         )
 
 
@@ -185,6 +216,7 @@ class ListZonesUsecase:
         self,
         zone_queries: ZoneQueries,
         zone_mode_queries: ZoneModeQueries,
+        store_queries: StoreQueries,
         zone_mode_service: ZoneModeService,
         clock: Callable[[], datetime] = utc_now,
     ):
@@ -196,6 +228,10 @@ class ListZonesUsecase:
         # 에 얹으면 import-linter 독립성 계약 노드 하나가 두 축을 함께 뜻하게 된다.
         self.zone_queries = zone_queries
         self.zone_mode_queries = zone_mode_queries
+        # 대표 온도의 재료는 **에어컨별 최신 리딩**이라 매장 축 조회에서 온다. 존 축 포트에
+        # 얹지 않은 것은 그 리딩이 존이 아니라 에어컨에 달려 있어서고(`aircons.zone_id` 로
+        # 묶는다), 이 조회가 이미 매장 전체를 한 번에 내므로 존마다 묻는 자리가 안 생긴다.
+        self.store_queries = store_queries
         # 판정도 함께 받는다 — 조회에 없는 존의 배지를 그 판정에게 물어 받는다(`_badge`).
         self.zone_mode_service = zone_mode_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
@@ -209,13 +245,17 @@ class ListZonesUsecase:
         2. 매장의 존을 배정 에어컨까지 묶어 조회한다.
         3. 같은 매장의 존별 현재 모드를 **한 번에** 조회해 존 축으로 접는다 — 존마다
            물으면 N+1 이고 그 N 은 화면이 그리는 존 수 그대로다.
-        4. 하나씩 결과 타입으로 옮겨 봉투에 담는다.
+        4. 같은 매장의 에어컨별 최신 리딩을 **한 번에** 조회해 존별 대표 온도로 접는다.
+        5. 하나씩 결과 타입으로 옮겨 봉투에 담는다.
 
         존이 없는 매장은 빈 목록이다 — 정상이라 예외로 올리지 않는다. **없는 매장도 빈
         목록**이다: 존재 판정은 조회 갈래의 일이 아니다(`ZoneQueries` 계약).
 
         접힌(INACTIVE) 존도 함께 나간다. 거르는 축을 안 여는 것은 오늘 거르는 화면이 없어서고,
         읽는 쪽이 빼려면 `status` 로 판정한다.
+
+        대표 온도는 배정 에어컨의 **stale 아닌** 최신 리딩들의 산술 평균이고 소수 첫째
+        자리에서 반올림한다. 셀 것이 하나도 없는 존은 `None` 이다 — 화면이 `--` 를 그린다.
 
         Args:
             store_id: 목록의 경계가 되는 매장.
@@ -231,12 +271,42 @@ class ListZonesUsecase:
             view.zone_id: ZoneModeBadgeResult.of(view)
             for view in self.zone_mode_queries.find_modes_by_store(store_id=store_id, now=now)
         }
+        temperatures = self._temperatures(store_id, now)
         return ZoneListResult(
             items=[
-                ZoneListItemResult.of(ZoneDetailResult.of(view), self._badge(badges, view.zone.id, now))
+                ZoneListItemResult.of(
+                    ZoneDetailResult.of(view),
+                    self._badge(badges, view.zone.id, now),
+                    temperatures.get(view.zone.id),
+                )
                 for view in views
             ]
         )
+
+    def _temperatures(self, store_id: UUID, now: datetime) -> dict[UUID, float]:
+        """존별 대표 온도 — 매장 에어컨 리딩을 한 번 읽어 존 축으로 접는다.
+
+        본문에 두지 않고 갈라 둔 것은 `execute` 의 조립 식이 읽히지 않게 되기 때문이다.
+        잴 값이 하나도 없는 존은 **키가 아예 없다** — 부르는 쪽이 `get` 으로 `None` 을 받아
+        그 자리를 비운다. 여기서 `None` 을 담으면 "0대"와 "평균 미상"이 같은 모양이 된다.
+        """
+        readings: dict[UUID, list[float]] = {}
+        for snapshot in self.store_queries.list_store_aircon_snapshots(str(store_id)):
+            # 미배정 에어컨(`zone_id` 없음)과 온도가 없는 에어컨은 셈에서 빠진다.
+            if snapshot.zone_id is None or snapshot.latest_temperature_c is None:
+                continue
+            # 오래된 리딩은 빼고 센다 — 임계의 정본은 도메인이고(`SensorReading.STALE_AFTER`),
+            # 판정 시각은 `execute` 가 쥔 것을 그대로 받는다. 여기서 다시 읽으면 배지와
+            # 온도가 한 목록 안에서 다른 시각을 본다.
+            if SensorReading.judge_stale(
+                snapshot.latest_sensor_seen_at, now, stale_after=SensorReading.STALE_AFTER
+            ):
+                continue
+            readings.setdefault(UUID(snapshot.zone_id), []).append(snapshot.latest_temperature_c)
+        return {
+            zone_id: round(sum(values) / len(values), TEMPERATURE_DECIMALS)
+            for zone_id, values in readings.items()
+        }
 
     def _badge(
         self, badges: dict[UUID, ZoneModeBadgeResult], zone_id: UUID, now: datetime

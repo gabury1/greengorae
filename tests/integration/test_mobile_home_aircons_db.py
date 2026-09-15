@@ -43,6 +43,7 @@ NODE_1_ID = UUID("019701aa-0000-7000-8000-0000000000c1")  # 에어컨1 페어링
 NODE_2_ID = UUID("019701aa-0000-7000-8000-0000000000c2")  # 에어컨2 페어링
 UNPAIRED_NODE_ID = UUID("019701aa-0000-7000-8000-0000000000c3")  # 언페어(aircon_id null)
 POLICY_ID = UUID("019701aa-0000-7000-8000-0000000000e1")
+ZONE_ID = UUID("019701aa-0000-7000-8000-0000000000f1")  # 에어컨1만 여기 걸린다
 
 
 def _make_engine():
@@ -98,15 +99,34 @@ def _seed_base(engine) -> None:
             ),
             {"id": str(HUB_ID), "store_id": str(STORE_ID), "mac": f"93:{str(HUB_ID)[-8:]}"},
         )
-        for aircon_id, name in ((AIRCON_1_ID, "1층 홀"), (AIRCON_2_ID, "2층 창가")):
+        # 존 하나를 열고 에어컨 하나만 건다 — 배정/미배정이 한 매장에 함께 있어야
+        # 스냅샷의 `zone_id` 가 실린 것인지 전부 같은 값인지가 갈린다.
+        conn.execute(
+            text(
+                """
+                insert into zones (id, store_id, name, status)
+                values (:id, :store_id, 'TG193 존', 'ACTIVE')
+                """
+            ),
+            {"id": str(ZONE_ID), "store_id": str(STORE_ID)},
+        )
+        for aircon_id, name, zone_id in (
+            (AIRCON_1_ID, "1층 홀", ZONE_ID),
+            (AIRCON_2_ID, "2층 창가", None),
+        ):
             conn.execute(
                 text(
                     """
-                    insert into aircons (id, store_id, name, brand, protocol, rated_kw, status)
-                    values (:id, :store_id, :name, 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
+                    insert into aircons (id, store_id, zone_id, name, brand, protocol, rated_kw, status)
+                    values (:id, :store_id, :zone_id, :name, 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
                     """
                 ),
-                {"id": str(aircon_id), "store_id": str(STORE_ID), "name": name},
+                {
+                    "id": str(aircon_id),
+                    "store_id": str(STORE_ID),
+                    "zone_id": str(zone_id) if zone_id else None,
+                    "name": name,
+                },
             )
         for node_id, aircon_id in (
             (NODE_1_ID, AIRCON_1_ID),
@@ -156,6 +176,8 @@ def _cleanup(engine) -> None:
         )
         conn.execute(text("delete from control_policies where store_id = :id"), {"id": str(STORE_ID)})
         conn.execute(text("delete from aircons where store_id = :id"), {"id": str(STORE_ID)})
+        # 존은 에어컨이 참조하므로 그 뒤다(`aircons.zone_id` FK).
+        conn.execute(text("delete from zones where store_id = :id"), {"id": str(STORE_ID)})
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 
@@ -197,6 +219,22 @@ def _build_client() -> TestClient:
         SavingsEstimateService(),
     )
     return TestClient(app)
+
+
+def test_에어컨_스냅샷이_배정_구역을_실어_온다(engine):
+    """조회 투영에 칸만 늘고 조립이 안 따라오면 여기가 빨개진다 — 값이 전부 None 이 된다.
+
+    구역 대표 온도(`ListZonesUsecase`)가 이 결과를 구역으로 묶으므로, 실물이 `zone_id` 를
+    실제로 실어 오는지가 그 화면의 전제다.
+    """
+    _insert_reading(engine, NODE_1_ID, temperature=25.5, minutes_ago=2)
+
+    snapshots = PostgresStoreQueries(sessionmaker(_make_engine())).list_store_aircon_snapshots(str(STORE_ID))
+
+    assert [(s.aircon_name, s.zone_id) for s in snapshots] == [
+        ("1층 홀", str(ZONE_ID)),
+        ("2층 창가", None),
+    ]
 
 
 def test_mobile_home_returns_a_tile_per_aircon(engine):

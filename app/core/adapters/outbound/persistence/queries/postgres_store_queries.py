@@ -789,6 +789,7 @@ class PostgresStoreQueries(StoreQueries):
         리딩은 제외된다(매장 대표 sensor_status의 허브 귀속(B-a)과 의도된 차이).
         중복 SENSOR_NODE(OFFLINE 교체 등)가 있어도 LATERAL limit 1로 최신 리딩 1개만 잡는다.
         리딩 없는 에어컨도 포함(latest_* None). 정렬은 이름 → 생성순으로 일관되게.
+        배정 구역(`aircons.zone_id`)도 같은 문장에 실어 낸다 — 미배정이면 None.
         """
         # 분류(M-2): aircons·sensor_readings·nodes 조회 — 에어컨별 최신 센서
         # 스냅샷을 만드는 읽기 투영이다(쓰기 0). LATERAL은 작업 C-1이 `.lateral()`로
@@ -810,6 +811,10 @@ class PostgresStoreQueries(StoreQueries):
             select(
                 aircons.c.id.cast(Text).label("aircon_id"),
                 aircons.c.name.label("aircon_name"),
+                # 구역은 **같은 문장에 칼럼 하나로** 실린다 — 구역 대표 온도가 이 결과를
+                # 구역으로 묶으므로(`ListZonesUsecase`), 따로 묻는 조회를 열면 그 수가
+                # 화면이 그리는 구역 수만큼 늘어난다. 미배정이면 NULL 그대로 나간다.
+                aircons.c.zone_id.cast(Text).label("zone_id"),
                 latest.c.temperature.label("latest_temperature_c"),
                 latest.c.humidity.label("latest_humidity_percent"),
                 latest.c.measured_at.label("latest_sensor_seen_at"),
@@ -826,6 +831,7 @@ class PostgresStoreQueries(StoreQueries):
             StoreAirconSnapshotView(
                 aircon_id=row["aircon_id"],
                 aircon_name=row["aircon_name"],
+                zone_id=row["zone_id"],
                 latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
                 latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
                 latest_sensor_seen_at=row["latest_sensor_seen_at"],

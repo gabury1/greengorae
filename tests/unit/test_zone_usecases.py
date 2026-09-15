@@ -14,7 +14,7 @@ NOTE `FakeZoneQueries` 를 이 파일에 두고 `tests/conftest.py` 로 안 올�
     움직이기 때문이고, 그 공유는 conftest 밖에서 못 세운다.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Optional
 from uuid import UUID, uuid4
@@ -33,16 +33,21 @@ from app.core.application.zone.zone.create_zone_usecase import CreateZoneUsecase
 from app.core.application.zone.zone.delete_zone_usecase import DeleteZoneUsecase
 from app.core.application.zone.zone.detach_aircon_from_zone_usecase import DetachAirconFromZoneUsecase
 from app.core.application.zone.zone.get_zone_detail_usecase import GetZoneDetailUsecase
-from app.core.application.zone.zone.list_zones_usecase import ListZonesUsecase
+from app.core.application.zone.zone.list_zones_usecase import (
+    ListZonesUsecase,
+    MobileZoneListResult,
+)
 from app.core.application.zone.zone.update_zone_usecase import UpdateZoneUsecase
 from app.core.application.zone.zone_audit import emit_zone_audit
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_service import ZoneService
+from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.contracts.zone import ZoneWithAirconsView, ZoneWithModeView
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
@@ -152,6 +157,8 @@ def world(
         "service": service,
         "queries": queries,
         "mode_queries": FakeZoneModeQueries(fake_zone_repo),
+        # 매장 축 조회 — 목록 창구가 존 대표 온도의 재료를 여기서 읽는다.
+        "store_queries": fake_store_queries,
         "repo": fake_zone_repo,
         "aircon_repo": fake_repo,
         "aircons": aircons,
@@ -165,10 +172,29 @@ def audit_records(caplog, event: str) -> list:
 
 
 def _list(world, store_id, *, now=NOW):
-    """목록 창구 — 조회 포트 **둘**(존 · 모드)과 판정 하나를 받는다. 시각은 배지 판정이 쓴다."""
+    """목록 창구 — 조회 포트 **셋**(존 · 모드 · 매장)과 판정 하나를 받는다.
+
+    시각은 배지 판정과 대표 온도의 stale 판정이 함께 쓴다 — 한 값이라야 목록 안에서 안
+    어긋난다.
+    """
     return ListZonesUsecase(
-        world["queries"], world["mode_queries"], ZONE_MODE_SERVICE, clock=lambda: now
+        world["queries"],
+        world["mode_queries"],
+        world["store_queries"],
+        ZONE_MODE_SERVICE,
+        clock=lambda: now,
     ).execute(store_id)
+
+
+def _reading(zone_id, temperature_c, *, seen_at=NOW):
+    """에어컨 한 대의 최신 리딩 — 대표 온도의 재료다. 실물과 같은 투영 모양이다."""
+    return StoreAirconSnapshotView(
+        aircon_id=str(uuid4()),
+        aircon_name="에어컨",
+        zone_id=str(zone_id) if zone_id is not None else None,
+        latest_temperature_c=temperature_c,
+        latest_sensor_seen_at=seen_at,
+    )
 
 
 def _directive(zone_id, mode, effective_at, *, now=NOW):
@@ -368,6 +394,88 @@ def test_모드_조회가_모르는_존도_목록에서_안_빠진다(world, sto
 
     assert len(listed.items) == 1
     assert listed.items[0].operation_mode.mode is OperationMode.AUTO
+
+
+# 존 대표 온도 — 목록 한 줄이 *"지금 이 구역 몇 도"* 를 함께 든다.
+#
+# 평균을 내는 것은 한 구역에 에어컨이 여럿이라서고, 오래된 값을 빼는 것은 죽은 센서가
+# 화면에 어제 온도를 계속 띄우기 때문이다. 임계는 도메인의 것을 그대로 쓴다(10분).
+
+
+def test_대표_온도가_배정_에어컨들의_평균이다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 24.0), _reading(zone.id, 25.0)]
+
+    listed = _list(world, store_id)
+
+    assert listed.items[0].temperature_c == 24.5
+
+
+def test_대표_온도가_오래된_리딩을_빼고_센다(world, store_id):
+    """죽은 센서의 값이 섞이면 평균이 어제 쪽으로 끌려간다 — 그래서 셈에서 빠진다."""
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [
+        _reading(zone.id, 24.0, seen_at=NOW - SensorReading.STALE_AFTER + timedelta(minutes=1)),
+        _reading(zone.id, 30.0, seen_at=NOW - SensorReading.STALE_AFTER),
+    ]
+
+    listed = _list(world, store_id)
+
+    assert listed.items[0].temperature_c == 24.0
+
+
+def test_리딩이_전부_오래됐으면_대표_온도가_없다(world, store_id):
+    """0.0 으로 위장하지 않는다 — 화면이 `--` 를 그리려면 값이 아니라 부재가 와야 한다."""
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 24.0, seen_at=NOW - timedelta(hours=3))]
+
+    listed = _list(world, store_id)
+
+    assert listed.items[0].temperature_c is None
+
+
+def test_리딩이_하나도_없는_존은_대표_온도가_없다(world, store_id):
+    _open_zone(world, store_id)
+
+    listed = _list(world, store_id)
+
+    assert listed.items[0].temperature_c is None
+
+
+def test_미배정_에어컨의_리딩은_어느_존에도_안_섞인다(world, store_id):
+    """배정 전에도 에어컨은 존재한다 — 그 리딩에는 갈 구역이 없다."""
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 24.0), _reading(None, 30.0)]
+
+    listed = _list(world, store_id)
+
+    assert listed.items[0].temperature_c == 24.0
+
+
+def test_대표_온도가_소수_첫째자리에서_반올림된다(world, store_id):
+    """셋의 평균은 24.333... 이다 — 화면에 그 꼬리를 그대로 내보내지 않는다."""
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [
+        _reading(zone.id, 24.0),
+        _reading(zone.id, 24.0),
+        _reading(zone.id, 25.0),
+    ]
+
+    listed = _list(world, store_id)
+
+    assert listed.items[0].temperature_c == 24.3
+
+
+def test_점주_앱_한_줄이_대표_온도를_싣고_대시보드_한_줄은_안_싣는다(world, store_id):
+    """새 값은 모바일 갈래에만 나간다 — 대시보드 응답 모양은 이 작업으로 안 바뀐다."""
+    zone = _open_zone(world, store_id)
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 24.0)]
+
+    listed = _list(world, store_id)
+    folded = MobileZoneListResult.of(listed)
+
+    assert folded.items[0].temperature_c == 24.0
+    assert "temperature_c" not in listed.items[0].model_dump()
 
 
 def test_상세가_배정_0대인_존도_낸다(world, store_id):

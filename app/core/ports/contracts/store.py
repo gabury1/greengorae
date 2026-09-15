@@ -97,6 +97,11 @@ class StoreAirconSnapshotView(BaseModel):
 
     aircon_id: str
     aircon_name: str
+    # 그 에어컨이 걸린 구역. 배정 전에도 에어컨은 존재하므로(`aircons.zone_id` 는 nullable)
+    # 미배정이면 None 이다 — 결측이 아니라 "아직 어느 구역에도 안 걸렸다"는 값이다.
+    # 이 투영이 구역을 싣는 것은 구역 대표 온도(`ListZonesUsecase`)가 에어컨 리딩을
+    # 구역으로 묶기 때문이고, 그래서 구역마다 따로 묻는 조회가 생기지 않는다.
+    zone_id: Optional[str] = None
     latest_temperature_c: Optional[float] = None
     latest_humidity_percent: Optional[float] = None
     latest_sensor_seen_at: Optional[datetime] = None

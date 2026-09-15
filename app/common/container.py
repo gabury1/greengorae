@@ -781,10 +781,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         # 추적 창구는 조회 포트 하나만 받는다 — 읽기뿐이라 쓰기 경계가 없다.
         list_zone_schedule_changes_usecase=ListZoneScheduleChangesUsecase(zone_schedule_change_queries),
-        # 목록은 조회 포트 **둘**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
+        # 목록은 조회 포트 **셋**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
         # (`ZoneModeQueries` docstring), 배지를 그리려면 한 창구가 둘을 함께 읽어야 한다.
-        # 판정까지 셋인 것은 모드 조회에 없는 존의 배지를 도메인에 물어 받기 때문이다.
-        list_zones_usecase=ListZonesUsecase(zone_queries, zone_mode_queries, zone_mode_service),
+        # 셋째는 매장 축 조회다 — 존 대표 온도의 재료인 에어컨별 최신 리딩이 거기서 온다.
+        # 판정까지 넷인 것은 모드 조회에 없는 존의 배지를 도메인에 물어 받기 때문이다.
+        list_zones_usecase=ListZonesUsecase(
+            zone_queries, zone_mode_queries, store_queries, zone_mode_service
+        ),
         # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
         # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.
         set_zone_operation_mode_usecase=SetZoneOperationModeUsecase(

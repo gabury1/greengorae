@@ -20,6 +20,7 @@ from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.models.zone.zone import Zone
+from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.contracts.command import Command, CommandEnvelope
@@ -663,7 +664,7 @@ class FakeUnitOfWork:
 
 
 class FakeStoreQueries(StoreQueries):
-    """매장 **존재 판정** 전용 fake — 조회 포트 `StoreQueries` 의 `exists` 만 채운다.
+    """매장 존재 판정과 에어컨 스냅샷만 채우는 fake — 조회 포트 `StoreQueries` 의 두 자리다.
 
     2026-08-01 항목 7 전까지 이 자리는 `FakeStoreRepository(StoreRepository)` 였다.
     `store_exists` 가 정본에서 조회 갈래로 갔으므로 fake 도 따라간다 — 실물이 조회
@@ -676,9 +677,17 @@ class FakeStoreQueries(StoreQueries):
 
     def __init__(self):
         self.stores: set[UUID] = set()
+        # 에어컨별 최신 리딩. 심지 않으면 빈 목록이라 이 자리를 안 쓰는 테스트는 그대로다.
+        self.aircon_snapshots: list[StoreAirconSnapshotView] = []
 
     def exists(self, store_id: UUID) -> bool:
         return store_id in self.stores
+
+    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
+        # 실물과 같은 계약이라 **문자열** 매장을 받는다(`StoreQueries` 시그니처). 이 대역은
+        # 매장 축으로 안 가르므로 심은 것을 그대로 낸다 — 한 테스트가 두 매장을 함께 재는
+        # 자리가 아직 없다.
+        return list(self.aircon_snapshots)
 
 
 # ---------------------------------------------------------------------------

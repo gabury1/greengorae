@@ -850,6 +850,9 @@ def test_wire_dashboard_list_zones(wire_app, client):
     # 목록 한 줄만 모드 배지를 든다 — 상세(`dashboard_get_zone_detail`)는 그 포트를 안 읽어
     # 모양이 갈린다. 이 스냅샷의 계약은 `operation_mode` 가 배열 원소마다 붙는 것과
     # `until` 이 필드 생략이 아니라 시각으로 나가는 것이다.
+    #
+    # 유즈케이스가 채운 존 대표 온도를 **일부러 먹인다** — 그 값은 점주 앱 갈래에만 실리기로
+    # 한 것이라, 여기 들어와도 응답 바이트가 안 바뀌어야 한다.
     stub(
         wire_app,
         get_list_zones_usecase,
@@ -859,12 +862,16 @@ def test_wire_dashboard_list_zones(wire_app, client):
                     zone=ZoneResult.of(ZONE),
                     aircons=[AirconDetailResult.of(AIRCON)],
                     operation_mode=ZoneModeBadgeResult(mode=OperationMode.MANUAL, effective_at=DT, until=DT2),
+                    temperature_c=24.5,
                 )
             ]
         ),
     )
 
-    assert_wire("dashboard_list_zones", client.get(f"{BASE}/stores/{STORE_ID}/zones"))
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones")
+
+    assert_wire("dashboard_list_zones", response)
+    assert "temperature_c" not in response.text
 
 
 def test_wire_dashboard_create_zone(wire_app, client):

@@ -88,7 +88,7 @@ def test_매장과_시각을_안_싣는다():
     # 매장은 세션이 이미 정하고, 생성·수정 시각은 앱에 읽는 화면이 없다.
     keys = set(MobileZoneListResult.of(ZoneListResult(items=[_item()])).items[0].model_dump().keys())
 
-    assert keys == {"id", "name", "status", "aircons", "operation_mode"}
+    assert keys == {"id", "name", "status", "aircons", "operation_mode", "temperature_c"}
 
 
 def test_배정_0대인_존도_한_줄이다():
