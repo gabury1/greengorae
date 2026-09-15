@@ -1,7 +1,7 @@
 """application · Usecase — 쾌적도 피드백을 접수하고, 존 시간표의 설정 온도를 조정한다.
 
-앱의 "더워요 / 추워요 / 자동제어 중지" 버튼이 여기로 온다. 하는 일은 둘이다 — 세션이 가리키는
-매장·회원 아래로 `comfort_feedback` 에 한 행을 남기고, 온도 버튼이 `zone_id` 와 함께 오면
+앱의 "1도 내리기 / 1도 올리기" 버튼이 여기로 온다. 하는 일은 둘이다 — 세션이 가리키는
+매장·회원 아래로 `comfort_feedback` 에 한 행을 남기고, 그 누름이 `zone_id` 와 함께 오면
 지금 시각이 속한 시간표 구간의 설정 온도를 1도 조정한다. `comfort_feedback` 을 읽는 쪽은
 모바일 홈의 자동제어 라벨과 최근 이벤트 피드 둘이고, 조정된 시간표를 읽는 쪽은 존 시간표
 조회 API 와 변경 이력 조회 API 다.
@@ -29,9 +29,6 @@
   세션의 매장 것인지 확인하고, 아니면 저장하지 않는다. 이 확인을 여기서 하는 이유는 세션이
   여기까지만 전달되기 때문이다(DTO 는 세션을 모르고, 엔티티는 다른 행을 조회할 수 없다).
   **시간표 조정도 이 소속 확인에 의존한다** — `zone_id` 가 없으면 조정할 시간표가 없다.
-- NOTE **`PAUSE_AUTOMATION` 은 자동제어를 멈추지 않는다.** 제어 경로에 `comfort_feedback` 을
-  읽는 곳이 없고 이 값을 읽는 화면도 없다 — 접수만 되고 아무 데로도 안 나간다. 이름이 실제
-  동작과 다르고, 자동제어가 돌아오는 날 함께 볼 일이다. **M 항목으로 모드가 생겼다. 흡수 여부는 축 3.**
 
 ## 시간대 변환을 할 위치가 여기 한 곳이다
 
@@ -109,8 +106,7 @@ class FeedbackReceiptResult(BaseModel):
 
     feedback_id: str  # 저장된 행의 uuid7. 문자열이다 — 앱은 이 값을 되짚을 때만 쓴다
     created_at: str  # 저장소가 되읽어 준 시각. UTC 오프셋이 붙은 ISO 8601
-    # 시간표를 건드린 경로가 아니면 `None` 이다 — `zone_id` 를 안 보냈거나, 온도 버튼이
-    # 아니거나(`PAUSE_AUTOMATION`). 셋을 구분하지 않는 것은 의도다: 화면이 할 말이 같다.
+    # 시간표를 건드린 경로가 아니면 `None` 이다 — `zone_id` 를 안 보낸 누름이 그것이다.
     schedule: Optional[ScheduleAdjustResult] = None
 
 
@@ -165,10 +161,9 @@ class CreateFeedbackUsecase:
         feedback_type: FeedbackType,
         zone_id: UUID | None = None,
     ) -> FeedbackReceiptResult:
-        """피드백을 접수한다. 온도 버튼이 `zone_id` 와 함께 오면 그 구간의 설정 온도도 조정한다.
+        """피드백을 접수한다. `zone_id` 와 함께 오면 그 구간의 설정 온도도 조정한다.
 
-        앱 버튼 셋 중 `TOO_HOT`·`TOO_COLD` 만 온도를 조정하고 `PAUSE_AUTOMATION` 은 접수만
-        된다. 조정 대상은 지금 시각이 속한 시간표 구간이고, 냉방이 꺼진 구간이면 접수만 하고
+        조정 대상은 지금 시각이 속한 시간표 구간이고, 냉방이 꺼진 구간이면 접수만 하고
         조정은 건너뛴다. 거절(안전 범위 초과·연속 입력 제한)은 존 락 안에서 나고, 그 요청은
         경계가 통째로 되감기므로 어느 표에도 행이 남지 않는다.
 
@@ -176,8 +171,8 @@ class CreateFeedbackUsecase:
 
         Args:
             session: 모바일 세션. 매장·회원 소속은 여기 담긴 값으로만 정해진다.
-            feedback_type: 피드백 종류. 앱 표기(`"hot"`)를 이 값으로 바꾸는 일은
-                `FeedbackRequest` 가 이미 했다 — 여기 오는 값은 셋 중 하나임이 보장된다.
+            feedback_type: 피드백 종류. 앱 표기(`"down"`)를 이 값으로 바꾸는 일은
+                `FeedbackRequest` 가 이미 했다 — 여기 오는 값은 둘 중 하나임이 보장된다.
             zone_id: 손님이 저장된 공간. **선택이다** — 앱이 자기 존을 고르는 화면이 아직 없어
                 (미결 Q3) 안 오는 것이 오늘의 정상이고, 그때 이 소속은 NULL 로 남고 시간표도
                 조정되지 않는다.
@@ -205,12 +200,9 @@ class CreateFeedbackUsecase:
             raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
 
         # 2 조정 **대상**을 고른다. 읽기뿐이고 쓰기도 거절도 없다 — 지금이 냉방을 안 하는
-        #   구간이면 `None` 이고, 그것은 거절이 아니라 접수증에 실리는 결과다. 이 판정 하나가
-        #   아래 둘을 함께 결정한다: 조정을 시도할 것인가, 응답에 `schedule` 필드를 실을 것인가.
-        adjusting = zone_id is not None and self.feedback_adjust_service.is_temperature_complaint(
-            feedback_type
-        )
-        plan = self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now) if adjusting else None
+        #   구간이면 `None` 이고, 그것은 거절이 아니라 접수증에 실리는 결과다. 조정을 시도할
+        #   것인가와 응답에 `schedule` 필드를 실을 것인가는 둘 다 `zone_id` 하나가 정한다.
+        plan = self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now) if zone_id is not None else None
 
         # 3 `comfort_feedback`·시간표·변경 이력을 한 트랜잭션 안에서 저장한다. 조정이 없으면
         #   `comfort_feedback` 한 행뿐이고, 그때도 트랜잭션을 여는 것은 경로를 하나로 두기
@@ -239,7 +231,7 @@ class CreateFeedbackUsecase:
                     plan, feedback_type=feedback_type, member_id=member_id, group_id=group_id, now=now
                 )
 
-        adjust = self._receipt_adjust(adjusting=adjusting, zone_id=zone_id, saved=saved, group_id=group_id)
+        adjust = self._receipt_adjust(zone_id=zone_id, saved=saved, group_id=group_id)
 
         # 4 응답에는 무엇을 접수했는지가 실리지 않는다 — 되짚을 유일한 곳이 이 로그다.
         #   존은 **저장된 값**을 싣는다(안 보냈으면 None) — 요청 값이 아니라 표에 남은 것이
@@ -271,9 +263,9 @@ class CreateFeedbackUsecase:
     def _plan_adjust(self, *, store_id: UUID, zone_id: UUID, now: datetime) -> _AdjustPlan | None:
         """조정할 **구간을 고른다.** 아무것도 저장하지 않고, 거절도 여기서 안 난다.
 
-        **조정 대상 경로임은 호출자가 이미 확인했다** — `zone_id` 가 있고 온도 버튼이다.
-        여기서 다시 확인하지 않는 것은 그 판정이 응답의 `schedule` 필드도 함께 결정하기
-        때문이다(두 벌이면 서로 어긋난다).
+        **조정 대상 경로임은 호출자가 이미 확인했다** — `zone_id` 가 실려 왔다. 여기서 다시
+        확인하지 않는 것은 그 판정이 응답의 `schedule` 필드도 함께 결정하기 때문이다
+        (두 벌이면 서로 어긋난다).
 
         `None` 은 "거절이 아니라 조정할 값이 없다" 하나뿐이다 — 지금이 냉방이 꺼진 구간이다.
 
@@ -393,7 +385,6 @@ class CreateFeedbackUsecase:
     @staticmethod
     def _receipt_adjust(
         *,
-        adjusting: bool,
         zone_id: UUID | None,
         saved: ZoneSchedule | None,
         group_id: UUID | None,
@@ -404,7 +395,7 @@ class CreateFeedbackUsecase:
         값 위에서 이뤄지므로 그 둘은 갈릴 수 있고, 그때 화면이 배우는 것은 표에 남은 쪽이어야
         한다.
         """
-        if not adjusting or zone_id is None:
+        if zone_id is None:
             return None
         if saved is None:
             return ScheduleAdjustResult(outcome="OFF_RUN", zone_id=zone_id)

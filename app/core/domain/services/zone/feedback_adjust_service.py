@@ -1,4 +1,4 @@
-"""손님의 *"덥다·춥다"* 가 지금 구간의 설정 온도를 어느 쪽으로 얼마나 조정하는가.
+"""손님이 누른 방향 버튼이 지금 구간의 설정 온도를 어느 쪽으로 얼마나 조정하는가.
 
 버튼 하나가 시간표를 얼마나 옮기는지는 업무 규칙이지 조율이 아니다. 이 파일이 그 규칙을
 소유하고, 유즈케이스는 여기서 나온 값을 받아 저장하기만 한다 — 조정 폭을 창구에 적으면
@@ -8,8 +8,6 @@
   지고(그 모듈 docstring — 범위 상수의 유일한 소유자), 그것을 재는 자리는 창구다 —
   여기서 함께 재면 "조정 불가"와 "조정했더니 범위 밖"이 한 예외로 뭉쳐 채널이 어휘를
   못 고른다.
-- 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
-  `domain/models/zone/schedule.py` 모듈 docstring).
 
 **조정 폭이 대칭이라 반대로 누르면 원위치다.** 그 대칭이 일일 상한을 뺀 근거의 한 축이라
 (`feedback_guard_service` 의 NOTE), 한쪽 폭만 키우는 순간 그 근거가 사라진다.
@@ -23,30 +21,17 @@ from app.core.domain.models.feedback.enums.feedback_type import FeedbackType
 # 잘못 조정한 한 번의 대가가 커지고, 그 대가를 줄이는 것이 기다림이다.
 FEEDBACK_STEP_C = 1
 
-# 어휘 → 조정 방향. `PAUSE_AUTOMATION` 이 여기 **없는 것이 판정**이다 — 그 버튼은 온도를
-# 조정하라는 말이 아니라 자동제어를 놓으라는 말이라, 조정 방향 자체가 없다.
+# 어휘 → 조정 방향. 어휘가 이미 방향이라 두 줄은 제 이름을 부호로 옮긴 것뿐이고, 그래도 표가
+# 서 있는 이유는 **폭의 소유자가 한 곳이어야** 하기 때문이다 — 부르는 쪽이 부호를 직접
+# 적으면 `FEEDBACK_STEP_C` 가 그 자리마다 복사된다.
 _STEP_BY_TYPE = {
-    FeedbackType.TOO_HOT: -FEEDBACK_STEP_C,  # 덥다 → 낮춘다
-    FeedbackType.TOO_COLD: +FEEDBACK_STEP_C,  # 춥다 → 올린다
+    FeedbackType.STEP_DOWN: -FEEDBACK_STEP_C,
+    FeedbackType.STEP_UP: +FEEDBACK_STEP_C,
 }
 
 
 class FeedbackAdjustService:
-    """온도 버튼이 지금 구간의 설정 온도를 어느 쪽으로 얼마나 조정하는가를 진다."""
-
-    def is_temperature_complaint(self, feedback_type: FeedbackType) -> bool:
-        """이 버튼이 **온도 조정을 요구하는가.**
-
-        창구가 `feedback_type in (TOO_HOT, TOO_COLD)` 를 손으로 적지 않게 하는 자리다. 그 목록을
-        창구에 적으면 어휘가 늘 때(앱에 버튼이 하나 더 생길 때) 어느 창구가 그것을 조정 축으로
-        보는지가 파일마다 갈린다.
-
-        Args:
-            feedback_type: 손님이 누른 버튼의 업무 어휘.
-        Returns:
-            온도 버튼이면 True. `PAUSE_AUTOMATION` 은 False 다.
-        """
-        return feedback_type in _STEP_BY_TYPE
+    """방향 버튼이 지금 구간의 설정 온도를 어느 쪽으로 얼마나 조정하는가를 진다."""
 
     def adjusted_setpoint(self, current_setpoint_c: int, feedback_type: FeedbackType) -> int:
         """지금 값을 그 버튼이 가리키는 쪽으로 `FEEDBACK_STEP_C` 만큼 조정한 값.
@@ -56,13 +41,8 @@ class FeedbackAdjustService:
 
         Args:
             current_setpoint_c: 지금 구간의 설정 온도.
-            feedback_type: 손님이 누른 버튼. 온도 버튼이어야 한다.
+            feedback_type: 손님이 누른 버튼. 어휘의 모든 값이 방향이라 고를 것이 없다.
         Returns:
             조정 후 값. **안전 범위 밖일 수 있다** — 재는 자리는 여기가 아니다(모듈 docstring).
-        Raises:
-            ValueError: 온도 버튼이 아니면(`PAUSE_AUTOMATION`).
         """
-        step = _STEP_BY_TYPE.get(feedback_type)
-        if step is None:
-            raise ValueError(f"온도를 조정하는 어휘가 아닙니다: {feedback_type}")
-        return current_setpoint_c + step
+        return current_setpoint_c + _STEP_BY_TYPE[feedback_type]

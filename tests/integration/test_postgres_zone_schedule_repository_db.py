@@ -614,7 +614,7 @@ class TestTheZoneLockStrength:
                 conn.execute(
                     text(
                         "insert into comfort_feedback (id, store_id, member_id, feedback_type, zone_id)"
-                        " values (:id, :store_id, :member_id, 'TOO_HOT', :zone_id)"
+                        " values (:id, :store_id, :member_id, 'STEP_DOWN', :zone_id)"
                     ),
                     {
                         "id": str(uuid4()),

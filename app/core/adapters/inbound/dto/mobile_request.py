@@ -6,7 +6,7 @@
 여기 검증은 "채널이 받아도 되는 모양이냐"까지다 — 업무가 성립하는 값이냐는 안쪽이 본다.
 
 NOTE **어휘를 고르는 필드 둘만 도메인 enum 을 필드 타입으로 든다**(`FeedbackType` ·
-`OperationMode`). 나머지 모델은 원시값만 담는다. 앱 표기(`"hot"`)를 그 어휘로 세우는 일은
+`OperationMode`). 나머지 모델은 원시값만 담는다. 앱 표기(`"down"`)를 그 어휘로 세우는 일은
 어휘 자신이 하므로(멤버가 표기를 인자로 든다) 여기에는 변환기도 사전도 없다. 대신 **그 어휘
 목록이 곧 wire 계약**이 된다 — 일부러 묶은 것이고, 근거와 되돌리는 법은 `FeedbackType` 쪽에
 적었다(2026-08-03).
@@ -25,7 +25,7 @@ from app.core.domain.models.zone.enums.operation_mode import OperationMode
 class FeedbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # 앱 표기(`"hot"`)가 업무 어휘로 세워져 들어온다 — 그 표기는 `FeedbackType` 멤버가 인자로
+    # 앱 표기(`"down"`)가 업무 어휘로 세워져 들어온다 — 그 표기는 `FeedbackType` 멤버가 인자로
     # 들고 있다. 모르는 값은 어휘가 거부해 422 다.
     type: FeedbackType
     # 손님이 저장된 공간. **선택이다 — 앱과 lockstep 이 아니다.** 앱이 자기 존을 고르는

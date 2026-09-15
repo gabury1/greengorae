@@ -117,7 +117,7 @@ def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
         store_id="store-1",
         command_statuses=("ACKED",),
         command_types=("IR_SEND",),
-        feedback_types=("TOO_HOT",),
+        feedback_types=("STEP_DOWN",),
         limit=20,
         after=None,
     )

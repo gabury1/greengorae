@@ -369,7 +369,7 @@ def test_feedback_is_recorded_under_the_session_store_and_member():
     repository = FakeFeedbackRepository()
     other_store = str(uuid4())
 
-    usecase(repository).execute(session(store_id=other_store), FeedbackType.TOO_HOT)
+    usecase(repository).execute(session(store_id=other_store), FeedbackType.STEP_DOWN)
 
     assert repository.recorded.store_id == UUID(other_store)
     assert repository.recorded.member_id == UUID(MEMBER_ID)
@@ -379,9 +379,9 @@ def test_the_given_vocabulary_is_what_gets_recorded():
     """받은 어휘가 그대로 적힌다 — 유즈케이스가 종류를 다시 고르지 않는다."""
     repository = FakeFeedbackRepository()
 
-    usecase(repository).execute(session(), FeedbackType.PAUSE_AUTOMATION)
+    usecase(repository).execute(session(), FeedbackType.STEP_UP)
 
-    assert repository.recorded.feedback_type is FeedbackType.PAUSE_AUTOMATION
+    assert repository.recorded.feedback_type is FeedbackType.STEP_UP
 
 
 def test_receipt_carries_the_stored_time_not_the_one_we_read():
@@ -392,7 +392,7 @@ def test_receipt_carries_the_stored_time_not_the_one_we_read():
     """
     repository = FakeFeedbackRepository()
 
-    result = usecase(repository).execute(session(), FeedbackType.TOO_COLD)
+    result = usecase(repository).execute(session(), FeedbackType.STEP_UP)
 
     assert result.created_at == STORED_AT.isoformat()
     assert result.created_at != READ_AT.isoformat()
@@ -402,7 +402,7 @@ def test_receipt_carries_the_stored_identifier():
     """접수증의 식별자는 저장된 행의 것이다 — 앱이 이 값으로 되짚는다."""
     repository = FakeFeedbackRepository()
 
-    result = usecase(repository).execute(session(), FeedbackType.TOO_HOT)
+    result = usecase(repository).execute(session(), FeedbackType.STEP_DOWN)
 
     assert result.feedback_id == str(repository.recorded.id)
 
@@ -413,7 +413,7 @@ def test_receipt_does_not_leak_the_entity():
     NOTE 이것이 실제로 새는 것을 2026-08-03 에 봤다. 라우터의 `response_model` 은 명세용이라
     거르지 않는다(`success()` 가 JSONResponse 를 직접 돌려준다) — 좁히는 책임이 여기 있다.
     """
-    result = usecase(FakeFeedbackRepository()).execute(session(), FeedbackType.TOO_HOT)
+    result = usecase(FakeFeedbackRepository()).execute(session(), FeedbackType.STEP_DOWN)
 
     assert isinstance(result, FeedbackReceiptResult)
     assert set(result.model_dump()) == {"feedback_id", "created_at", "schedule"}
@@ -425,7 +425,7 @@ def test_broken_session_identifiers_do_not_reach_the_port(field):
     repository = FakeFeedbackRepository()
 
     with pytest.raises(ValueError):
-        usecase(repository).execute(session(**{field: "not-a-uuid"}), FeedbackType.TOO_HOT)
+        usecase(repository).execute(session(**{field: "not-a-uuid"}), FeedbackType.STEP_DOWN)
 
     assert repository.recorded is None
 
@@ -444,7 +444,7 @@ def test_feedback_without_a_zone_is_still_accepted():
     repository = FakeFeedbackRepository()
     zones = FakeZoneLookup()
 
-    usecase(repository, zones).execute(session(), FeedbackType.TOO_HOT)
+    usecase(repository, zones).execute(session(), FeedbackType.STEP_DOWN)
 
     assert repository.recorded.zone_id is None
     # 안 보냈으면 존을 **묻지도 않는다** — 물으면 존 저장소가 없는 배선에서도 도는지가
@@ -457,7 +457,7 @@ def test_the_given_zone_is_what_gets_recorded():
     repository = FakeFeedbackRepository()
     zones = FakeZoneLookup({ZONE_ID: UUID(STORE_ID)})
 
-    usecase(repository, zones).execute(session(), FeedbackType.TOO_COLD, ZONE_ID)
+    usecase(repository, zones).execute(session(), FeedbackType.STEP_UP, ZONE_ID)
 
     assert repository.recorded.zone_id == ZONE_ID
     # 경계 인자는 요청이 아니라 **세션**에서 온다 — 요청이 매장을 실어 보내지 않는다.
@@ -483,14 +483,14 @@ def test_a_zone_outside_the_session_store_is_refused_before_anything_is_written(
     repository = FakeFeedbackRepository()
 
     with pytest.raises(AppException) as exc_info:
-        usecase(repository, FakeZoneLookup(known_zones)).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+        usecase(repository, FakeZoneLookup(known_zones)).execute(session(), FeedbackType.STEP_DOWN, ZONE_ID)
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE
     assert repository.recorded is None
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# 시간표 조정 — "덥다·춥다" 가 지금 구간을 한 편집 조정한다
+# 시간표 조정 — "1도 내리기·1도 올리기" 가 지금 구간을 한 편집 조정한다
 # ────────────────────────────────────────────────────────────────────────────
 
 # `READ_AT` 을 접은 뒤의 요일이다 — raw UTC 요일이 아니다(둘이 갈리는 자정 근처 시각에서
@@ -541,10 +541,10 @@ def _change(created_at: datetime) -> ZoneScheduleChange:
 
 @pytest.mark.parametrize(
     ("feedback_type", "expected_c"),
-    [(FeedbackType.TOO_HOT, 22), (FeedbackType.TOO_COLD, 24)],
+    [(FeedbackType.STEP_DOWN, 22), (FeedbackType.STEP_UP, 24)],
 )
 def test_a_complaint_moves_the_running_run_by_one_degree(feedback_type, expected_c):
-    """덥다는 내리고 춥다는 올린다 — **지금 도는 전환점 하나만** 움직인다.
+    """내리기는 내리고 올리기는 올린다 — **지금 도는 전환점 하나만** 움직인다.
 
     형제 전환점(16:00 도 23℃ 다)이 함께 조정되면 그것은 확장이고, 확장은 명시 승인이라
     자동으로 안 번진다. 그 경계가 여기서 지켜진다.
@@ -577,7 +577,7 @@ def test_a_complaint_touches_exactly_one_switch():
     untouched = [schedule for schedule in schedules.schedules if schedule.at != OPEN_AT]
 
     usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
-        session(), FeedbackType.TOO_HOT, ZONE_ID
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
     )
 
     assert schedules.writes == [("update", (TODAY, OPEN_AT))]
@@ -609,7 +609,7 @@ def test_자정을_넘기는_시각에도_KST_요일의_전환점이_조정된�
     )
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, now=MIDNIGHT_CROSSING_AT).execute(
-        session(), FeedbackType.TOO_HOT, ZONE_ID
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
     )
 
     assert schedules.writes == [("update", (KST_WEEKDAY, CROSSING_SWITCH_AT))]
@@ -634,7 +634,7 @@ def test_자정을_넘기는_시각에_KST_요일의_이력이_남는다():
     )
 
     usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes, now=MIDNIGHT_CROSSING_AT).execute(
-        session(), FeedbackType.TOO_COLD, ZONE_ID
+        session(), FeedbackType.STEP_UP, ZONE_ID
     )
 
     recorded = changes.recorded[-1]
@@ -650,7 +650,7 @@ def test_the_move_is_recorded_as_one_feedback_group():
         _known_zone(),
         FakeZoneScheduleRepository(_weekday_schedules()),
         changes,
-    ).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+    ).execute(session(), FeedbackType.STEP_DOWN, ZONE_ID)
 
     (recorded,) = changes.recorded
     assert recorded.cause is ScheduleChangeCause.FEEDBACK
@@ -675,7 +675,7 @@ def test_a_press_opens_exactly_one_boundary_and_commits_it():
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
     uow = RewindingUnitOfWork(repository, schedules)
 
-    usecase(repository, _known_zone(), schedules, uow=uow).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+    usecase(repository, _known_zone(), schedules, uow=uow).execute(session(), FeedbackType.STEP_DOWN, ZONE_ID)
 
     assert (uow.entered, uow.committed, uow.rolled_back) == (1, 1, 0)
     # 안쪽 쓰기 서비스는 자기 경계를 새로 열지 않고 **합류한다** — 새로 열면 시간표와
@@ -698,7 +698,7 @@ def test_when_the_history_fails_neither_the_ledger_nor_the_schedule_remains():
 
     with pytest.raises(ExplodingChangeRepository.Boom):
         usecase(repository, _known_zone(), schedules, ExplodingChangeRepository(), uow).execute(
-            session(), FeedbackType.TOO_HOT, ZONE_ID
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
         )
 
     assert uow.rolled_back == 1
@@ -718,7 +718,7 @@ def test_pressing_in_an_off_run_is_accepted_and_says_so():
     changes = FakeZoneScheduleChangeRepository()
 
     result = usecase(repository, _known_zone(), schedules, changes).execute(
-        session(), FeedbackType.TOO_HOT, ZONE_ID
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
     )
 
     assert result.schedule.outcome == "OFF_RUN"
@@ -733,7 +733,7 @@ def test_pressing_in_an_off_run_is_accepted_and_says_so():
 def test_a_zone_with_no_schedule_at_all_is_an_off_run():
     """전환점이 하나도 없는 존도 꺼진 구간이다 — 각 요일은 00:00 에 꺼진 상태로 시작한다."""
     result = usecase(FakeFeedbackRepository(), _known_zone(), FakeZoneScheduleRepository()).execute(
-        session(), FeedbackType.TOO_COLD, ZONE_ID
+        session(), FeedbackType.STEP_UP, ZONE_ID
     )
 
     assert result.schedule.outcome == "OFF_RUN"
@@ -742,8 +742,8 @@ def test_a_zone_with_no_schedule_at_all_is_an_off_run():
 @pytest.mark.parametrize(
     ("feedback_type", "edge_c", "expected_code"),
     [
-        (FeedbackType.TOO_HOT, 18, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
-        (FeedbackType.TOO_COLD, 30, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
+        (FeedbackType.STEP_DOWN, 18, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
+        (FeedbackType.STEP_UP, 30, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
     ],
 )
 def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c, expected_code):
@@ -782,7 +782,7 @@ def test_a_second_press_within_the_cooldown_is_refused_and_nothing_remains():
 
     with pytest.raises(AppException) as exc_info:
         usecase(repository, _known_zone(), schedules, changes, uow).execute(
-            session(), FeedbackType.TOO_HOT, ZONE_ID
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
         )
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
@@ -797,7 +797,7 @@ def test_a_press_after_the_cooldown_moves_again():
     changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(hours=2))])
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
-        session(), FeedbackType.TOO_HOT, ZONE_ID
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
     )
 
     assert result.schedule.outcome == "APPLIED"
@@ -834,7 +834,7 @@ def test_조정은_락이_잡은_값에서_한_걸음이다():
     changes = FakeZoneScheduleChangeRepository()
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
-        session(), FeedbackType.TOO_HOT, ZONE_ID
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
     )
 
     moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
@@ -860,7 +860,7 @@ def test_락_안의_값이_꺼져_있으면_조정하지_않고_접는다():
 
     with pytest.raises(AppException) as exc_info:
         usecase(repository, _known_zone(), schedules, changes, uow).execute(
-            session(), FeedbackType.TOO_HOT, ZONE_ID
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
         )
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED
@@ -885,7 +885,7 @@ def test_쿨다운은_락을_잡은_뒤에_잰다():
 
     with pytest.raises(AppException) as exc_info:
         usecase(repository, _known_zone(), schedules, changes, uow).execute(
-            session(), FeedbackType.TOO_HOT, ZONE_ID
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
         )
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
@@ -905,26 +905,10 @@ def test_쿨다운_판정이_존_락_뒤에_온다():
     changes = OrderRecordingChangeRepository(events)
 
     usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
-        session(), FeedbackType.TOO_HOT, ZONE_ID
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
     )
 
     assert events == ["존 락", "쿨다운 판정", "이력 저장"]
-
-
-def test_pause_automation_does_not_touch_the_schedule():
-    """`PAUSE_AUTOMATION` 은 이 판에서 시간표를 건드리지 않는다 — 흡수 여부는 축 3 이 정한다."""
-    repository = FakeFeedbackRepository()
-    schedules = FakeZoneScheduleRepository(_weekday_schedules())
-    changes = FakeZoneScheduleChangeRepository()
-
-    result = usecase(repository, _known_zone(), schedules, changes).execute(
-        session(), FeedbackType.PAUSE_AUTOMATION, ZONE_ID
-    )
-
-    assert result.schedule is None
-    assert schedules.writes == []
-    assert changes.recorded == []
-    assert repository.recorded.feedback_type is FeedbackType.PAUSE_AUTOMATION
 
 
 def test_without_a_zone_the_schedule_is_never_read():
@@ -935,7 +919,7 @@ def test_without_a_zone_the_schedule_is_never_read():
             raise AssertionError("존이 없으면 시간표를 읽을 이유가 없다")
 
     result = usecase(FakeFeedbackRepository(), schedules=ExplodingSchedules()).execute(
-        session(), FeedbackType.TOO_HOT
+        session(), FeedbackType.STEP_DOWN
     )
 
     assert result.schedule is None
@@ -954,7 +938,7 @@ def test_a_zone_that_vanished_mid_flight_refuses_and_takes_the_ledger_row_with_i
 
     with pytest.raises(AppException) as exc_info:
         usecase(repository, _known_zone(), schedules, uow=uow).execute(
-            session(), FeedbackType.TOO_HOT, ZONE_ID
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
         )
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE

@@ -136,7 +136,7 @@ def test_wire_mobile_feedback(wire_app, client):
         FeedbackReceiptResult(feedback_id=str(AIRCON_UUID), created_at=DT.isoformat()),
     )
 
-    response = client.post("/api/v1/mobile/feedback", json={"type": "cold"})
+    response = client.post("/api/v1/mobile/feedback", json={"type": "up"})
 
     # NOTE 유즈케이스 Result 가 그대로 나간다 — `success()` 가 JSONResponse 를 직접 돌려주므로
     # 라우터의 `response_model` 은 명세용이지 필터가 아니다. 좁히는 책임은 Result 에 있다.
@@ -187,7 +187,7 @@ def test_wire_mobile_recent_events(wire_app, client):
                 source_type="comfort_feedback",
                 source_id="019700aa-0000-7000-8000-0000000000e2",
                 created_at=DT2,
-                feedback_type="TOO_HOT",
+                feedback_type="STEP_DOWN",
             ),
             RecentEventSourceView(
                 source_type="device_commands",

@@ -1,7 +1,7 @@
 """domain/models/feedback — ComfortFeedback 엔티티가 흡수한 규칙 테스트.
 
-어휘(TOO_HOT/TOO_COLD/PAUSE_AUTOMATION)가 usecase 의 dict 값(raw str)과 DB CHECK
-둘로 갈려 있었다. 어느 쪽에도 참조하는 정본이 없었다.
+어휘(STEP_DOWN/STEP_UP)가 usecase 의 dict 값(raw str)과 DB CHECK 둘로 갈려 있었다.
+어느 쪽에도 참조하는 정본이 없었다.
 """
 
 from datetime import datetime, timezone
@@ -21,18 +21,18 @@ class TestRecord:
         feedback = ComfortFeedback.record(
             store_id=STORE_ID,
             member_id=MEMBER_ID,
-            feedback_type=FeedbackType.TOO_HOT,
+            feedback_type=FeedbackType.STEP_DOWN,
             now=NOW,
         )
         assert feedback.store_id == STORE_ID
         assert feedback.member_id == MEMBER_ID
-        assert feedback.feedback_type is FeedbackType.TOO_HOT
+        assert feedback.feedback_type is FeedbackType.STEP_DOWN
         assert feedback.created_at == NOW
 
     def test_식별자는_스스로_만든다(self):
         def make():
             return ComfortFeedback.record(
-                store_id=STORE_ID, member_id=MEMBER_ID, feedback_type=FeedbackType.TOO_COLD, now=NOW
+                store_id=STORE_ID, member_id=MEMBER_ID, feedback_type=FeedbackType.STEP_UP, now=NOW
             )
 
         assert make().id != make().id
@@ -40,11 +40,11 @@ class TestRecord:
     def test_문자열로_와도_어휘로_승격된다(self):
         # 저장소가 아직 raw str 을 돌려준다 — StrEnum 이라 그대로 성립한다.
         feedback = ComfortFeedback.record(
-            store_id=STORE_ID, member_id=MEMBER_ID, feedback_type="PAUSE_AUTOMATION", now=NOW
+            store_id=STORE_ID, member_id=MEMBER_ID, feedback_type="STEP_UP", now=NOW
         )
-        assert feedback.feedback_type is FeedbackType.PAUSE_AUTOMATION
+        assert feedback.feedback_type is FeedbackType.STEP_UP
 
 
 class TestVocabulary:
-    def test_DB_CHECK와_같은_세_값이다(self):
-        assert {t.value for t in FeedbackType} == {"TOO_HOT", "TOO_COLD", "PAUSE_AUTOMATION"}
+    def test_DB_CHECK와_같은_두_값이다(self):
+        assert {t.value for t in FeedbackType} == {"STEP_DOWN", "STEP_UP"}

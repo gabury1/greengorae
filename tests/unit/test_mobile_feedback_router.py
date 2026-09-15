@@ -52,13 +52,12 @@ def build_test_client(usecase: FakeCreateFeedbackUsecase) -> TestClient:
 @pytest.mark.parametrize(
     ("sent", "expected"),
     [
-        ("hot", FeedbackType.TOO_HOT),
-        ("cold", FeedbackType.TOO_COLD),
-        ("pause", FeedbackType.PAUSE_AUTOMATION),
+        ("down", FeedbackType.STEP_DOWN),
+        ("up", FeedbackType.STEP_UP),
     ],
 )
 def test_app_wording_reaches_the_usecase_as_business_vocabulary(sent, expected):
-    """앱이 보내는 말이 업무 어휘로 세워져 유즈케이스에 닿는다 — 세 버튼 전부."""
+    """앱이 보내는 말이 업무 어휘로 세워져 유즈케이스에 닿는다 — 두 버튼 전부."""
     usecase = FakeCreateFeedbackUsecase()
 
     response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": sent})
@@ -70,7 +69,7 @@ def test_app_wording_reaches_the_usecase_as_business_vocabulary(sent, expected):
 def test_endpoint_returns_the_success_envelope():
     """봉투와 접수증이 그대로 나간다 — 라우터가 다시 옮겨 담지 않는다."""
     response = build_test_client(FakeCreateFeedbackUsecase()).post(
-        "/api/v1/mobile/feedback", json={"type": "hot"}
+        "/api/v1/mobile/feedback", json={"type": "down"}
     )
 
     assert response.json() == {
@@ -82,11 +81,29 @@ def test_endpoint_returns_the_success_envelope():
     }
 
 
-@pytest.mark.parametrize("sent", ["loud", "", "TOO_HOT_PLEASE", "Hot", None, 1])
+@pytest.mark.parametrize(
+    "sent",
+    [
+        "loud",
+        "",
+        "STEP_DOWN_PLEASE",
+        "Down",
+        None,
+        1,
+        # 물러난 표기와 물러난 저장값. 받는 길을 남기지 않기로 했으므로 여기 선다 —
+        # 호환 경로가 다시 생기면 이 줄들이 먼저 빨개진다.
+        "hot",
+        "cold",
+        "pause",
+        "TOO_HOT",
+        "TOO_COLD",
+        "PAUSE_AUTOMATION",
+    ],
+)
 def test_words_outside_the_vocabulary_are_refused_before_the_usecase(sent):
     """어휘 밖은 422 이고 유즈케이스는 **불리지도 않는다**.
 
-    `"TOO_HOT_PLEASE"` 가 여기 있는 이유: 저장값 표기와 비슷하다고 통과하지 않는다.
+    `"STEP_DOWN_PLEASE"` 가 여기 있는 이유: 저장값 표기와 비슷하다고 통과하지 않는다.
     """
     usecase = FakeCreateFeedbackUsecase()
 
@@ -103,10 +120,10 @@ def test_the_stored_word_is_also_accepted():
     """
     usecase = FakeCreateFeedbackUsecase()
 
-    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": "TOO_HOT"})
+    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": "STEP_DOWN"})
 
     assert response.status_code == 200
-    assert usecase.calls[0]["feedback_type"] is FeedbackType.TOO_HOT
+    assert usecase.calls[0]["feedback_type"] is FeedbackType.STEP_DOWN
 
 
 def test_a_zone_is_optional_and_arrives_as_none_when_omitted():
@@ -117,7 +134,7 @@ def test_a_zone_is_optional_and_arrives_as_none_when_omitted():
     """
     usecase = FakeCreateFeedbackUsecase()
 
-    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": "hot"})
+    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": "down"})
 
     assert response.status_code == 200
     assert usecase.calls[0]["zone_id"] is None
@@ -128,7 +145,7 @@ def test_a_sent_zone_reaches_the_usecase_as_a_uuid():
     usecase = FakeCreateFeedbackUsecase()
 
     response = build_test_client(usecase).post(
-        "/api/v1/mobile/feedback", json={"type": "hot", "zone_id": ZONE_ID}
+        "/api/v1/mobile/feedback", json={"type": "down", "zone_id": ZONE_ID}
     )
 
     assert response.status_code == 200
@@ -145,7 +162,7 @@ def test_a_malformed_zone_is_refused_before_the_usecase(sent):
     usecase = FakeCreateFeedbackUsecase()
 
     response = build_test_client(usecase).post(
-        "/api/v1/mobile/feedback", json={"type": "hot", "zone_id": sent}
+        "/api/v1/mobile/feedback", json={"type": "down", "zone_id": sent}
     )
 
     assert response.status_code == 422
@@ -157,7 +174,7 @@ def test_client_sensor_fields_are_refused():
     usecase = FakeCreateFeedbackUsecase()
 
     response = build_test_client(usecase).post(
-        "/api/v1/mobile/feedback", json={"type": "hot", "temperature": 28.5}
+        "/api/v1/mobile/feedback", json={"type": "down", "temperature": 28.5}
     )
 
     assert response.status_code == 422

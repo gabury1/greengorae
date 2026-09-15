@@ -359,7 +359,7 @@ def _insert_acked_commands_at_one_instant(engine, *, aircon_id: UUID, count: int
 
 
 def _record_feedback(
-    feedback_type: FeedbackType = FeedbackType.TOO_HOT,
+    feedback_type: FeedbackType = FeedbackType.STEP_DOWN,
     *,
     now: datetime | None = None,
     zone_id: UUID | None = None,
@@ -394,7 +394,7 @@ def test_create_feedback_row_survives_session_close(engine):
     assert feedback.store_id == STORE_ID
     assert feedback.member_id == MEMBER_ID
     assert feedback.zone_id == ZONE_ID
-    assert feedback.feedback_type == "TOO_HOT"
+    assert feedback.feedback_type == "STEP_DOWN"
 
     with engine.connect() as conn:  # 시드용 엔진 — 쓰기 세션과 별개 커넥션 풀
         persisted = (
@@ -416,7 +416,7 @@ def test_create_feedback_row_survives_session_close(engine):
     assert persisted["store_id"] == STORE_ID
     assert persisted["member_id"] == MEMBER_ID
     assert persisted["zone_id"] == ZONE_ID
-    assert persisted["feedback_type"] == "TOO_HOT"
+    assert persisted["feedback_type"] == "STEP_DOWN"
     assert persisted["created_at"] == feedback.created_at
 
 
@@ -487,7 +487,7 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
     union_all 커서에 매여 있어 DB 시계여야 한다.
     """
     stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값
-    recorded = _record_feedback(FeedbackType.TOO_COLD, now=stale)
+    recorded = _record_feedback(FeedbackType.STEP_UP, now=stale)
 
     feedback = PostgresFeedbackRepository(sessionmaker(engine)).create(recorded)
 
@@ -517,7 +517,7 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
 #    바뀔 때 이 테스트가 조용히 따라가서, 어댑터가 *무엇을 받든* 초록이 된다.
 _DISPLAYABLE_STATUSES = ("ACKED",)
 _DISPLAYABLE_TYPES = ("IR_SEND",)
-_ALL_FEEDBACK_TYPES = ("TOO_HOT", "TOO_COLD", "PAUSE_AUTOMATION")
+_ALL_FEEDBACK_TYPES = ("STEP_DOWN", "STEP_UP")
 
 
 def _key(event) -> tuple:
@@ -560,7 +560,7 @@ def test_list_recent_event_sources_merges_both_origins_newest_first(engine):
         created_min_ago=30,
         acked_min_ago=20,
     )
-    feedback = repo.create(_record_feedback(FeedbackType.TOO_COLD))
+    feedback = repo.create(_record_feedback(FeedbackType.STEP_UP))
 
     events = _list_events(queries, STORE_ID)
 
@@ -570,7 +570,7 @@ def test_list_recent_event_sources_merges_both_origins_newest_first(engine):
         "device_commands",
     ]
     assert [e.source_id for e in events] == [str(feedback.id), str(later_ack), str(earlier_ack)]
-    assert events[0].feedback_type == "TOO_COLD"
+    assert events[0].feedback_type == "STEP_UP"
     assert events[1].payload == {"power": "OFF"}
     assert events[1].location == AIRCON_SENSED_LOCATION  # install_location 우선
     assert events[1].feedback_type is None
@@ -585,7 +585,7 @@ def test_list_recent_event_sources_excludes_other_store(engine):
             text(
                 """
                 insert into comfort_feedback (id, store_id, member_id, feedback_type)
-                values (:id, :store_id, :member_id, 'TOO_HOT')
+                values (:id, :store_id, :member_id, 'STEP_DOWN')
                 """
             ),
             {"id": str(uuid4()), "store_id": str(OTHER_STORE_ID), "member_id": str(MEMBER_ID)},
@@ -635,14 +635,14 @@ def test_list_recent_event_sources_narrows_feedback_by_the_given_types(engine):
     session_factory = sessionmaker(engine)
     repo = PostgresFeedbackRepository(session_factory)
     queries = PostgresFeedbackQueries(session_factory)
-    hot = repo.create(_record_feedback(FeedbackType.TOO_HOT))
-    cold = repo.create(_record_feedback(FeedbackType.TOO_COLD))
+    down = repo.create(_record_feedback(FeedbackType.STEP_DOWN))
+    up = repo.create(_record_feedback(FeedbackType.STEP_UP))
 
     both = _list_events(queries, STORE_ID)
-    assert {e.source_id for e in both} == {str(hot.id), str(cold.id)}
+    assert {e.source_id for e in both} == {str(down.id), str(up.id)}
 
-    only_cold = _list_events(queries, STORE_ID, feedback_types=("TOO_COLD",))
-    assert [e.source_id for e in only_cold] == [str(cold.id)]
+    only_up = _list_events(queries, STORE_ID, feedback_types=("STEP_UP",))
+    assert [e.source_id for e in only_up] == [str(up.id)]
 
     assert _list_events(queries, STORE_ID, feedback_types=()) == []
 

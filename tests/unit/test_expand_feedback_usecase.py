@@ -337,7 +337,7 @@ def _feedback(feedback_id: UUID, *, zone_id: UUID | None = ZONE_ID, store_id: UU
         store_id=store_id,
         member_id=MEMBER_ID,
         zone_id=zone_id,
-        feedback_type=FeedbackType.TOO_HOT,
+        feedback_type=FeedbackType.STEP_DOWN,
         created_at=NOW,
     )
 
