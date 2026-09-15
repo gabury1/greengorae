@@ -1,55 +1,26 @@
 """application · Usecase — 쾌적도 피드백을 접수하고, 오늘 남은 시간의 설정 온도를 조정한다.
 
-앱의 "1도 내리기 / 1도 올리기" 버튼이 여기로 온다. 하는 일은 둘이다 — 세션이 가리키는
-매장·회원 아래로 `comfort_feedback` 에 한 행을 남기고, 그 누름이 `zone_id` 와 함께 오면
-**누른 시각에 전환점을 세우고 그 요일에서 그 뒤에 오는 전환점을 전부 같은 폭으로 민다.**
-`comfort_feedback` 을 읽는 쪽은 모바일 홈의 자동제어 라벨과 최근 이벤트 피드 둘이고,
-조정된 시간표를 읽는 쪽은 존 시간표 조회 API 와 변경 이력 조회 API 다.
+앱의 「1도 내리기 / 1도 올리기」가 여기로 온다. `comfort_feedback` 에 한 행을 남기고,
+`zone_id` 가 함께 오면 **누른 시각에 전환점을 세우고 그 요일에서 그 뒤에 오는 전환점을
+전부 같은 폭으로 민다.** 전환점 하나는 다음 전환점까지만 지배하므로, 누른 자리 하나만
+고치면 조정이 거기서 끊긴다.
 
-- 세션에서 매장·회원을 꺼내 엔티티를 만들고, 저장소 포트에 넘긴 뒤 그 결과를 응답으로 돌린다.
-- **조정이 미치는 범위가 "누른 시각부터 그 요일 끝까지" 다.** 전환점 하나는 다음 전환점
-  까지만 지배하므로, 누른 자리 하나만 고치면 조정이 그 다음 전환점에서 끊긴다. 그 요일에
-  남은 전환점 중 **끄기(`setpoint_c is None`)는 건너뛴다** — 밀 값이 없고, 밀면 안 켜는
-  시간대에 온도가 선다.
-- **누른 시각이 꺼진 구간이면 전환점을 안 찍는다.** 그 판정이 제일 먼저다 — 안 하면 영업이
-  끝난 시각의 누름이 꺼져 있어야 할 시간에 전환점을 세워 에어컨이 그때 켜진다. 그때는
-  접수만 하고 `OFF_RUN` 을 응답에 싣는다.
-- 값 규칙은 여기서 정하지 않는다 — 조정 폭과 방향은 `FeedbackAdjustService`, 안전 범위는
-  `ZoneSchedule`, 연속 입력 제한은 `FeedbackGuardService`, 지금 시각이 속한 구간과 그 뒤에
-  남은 전환점을 찾는 것은 `ZoneScheduleService` 가 맡는다. 이 파일이 하는 일은 **그들이 낸
-  실패를 HTTP 에러 코드로 옮기고 호출 순서를 정하는 것**이다.
-- **`comfort_feedback`·시간표·변경 이력이 한 트랜잭션이다.** 한 번 누름이 전환점 N+1 개를
-  건드려도 **전부 아니면 전무**이고, 그 전부가 한 묶음(`group_id`)이다. 나뉘면 시간표는
-  바뀌었는데 그 값이 왜 그렇게 됐는지 답할 이력이 없는 상태가 생기고, 확장은 *"조정 전
-  값"* 을 잃어 형제 구간을 못 찾는다.
-- **누른 좌표의 이력이 조정 전 값을 든다.** 그 행은 빈 좌표에 세운 것이라 고치기처럼
-  「이전 값」이 없지만, 그 시각에 유효하던 값은 있다 — 확장이 *"같은 온도이던 다른
-  시간대"* 를 고를 때 잣대로 삼는 것이 그 값이라, 안 실으면 확장이 기준을 못 찾는다.
-- **값을 정하는 판정은 존 락 안에서 한다.** 어느 좌표를 건드릴지는 `with` 앞에서 고르지만,
-  **무엇을 얼마로 바꿀지와 지금 눌러도 되는지는 락 뒤**다. 존 락을 잡는 것은 `UnitOfWork`
-  가 아니라 저장소 쓰기 슬롯의 첫 단계이고(어댑터 `_lock_zone`), 그 락이 잡은 세상을 손에
-  쥐는 자리는 쓰기 슬롯의 콜백이다 — 그래서 조정 폭과 연속 입력 제한이 **첫 쓰기의 콜백**
-  에서 돈다. 락 앞에서 재면 그 사이에 남의 저장이 끼어 **낡은 값 위에 선 판정**이 된다
-  (운영자가 방금 27 로 고친 칸에 23±1 을 절대값으로 덮어쓰는 경로가 그것이었다).
-- **연속 입력 제한은 첫 쓰기에서 한 번만 잰다.** 그 뒤의 좌표에서 다시 재면 이 트랜잭션이
-  방금 남긴 이력 행을 자기가 읽어(`find_latest_group` 이 이 세션으로 읽는다) 자기 누름을
-  연타로 거절한다 — 확장이 되물음을 첫 대상에서만 하는 것과 같은 자리다.
-- **거절은 전부 커밋 전이다.** 안전 범위 초과나 연속 입력 제한에 걸린 요청은
-  `comfort_feedback` 에도 시간표에도 아무 행을 남기지 않는다 — 남기면 "눌렀다는 기록은
-  있는데 아무 일도 안 일어난 행" 이 섞여 다음 연속 입력 판정의 입력이 된다. 판정이 트랜잭션
-  **안**이므로 그 보장을 지는 것은 순서가 아니라 경계의 되감기다.
-- **`zone_id` 는 선택이고, 오면 매장 소속을 여기서 확인한다.** 앱이 `zone_id` 를 안 보내면
-  매장 소속만 남는다(NULL) — 앱과 동시 배포가 아니라 그 상태가 정상이다. 보냈다면 그 존이
-  세션의 매장 것인지 확인하고, 아니면 저장하지 않는다. 이 확인을 여기서 하는 이유는 세션이
-  여기까지만 전달되기 때문이다(DTO 는 세션을 모르고, 엔티티는 다른 행을 조회할 수 없다).
-  **시간표 조정도 이 소속 확인에 의존한다** — `zone_id` 가 없으면 조정할 시간표가 없다.
-
-## 시간대 변환을 할 위치가 여기 한 곳이다
-
-"지금 몇 요일 몇 시인가" 를 `self.clock()` 이 낸 값에서 바로 읽는다(`_plan_adjust`).
-그 시계는 UTC 라 **KST 로 접고 나서** 요일·시각을 뽑는다 — `app.common.clock.to_kst`
-를 부른다. 이 레포에서 `ZoneInfo` 를 여는 파일은 그 모듈 하나뿐이고(§8), 이 파일은
-그 함수만 빌려 쓴다.
+- 밟는 순서: 존 소속 확인 → 조정 대상 고르기(읽기) → 한 경계 안에서 저장 → 감사.
+- 값 규칙은 남이 진다 — 조정 폭과 방향은 `FeedbackAdjustService`, 안전 범위는
+  `ZoneSchedule`, 연속 입력 제한은 `FeedbackGuardService`, 지금 구간과 그 뒤에 남은
+  전환점을 찾는 것은 `ZoneScheduleService` 다. 이 파일은 그들이 낸 실패를 채널 어휘로
+  옮기고 호출 순서를 정한다.
+- **`comfort_feedback`·시간표·이력이 한 트랜잭션이다.** 전환점 N+1 개를 건드려도 전부
+  아니면 전무이고, 그 전부가 한 묶음(`group_id`)이다. 거절된 누름은 아무 행도 안 남긴다.
+- ⚠️ **꺼진 구간에서 누르면 전환점을 안 찍는다.** 그 판정이 제일 먼저다 — 안 하면 영업이
+  끝난 시각의 누름이 꺼져 있어야 할 시간에 에어컨을 켠다. 그때는 접수만 하고 `OFF_RUN` 이다.
+- ⚠️ **무엇을 얼마로 바꿀지는 존 락 뒤에서 정한다.** 어느 좌표를 건드릴지는 `with` 앞에서
+  고르지만, 값을 락 앞에서 재면 그 사이 남이 저장한 것을 절대값으로 덮는다.
+- 끄기(`setpoint_c is None`) 전환점은 건너뛴다 — 밀 값이 없고, 밀면 안 켜는 시간대에
+  온도가 선다.
+- 연속 입력 제한은 **첫 쓰기에서 한 번만** 잰다. 뒤 좌표에서 다시 재면 이 트랜잭션이 방금
+  남긴 이력을 자기가 읽어 제 누름을 연타로 거절한다.
+- 요일·시각은 매장 벽시계(KST)다. `self.clock()` 은 UTC 라 `to_kst` 로 접고 쓴다.
 """
 
 import logging
@@ -225,39 +196,28 @@ class CreateFeedbackUsecase:
                 직전 조정 뒤로 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN(429), 누른 좌표가 고르는
                 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE(400).
         """
-        # NOTE `self.clock()` 이 읽은 값은 `comfort_feedback.created_at` 에 **저장되지 않는다.**
-        # 그 컬럼은 DB 시계를 유지한다(30분 창 비교·커서 정렬이 그 값을 쓴다). `record` 가 `now` 를
-        # 요구하므로 엔티티를 만들려면 읽어야 할 뿐이고, 저장된 시각은 저장소가 RETURNING 으로
-        # 되읽어 준다 — 아래 `feedback.created_at` 이 그것이다. 시간표 이력도 같은 규약이다.
+        # 이 시각은 엔티티를 세우는 재료일 뿐이다 — 저장되는 `created_at` 은 DB 시계이고
+        # 저장소가 되읽어 준다.
         now = self.clock()
         store_id = UUID(session.store_id)
         member_id = UUID(session.member_id)
 
-        # 1 매장 소속 확인. 저장소가 매장 조건을 함께 걸어 조회하므로, 남의 매장 존과 없는 존이
-        #   여기서는 같은 `None` 이다 — 구분하지 않는 것이 의도다(구분하면 남의 매장 존 id 를
-        #   넣어 보는 것만으로 그 id 의 실재 여부가 샌다). 이 확인과 아래 저장 사이에는 틈이
-        #   있지만, 그 사이에 존이 지워져도 마지막 방어선은 FK 와 교체 슬롯의 락 SELECT 다.
+        # 1 매장 소속 확인. 남의 매장 존과 없는 존이 같은 `None` 인 것은 의도다 — 가르면
+        #   남의 매장 존 id 를 넣어 보는 것만으로 그 id 의 실재 여부가 샌다.
         if zone_id is not None and self.zone_repository.find(store_id=store_id, zone_id=zone_id) is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
 
-        # 2 조정 **대상들**을 고른다. 읽기뿐이고 쓰기도 거절도 없다 — 지금이 냉방을 안 하는
-        #   구간이면 `None` 이고, 그것은 거절이 아니라 접수증에 실리는 결과다. 조정을 시도할
-        #   것인가와 응답에 `schedule` 필드를 실을 것인가는 둘 다 `zone_id` 하나가 정한다.
+        # 2 조정 대상들을 고른다. 읽기뿐이다 — 꺼진 구간이면 `None` 이고, 그것은 거절이
+        #   아니라 접수증에 실리는 결과다.
         plan = self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now) if zone_id is not None else None
 
-        # 3 `comfort_feedback`·시간표·변경 이력을 한 트랜잭션 안에서 저장한다. 조정이 없으면
-        #   `comfort_feedback` 한 행뿐이고, 그때도 트랜잭션을 여는 것은 경로를 하나로 두기
-        #   위해서다(합류 규약이라 중첩 비용이 없다).
+        # 3 `comfort_feedback`·시간표·이력을 한 경계 안에서 저장한다.
         #
-        #   NOTE **거절이 이 블록 안에서 난다.** 연속 입력 제한과 안전 범위는 존 락 뒤라야
-        #   낡은 값 위에 서지 않고, 그 락은 아래 조정이 잡는다. 그래서 거절된 누름도 여기까지
-        #   와서 `comfort_feedback` 한 행을 넣었다가 되감긴다 — 그 대가(빈 트랜잭션 하나)를
-        #   고른 이유는 거절이 드물고(쿨다운이 그 빈도를 스스로 묶는다) 남는 것이 없다는
-        #   보장은 그대로이기 때문이다. 밖에서 재면 싸지지만 그 판정이 거짓이 된다.
+        #   **거절도 이 안에서 난다** — 연속 입력 제한과 안전 범위는 존 락 뒤라야 낡은 값
+        #   위에 안 선다. 거절된 누름은 여기까지 왔다가 통째로 되감긴다.
         group_id = uuid7() if plan is not None else None
         saved: list[ZoneSchedule] | None = None
         with self.unit_of_work:
-            # 필드를 여기서 만지지 않는다(검증·uuid7 은 `record` 책임).
             feedback = self.feedback_repository.create(
                 ComfortFeedback.record(
                     store_id=store_id,
@@ -274,10 +234,8 @@ class CreateFeedbackUsecase:
 
         adjust = self._receipt_adjust(zone_id=zone_id, plan=plan, saved=saved, group_id=group_id)
 
-        # 4 응답에는 무엇을 접수했는지가 실리지 않는다 — 되짚을 유일한 곳이 이 로그다.
-        #   존은 **저장된 값**을 싣는다(안 보냈으면 None) — 요청 값이 아니라 표에 남은 것이
-        #   이 사건의 내용이다. 조정 결과도 함께 싣는다: 조정하지 못한 이유를 나중에 되짚을
-        #   곳이 이력 표에는 없다(이력은 **조정된 것만** 남는다).
+        # 4 응답이 무엇을 접수했는지 안 싣는다 — 되짚을 유일한 곳이 이 로그다. 조정하지
+        #   못한 이유도 여기에만 남는다(이력 표는 조정된 것만 든다).
         logger.info(
             "모바일 피드백 접수",
             extra={
@@ -435,8 +393,7 @@ class CreateFeedbackUsecase:
             return self._press_under_lock(schedule, plan=plan, feedback_type=feedback_type, now=now)
 
         if plan.pressed is not None:
-            # 고치는 갈래는 잠근 행이 곧 그 시각의 값이라, 이력의 `before_c` 를 쓰기 서비스가
-            # 스스로 낚아챈다 — 콜백이 돌려주는 값은 이 갈래에서 안 쓰인다.
+            # 고치는 갈래는 잠근 행이 곧 그 시각의 값이라 쓰기 서비스가 `before_c` 를 스스로 든다.
             updated = self.zone_schedule_write_service.update(
                 iso_weekday=plan.iso_weekday, at=plan.at, mutate=press, **common
             )
@@ -452,8 +409,7 @@ class CreateFeedbackUsecase:
                 **common,
             )
         except ValueError as error:
-            # 고르는 것과 세우는 것 사이에 남이 그 좌표를 차지했다 — 좌표 충돌은 부재가
-            # 아니라 실제 편집이라(포트 docstring) 시간표 편집 창구와 같은 어휘로 접는다.
+            # 고르는 것과 세우는 것 사이에 남이 그 좌표를 차지했다. 편집 창구와 같은 어휘로 접는다.
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
         if created is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
