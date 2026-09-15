@@ -27,6 +27,7 @@ import pytest
 from uuid6 import uuid7
 
 from app.common.error import AppException, ZoneErrorCode
+from app.core.application.feedback.create_feedback_usecase import CreateFeedbackUsecase
 from app.core.application.zone.schedule.expand_feedback_usecase import ExpandFeedbackUsecase
 from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     SaveZoneScheduleUsecase,
@@ -44,13 +45,17 @@ from app.core.domain.models.zone.schedule_change import (
     ZoneScheduleChange,
     kind_of,
 )
+from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
 from tests.conftest import FakeZoneScheduleChangeRepository
 
-NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
+# UTC 03:00 — 창구가 KST 로 접으면 같은 날 12:00 이 된다. 2026-08-24 는 월요일이라 누른
+# 좌표가 (월, 12:00) 이고, 그 시각이 곧 아래 시간표의 점심 구간이다.
+NOW = datetime(2026, 8, 24, 3, 0, 0, tzinfo=timezone.utc)
 STORE_ID = UUID("019700aa-0000-7000-8000-0000000000a1")
 OTHER_STORE_ID = UUID("019700aa-0000-7000-8000-0000000000a2")
 MEMBER_ID = UUID("019700aa-0000-7000-8000-0000000000b1")
@@ -58,20 +63,31 @@ ZONE_ID = UUID("019700aa-0000-7000-8000-0000000000c1")
 OTHER_ZONE_ID = UUID("019700aa-0000-7000-8000-0000000000c2")
 
 MON, TUE, WED = 1, 2, 3
-OPEN, CLOSE = time(7, 0), time(20, 0)
+OPEN, MID, CLOSE = time(7, 0), time(16, 0), time(20, 0)
+PRESS_AT = time(12, 0)  # 누른 시각(KST) — `NOW` 를 접은 값이다
+BASE_C = 23  # 누르기 전 그 구간의 값. 확장이 *"같은 온도이던"* 으로 찾는 잣대다
+STEPPED_C = 24  # 한 걸음 올린 값
 
 SESSION = MobileSession(member_id=str(MEMBER_ID), store_id=str(STORE_ID), store_role="owner")
 
 
-class FakeFeedbackLookup:
-    """피드백 정본의 **R 슬롯만** 든 대역 — 확장 창구가 그것 하나만 부른다.
+class FakeFeedbackRepository:
+    """피드백 정본의 대역 — 접수(`create`)와 조회(`find`) 둘.
 
-    실물과 같은 계약으로 답한다 — 남의 매장 피드백과 없는 피드백이 **같은 `None`** 이다.
+    **접수 슬롯이 여기 있는 것은 이 파일의 세상을 누름이 세우기 때문이다.** 확장이 읽는
+    이력의 모양(누른 좌표 하나 + 그 뒤 전환점들)은 손으로 세우면 실물과 갈리므로, 픽스처가
+    접수 창구를 실제로 불러 그 모양을 만든다.
+
+    조회는 실물과 같은 계약으로 답한다 — 남의 매장 피드백과 없는 피드백이 **같은 `None`** 이다.
     """
 
     def __init__(self, feedbacks: list[ComfortFeedback] | None = None):
         self.feedbacks = {feedback.id: feedback for feedback in (feedbacks or [])}
         self.calls: list[dict] = []
+
+    def create(self, feedback: ComfortFeedback) -> ComfortFeedback:
+        self.feedbacks[feedback.id] = feedback
+        return feedback
 
     def find(self, *, store_id: UUID, feedback_id: UUID) -> ComfortFeedback | None:
         self.calls.append({"store_id": store_id, "feedback_id": feedback_id})
@@ -353,51 +369,64 @@ def _feedback(feedback_id: UUID, *, zone_id: UUID | None = ZONE_ID, store_id: UU
 
 
 # 평일 셋이 같은 모양을 든 시간표 — 본죽 실측이 이 모양이라 확장이 실제로 번질 자리다.
-def _weekday_schedules(mon_open_c: int) -> list[ZoneSchedule]:
+def _weekday_schedules() -> list[ZoneSchedule]:
     return [
-        _switch(MON, OPEN, mon_open_c),
-        _switch(MON, CLOSE, None),
-        _switch(TUE, OPEN, 23),
-        _switch(TUE, CLOSE, None),
-        _switch(WED, OPEN, 23),
-        _switch(WED, CLOSE, None),
+        _switch(weekday, at, setpoint_c)
+        for weekday in (MON, TUE, WED)
+        for at, setpoint_c in ((OPEN, BASE_C), (MID, BASE_C), (CLOSE, None))
     ]
 
 
-@pytest.fixture
-def world():
-    """월요일 07:00 이 방금 23 → 24 로 조정된 세상. 화·수 07:00 은 아직 23 이다."""
-    group_id = uuid7()
-    feedback_id = uuid7()
-    changes = FakeZoneScheduleChangeRepository(
-        [
-            _change(
-                group_id=group_id,
-                cause=ScheduleChangeCause.FEEDBACK,
-                before=(MON, OPEN),
-                after=(MON, OPEN),
-            )
-        ]
-    )
-    schedules = FakeZoneScheduleRepository(_weekday_schedules(24))
-    feedbacks = FakeFeedbackLookup([_feedback(feedback_id)])
+def _press(world) -> None:
+    """월요일 점심에 「1도 올리기」를 누른다 — **접수 창구를 실제로 부른다.**
+
+    이력을 손으로 심지 않는 것이 이 픽스처의 요점이다. 한 번 누름이 남기는 것은 누른 좌표의
+    `CREATED` 한 줄과 그 뒤 전환점들의 `UPDATED` 여러 줄인데, 확장은 그중 **누른 줄**의
+    조정 전 값을 잣대로 삼는다 — 손으로 `UPDATED` 한 줄만 세운 세상에서는 그 잣대가 어디서
+    오는지가 시험에 아예 안 걸린다.
+    """
+    receipt = world["create"].execute(SESSION, FeedbackType.STEP_UP, ZONE_ID)
+    world["feedback_id"] = UUID(receipt.feedback_id)
+    world["group_id"] = receipt.schedule.group_id
+    # 픽스처가 세운 누름은 이 판의 측정 대상이 아니다 — 계수기와 쓰기 기록을 0으로 되돌려
+    # 아래 단언들이 **확장이 한 일**만 보게 한다.
+    unit_of_work = world["unit_of_work"]
+    unit_of_work.entered = unit_of_work.committed = unit_of_work.joined = 0
+    world["schedules"].writes = []
+
+
+def _wiring(schedules: FakeZoneScheduleRepository) -> dict:
+    """창구 넷과 그들이 나눠 드는 대역 한 벌.
+
+    **같은 쓰기 서비스를 나눠 든다** — 실물 배선과 같다. 편집 하나가 시간표와 이력을 한
+    덩어리로 저장하는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
+
+    확장 창구는 시간표 저장소를 직접 안 든다 — 번질 대상을 고르는 `FeedbackGuardService`
+    가 같은 대역을 대신 든다. 갈라 주면 고르는 세상과 저장되는 세상이 달라진다.
+    """
+    changes = FakeZoneScheduleChangeRepository()
+    feedbacks = FakeFeedbackRepository()
     unit_of_work = RewindingUnitOfWork(schedules)
-    # 저장 창구만 존 대역을 든다 — 확장은 존을 이력 행에서 받으므로 이 슬롯을 안 부른다.
     zones = FakeZoneLookup({ZONE_ID})
-    # 두 창구가 **같은 쓰기 서비스**를 나눠 든다 — 실물 배선과 같다. 편집 하나가 시간표와
-    # 이력을 한 덩어리로 저장하는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
     write = ZoneScheduleWriteService(schedules, changes, unit_of_work)
-    # 확장 창구는 시간표 저장소를 직접 안 든다 — 번질 대상을 고르는 `FeedbackGuardService`
-    # 가 같은 대역을 대신 든다. 갈라 주면 고르는 세상과 저장되는 세상이 달라진다.
     return {
-        "group_id": group_id,
-        "feedback_id": feedback_id,
         "feedbacks": feedbacks,
         "zones": zones,
         "schedules": schedules,
         "changes": changes,
         "unit_of_work": unit_of_work,
         "write": write,
+        "create": CreateFeedbackUsecase(
+            feedbacks,
+            zones,
+            changes,
+            ZoneScheduleService(schedules),
+            FeedbackAdjustService(),
+            FeedbackGuardService(schedules),
+            write,
+            unit_of_work,
+            clock=lambda: NOW,
+        ),
         "expand": ExpandFeedbackUsecase(
             feedbacks,
             changes,
@@ -408,6 +437,23 @@ def world():
         ),
         "save": SaveZoneScheduleUsecase(zones, schedules, write, unit_of_work, clock=lambda: NOW),
     }
+
+
+def _pressed_world(schedules: list[ZoneSchedule]) -> dict:
+    """그 시간표 위에서 월요일 점심을 누른 세상."""
+    world = _wiring(FakeZoneScheduleRepository(schedules))
+    _press(world)
+    return world
+
+
+@pytest.fixture
+def world():
+    """월요일 점심에 「1도 올리기」를 누른 직후의 세상 — **그 누름이 직접 세운다.**
+
+    누른 뒤 월요일은 07:00 이 23 그대로(누르기 전이라 안 밀린다) · 12:00 이 새로 선 24 ·
+    16:00 이 밀린 24 다. 화·수는 아직 23 을 둘씩 들어, 확장이 번질 자리가 다섯이다.
+    """
+    return _pressed_world(_weekday_schedules())
 
 
 def _expand(world):
@@ -434,17 +480,26 @@ def _expanded(world) -> list[ZoneScheduleChange]:
 # ---------------------------------------------------------------------------
 
 
+# 누른 묶음이 이미 조정한 좌표 둘을 뺀, 아직 23 이던 자리 전부 — 확장이 물을 대상이다.
+SIBLINGS = [(MON, OPEN), (TUE, OPEN), (TUE, MID), (WED, OPEN), (WED, MID)]
+
+
 def test_확장은_같은_값이던_다른_구간을_함께_조정한다(world):
-    """*"같은 값이던"* 은 **조정 전** 값이다 — 지금 목록에서 물으면 형제가 안 잡힌다."""
+    """*"같은 값이던"* 은 **조정 전** 값이다 — 지금 목록에서 물으면 형제가 안 잡힌다.
+
+    누른 좌표의 이력은 빈 자리에 세운 `CREATED` 라 *"이전 값"* 이 저절로 안 남는다. 그 줄이
+    조정 전 값을 안 들면 기준이 `None` 이 되고, 그때 확장은 형제를 하나도 못 찾아 409 로
+    접힌다 — 사장님 눈에는 창구가 통째로 죽은 것이다.
+    """
     result = _expand(world)
 
-    assert _stored(world)[(TUE, OPEN)] == 24
-    assert _stored(world)[(WED, OPEN)] == 24
-    # 원래 편집은 그대로고, 꺼진 구간은 함께 안 움직인다.
-    assert _stored(world)[(MON, OPEN)] == 24
-    assert _stored(world)[(MON, CLOSE)] is None
-    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == [(TUE, OPEN), (WED, OPEN)]
-    assert result.setpoint_c == 24
+    stored = _stored(world)
+    assert [stored[coordinate] for coordinate in SIBLINGS] == [STEPPED_C] * len(SIBLINGS)
+    # 누른 묶음이 이미 옮긴 자리는 그대로고, 꺼진 구간은 함께 안 움직인다.
+    assert (stored[(MON, PRESS_AT)], stored[(MON, MID)]) == (STEPPED_C, STEPPED_C)
+    assert stored[(MON, CLOSE)] is None
+    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == SIBLINGS
+    assert result.setpoint_c == STEPPED_C
 
 
 def test_확장의_기준은_이력의_before_c_다(world):
@@ -457,15 +512,94 @@ def test_확장의_기준은_이력의_before_c_다(world):
     조정 후 값으로 물으면 *"번질 데가 있다"* 는 답이 나온다. 값만 대조하면 그 미끼는 24 를
     24 로 다시 써도 눈에 안 띄므로, **무엇을 건드렸는지**(`writes`)로 잰다.
     """
-    world["schedules"].schedules.append(_switch(WED, time(12, 0), 24))
+    world["schedules"].schedules.append(_switch(WED, PRESS_AT, STEPPED_C))
 
     result = _expand(world)
 
-    assert world["schedules"].writes == [
-        ("update", (TUE, OPEN)),
-        ("update", (WED, OPEN)),
-    ], "조정 후 값(24)을 기준으로 형제를 골랐다 — 미끼가 잡히고 진짜 형제가 빠졌다"
-    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == [(TUE, OPEN), (WED, OPEN)]
+    assert world["schedules"].writes == [("update", coordinate) for coordinate in SIBLINGS], (
+        "조정 후 값(24)을 기준으로 형제를 골랐다 — 미끼가 잡히고 진짜 형제가 빠졌다"
+    )
+    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == SIBLINGS
+
+
+def test_뒤_전환점이_없는_조정_뒤에도_확장이_돈다():
+    """그날 남은 전환점이 **0개**인 누름 — 묶음에 `CREATED` 한 줄뿐이어도 기준값이 선다.
+
+    누름이 미는 줄이 하나도 없으면 묶음에 남는 것은 누른 좌표의 `CREATED` 한 줄이다. 그
+    줄이 조정 전 값을 안 들면 이 세상에서는 기준을 **어디서도** 못 읽고, 확장은 번질 자리가
+    다섯이나 있는데도 *"같은 온도이던 다른 시간대가 없습니다"* 로 접힌다.
+    """
+    world = _pressed_world(
+        [_switch(MON, OPEN, BASE_C)]
+        + [
+            _switch(weekday, at, setpoint_c)
+            for weekday in (TUE, WED)
+            for at, setpoint_c in ((OPEN, BASE_C), (MID, BASE_C), (CLOSE, None))
+        ]
+    )
+    group = world["changes"].find_by_group(store_id=STORE_ID, group_id=world["group_id"])
+    assert [change.kind for change in group] == [ScheduleChangeKind.CREATED], (
+        "민 줄이 섞였다 — 뒤 전환점 0개라는 전제가 안 선 세상이다"
+    )
+
+    result = _expand(world)
+
+    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == [
+        (MON, OPEN),
+        (TUE, OPEN),
+        (TUE, MID),
+        (WED, OPEN),
+        (WED, MID),
+    ]
+    assert {entry.setpoint_c for entry in result.entries} == {STEPPED_C}
+
+
+def test_기준은_누른_줄의_조정_전_값이다():
+    """묶음 안에 조정 전 값이 여럿이면 **누른 줄의 것**이 기준이다.
+
+    한 번 누름이 좌표마다 **제 값에서** 한 걸음씩 옮기므로, 민 줄이 든 조정 전 값은 누른
+    구간의 값과 다를 수 있다. 여기서는 민 줄(월 16:00)이 21 이고 누른 구간이 23 이다 —
+    민 줄에서 기준을 가져오면 21 이던 자리를 찾게 되고, 사장님이 승인한 *"23이던 데를 24로"*
+    와 다른 자리가 번지거나(있으면) 번질 데가 없다고 접힌다(없으면).
+    """
+    world = _pressed_world(
+        [_switch(MON, OPEN, BASE_C), _switch(MON, MID, 21), _switch(MON, CLOSE, None)]
+        + [
+            _switch(weekday, at, setpoint_c)
+            for weekday in (TUE, WED)
+            for at, setpoint_c in ((OPEN, BASE_C), (MID, BASE_C), (CLOSE, None))
+        ]
+    )
+
+    result = _expand(world)
+
+    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == [
+        (MON, OPEN),
+        (TUE, OPEN),
+        (TUE, MID),
+        (WED, OPEN),
+        (WED, MID),
+    ]
+    assert _stored(world)[(MON, MID)] == 22, "민 줄의 조정 전 값(21)을 기준으로 삼았다"
+
+
+def test_그_누름이_이미_민_좌표는_확장이_다시_안_민다():
+    """같은 승인 하나로 한 좌표가 **두 걸음** 움직이지 않는다.
+
+    월 16:00 이 22 였다가 누름에 밀려 23 이 됐다. 기준값도 23 이라 지금 목록에서 보면 형제로
+    보이지만, 사장님이 본 시간표에서 그 칸은 23 이던 적이 없다 — 22 였다. 함께 밀면 그 칸만
+    24 가 되어 한 번 누름에 2℃ 가 움직인다.
+    """
+    world = _pressed_world(
+        [_switch(MON, OPEN, BASE_C), _switch(MON, MID, 22), _switch(MON, CLOSE, None)]
+        + [_switch(TUE, OPEN, BASE_C), _switch(TUE, CLOSE, None)]
+    )
+    assert _stored(world)[(MON, MID)] == BASE_C, "민 칸이 기준값과 같아지는 세상이 아니다"
+
+    result = _expand(world)
+
+    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == [(MON, OPEN), (TUE, OPEN)]
+    assert _stored(world)[(MON, MID)] == BASE_C, "그 누름이 이미 민 칸을 확장이 또 밀었다"
 
 
 def test_확장은_같은_묶음으로_기록된다(world):
@@ -479,10 +613,10 @@ def test_확장은_같은_묶음으로_기록된다(world):
     expanded = _expanded(world)
     assert result.group_id == world["group_id"]
     assert {change.group_id for change in expanded} == {world["group_id"]}
-    assert [(change.before_c, change.after_c) for change in expanded] == [(23, 24), (23, 24)]
+    assert [(change.before_c, change.after_c) for change in expanded] == [(BASE_C, STEPPED_C)] * len(SIBLINGS)
     # 값만 바뀐 편집이라 좌표 두 벌이 같고, 그래서 `kind` 가 `UPDATED` 로 유도된다.
     assert {change.kind for change in expanded} == {ScheduleChangeKind.UPDATED}
-    assert {change.before_coordinate for change in expanded} == {(TUE, OPEN), (WED, OPEN)}
+    assert {change.before_coordinate for change in expanded} == set(SIBLINGS)
     assert {change.before_coordinate == change.after_coordinate for change in expanded} == {True}
     assert {change.actor_member_id for change in expanded} == {MEMBER_ID}
 
@@ -516,7 +650,7 @@ def test_확장은_경계를_한_번만_연다(world):
 
     assert (world["unit_of_work"].entered, world["unit_of_work"].committed) == (1, 1)
     assert world["unit_of_work"].rolled_back == 0
-    assert world["unit_of_work"].joined == 2, "편집이 자기 경계를 새로 열었다"
+    assert world["unit_of_work"].joined == len(SIBLINGS), "편집이 자기 경계를 새로 열었다"
 
 
 def test_확장은_쿨다운을_재지_않는다(world):
@@ -739,7 +873,7 @@ def test_확장_감사_로그가_남는다(world, caplog):
         if getattr(record, "_obs", {}).get("event") == "zone_schedule_feedback_expanded"
     ]
     assert len(records) == 1
-    assert records[0]._obs["payload"]["expanded_count"] == 2
+    assert records[0]._obs["payload"]["expanded_count"] == len(SIBLINGS)
 
 
 # ---------------------------------------------------------------------------

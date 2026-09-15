@@ -1,8 +1,8 @@
 """application · Usecase — 방금 조정한 구간과 **같은 값이던 다른 구간들**까지 함께 조정한다.
 
 *"같은 온도인 다른 시간대도 같이 바꿀까요?"* 에 사장님이 예 를 누른 자리다. 본죽 평일이
-월~금 모두 `07:00 → 23` 과 `16:00 → 23` 을 드는 모양이라, 화요일 점심에 누른 한 번의
-조정이 그 요일 한 칸만 고치면 나머지 아홉 칸은 그대로 남는다 — 다음 날 같은 불만이 다시 온다.
+월~금 모두 `07:00 → 23` 과 `16:00 → 23` 을 드는 모양이라, 화요일 점심에 누른 한 번의 조정이
+그 요일에 남은 칸만 고치면 나머지 아홉 칸은 그대로 남는다 — 다음 날 같은 불만이 다시 온다.
 
 **자동으로 안 번진다.** 확장은 이 창구를 부르는 요청 하나가 있어야 일어나고, 그 요청이 곧
 승인이다. 피드백 접수 경로(`CreateFeedbackUsecase`)가 스스로 이것을 부르지 않는 이유가
@@ -53,7 +53,7 @@ from app.core.application.zone.result.zone_schedule_result import ZoneScheduleEn
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.domain.models.zone.schedule_change import Coordinate, ZoneScheduleChange
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
@@ -65,6 +65,18 @@ from app.core.ports.repositories.zone_schedule_change_repository import (
 from app.core.ports.unit_of_work import UnitOfWork
 
 logger = logging.getLogger(__name__)
+
+
+def _coordinate_of(change: ZoneScheduleChange) -> Coordinate:
+    """이력 한 줄이 가리키는 좌표 — 두 벌 중 **있는 쪽**을 센다.
+
+    생성 줄은 `before` 가, 삭제 줄은 `after` 가 비어 있다. 한쪽만 보면 그 갈래가 빈 값으로
+    몰려 차례가 좌표 순이 아니게 된다 — 저장소가 정렬에 쓰는 `coalesce(after, before)` 와
+    같은 규약이다. 엔티티 검증기가 둘 다 빈 행을 막으므로 `None` 은 안 나온다.
+    """
+    coordinate = change.after_coordinate or change.before_coordinate
+    assert coordinate is not None  # 엔티티 검증기가 보장한다
+    return coordinate
 
 
 class FeedbackExpandResult(BaseModel):
@@ -245,10 +257,17 @@ class ExpandFeedbackUsecase:
             )
         # **기준은 조정 전 값**(`origin.before_c`)이다. 지금 시간표에서 그 구간의 값을 읽으면
         # 조정 후 값이 나오고 형제 구간들은 아직 옛 값이라 하나도 안 잡힌다 — 이전 모양을
-        # 통째로 재구성할 필요는 없다. 바뀐 좌표가 하나뿐이고 그 이전 값을 이력이 든다.
-        targets = self.feedback_guard_service.expandable_runs(
+        # 통째로 재구성할 필요는 없다. 누른 좌표가 무엇이던 값인지를 이력이 든다.
+        runs = self.feedback_guard_service.expandable_runs(
             store_id=store_id, zone_id=zone_id, setpoint_c=origin.before_c, origin=origin_coordinate
         )
+        # **이 묶음이 이미 조정한 좌표는 다시 안 민다.** 한 번 누름이 누른 좌표와 그 요일에
+        # 남은 전환점을 각자 제 값에서 한 걸음씩 옮기므로, 그중에 옮긴 결과가 마침 기준값과
+        # 같아진 칸이 있을 수 있다(22 이던 칸이 23 이 됐는데 기준이 23 이다). 그 칸까지 함께
+        # 밀면 같은 승인 하나로 한 좌표가 두 걸음 움직인다 — 사장님이 본 시간표에서 그 칸은
+        # 기준값이던 적이 없다. `expandable_runs` 는 누른 좌표 하나만 빼므로 여기서 건다.
+        moved = {_coordinate_of(change) for change in changes}
+        targets = [run for run in runs if (run.iso_weekday, run.at) not in moved]
         if not targets:
             raise AppException(
                 ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
@@ -304,10 +323,17 @@ class ExpandFeedbackUsecase:
 
     @staticmethod
     def _origin_of(changes: list[ZoneScheduleChange]) -> ZoneScheduleChange:
-        """그 묶음에서 **사장님이 직접 지목한 조정** 한 줄을 고른다.
+        """그 묶음에서 **사장님이 누른 좌표** 한 줄을 고른다.
 
-        확장이 붙어도 묶음 안에서 `FEEDBACK` 은 하나다 — 그것이 까닭을 `FEEDBACK` 과
-        `FEEDBACK_EXPAND` 로 가른 이유다(어휘 docstring).
+        한 번 누름이 누른 좌표와 그 요일에 남은 전환점을 함께 조정하므로 묶음 안의
+        `FEEDBACK` 은 여럿이다. 그중 누른 것은 **좌표가 가장 이른 줄**이다 — 나머지는 전부
+        같은 요일에서 그 시각 **뒤**에 오는 전환점이라(`ZoneScheduleService.switches_after`)
+        더 이를 수 없다. 까닭이 `FEEDBACK` 과 `FEEDBACK_EXPAND` 로 갈린 것은 *"내가 누른
+        데"* 와 *"같이 번진 데"* 를 가르는 축이지, 누른 줄 하나를 짚어 주지는 않는다.
+
+        **차례를 저장소 정렬에 기대지 않는다.** 그 정렬(`find_by_group` 의 좌표 오름차순)이
+        지금은 같은 답을 내지만, 이 창구가 고르는 것은 *"목록의 첫 줄"* 이 아니라 *"누른
+        좌표"* 라 잣대를 여기 적어 둔다.
 
         Raises:
             AppException: 이미 확장된 묶음이거나(그러면 같은 좌표가 두 번 조정된다) 애초에
@@ -318,13 +344,13 @@ class ExpandFeedbackUsecase:
                 ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
                 detail="이미 다른 시간대까지 함께 바꾼 조정입니다",
             )
-        origin = next((change for change in changes if change.cause is ScheduleChangeCause.FEEDBACK), None)
-        if origin is None:
+        pressed = [change for change in changes if change.cause is ScheduleChangeCause.FEEDBACK]
+        if not pressed:
             raise AppException(
                 ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
                 detail="더워요·추워요가 조정한 묶음이 아닙니다",
             )
-        return origin
+        return min(pressed, key=_coordinate_of)
 
     def _apply_expand(
         self,

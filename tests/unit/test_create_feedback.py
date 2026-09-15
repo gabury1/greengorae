@@ -708,8 +708,12 @@ def test_the_press_is_recorded_as_one_feedback_group():
     """한 번 누름이 이력 **여러 줄**로 남고, 그 줄들이 **한 묶음**이다.
 
     묶음이 갈리면 되돌리기가 누른 좌표만 되돌리고 그날 나머지는 조정된 채로 남는다. 세운
-    줄은 `CREATED`(조정 전 값이 없다) 이고 민 줄은 `UPDATED` 다 — 확장이 기준값을 찾을 때
-    읽는 것이 뒤엣것의 `before_c` 다.
+    줄은 `CREATED` 고 민 줄은 `UPDATED` 다.
+
+    **세운 줄도 `before_c` 를 든다** — 그 좌표는 비어 있었지만 그 시각에 유효하던 값은
+    있었고, 그것이 확장이 *"같은 온도이던 다른 시간대"* 를 고르는 기준이다. 안 실으면 민
+    줄에서 가져올 수밖에 없는데, 민 줄의 조정 전 값은 제 구간의 값이라 누른 구간과 다를 수
+    있고 민 줄이 0개인 누름에는 아예 없다.
     """
     changes = FakeZoneScheduleChangeRepository()
 
@@ -723,7 +727,7 @@ def test_the_press_is_recorded_as_one_feedback_group():
     planted, pushed = changes.recorded
     assert {change.cause for change in changes.recorded} == {ScheduleChangeCause.FEEDBACK}
     assert (planted.kind, planted.after_coordinate) == (ScheduleChangeKind.CREATED, (TODAY, PRESS_AT))
-    assert (planted.before_c, planted.after_c) == (None, 22)
+    assert (planted.before_c, planted.after_c) == (23, 22)
     assert (pushed.kind, pushed.after_coordinate) == (ScheduleChangeKind.UPDATED, (TODAY, LATER_AT))
     assert (pushed.before_c, pushed.after_c) == (23, 22)
     assert {change.actor_member_id for change in changes.recorded} == {UUID(MEMBER_ID)}
@@ -963,7 +967,9 @@ def test_세우는_값도_락이_잡은_값에서_한_걸음이다():
     # 응답도 저장된 값을 말한다 — 계산한 값을 실으면 화면과 표가 갈린다.
     assert result.schedule.setpoint_c == 26
     planted = changes.recorded[0]
-    assert (planted.before_c, planted.after_c) == (None, 26)
+    # 이력의 조정 전 값도 같은 자리에서 온다 — 27 이 아니라 23 이 실리면 확장이 사장님이
+    # 본 적 없는 값을 기준으로 형제를 고른다.
+    assert (planted.before_c, planted.after_c) == (27, 26)
 
 
 def test_락_안의_값이_꺼져_있으면_조정하지_않고_접는다():

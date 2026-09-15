@@ -22,6 +22,9 @@
   건드려도 **전부 아니면 전무**이고, 그 전부가 한 묶음(`group_id`)이다. 나뉘면 시간표는
   바뀌었는데 그 값이 왜 그렇게 됐는지 답할 이력이 없는 상태가 생기고, 확장은 *"조정 전
   값"* 을 잃어 형제 구간을 못 찾는다.
+- **누른 좌표의 이력이 조정 전 값을 든다.** 그 행은 빈 좌표에 세운 것이라 고치기처럼
+  「이전 값」이 없지만, 그 시각에 유효하던 값은 있다 — 확장이 *"같은 온도이던 다른
+  시간대"* 를 고를 때 잣대로 삼는 것이 그 값이라, 안 실으면 확장이 기준을 못 찾는다.
 - **값을 정하는 판정은 존 락 안에서 한다.** 어느 좌표를 건드릴지는 `with` 앞에서 고르지만,
   **무엇을 얼마로 바꿀지와 지금 눌러도 되는지는 락 뒤**다. 존 락을 잡는 것은 `UnitOfWork`
   가 아니라 저장소 쓰기 슬롯의 첫 단계이고(어댑터 `_lock_zone`), 그 락이 잡은 세상을 손에
@@ -404,10 +407,12 @@ class CreateFeedbackUsecase:
                 전환점을 세웠으면 ZONE_SCHEDULE_DUPLICATE.
         """
 
-        def press(schedule: ZoneSchedule) -> None:
-            self._press_under_lock(schedule, plan=plan, feedback_type=feedback_type, now=now)
+        def press(schedule: ZoneSchedule) -> int | None:
+            return self._press_under_lock(schedule, plan=plan, feedback_type=feedback_type, now=now)
 
         if plan.pressed is not None:
+            # 고치는 갈래는 잠근 행이 곧 그 시각의 값이라, 이력의 `before_c` 를 쓰기 서비스가
+            # 스스로 낚아챈다 — 콜백이 돌려주는 값은 이 갈래에서 안 쓰인다.
             updated = self.zone_schedule_write_service.update(
                 iso_weekday=plan.iso_weekday, at=plan.at, mutate=press, **common
             )
@@ -415,7 +420,7 @@ class CreateFeedbackUsecase:
                 raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
             return updated
 
-        # 값 없이 세운다 — 세울 값은 콜백이 락 안에서 정한다(포트 `create` 의 `mutate`).
+        # 값 없이 세운다 — 세울 값도, 이력에 실을 조정 전 값도 콜백이 락 안에서 정한다.
         try:
             created = self.zone_schedule_write_service.create(
                 schedule=ZoneSchedule(zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at),
@@ -437,7 +442,7 @@ class CreateFeedbackUsecase:
         plan: _AdjustPlan,
         feedback_type: FeedbackType,
         now: datetime,
-    ) -> None:
+    ) -> int | None:
         """**존 락 안이다.** 지금 눌러도 되는지 묻고, 누른 시각의 설정값에서 한 걸음 옮긴다.
 
         저장소가 존을 잠근 뒤에만 불리고(쓰기 슬롯의 첫 단계), 여기서 예외가 나가면 그 문장은
@@ -455,6 +460,12 @@ class CreateFeedbackUsecase:
         - **그 사이에 꺼졌으면 접는다.** 고를 때는 켜져 있었는데 락을 잡아 보니 꺼져 있으면
           조정할 값이 없다(`_step_under_lock`).
 
+        Returns:
+            한 걸음의 재료였던 값 — **누른 시각을 지배하던 조정 전 설정 온도**다. 세우는
+            갈래에서 이 값이 이력의 `before_c` 가 되고(`ZoneScheduleWriteService.create`),
+            그것이 곧 확장이 *"같은 온도이던 다른 시간대"* 를 고를 때 쓰는 기준이다 — 빈
+            좌표에 세운 행은 그 기준을 여기서 말하지 않으면 어디서도 못 읽는다.
+
         Raises:
             AppException: 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN, 조정할 값이 없거나 조정 후
                 값이 안전 범위 밖이면 ZONE_SCHEDULE_LIMIT_REACHED.
@@ -463,11 +474,9 @@ class CreateFeedbackUsecase:
         run = self.zone_schedule_service.run_of(
             store_id=plan.store_id, zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at
         )
-        self._step_under_lock(
-            schedule,
-            current_c=run.setpoint_c if run is not None else None,
-            feedback_type=feedback_type,
-        )
+        current_c = run.setpoint_c if run is not None else None
+        self._step_under_lock(schedule, current_c=current_c, feedback_type=feedback_type)
+        return current_c
 
     def _ensure_cooldown_passed(self, *, zone_id: UUID, now: datetime) -> None:
         """직전 조정 뒤로 충분히 기다렸나. **한 요청에서 한 번만 부른다**(첫 쓰기의 콜백).
