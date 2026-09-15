@@ -631,6 +631,30 @@ def test_a_press_on_an_existing_switch_moves_it_instead_of_planting_one():
     assert result.schedule.setpoint_c == 24
 
 
+def test_a_press_lands_on_the_minute_even_when_the_wall_clock_carries_microseconds():
+    """벽시계가 들고 오는 **초·마이크로초를 잘라낸다.**
+
+    실물 시계는 `12:00:15.115569` 를 준다. 안 자르면 누를 때마다 좌표가 새것이라 위 갈래가
+    영영 `None` 이고, 누름마다 전환점이 한 줄씩 영구히 쌓이며(시간표에 날짜가 없어 매주
+    재현된다), 점주 편집 화면에 마이크로초짜리 전환점이 분 단위 전환점 사이에 선다.
+    """
+    schedules = FakeZoneScheduleRepository(
+        _weekday_schedules() + [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
+    )
+
+    usecase(
+        FakeFeedbackRepository(),
+        _known_zone(),
+        schedules,
+        now=READ_AT.replace(second=15, microsecond=115569),
+    ).execute(session(), FeedbackType.STEP_DOWN, ZONE_ID)
+
+    assert schedules.writes == [("update", (TODAY, PRESS_AT)), ("update", (TODAY, LATER_AT))], (
+        "초가 실린 시계가 새 좌표를 세웠다 — 잘라내지 않으면 같은 분의 전환점을 못 알아본다"
+    )
+    assert all(s.at.second == 0 and s.at.microsecond == 0 for s in schedules.schedules)
+
+
 def test_a_press_with_nothing_left_today_plants_just_the_one_switch():
     """그날 남은 전환점이 0개면(밤늦게 누름) 새 전환점 하나만 선다."""
     schedules = FakeZoneScheduleRepository(

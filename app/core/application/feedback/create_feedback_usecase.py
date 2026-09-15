@@ -275,7 +275,10 @@ class CreateFeedbackUsecase:
         # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
         local = to_kst(now)
         iso_weekday = local.isoweekday()
-        at = local.time()
+        # 분까지만 남긴다 — 벽시계는 마이크로초를 들고 오는데 시간표 좌표는 점주가 화면에서
+        # 세우는 것과 같은 눈금이라야 한다. 안 자르면 누를 때마다 새 좌표가 되어 아래
+        # `pressed` 가 영영 `None` 이고, 편집 화면에 `14:23:45.311140` 짜리 전환점이 선다.
+        at = local.time().replace(second=0, microsecond=0)
 
         run = self.zone_schedule_service.run_of(
             store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
