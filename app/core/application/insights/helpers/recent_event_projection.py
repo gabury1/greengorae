@@ -61,12 +61,6 @@ FEEDBACK_PROJECTIONS = {
         "추워요 요청이 반영됐습니다",
         "추워요 요청이 시스템에 반영됐습니다.",
     ),
-    "PAUSE_AUTOMATION": _FeedbackPhrase(
-        "automation_pause_reflected",
-        "자동제어 중지 요청 반영",
-        "자동제어 중지 요청이 반영됐습니다",
-        "자동제어 중지 요청이 시스템에 반영됐습니다.",
-    ),
 }
 
 

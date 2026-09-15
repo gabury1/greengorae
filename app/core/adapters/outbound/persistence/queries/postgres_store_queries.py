@@ -27,7 +27,6 @@ from app.core.adapters.outbound.persistence.orm.control import (
     DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
-from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
@@ -83,10 +82,7 @@ class PostgresStoreQueries(StoreQueries):
 
     주요 협력자: 오프라인 판정 임계 둘(운영 튜닝용 주입값 — 기본값·판정 규칙은 도메인
     `Hub`·`Node` 엔티티 소유, device 저장소와 동형. 노드=센서 리포트 주기, 허브=
-    heartbeat 주기), `pause_automation_window_minutes`(자동제어 중지 요청이 "최근
-    중지"로 반영되는 유효 창(분) — `TEMPIO_STORE_PAUSE_AUTOMATION_WINDOW_MINUTES`로
-    운영 조정 가능. 기본값 30 은 근거 문서 없는 매직넘버였고(FIXME 참조) 값 자체의
-    타당성은 아직 미해결이다 — 여기서는 "환경변수로 뺀다"는 이미 결정된 조치만 반영한다).
+    heartbeat 주기).
     """
 
     def __init__(
@@ -94,12 +90,10 @@ class PostgresStoreQueries(StoreQueries):
         session_factory: sessionmaker[Session],
         device_offline_threshold_seconds: int = Node.OFFLINE_THRESHOLD_SECONDS,
         hub_offline_threshold_seconds: int = Hub.OFFLINE_THRESHOLD_SECONDS,
-        pause_automation_window_minutes: int = 30,
     ):
         self.session_factory = session_factory
         self.device_offline_threshold_seconds = device_offline_threshold_seconds
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
-        self.pause_automation_window_minutes = pause_automation_window_minutes
 
     def exists(self, store_id: UUID) -> bool:
         """매장 존재 여부만 판정한다(행 내용을 안 읽는다).
@@ -676,12 +670,11 @@ class PostgresStoreQueries(StoreQueries):
 
     def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshotView]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
-        # 분류(M-2): 아래 LATERAL 4개(latest_sensor·latest_pause·latest_command·ac_stats)는
-        # 전부 읽기 전용 — 모바일 홈 "매장 현황" 한 화면을 조립하는 집계다.
-        # comfort_feedback(latest_pause)·device_commands(latest_command)를 store 저장소가
-        # 직접 읽지만, 업무 판정(피드백 처리·명령 발행)은 하지 않고 이미 쌓인 값을 그대로
-        # 읽어 보여줄 뿐이다. LATERAL은 작업 C-1이 여기서 SQLAlchemy `.lateral()`로
-        # 재작성했다(아래 각 서브쿼리 주석 참조).
+        # 분류(M-2): 아래 LATERAL 3개(latest_sensor·latest_command·ac_stats)는 전부
+        # 읽기 전용 — 모바일 홈 "매장 현황" 한 화면을 조립하는 집계다.
+        # device_commands(latest_command)를 store 저장소가 직접 읽지만, 업무 판정(명령
+        # 발행)은 하지 않고 이미 쌓인 값을 그대로 읽어 보여줄 뿐이다. LATERAL은 작업
+        # C-1이 여기서 SQLAlchemy `.lateral()`로 재작성했다(아래 각 서브쿼리 주석 참조).
         #
         # 절감 조각은 여기 없다 — insights_repository + savings_estimate_service 경로가 낸다.
         stores = StoreRow.__table__
@@ -689,7 +682,6 @@ class PostgresStoreQueries(StoreQueries):
         sensor_readings = SensorReadingRow.__table__
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
-        comfort_feedback = ComfortFeedbackRow.__table__
         device_commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
 
@@ -705,29 +697,6 @@ class PostgresStoreQueries(StoreQueries):
             .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
             .limit(1)
             .lateral("latest_sensor")
-        )
-
-        # FIXME(store 규칙 회수, 부분 처리): "자동제어 중지 요청이 N분간 유효하다"는
-        #   도메인 규칙이 SQL 문자열 안에 있(었)다. 이 값을 설명하는 문장이 코드·docs·spec
-        #   어디에도 없어(전체 grep 0건) "30분"이라는 숫자 자체의 타당성은 여전히 미해결
-        #   이다 — 리팩터가 임의로 정할 수 없다. 결정된 것은 "환경변수로 뺀다"는 조치뿐
-        #   이라(TEMPIO_STORE_PAUSE_AUTOMATION_WINDOW_MINUTES) 하드코딩 30을
-        #   self.pause_automation_window_minutes(생성자 주입, 기본값 30 유지)로 바꿨다.
-        #   지금 안 터지는 건 제어가 기동하지 않아(main.py:76) 중지 요청의
-        #   만료가 실제 냉방 동작으로 이어지지 않기 때문이다 — 제어를 켜는 순간
-        #   "사장님이 누른 중지가 언제 풀리는가"가 곧바로 체감된다.
-        #   착수 전 제품 확인 필요(왜 N분인가) — 미해결로 남긴다.
-        latest_pause = (
-            select(comfort_feedback.c.created_at)
-            .where(
-                comfort_feedback.c.store_id == stores.c.id,
-                comfort_feedback.c.feedback_type == "PAUSE_AUTOMATION",
-                comfort_feedback.c.created_at
-                >= func.now() - func.make_interval(0, 0, 0, 0, 0, self.pause_automation_window_minutes),
-            )
-            .order_by(comfort_feedback.c.created_at.desc(), comfort_feedback.c.id.desc())
-            .limit(1)
-            .lateral("latest_pause")
         )
 
         direct_aircon = aircons.alias("direct_aircon")
@@ -773,7 +742,6 @@ class PostgresStoreQueries(StoreQueries):
                 latest_sensor.c.temperature.label("latest_temperature_c"),
                 latest_sensor.c.humidity.label("latest_humidity_percent"),
                 latest_sensor.c.measured_at.label("latest_sensor_seen_at"),
-                latest_pause.c.created_at.label("pause_reflected_at"),
                 latest_command.c.last_applied_at,
                 func.coalesce(ac_stats.c.ac_count, stores.c.aircon_count, 0).label("ac_count"),
             )
@@ -787,7 +755,6 @@ class PostgresStoreQueries(StoreQueries):
                     ),
                 )
                 .outerjoin(latest_sensor, true())
-                .outerjoin(latest_pause, true())
                 .outerjoin(latest_command, true())
                 .outerjoin(ac_stats, true())
             )
@@ -811,7 +778,6 @@ class PostgresStoreQueries(StoreQueries):
             latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
             latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
             latest_sensor_seen_at=row["latest_sensor_seen_at"],
-            pause_reflected_at=row["pause_reflected_at"],
             last_applied_at=row["last_applied_at"],
             ac_count=int(row["ac_count"] or 0),
         )

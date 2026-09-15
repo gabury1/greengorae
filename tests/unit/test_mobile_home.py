@@ -74,7 +74,6 @@ def snapshot(**overrides) -> StoreStatusSnapshotView:
         "latest_temperature_c": 25.1,
         "latest_humidity_percent": 48.0,
         "latest_sensor_seen_at": NOW - timedelta(minutes=3),
-        "pause_reflected_at": None,
         "last_applied_at": NOW - timedelta(minutes=20),
         "ac_count": 2,
         "rated_power_kw": None,
@@ -107,11 +106,7 @@ def test_mobile_home_returns_running_fresh_comfortable_state():
     result = usecase.execute(session=current_session())
 
     assert result.store.model_dump() == {"id": current_session().store_id, "name": "A PC방"}
-    assert result.automation.model_dump() == {
-        "status": "running",
-        "label": "자동제어 중",
-        "pause_reflected_at": None,
-    }
+    assert result.automation.model_dump() == {"status": "running", "label": "자동제어 중"}
     assert result.sensor_status.model_dump() == {
         "temperature_c": 25.1,
         "humidity_percent": 48.0,
@@ -249,8 +244,7 @@ def test_mobile_home_marks_inactive_when_store_is_not_active(store_status):
     `active_policy_exists` 는 신규 매장에서 **항상 True** 이고, 그래서 뒤 항으로는
     "아직 설치 중"이 표현되지 않는다.
 
-    지워지거나 뒤집히면 설치도 안 끝난 매장의 홈이 "자동제어 중"으로 뜨고,
-    `quick_alert` 의 paused 분기도 함께 어긋난다.
+    지워지거나 뒤집히면 설치도 안 끝난 매장의 홈이 "자동제어 중"으로 뜬다.
     """
     usecase = make_usecase(snapshot(store_status=store_status, active_policy_exists=True))
 
@@ -269,26 +263,6 @@ def test_mobile_home_marks_running_only_when_active_and_policy_exists():
     result = usecase.execute(session=current_session())
 
     assert result.automation.status == "running"
-
-
-def test_mobile_home_marks_pause_feedback_as_paused_and_prioritizes_no_data_alert():
-    usecase = make_usecase(
-        snapshot(
-            pause_reflected_at=NOW - timedelta(minutes=1),
-            latest_temperature_c=None,
-            latest_humidity_percent=None,
-            latest_sensor_seen_at=None,
-        )
-    )
-
-    result = usecase.execute(session=current_session())
-
-    assert result.automation.model_dump() == {
-        "status": "paused",
-        "label": "자동제어 중지 요청 반영",
-        "pause_reflected_at": "2026-06-07T11:59:00+00:00",
-    }
-    assert result.quick_alert.title == "센서 데이터가 없습니다"
 
 
 def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis():
@@ -449,13 +423,14 @@ def test_mobile_home_aircon_comfort_unknown_without_policy_range():
     assert result.aircons[0].automation_status == "inactive"
 
 
-def test_mobile_home_aircons_share_store_automation_status_when_paused():
+def test_mobile_home_aircons_share_store_automation_status_when_running():
     """v1 결정: 에어컨 automation_status는 매장 대표 값 공유."""
-    usecase = make_usecase(snapshot(pause_reflected_at=NOW - timedelta(minutes=1)), [aircon()])
+    usecase = make_usecase(snapshot(store_status="ACTIVE", active_policy_exists=True), [aircon()])
 
     result = usecase.execute(session=current_session())
 
-    assert result.aircons[0].automation_status == "paused"
+    assert result.automation.status == "running"
+    assert result.aircons[0].automation_status == "running"
 
 
 @pytest.mark.parametrize(

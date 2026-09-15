@@ -115,11 +115,7 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
         FakeRecentEventsRepository(
             [
                 source(source_id="hot", feedback_type="TOO_HOT", created_at=dt(12)),
-                source(
-                    source_id="pause",
-                    feedback_type="PAUSE_AUTOMATION",
-                    created_at=dt(11),
-                ),
+                source(source_id="cold", feedback_type="TOO_COLD", created_at=dt(11)),
             ]
         )
     )
@@ -143,8 +139,8 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
             {"label": "상태", "value": "요청 반영"},
         ],
     }
-    assert result.items[1].event_type == "automation_pause_reflected"
-    assert result.items[1].action == "자동제어 중지 요청 반영"
+    assert result.items[1].event_type == "comfort_feedback_reflected"
+    assert result.items[1].action == "추워요 요청 반영"
     assert result.items[1].status == "reflected"
 
 
@@ -260,7 +256,7 @@ def test_recent_events_pages_with_a_stable_tiebreak():
                     source_type="comfort_feedback",
                     source_id="c",
                     created_at=same_time,
-                    feedback_type="PAUSE_AUTOMATION",
+                    feedback_type="TOO_COLD",
                 ),
                 source(
                     source_type="comfort_feedback",

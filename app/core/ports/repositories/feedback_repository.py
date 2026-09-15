@@ -39,9 +39,8 @@ class FeedbackRepository(Protocol):
 
         NOTE **`created_at` 은 엔티티가 들고 온 값을 쓰지 않는다.** `record(now=…)` 가 앱
         시계로 채워 오지만 저장소는 그 컬럼을 `.values()` 에 넣지 않아
-        `server_default now()`(DB 시계)를 받는다 — 자동제어 중지 창 비교(창 길이는
-        `store_pause_automation_window_minutes`, 기본 30분)와 커서 정렬이 DB
-        시계에 매여 있기 때문이다(clock 규약 §4 (a)(b) · §6). 즉 **입력 엔티티의
+        `server_default now()`(DB 시계)를 받는다 — 두 원천을 섞는 커서 정렬이 DB
+        시계에 매여 있기 때문이다(clock 규약 §4 (b) · §6). 즉 **입력 엔티티의
         `created_at` 과 반환 엔티티의 `created_at` 은 다를 수 있고, 정본은 반환값(=DB가
         찍은 값)이다.** 이유는 어댑터 INSERT 옆과 `app/common/clock.py` 에 있다.
         """

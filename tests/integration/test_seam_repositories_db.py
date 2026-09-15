@@ -483,8 +483,7 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
     """**엔티티가 들고 온 `created_at` 을 저장소가 쓰지 않는다**(clock 규약 §6).
 
     회귀 그물이다. `.values()` 에 `created_at=feedback.created_at` 을 한 줄 더하면 —
-    즉 "통일 누락"으로 보고 옮기면 — 여기가 빨개진다. 그 컬럼은 30분 중지 창 비교
-    (`latest_pause` 가 `>= now() - make_interval(…)`)와 `device_commands` 와의
+    즉 "통일 누락"으로 보고 옮기면 — 여기가 빨개진다. 그 컬럼은 `device_commands` 와의
     union_all 커서에 매여 있어 DB 시계여야 한다.
     """
     stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값

@@ -8,9 +8,9 @@
 - 새 값은 여기 더하고 주입받는다. 곳곳에서 직접 env 를 읽으면 진실원이 둘이 된다.
 - **비밀값이 섞여 있다** — `database_url`·`jwt_secret_key`·`invite_code_hash_secret`·
   `apple_private_key`·`supabase_anon_key`. 설정 객체를 통째로 로그·에러에 싣지 않는다.
-- 임계·창 넷(`device_offline_threshold_seconds`·`hub_offline_threshold_seconds`·
-  `dashboard_command_ack_ttl_seconds`·`store_pause_automation_window_minutes`)은 **조회 시
-  표시에만** 쓰인다. 바꿔도 저장된 행은 그대로다.
+- 임계·창 셋(`device_offline_threshold_seconds`·`hub_offline_threshold_seconds`·
+  `dashboard_command_ack_ttl_seconds`)은 **조회 시 표시에만** 쓰인다. 바꿔도 저장된
+  행은 그대로다.
 """
 
 from pydantic_settings import BaseSettings
@@ -41,11 +41,6 @@ class Settings(BaseSettings):
     # OFFLINE 깜빡임이 없다. (조회 시 표시만, DB 불변)
     # 짝 — `Hub.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(위와 같은 이유).
     hub_offline_threshold_seconds: int = 900
-    # 자동제어 중지 요청(PAUSE_AUTOMATION)이 매장 현황 조회에서 "최근 중지"로 반영되는
-    # 유효 창(분). 이 30이라는 값 자체의 근거는 코드·docs 어디에도 없다(D-store 실측) —
-    # 환경변수로 뺀 것은 운영 조정을 가능하게 하려는 조치일 뿐, 숫자의 타당성 문제는
-    # 그대로 미해결이다.
-    store_pause_automation_window_minutes: int = 30
     # 존 시간표 발사 틱의 주기(초). 벽시계 경계 정렬의 눈금이자 **판정 창의 길이**라,
     # 어댑터(언제 깨나)와 유즈케이스(어느 창을 보나)가 같은 값을 받아야 한다 — 갈리면
     # 창 사이에 틈이나 겹침이 생겨 전환점을 놓치거나 두 번 쏜다.

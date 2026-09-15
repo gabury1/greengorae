@@ -88,7 +88,6 @@ class StoreStatusSnapshotView(BaseModel):
     latest_temperature_c: Optional[float] = None
     latest_humidity_percent: Optional[float] = None
     latest_sensor_seen_at: Optional[datetime] = None
-    pause_reflected_at: Optional[datetime] = None
     last_applied_at: Optional[datetime] = None
     ac_count: int = 0
 

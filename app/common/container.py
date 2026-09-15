@@ -406,8 +406,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         session_factory,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
     )
-    # 정본은 session_factory 하나만 받는다 — 오프라인 임계·중지 창은 전부 조회 쪽
-    # 판정에만 쓰여 PostgresStoreQueries 가 받는다(아래 store_queries 참조).
+    # 정본은 session_factory 하나만 받는다 — 오프라인 임계는 전부 조회 쪽 판정에만
+    # 쓰여 PostgresStoreQueries 가 받는다(아래 store_queries 참조).
     store_repo = PostgresStoreRepository(session_factory)
     # 매장 대표 제어정책(control_policies)의 쓰기는 별도 포트다 — 한 저장소가 엔티티
     # 둘을 이고 있으면 CRUD 슬롯이 두 벌 충돌한다(포트 docstring 참조). 그 정책 행의
@@ -422,7 +422,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         session_factory,
         device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
-        pause_automation_window_minutes=settings.store_pause_automation_window_minutes,
     )
     device_command_queries = PostgresDeviceCommandQueries(session_factory)
     work_order_queries = PostgresWorkOrderQueries(session_factory)

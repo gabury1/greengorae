@@ -3,22 +3,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy.dialects import postgresql
-
 from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import PostgresFeedbackQueries
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-
-
-def _pg_literal_sql(statement) -> str:
-    """Core statement를 postgresql 방언 + 리터럴 바인딩으로 컴파일한 SQL 문자열(소문자).
-
-    ORM 전환 후 raw `text()`가 사라져 interval·jsonb 연산자 리터럴이 익명 바인드
-    파라미터 뒤에 숨는다. literal_binds=True로 재컴파일해 실제 값과 pg 전용
-    연산자(`->>`)가 SQL 문자열에 드러나게 한다.
-    """
-    return str(
-        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    ).lower()
 
 
 class FakeResult:
@@ -75,7 +61,6 @@ class FakeExecutor:
                     "latest_temperature_c": Decimal("25.0"),
                     "latest_humidity_percent": Decimal("48.0"),
                     "latest_sensor_seen_at": None,
-                    "pause_reflected_at": None,
                     "last_applied_at": None,
                     "ac_count": 2,
                 }
@@ -149,7 +134,7 @@ def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
     assert "limit :" in joined_sql
 
 
-def test_mobile_home_snapshot_queries_recent_pause_without_decisions():
+def test_mobile_home_snapshot_reads_no_feedback_and_no_decisions():
     queries, db = build_store_queries()
 
     snapshot = queries.get_store_status_snapshot("store-1")
@@ -159,14 +144,8 @@ def test_mobile_home_snapshot_queries_recent_pause_without_decisions():
     # 절감 LATERAL 은 철거됐다 — 근거 테이블이 사라져 항상 빈 합계였고, 채우던 필드를
     # 읽는 곳도 0건이었다. 홈 화면 절감 조각은 insights 경로가 낸다.
     assert "control_decisions" not in joined_sql
-
-    # ORM 전환 후 "30분 유효" interval과 jsonb `->>` 연산자는 func.make_interval(...)/
-    # .astext로 표현돼 익명 리터럴 바인드 뒤에 숨는다 — postgresql 리터럴 컴파일로
-    # 실제 값과 연산자가 SQL에 드러나는지 확인한다(구 raw text() 문자열 단언의 등가
-    # 대체 — 자동제어 중지 요청 30분 유효 규칙 계약은 그대로).
-    stmt = db.statements[-1]
-    pg_sql = _pg_literal_sql(stmt)
-    assert "make_interval(0, 0, 0, 0, 0, 30)" in pg_sql  # 30분 = comfort_feedback 최근 pause 유효기간
+    # 홈 스냅샷은 피드백 원장을 안 읽는다 — 자동제어 상태는 매장 상태와 활성 정책만 본다.
+    assert "comfort_feedback" not in joined_sql
 
 
 def test_get_settings_preserves_out_of_range_stored_temps():

@@ -82,7 +82,7 @@ def test_wire_mobile_home(wire_app, client):
         get_mobile_home_usecase,
         {
             "store": {"id": STORE_ID, "name": "본죽 안양성원점"},
-            "automation": {"status": "running", "label": "자동제어 중", "pause_reflected_at": None},
+            "automation": {"status": "running", "label": "자동제어 중"},
             "sensor_status": {
                 "temperature_c": 25.1,
                 "humidity_percent": 48.0,
