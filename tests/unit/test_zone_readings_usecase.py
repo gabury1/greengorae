@@ -200,7 +200,7 @@ def test_a_reversed_or_empty_window_is_rejected(span):
 
 
 def test_a_window_over_the_sample_cap_is_rejected():
-    """창÷눈금가 상한을 넘으면 400 — 상한을 서버가 드는 자리다."""
+    """창÷눈금이 상한을 넘으면 400 — 상한을 서버가 드는 자리다."""
     usecase, queries = _world()
 
     with pytest.raises(AppException) as caught:
