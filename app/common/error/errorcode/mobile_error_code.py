@@ -37,5 +37,14 @@ class MobileErrorCode(BaseErrorCode):
         HTTPStatus.BAD_REQUEST,
         "조회 기간이 너무 넓습니다. 기간을 좁히거나 해상도를 낮춰 주세요",
     )
+    # 400: 설정 이력(계단 오버레이) 창이 상한보다 넓다. 바로 위 실측 코드와 **갈라 둔 축은
+    # 같다 — 사람이 할 다음 행동**이다: 저쪽은 해상도를 낮추는 길이 남아 있고 이쪽은 계단에
+    # 해상도가 없어 기간을 좁히는 길뿐이다. 창이 뒤집힌 경우는 다음 행동이 글자 하나까지
+    # 같아서(`시작과 끝을 바꿔 보낸다`) 실측과 `…_READING_WINDOW_INVALID` 를 함께 쓴다.
+    # 상한 숫자는 메시지에 안 적는다 — 정본은 창구다(위 항목과 같은 자리).
+    MOBILE_SETPOINT_HISTORY_WINDOW_TOO_WIDE = (
+        HTTPStatus.BAD_REQUEST,
+        "설정 이력 조회 기간이 너무 넓습니다. 기간을 좁혀 주세요",
+    )
     # 404: 요청은 유효하나 대상 리소스(모바일 설정)가 부재 — 입력 오류(400)와 구분되는 상태.
     MOBILE_SETTINGS_NOT_FOUND = (HTTPStatus.NOT_FOUND, "모바일 설정을 찾을 수 없습니다")

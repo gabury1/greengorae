@@ -197,6 +197,7 @@ from app.core.application import (
     GetZoneDetailUsecase,
     GetZoneReadingsUsecase,
     GetZoneScheduleUsecase,
+    GetZoneSetpointHistoryUsecase,
     ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
     SaveZoneScheduleUsecase,
@@ -316,6 +317,7 @@ class AppContainer:
     detach_aircon_from_zone_usecase: DetachAirconFromZoneUsecase
     get_zone_schedule_usecase: GetZoneScheduleUsecase
     get_zone_readings_usecase: GetZoneReadingsUsecase
+    get_zone_setpoint_history_usecase: GetZoneSetpointHistoryUsecase
     save_zone_schedule_usecase: SaveZoneScheduleUsecase
     set_zone_operation_mode_usecase: SetZoneOperationModeUsecase
     expand_feedback_usecase: ExpandFeedbackUsecase
@@ -781,6 +783,10 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 빈 배열이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(위 시간표와
         # 같은 자리·같은 근거).
         get_zone_readings_usecase=GetZoneReadingsUsecase(zone_repo, reading_series_queries),
+        # 계단 오버레이는 **시간표 저장소 대신 도메인 서비스를 받는다** — 창 시작을
+        # 지배하던 값과 자정 계단은 둘 다 전환점 전량을 봐야 나오는 판정이라, 창구가
+        # 목록을 손에 쥐면 그 판정이 여기로 새어 나온다(그 서비스 모듈 docstring).
+        get_zone_setpoint_history_usecase=GetZoneSetpointHistoryUsecase(zone_repo, zone_schedule_service),
         save_zone_schedule_usecase=SaveZoneScheduleUsecase(
             zone_repo,
             zone_schedule_repo,

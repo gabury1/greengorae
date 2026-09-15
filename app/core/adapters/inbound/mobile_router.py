@@ -1,7 +1,7 @@
 """모바일 앱용 인바운드 HTTP 어댑터.
 
 목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 목록/존 운영모드/존 시간표
-  조회·편집/존 실측 시계열/피드백 확장 API를 노출한다.
+  조회·편집/존 실측 시계열/존 설정값 계단/피드백 확장 API를 노출한다.
 핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
   실행 → 표준 success 봉투로 감싸 반환.
 주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
@@ -10,10 +10,10 @@
 NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
 돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 응용층이 돌려준 것이 **그대로** 나간다.
 그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 응용층의 Result 에 있다. 이 파일의
-라우트는 전부 그 규율을 따른다 — 열둘 다 Result 를 그대로 `success()` 로 흘리고, 라우터가
+라우트는 전부 그 규율을 따른다 — 열셋 다 Result 를 그대로 `success()` 로 흘리고, 라우터가
 필드를 손으로 옮겨 담는 자리가 하나도 없다.
 
-열하나는 유스케이스가 낸 Result 를 곧장 흘리고, 존 목록 하나만 그것을 채널용 Result 로 한 번
+열둘은 유스케이스가 낸 Result 를 곧장 흘리고, 존 목록 하나만 그것을 채널용 Result 로 한 번
 접는다(`MobileZoneListResult.of`). 접는 코드는 그 Result 자신이 가지므로 여기서 하는 일은
 여전히 통과시키는 것뿐이다 — 왜 접는지는 그 타입의 docstring 에 있다.
 """
@@ -39,6 +39,7 @@ from app.common.dependencies import (
     get_update_mobile_temperature_range_usecase,
     get_zone_readings_usecase,
     get_zone_schedule_usecase,
+    get_zone_setpoint_history_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.zone_schedule_ops import build_zone_schedule_ops
@@ -71,6 +72,9 @@ from app.core.application.zone.readings.get_zone_readings_usecase import (
     ZoneReadingSeriesResult,
 )
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleResult
+from app.core.application.zone.schedule.get_zone_setpoint_history_usecase import (
+    ZoneSetpointHistoryResult,
+)
 from app.core.application.zone.zone.list_zones_usecase import MobileZoneListResult
 from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
 from app.core.application import (
@@ -82,6 +86,7 @@ from app.core.application import (
     GetStoreSettingsUsecase,
     GetZoneReadingsUsecase,
     GetZoneScheduleUsecase,
+    GetZoneSetpointHistoryUsecase,
     ListZonesUsecase,
     SaveZoneScheduleUsecase,
     SetZoneOperationModeUsecase,
@@ -242,6 +247,39 @@ def get_mobile_zone_readings(
             start=start,
             end=end,
             resolution=resolution,
+        )
+    )
+
+
+# 계단 오버레이는 실측과 **창구를 가른다** — 저쪽은 창과 해상도로 폭이 정해지는 표본
+# 배열이고 이것은 시각과 값이 불규칙한 전환점 목록이다. 넓은 창에서는 계단을 아예 안
+# 그리므로 매번 함께 실어 보내면 대부분 버려지고, 한 창구로 합치면 `resolution` 이 두 축에
+# 서로 다른 뜻으로 걸린다.
+#
+# 창은 위 실측 창구와 같은 철자(`from`·`to`·`AwareDatetime`)로 받는다 — 같은 화면의 같은
+# 창이라 철자가 갈리면 앱이 창구마다 다른 규칙을 배운다. **해상도는 안 받는다**: 계단은
+# 전환점이 있는 자리에만 서므로 접을 눈금이 없다. 창 상한(이틀)은 안쪽이 400 으로 접는다.
+
+
+@mobile_router.get(
+    "/zones/{zone_id}/setpoint-history",
+    response_model=SuccessResponse[ZoneSetpointHistoryResult],
+)
+def get_mobile_zone_setpoint_history(
+    zone_id: UUID,
+    start: AwareDatetime = Query(alias="from"),
+    end: AwareDatetime = Query(alias="to"),
+    session: MobileSession = Depends(get_current_session),
+    usecase: GetZoneSetpointHistoryUsecase = Depends(get_zone_setpoint_history_usecase),
+):
+    # 매장 경계는 세션이 진다 — 유즈케이스는 받은 `store_id` 의 출처를 모르므로, 여기서
+    # 세션 밖의 값을 넘기면 남의 매장 존의 설정 이력이 열린다(위 실측 조회와 같은 자리).
+    return success(
+        usecase.execute(
+            store_id=UUID(session.store_id),
+            zone_id=zone_id,
+            start=start,
+            end=end,
         )
     )
 

@@ -1,6 +1,6 @@
 """wire 스냅샷 커버리지 가드.
 
-`tests/wire/`의 나머지 파일들이 아래 82개 엔드포인트를 **전부** 박제하고 있다.
+`tests/wire/`의 나머지 파일들이 아래 83개 엔드포인트를 **전부** 박제하고 있다.
 이 테스트는 그 사실을 유지시키는 래칫이다 —
 라우터에 엔드포인트를 추가·삭제·경로변경 하면 여기서 먼저 빨개지고, 그때
 `tests/wire/test_wire_<도메인>.py`에 스냅샷을 같이 추가하라는 신호가 된다.
@@ -15,6 +15,9 @@ NOTE 2026-09-15 78 → 80: 점주 앱 시간표 창구 둘(`GET`·`PATCH /mobile
     열었다(1C-M2-S §A). 61 과 78 사이는 이 파일에 기록이 없다.
 NOTE 2026-09-15 81 → 82: 통계 탭 실측 시계열(`GET /mobile/zones/{zone_id}/readings`)을
     열었다(§C-뒤 C5). 온도와 습도가 한 창구다 — 갈라 두면 칩 전환마다 왕복이 생긴다.
+NOTE 2026-09-15 82 → 83: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
+    열었다(§C-뒤 C6). 실측과 창구를 가른 것은 모양이 달라서다 — 균일한 표본 배열이 아니라
+    불규칙한 전환점 목록이고, 넓은 창에서는 아예 안 그린다.
 """
 
 from __future__ import annotations
@@ -70,6 +73,7 @@ EXPECTED_ROUTES = [
     "GET /api/v1/mobile/zones",
     "GET /api/v1/mobile/zones/{zone_id}/readings",
     "GET /api/v1/mobile/zones/{zone_id}/schedule",
+    "GET /api/v1/mobile/zones/{zone_id}/setpoint-history",
     "PATCH /api/v1/dashboard/devices/{mac}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes",
@@ -138,7 +142,7 @@ def test_wire_snapshots_cover_every_api_v1_route():
     assert not removed, "사라진 엔드포인트: " + ", ".join(removed) + " — 스냅샷과 이 목록을 함께 지워라."
 
 
-def test_wire_route_count_is_82():
+def test_wire_route_count_is_83():
     # 목록 갱신을 잊고 개수만 바뀌는 경우를 위한 이중 확인.
     # 2026-08-03 60 → 59: `GET /devices/reports` 를 걷었다(소비자 0, 백로그 I).
     # 2026-08-04 59 → 60: `GET /devices/protocols` 를 냈다. 대시보드가 프록시 route 까지
@@ -177,7 +181,10 @@ def test_wire_route_count_is_82():
     # 2026-09-15 81 → 82: 통계 탭 실측 시계열(`GET /mobile/zones/{zone_id}/readings`)을 냈다.
     #   앱이 그 그래프를 목 데이터로 지어내던 자리이고, 온도와 습도가 **한 창구**다
     #   (§C-뒤 C5). 78 과 81 사이는 이 주석에 기록이 없다 — 위 docstring 의 NOTE 가 진다.
-    assert len(_actual_routes()) == 82
+    # 2026-09-15 82 → 83: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
+    #   냈다. 실측과 **창구를 가른 것**은 넓은 창에서 계단을 아예 안 그리기 때문이고, 한
+    #   창구로 합치면 해상도 파라미터가 두 축에 다른 뜻으로 걸린다(§C-뒤 C6).
+    assert len(_actual_routes()) == 83
 
 
 def test_no_orphan_or_missing_snapshot_files():

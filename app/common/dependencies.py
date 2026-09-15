@@ -81,6 +81,7 @@ from app.core.application import (
     GetZoneDetailUsecase,
     GetZoneReadingsUsecase,
     GetZoneScheduleUsecase,
+    GetZoneSetpointHistoryUsecase,
     ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
     SaveZoneScheduleUsecase,
@@ -420,6 +421,10 @@ def get_zone_schedule_usecase(request: Request) -> GetZoneScheduleUsecase:
 
 def get_zone_readings_usecase(request: Request) -> GetZoneReadingsUsecase:
     return get_container(request).get_zone_readings_usecase
+
+
+def get_zone_setpoint_history_usecase(request: Request) -> GetZoneSetpointHistoryUsecase:
+    return get_container(request).get_zone_setpoint_history_usecase
 
 
 def get_save_zone_schedule_usecase(request: Request) -> SaveZoneScheduleUsecase:

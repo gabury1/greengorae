@@ -88,6 +88,12 @@ def _switch_in_window(schedules: list[ZoneSchedule], start: datetime, end: datet
     return _service(schedules).switch_in_window(store_id=STORE_ID, zone_id=ZONE_ID, start=start, end=end)
 
 
+def _setpoints_in_window(
+    schedules: list[ZoneSchedule], start: datetime, end: datetime
+) -> list[tuple[datetime, int | None]]:
+    return _service(schedules).setpoints_in_window(store_id=STORE_ID, zone_id=ZONE_ID, start=start, end=end)
+
+
 def _kst(*, day: int, hour: int, minute: int = 0) -> datetime:
     """2026-08 의 어느 날 KST. 8/24 가 월요일이라 `day` 를 그 주에서 고른다."""
     return datetime(2026, 8, day, hour, minute, tzinfo=KST)
@@ -302,3 +308,74 @@ class TestSwitchInWindow:
             end=_kst(day=24, hour=0) + timedelta(days=3),
         )
         assert repository.reads == [(STORE_ID, ZONE_ID)]
+
+
+class TestSetpointsInWindow:
+    """창에 펼친 계단 — 통계 탭이 실측 곡선 위에 겹쳐 그리는 재료.
+
+    형제 `switch_in_window` 와 재료가 같고 답이 다르다: 저쪽은 창 안 **마지막** 전환점
+    하나고 이쪽은 창을 지나는 **값의 흐름 전부**다. 그래서 여기서만 재야 하는 것이 셋이다 —
+    창 시작을 지배하던 값이 첫 칸으로 서는가, 자정이 계단으로 서는가, 끄기가 칸으로 남는가.
+    """
+
+    def test_창_안에_전환점이_없으면_시작_값_한_칸만_나온다(self):
+        # 화면이 창 왼쪽 끝을 그리는 근거가 이 한 칸이다 — 없으면 계단이 어디서 오는지
+        # 알 길이 없어 그 창은 아예 안 그려진다.
+        steps = _setpoints_in_window(
+            _weekday_schedule(), _kst(day=24, hour=12), _kst(day=24, hour=12, minute=5)
+        )
+
+        assert steps == [(_kst(day=24, hour=12), 23)]
+
+    def test_창_시작에_선_전환점은_첫_칸에_접힌다(self):
+        # 07:00 은 그 순간을 지배하는 값이라 첫 칸이 이미 든다. 전환점으로 한 번 더 세우면
+        # 같은 시각에 칸이 둘 서서 화면이 폭 0 인 계단을 그린다.
+        steps = _setpoints_in_window(_weekday_schedule(), _kst(day=24, hour=7), _kst(day=24, hour=8))
+
+        assert steps == [(_kst(day=24, hour=7), 23)]
+
+    def test_창_끝에_선_전환점은_안_든다(self):
+        # 앞은 포함 뒤는 배제 — 잇닿은 두 창이 같은 전환점을 두 번 집지 않는다.
+        steps = _setpoints_in_window(
+            _weekday_schedule(), _kst(day=24, hour=12), _kst(day=24, hour=14, minute=30)
+        )
+
+        assert steps == [(_kst(day=24, hour=12), 23)]
+
+    def test_끄기_전환점이_값_없는_칸으로_남는다(self):
+        # 걸러 내면 그 앞 칸의 23도가 다음 칸까지 이어져 꺼진 시간이 켜진 것으로 보인다.
+        steps = _setpoints_in_window(_weekday_schedule(), _kst(day=24, hour=14), _kst(day=24, hour=15))
+
+        assert steps == [(_kst(day=24, hour=14), 23), (_kst(day=24, hour=14, minute=30), None)]
+
+    def test_자정을_넘으면_끄기로_떨어지고_다음_요일_시간표가_연다(self):
+        # 각 요일은 00:00 에 꺼진 상태로 시작한다 — 그 칸을 안 세우면 화면이 월요일 값을
+        # 화요일 아침까지 이어 그려, 같은 시각에 존 목록이 내는 "지금 꺼짐" 과 갈린다.
+        schedules = [_switch(time(7, 0), 23), _switch(time(9, 0), 25, iso_weekday=TUESDAY)]
+
+        steps = _setpoints_in_window(schedules, _kst(day=24, hour=22), _kst(day=25, hour=10))
+
+        assert steps == [
+            (_kst(day=24, hour=22), 23),
+            (_kst(day=25, hour=0), None),
+            (_kst(day=25, hour=9), 25),
+        ]
+
+    def test_자정에_진짜_전환점이_있으면_그것이_이긴다(self):
+        # 같은 순간에 칸이 둘 설 수는 없다. 24시간 매장이 00:00 에 값을 적어 두는 모양이다.
+        schedules = [_switch(time(7, 0), 23), _switch(time(0, 0), 24, iso_weekday=TUESDAY)]
+
+        steps = _setpoints_in_window(schedules, _kst(day=24, hour=22), _kst(day=25, hour=2))
+
+        assert steps == [(_kst(day=24, hour=22), 23), (_kst(day=25, hour=0), 24)]
+
+    def test_시간표가_비면_첫_칸의_값이_없다(self):
+        # 남의 매장 존도 여기로 온다 — 저장소가 빈 목록으로 답하고, 가르는 자리는 창구다.
+        steps = _setpoints_in_window([], _kst(day=24, hour=12), _kst(day=25, hour=12))
+
+        assert steps == [(_kst(day=24, hour=12), None)]
+
+    def test_빈_창은_거절한다(self):
+        # 형제 구간 슬롯과 같은 자리 — 답이 없는 것이 아니라 물음이 안 선 것이다.
+        with pytest.raises(ValueError):
+            _setpoints_in_window(_weekday_schedule(), _kst(day=24, hour=7), _kst(day=24, hour=7))

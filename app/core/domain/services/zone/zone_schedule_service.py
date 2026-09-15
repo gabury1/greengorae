@@ -1,7 +1,8 @@
 """domain · Service — 전환점 목록에서 "그 시각의 설정" 을 읽는다.
 
 어떤 판정을 소유하는가: 어느 슬롯도 `ZoneSchedule` 한 인스턴스로는 답이 안 나온다 — 형제
-전환점 전부를 함께 봐야 *"앞선 마지막"* 도 *"다음"* 도 *"창 안의 마지막"* 도 정해진다.
+전환점 전부를 함께 봐야 *"앞선 마지막"* 도 *"다음"* 도 *"창 안의 마지막"* 도 *"창에 펼친
+계단"* 도 정해진다.
 그래서 엔티티가 아니라 여기가 진다.
 
 **목록을 인자로 안 받고 좌표를 받아 스스로 읽는다.** 어느 슬롯도 존 하나의 전환점 전량이
@@ -12,7 +13,7 @@
 - **시간대 변환이 여기 없다.** 이 레포에서 `ZoneInfo` 를 여는 파일은
   `app.common.clock`(`to_kst`) 하나뿐이고 그 수를 늘리지 않는다. KST 로 접는 것은
   `now` 를 쥔 바깥의 일이고, 여기는 그 결과만 받는다 — 좌표 슬롯은 (요일, 시각) 으로,
-  구간 슬롯(`switch_in_window`)은 이미 접힌 KST datetime 으로 받는다.
+  구간 슬롯(`switch_in_window`·`setpoints_in_window`)은 이미 접힌 KST datetime 으로 받는다.
 - 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
   `domain/models/zone/schedule.py` 모듈 docstring). 채널 어휘로 옮기는 것은 유즈케이스 몫이다.
 
@@ -37,6 +38,11 @@ from uuid import UUID
 
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
+
+# 요일이 바뀌는 자리. 각 요일은 이 시각에 꺼진 상태로 시작하므로(`ZoneSchedule` 모듈
+# docstring) 창을 펼칠 때 그 규칙이 계단 한 칸으로 드러난다 — 리터럴 `time(0, 0)` 을
+# 판정 옆에 두면 그것이 자정인지 그냥 이른 시각인지 읽는 사람이 다시 세야 한다.
+DAY_START = time(0, 0)
 
 
 class ZoneScheduleService:
@@ -177,6 +183,91 @@ class ZoneScheduleService:
                     latest, latest_moment = schedule, moment
             day += timedelta(days=1)
         return latest
+
+    def setpoints_in_window(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        start: datetime,
+        end: datetime,
+    ) -> list[tuple[datetime, int | None]]:
+        """창 `[start, end)` 를 지나는 **설정값 계단 전부** — 시각과 그때부터의 값, 시각 오름차순.
+
+        요일·시각으로만 적힌 전환점을 창 안의 실제 순간으로 옮긴다. 통계 탭 그래프가 실측
+        곡선 위에 계단을 겹쳐 그리는 자리가 쓴다.
+
+        **첫 칸이 언제나 `start` 다.** 창이 시작되는 순간을 지배하던 값을 안 실으면 창
+        왼쪽 끝에서 계단이 어디서 오는지 알 길이 없다 — 창 안에 전환점이 하나도 없으면
+        이 한 칸만 나간다. 그 값의 판정은 `run_of` 가 지고 여기서 술어를 베끼지 않는다.
+
+        **자정이 계단이다.** 각 요일은 00:00 에 꺼진 상태로 시작하므로(`ZoneSchedule` 모듈
+        docstring), 창이 자정을 넘으면 그 순간 값이 끄기로 떨어지고 그 날의 첫 전환점이
+        다시 연다. 그 칸을 안 세우면 화면이 앞 요일의 값을 다음 날 아침까지 이어 그려,
+        같은 시각에 존 목록이 내는 *"지금 꺼짐"*(`run_of`)과 갈린다. 그 자리에 진짜
+        전환점이 있으면 그것이 이기고, 이미 꺼진 채로 자정을 넘으면 세울 계단이 없어
+        아무 칸도 안 선다 — **표에 있는 전환점은 그렇게 안 거른다**: 값이 앞 칸과 같아도
+        그대로 내는 것은 그것이 사장님이 실제로 찍은 자리이기 때문이다.
+
+        **끄기 전환점을 안 거른다** — `setpoint_c` 가 `None` 인 칸도 그대로 나간다. 화면이
+        그 구간을 안 그리는 것과 그 칸이 없는 것은 다르다(`switches_after` 와 같은 자리).
+
+        **조회가 둘이다** — 시작 값은 `run_of` 가 자기 세션에서 읽고, 펼치기는 여기서 한 번
+        더 읽는다. 존 하나의 전환점이라 행 수가 작고, 술어를 베껴 한 번으로 줄이면 *"앞선
+        마지막"* 이 두 곳에 적혀 한쪽만 고치는 날이 온다.
+
+        **시간대를 여기서 안 접는다.** `start`·`end` 는 이미 매장 벽시계(KST)로 접힌 값이어야
+        한다 — 접는 자리는 `now` 를 쥔 바깥이다(모듈 docstring). 요일도 그 값에서 읽으므로
+        UTC 로 넣으면 자정 언저리에 하루가 어긋난다.
+
+        Args:
+            store_id: 경계. 남의 매장 존이면 빈 목록이라 첫 칸의 값이 `None` 이다.
+            zone_id: 펼칠 존.
+            start: 창의 시작. **이 순간의 전환점은 첫 칸에 접힌다** — 따로 세우지 않는다.
+            end: 창의 끝. **이 순간의 전환점은 다음 창 것이라 안 든다.**
+        Returns:
+            `(시각, 설정 온도)` 목록, 시각 오름차순. 첫 칸의 시각은 `start` 이고 값이
+            `None` 이면 그때 꺼져 있었다는 뜻이다.
+        Raises:
+            ValueError: `end` 가 `start` 보다 앞서거나 같으면. 빈 창은 답이 없는 것이 아니라
+                물음이 안 선 것이라 조용히 한 칸으로 접지 않는다(`switch_in_window` 와 같은 자리).
+        """
+        if end <= start:
+            raise ValueError("end must be later than start (빈 창 금지)")
+
+        opening = self.run_of(
+            store_id=store_id, zone_id=zone_id, iso_weekday=start.isoweekday(), at=start.time()
+        )
+        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
+
+        # 셋째 값은 **표에 있는 전환점인가 내가 세운 자정인가** 다. 아래에서 그 둘을 다르게
+        # 다룬다 — 표에 있는 것은 값이 앞 칸과 같아도 그대로 내고(사장님이 실제로 찍은
+        # 전환점이다), 자정은 값을 바꿀 때만 세운다.
+        candidates: list[tuple[datetime, int | None, bool]] = []
+        # 창이 걸치는 날짜를 하루씩 밟는다 — 창이 짧아도 자정을 낀 날은 이틀이 된다
+        # (`switch_in_window` 와 같은 걸음). 그 날짜 위에 (요일, 시각) 을 얹어 실제 순간으로
+        # 만든 뒤 창과 견준다.
+        day = start.date()
+        while day <= end.date():
+            same_day = [s for s in schedules if s.iso_weekday == day.isoweekday()]
+            midnight = datetime.combine(day, DAY_START, tzinfo=start.tzinfo)
+            # 그 자리에 진짜 전환점이 있으면 그것이 이긴다 — 같은 순간에 칸이 둘 설 수 없다.
+            if start < midnight < end and not any(s.at == DAY_START for s in same_day):
+                candidates.append((midnight, None, True))
+            for schedule in same_day:
+                moment = datetime.combine(day, schedule.at, tzinfo=start.tzinfo)
+                if start < moment < end:
+                    candidates.append((moment, schedule.setpoint_c, False))
+            day += timedelta(days=1)
+
+        steps: list[tuple[datetime, int | None]] = [(start, opening.setpoint_c if opening else None)]
+        for moment, setpoint_c, is_midnight in sorted(candidates, key=lambda candidate: candidate[0]):
+            # 이미 꺼져 있는 채로 자정을 넘으면 세울 계단이 없다 — 세우면 빈 시간표 하나가
+            # 값이 같은 칸을 날짜 수만큼 만든다.
+            if is_midnight and steps[-1][1] is None:
+                continue
+            steps.append((moment, setpoint_c))
+        return steps
 
     def switches_after(
         self,

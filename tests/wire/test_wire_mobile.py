@@ -1,6 +1,6 @@
-"""mobile_router 12개 엔드포인트의 wire 스냅샷.
+"""mobile_router 13개 엔드포인트의 wire 스냅샷.
 
-mobile은 12개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+mobile은 13개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
 success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
 그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
 DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
@@ -16,6 +16,8 @@ NOTE 2026-09-15 9 → 11: 점주 앱 시간표 창구 둘(`GET`·`PATCH /mobile/
     열었다(§A).
 NOTE 2026-09-15 11 → 12: 통계 탭 실측 시계열(`GET /mobile/zones/{zone_id}/readings`)을
     열었다(§C-뒤 C5).
+NOTE 2026-09-15 12 → 13: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
+    열었다(§C-뒤 C6).
 """
 
 from __future__ import annotations
@@ -37,7 +39,9 @@ from app.common.dependencies import (
     get_update_mobile_temperature_range_usecase,
     get_zone_readings_usecase,
     get_zone_schedule_usecase,
+    get_zone_setpoint_history_usecase,
 )
+from app.common.clock import KST
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.feedback.create_feedback_usecase import (
     FeedbackReceiptResult,
@@ -58,6 +62,10 @@ from app.core.application.zone.readings.get_zone_readings_usecase import (
     ReadingResolution,
     ZoneReadingSampleResult,
     ZoneReadingSeriesResult,
+)
+from app.core.application.zone.schedule.get_zone_setpoint_history_usecase import (
+    ZoneSetpointHistoryResult,
+    ZoneSetpointStepResult,
 )
 from app.core.application.zone.result.zone_detail_result import ZoneResult
 from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
@@ -489,6 +497,36 @@ def test_wire_mobile_zone_readings(wire_app, client):
     )
 
     assert_wire("mobile_zone_readings", response)
+
+
+# 계단 오버레이. 이 스냅샷의 계약은 셋이다: 첫 칸의 시각이 **창의 시작**이라는 것(창 안에
+# 전환점이 없어도 그 칸이 선다) · 끄기 전환점이 `setpoint_c: null` 로 실린다는 것 · 시각이
+# 매장 벽시계(KST)라 오프셋 `+09:00` 을 달고 나간다는 것. 실측 표본이 UTC 눈금으로 나가는
+# 것과 표기가 갈리지만 같은 시간축 위의 순간이다.
+
+
+def test_wire_mobile_zone_setpoint_history(wire_app, client):
+    stub(
+        wire_app,
+        get_zone_setpoint_history_usecase,
+        ZoneSetpointHistoryResult(
+            zone_id=ZONE_UUID,
+            steps=[
+                # 창의 시작. 전환점이 아니라 그 순간을 지배하던 값이다.
+                ZoneSetpointStepResult(at=datetime(2026, 8, 24, 12, 0, tzinfo=KST), setpoint_c=23),
+                # 끄기 — 값이 `null` 인 칸이고, 화면이 그 구간을 안 그린다.
+                ZoneSetpointStepResult(at=datetime(2026, 8, 24, 14, 30, tzinfo=KST), setpoint_c=None),
+                ZoneSetpointStepResult(at=datetime(2026, 8, 24, 16, 0, tzinfo=KST), setpoint_c=25),
+            ],
+        ),
+    )
+
+    response = client.get(
+        f"/api/v1/mobile/zones/{ZONE_ID}/setpoint-history",
+        params={"from": "2026-08-24T12:00:00+09:00", "to": "2026-08-24T18:00:00+09:00"},
+    )
+
+    assert_wire("mobile_zone_setpoint_history", response)
 
 
 GROUP_ID = "019700aa-0000-7000-8000-000000000051"
