@@ -20,7 +20,7 @@
    결함이고(`675507e`) 그때 배운 것은 *"픽스처가 UTC 요일을 그대로 쓰면 그 결함을 원리적으로
    못 잡는다"* 였다. 그래서 이 파일의 기준 시각은 **UTC 와 KST 의 요일이 갈리는 자리**에 둔다.
 8. **끄기는 전원 끄기 하나로 나간다** — 온도를 안 싣는다.
-9. **자정 행이 빠진 존은 관측 로그로 나간다.** 그 존과 *"자정이 끄기"* 인 존은 쏘는 값이
+9. **고를 전환점이 하나도 없는 틱은 관측 로그로 나간다.** 그 존과 *"자정이 끄기"* 인 존은 쏘는 값이
    같아(둘 다 끄기) 명령만 보아서는 안 갈린다 — 안전하게 실패하는 것과 실패한 줄 모르는
    것은 다르다. 발사 자체는 끄기로 그대로 진행한다.
 
@@ -373,7 +373,7 @@ class TestDayStart:
         missing = [
             record._obs
             for record in caplog.records
-            if getattr(record, "_obs", {}).get("event") == "zone_schedule_dispatch_day_start_missing"
+            if getattr(record, "_obs", {}).get("event") == "zone_schedule_dispatch_run_missing"
         ]
         assert len(missing) == 1
         assert missing[0]["payload"]["zone_id"] == str(ZONE_ID)
@@ -389,7 +389,7 @@ class TestDayStart:
             await bench.usecase.execute()
 
         events = [getattr(record, "_obs", {}).get("event") for record in caplog.records]
-        assert "zone_schedule_dispatch_day_start_missing" not in events
+        assert "zone_schedule_dispatch_run_missing" not in events
 
     @pytest.mark.asyncio
     async def test_전날_마지막_켜기는_자정을_안_넘어온다(self):
