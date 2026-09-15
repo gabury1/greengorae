@@ -118,9 +118,19 @@ class ZoneScheduleOp(BaseModel):
         뜻이다 — 조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다. 메모도
         같은 자리다: 지우는 편집에 메모가 실려 오면 화면은 *"고쳤다"* 를 보낸 것이다.
 
+        🔴 **새로 앉히는 좌표는 분 눈금이어야 한다.** 점주가 화면에서 고르는 눈금이 분이고,
+        피드백이 세우는 좌표도 분으로 자른다(`create_feedback_usecase`). 초가 실린 좌표를
+        받으면 `00:00:00.000001` 같은 값이 `DAY_START` 와 **다른 좌표**가 되어 자정 가드를
+        지나가고, 그 요일에 자정 행이 둘이 된다 — `run_of` 가 `at <= 지금` 으로 고르므로 그
+        둘째 행이 자정 직후를 지배한다. 존마다 이레의 자정 칸이 하나씩이라는 불변식이 편집
+        창구로 깨지는 자리다(2026-09-16 실측).
+
+        ⚠️ **가리키는 좌표(`at`)는 안 막는다.** 초가 실린 옛 행이 이미 앉아 있으면 그것을
+        지우거나 고치려면 그 좌표를 그대로 보내야 한다. 막으면 손댈 수 없는 행이 된다.
+
         Raises:
             ValueError: `DELETE` 가 `to_*` 나 `setpoint_c`·`memo` 를, `CREATE` 가 `to_*` 를
-                실었으면.
+                실었으면. 새로 앉히는 좌표에 초·마이크로초가 실렸으면.
         """
         if self.op is ScheduleOpKind.DELETE and (
             self.to_iso_weekday is not None
@@ -131,6 +141,9 @@ class ZoneScheduleOp(BaseModel):
             raise ValueError("DELETE 편집은 옮길 좌표나 설정 온도·메모를 싣지 않습니다")
         if self.op is ScheduleOpKind.CREATE and (self.to_iso_weekday is not None or self.to_at is not None):
             raise ValueError("CREATE 편집은 옮길 좌표를 싣지 않습니다 — 세울 자리가 곧 좌표입니다")
+        planted = self.at if self.op is ScheduleOpKind.CREATE else self.to_at
+        if planted is not None and (planted.second or planted.microsecond):
+            raise ValueError("전환점은 분 단위로만 세웁니다 — 초를 뺀 HH:MM 으로 보내 주세요")
         return self
 
 

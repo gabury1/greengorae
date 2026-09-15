@@ -366,6 +366,42 @@ def test_DELETE_편집은_설정_온도를_못_싣는다():
         ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=OPEN, setpoint_c=23)
 
 
+def test_새로_세우는_좌표에_초가_실리면_거절한다():
+    """점주가 고르는 눈금은 분이고, 피드백이 세우는 좌표도 분으로 자른다."""
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=time(7, 0, 30), setpoint_c=23)
+
+
+def test_자정에_한_틱_붙은_좌표도_거절한다():
+    """**이레의 자정 칸이 하나씩**이라는 불변식이 여기서 깨진다.
+
+    `00:00:00.000001` 은 `DAY_START` 와 다른 좌표라 자정 가드를 지나간다. 그러면 그 요일에
+    자정 행이 둘이 되고, `run_of` 가 `at <= 지금` 으로 고르므로 **둘째 행이 자정 직후를
+    지배한다** — 점주가 자정 칸을 켜기로 돌려 둬도 그 값이 안 나간다.
+    """
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=time(0, 0, 0, 1), setpoint_c=23)
+
+
+def test_옮길_자리에_초가_실려도_거절한다():
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(
+            op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=OPEN, to_at=time(8, 0, 15), setpoint_c=23
+        )
+
+
+def test_초가_실린_옛_행은_가리킬_수_있다():
+    """가리키는 좌표까지 막으면 **손댈 수 없는 행**이 된다.
+
+    절삭이 들어오기 전에 앉은 행이 실제로 있다(무대에서 `03:30:35.072171` 관측). 그것을
+    지우거나 고치려면 그 좌표를 그대로 보내야 한다.
+    """
+    stale = time(3, 30, 35, 72171)
+
+    ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=stale)
+    ZoneScheduleOp(op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=stale, setpoint_c=23)
+
+
 def test_DELETE_편집은_메모도_못_싣는다():
     """지우는 편집에 메모가 실려 오면 화면은 *"고쳤다"* 를 보낸 것이다."""
     with pytest.raises(ValidationError):
