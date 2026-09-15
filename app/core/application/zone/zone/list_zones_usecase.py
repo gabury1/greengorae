@@ -7,23 +7,24 @@
 둘을 함께 두는 것은 존 필드가 하나 늘 때 짝을 한 파일에서 보게 하기 위해서다.
 """
 
-from datetime import datetime
+from datetime import datetime, time
 from typing import Callable
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.common.clock import utc_now
+from app.common.clock import to_kst, utc_now
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
-from app.core.ports.contracts.zone import ZoneWithModeView
+from app.core.ports.contracts.zone import ZoneScheduleRunView, ZoneWithModeView
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
+from app.core.ports.queries.zone_schedule_queries import ZoneScheduleQueries
 
 
 # 대표 온도를 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
@@ -84,20 +85,35 @@ class ZoneListItemResult(BaseModel):
     # 그쪽 계약이 바뀐다. 이 값을 그리는 화면은 점주 앱뿐이므로, 모바일 갈래가 속성으로
     # 읽어 자기 칸(`MobileZoneListItemResult.temperature_c`)에 옮겨 담는다.
     temperature_c: float | None = Field(default=None, exclude=True)
+    # 지금 도는 시간표 구간의 설정 온도(℃). `None` 은 *"지금은 냉방을 안 하는 구간"* 이다.
+    # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
+    setpoint_c: int | None = Field(default=None, exclude=True)
+    # 그 요일에 올 다음 전환점의 시각(매장 벽시계). `None` 은 *"그 요일 끝까지 안 바뀜"* 이다.
+    # 역시 직렬화에서 뺀다 — 점주 앱 갈래만 이 값을 그린다.
+    next_switch_at: time | None = Field(default=None, exclude=True)
 
     @classmethod
     def of(
         cls,
         detail: ZoneDetailResult,
         badge: ZoneModeBadgeResult,
+        *,
         temperature_c: float | None,
+        setpoint_c: int | None,
+        next_switch_at: time | None,
     ) -> "ZoneListItemResult":
-        """존 상세와 배지, 대표 온도를 한 줄로 합친다."""
+        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 셋을 한 줄로 합친다.
+
+        **값 셋은 키워드로 받는다** — 전부 `Optional` 이라 위치로 세면 순서가 어긋나도
+        타입이 안 걸러 준다(온도와 설정값이 자리를 바꾸면 화면만 이상해진다).
+        """
         return cls(
             zone=detail.zone,
             aircons=detail.aircons,
             operation_mode=badge,
             temperature_c=temperature_c,
+            setpoint_c=setpoint_c,
+            next_switch_at=next_switch_at,
         )
 
 
@@ -170,6 +186,16 @@ class MobileZoneListItemResult(BaseModel):
     # **대시보드 한 줄에는 이 칸이 없다** — 그쪽 응답 계약을 안 건드리기로 한 자리다
     # (`ZoneListItemResult.temperature_c` 의 `exclude`).
     temperature_c: float | None = None
+    # 지금 도는 시간표 구간의 설정 온도(℃) — 홈 B 의 *"지금 26℃로 돌고 있어요"* 가 이 값이다.
+    # **`None` 은 "지금은 냉방을 안 하는 구간"** 이고, 앱은 그때 그 줄을 *"지금은 꺼져
+    # 있어요"* 로 바꿔 그린다. 아래 칸이 비는 것과 뜻이 다르다.
+    setpoint_c: int | None = None
+    # 그 요일에 올 다음 전환점의 시각 — *"오후 10시에 꺼져요"* 가 이 값이다. 매장
+    # 벽시계(KST)의 시각이고 날짜가 안 붙는다(전환점은 요일에 매인 값이다).
+    #
+    # **`None` 은 "그 요일 끝까지 안 바뀜"** 이다 — 위 칸이 비는 것(지금 꺼짐)과 뜻이
+    # 다르므로 한 칸으로 합치지 않는다. 자정을 넘겨 찾지 않는다.
+    next_switch_at: time | None = None
 
     @classmethod
     def of(cls, item: ZoneListItemResult) -> "MobileZoneListItemResult":
@@ -181,6 +207,8 @@ class MobileZoneListItemResult(BaseModel):
             aircons=[MobileZoneAirconResult.of(aircon) for aircon in item.aircons],
             operation_mode=item.operation_mode,
             temperature_c=item.temperature_c,
+            setpoint_c=item.setpoint_c,
+            next_switch_at=item.next_switch_at,
         )
 
 
@@ -217,6 +245,7 @@ class ListZonesUsecase:
         zone_queries: ZoneQueries,
         zone_mode_queries: ZoneModeQueries,
         store_queries: StoreQueries,
+        zone_schedule_queries: ZoneScheduleQueries,
         zone_mode_service: ZoneModeService,
         clock: Callable[[], datetime] = utc_now,
     ):
@@ -232,6 +261,11 @@ class ListZonesUsecase:
         # 얹지 않은 것은 그 리딩이 존이 아니라 에어컨에 달려 있어서고(`aircons.zone_id` 로
         # 묶는다), 이 조회가 이미 매장 전체를 한 번에 내므로 존마다 묻는 자리가 안 생긴다.
         self.store_queries = store_queries
+        # 시간표 축도 **조회 포트**로 받는다 — 정본 포트(`ZoneScheduleRepository`)를 지나는
+        # 도메인 서비스(`ZoneScheduleService`)는 존 하나씩 읽으므로 목록에서 쓰면 N+1 이고,
+        # 그 N 은 화면이 그리는 존 수 그대로다. 그 포트가 존별 판정을 매장 단위 문장으로
+        # 내려 둔 것이 이 조회다(`ZoneScheduleQueries` 모듈 docstring).
+        self.zone_schedule_queries = zone_schedule_queries
         # 판정도 함께 받는다 — 조회에 없는 존의 배지를 그 판정에게 물어 받는다(`_badge`).
         self.zone_mode_service = zone_mode_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
@@ -246,7 +280,9 @@ class ListZonesUsecase:
         3. 같은 매장의 존별 현재 모드를 **한 번에** 조회해 존 축으로 접는다 — 존마다
            물으면 N+1 이고 그 N 은 화면이 그리는 존 수 그대로다.
         4. 같은 매장의 에어컨별 최신 리딩을 **한 번에** 조회해 존별 대표 온도로 접는다.
-        5. 하나씩 결과 타입으로 옮겨 봉투에 담는다.
+        5. 그 시각을 매장 벽시계로 접어(`to_kst`) 존별 지금 구간·다음 전환을 **한 번에**
+           조회한다 — 요일과 시각이 판정 좌표라 UTC 로 물으면 자정 언저리에 하루가 어긋난다.
+        6. 하나씩 결과 타입으로 옮겨 봉투에 담는다.
 
         존이 없는 매장은 빈 목록이다 — 정상이라 예외로 올리지 않는다. **없는 매장도 빈
         목록**이다: 존재 판정은 조회 갈래의 일이 아니다(`ZoneQueries` 계약).
@@ -256,6 +292,10 @@ class ListZonesUsecase:
 
         대표 온도는 배정 에어컨의 **stale 아닌** 최신 리딩들의 산술 평균이고 소수 첫째
         자리에서 반올림한다. 셀 것이 하나도 없는 존은 `None` 이다 — 화면이 `--` 를 그린다.
+
+        설정값과 다음 전환은 **비는 뜻이 서로 다르다.** `setpoint_c` 가 비면 *"지금은 냉방을
+        안 하는 구간"* 이고, `next_switch_at` 이 비면 *"그 요일 끝까지 안 바뀜"* 이다 — 한
+        줄에서 둘 다 빌 수 있고 그것도 정상이다(시간표를 아직 안 짠 존).
 
         Args:
             store_id: 목록의 경계가 되는 매장.
@@ -272,16 +312,22 @@ class ListZonesUsecase:
             for view in self.zone_mode_queries.find_modes_by_store(store_id=store_id, now=now)
         }
         temperatures = self._temperatures(store_id, now)
-        return ZoneListResult(
-            items=[
+        runs = self._runs(store_id, now)
+        items: list[ZoneListItemResult] = []
+        for view in views:
+            # 시간표가 빈 존은 키가 없다 — 그 존의 답은 *"지금 꺼짐 · 다음 전환 없음"* 이라
+            # 두 칸이 모두 빈 줄과 같다(그 계약은 `ZoneScheduleQueries` 가 든다).
+            run = runs.get(view.zone.id)
+            items.append(
                 ZoneListItemResult.of(
                     ZoneDetailResult.of(view),
                     self._badge(badges, view.zone.id, now),
-                    temperatures.get(view.zone.id),
+                    temperature_c=temperatures.get(view.zone.id),
+                    setpoint_c=run.setpoint_c if run is not None else None,
+                    next_switch_at=run.next_switch_at if run is not None else None,
                 )
-                for view in views
-            ]
-        )
+            )
+        return ZoneListResult(items=items)
 
     def _temperatures(self, store_id: UUID, now: datetime) -> dict[UUID, float]:
         """존별 대표 온도 — 매장 에어컨 리딩을 한 번 읽어 존 축으로 접는다.
@@ -306,6 +352,23 @@ class ListZonesUsecase:
         return {
             zone_id: round(sum(values) / len(values), TEMPERATURE_DECIMALS)
             for zone_id, values in readings.items()
+        }
+
+    def _runs(self, store_id: UUID, now: datetime) -> dict[UUID, ZoneScheduleRunView]:
+        """존별 지금 구간 — 매장 시간표를 한 번 읽어 존 축으로 접는다. KST 로 접는 자리다.
+
+        갈라 둔 것은 `execute` 의 조립부에 시간대 변환이 섞이면 그 식이 안 읽히기 때문이다.
+        시각은 `execute` 가 쥔 것을 그대로 받는다 — 여기서 다시 읽으면 배지·대표 온도와
+        한 목록 안에서 다른 시각을 본다.
+        """
+        # 앱 시계는 UTC 고 전환점 좌표는 매장 벽시계다 — `ZoneInfo` 를 여는 파일은
+        # `app.common.clock` 하나뿐이라 그 변환을 빌려 쓴다(그 모듈 §8).
+        wall = to_kst(now)
+        return {
+            view.zone_id: view
+            for view in self.zone_schedule_queries.find_runs_by_store(
+                store_id=store_id, iso_weekday=wall.isoweekday(), at=wall.time()
+            )
         }
 
     def _badge(

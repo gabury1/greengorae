@@ -14,7 +14,7 @@ NOTE `FakeZoneQueries` 를 이 파일에 두고 `tests/conftest.py` 로 안 올�
     움직이기 때문이고, 그 공유는 conftest 밖에서 못 세운다.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from typing import Optional
 from uuid import UUID, uuid4
@@ -45,12 +45,19 @@ from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
+from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.ports.contracts.store import StoreAirconSnapshotView
-from app.core.ports.contracts.zone import ZoneWithAirconsView, ZoneWithModeView
+from app.core.ports.contracts.zone import (
+    ZoneScheduleRunView,
+    ZoneWithAirconsView,
+    ZoneWithModeView,
+)
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
+from app.core.ports.queries.zone_schedule_queries import ZoneScheduleQueries
 from tests.conftest import FakeDeviceRepository, FakeZoneRepository, FakeStoreQueries, make_aircon
 
 # `member_id` 는 회원 UUID 의 문자열 표기다 — 감사의 행위자가 그것을 UUID 로 되돌려 받으므로
@@ -122,6 +129,49 @@ class FakeZoneModeQueries(ZoneModeQueries):
         )
 
 
+class FakeZoneScheduleQueries(ZoneScheduleQueries):
+    """시간표 조회 포트 대역 — 심은 전환점을 **도메인 판정에 물어** 투영을 세운다.
+
+    실물도 같은 술어를 문장으로 옮긴 것이라(`PostgresZoneScheduleQueries`), 여기서 판정을
+    손으로 다시 짜면 대역만 아는 세상이 생긴다. 그래서 *"지금 구간"* 과 *"다음 전환"* 을
+    `ZoneScheduleService` 에게 묻는다 — 그 서비스가 읽는 정본 포트 자리에 이 대역이 직접
+    서고(`find_all`), 존 하나씩 읽는 그 모양이 목록에서 N+1 이 되는 것이 이 조회가 선 이유다.
+
+    **답이 없는 존은 줄이 안 선다** — 실물 계약이 그렇다(`ZoneScheduleQueries` docstring).
+    """
+
+    def __init__(self, repository: FakeZoneRepository):
+        self.repository = repository
+        self.schedules: dict[UUID, list[ZoneSchedule]] = {}
+        self.service = ZoneScheduleService(self)
+        # 목록이 이 포트를 몇 번 묻는가. 존 수만큼 늘면 N+1 이라 화면이 그리는 존 수만큼
+        # 문장이 나간다 — 그것을 재는 자리가 아래 테스트 하나다.
+        self.calls = 0
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        """정본 포트의 읽기 슬롯 — 판정이 이 자리를 지난다(대역이 두 역을 겸한다)."""
+        return list(self.schedules.get(zone_id, []))
+
+    def find_runs_by_store(self, *, store_id: UUID, iso_weekday: int, at: time) -> list[ZoneScheduleRunView]:
+        self.calls += 1
+        views = []
+        for zone in self.repository.find_all(store_id=store_id):
+            run = self.service.run_of(store_id=store_id, zone_id=zone.id, iso_weekday=iso_weekday, at=at)
+            upcoming = self.service.next_switch(
+                store_id=store_id, zone_id=zone.id, iso_weekday=iso_weekday, at=at
+            )
+            if run is None and upcoming is None:
+                continue
+            views.append(
+                ZoneScheduleRunView(
+                    zone_id=zone.id,
+                    setpoint_c=run.setpoint_c if run is not None else None,
+                    next_switch_at=upcoming.at if upcoming is not None else None,
+                )
+            )
+        return views
+
+
 @pytest.fixture
 def store_id() -> UUID:
     return uuid4()
@@ -159,6 +209,8 @@ def world(
         "mode_queries": FakeZoneModeQueries(fake_zone_repo),
         # 매장 축 조회 — 목록 창구가 존 대표 온도의 재료를 여기서 읽는다.
         "store_queries": fake_store_queries,
+        # 시간표 축 조회 — *"지금 몇 도로 돌고 언제 바뀌나"* 가 여기서 온다.
+        "schedule_queries": FakeZoneScheduleQueries(fake_zone_repo),
         "repo": fake_zone_repo,
         "aircon_repo": fake_repo,
         "aircons": aircons,
@@ -172,15 +224,16 @@ def audit_records(caplog, event: str) -> list:
 
 
 def _list(world, store_id, *, now=NOW):
-    """목록 창구 — 조회 포트 **셋**(존 · 모드 · 매장)과 판정 하나를 받는다.
+    """목록 창구 — 조회 포트 **넷**(존 · 모드 · 매장 · 시간표)과 판정 하나를 받는다.
 
-    시각은 배지 판정과 대표 온도의 stale 판정이 함께 쓴다 — 한 값이라야 목록 안에서 안
-    어긋난다.
+    시각은 배지 판정 · 대표 온도의 stale 판정 · 시간표 좌표가 함께 쓴다 — 한 값이라야
+    목록 안에서 안 어긋난다. 시간표만 그 값을 매장 벽시계로 접어 쓴다.
     """
     return ListZonesUsecase(
         world["queries"],
         world["mode_queries"],
         world["store_queries"],
+        world["schedule_queries"],
         ZONE_MODE_SERVICE,
         clock=lambda: now,
     ).execute(store_id)
@@ -476,6 +529,121 @@ def test_점주_앱_한_줄이_대표_온도를_싣고_대시보드_한_줄은_�
 
     assert folded.items[0].temperature_c == 24.0
     assert "temperature_c" not in listed.items[0].model_dump()
+
+
+# 지금 설정값과 다음 전환 — 목록 한 줄이 *"지금 26℃로 돌고 있어요 / 오후 10시에 꺼져요"*
+# 두 줄을 든다.
+#
+# **비는 뜻이 둘이라 칸도 둘이다.** 설정값이 비면 지금은 냉방을 안 하는 구간이고, 다음
+# 전환이 비면 그 요일 끝까지 안 바뀐다 — 한 칸으로 합치면 화면이 두 문장을 못 가른다.
+# 좌표는 매장 벽시계(KST)다: `NOW`(UTC 09:00)는 금요일 18:00 이고 그때 요일은 5 다.
+
+KST_WEEKDAY_OF_NOW = 5  # `NOW` 를 KST 로 접은 요일 — 금요일이다
+# UTC 로는 아직 금요일이지만 KST 로는 토요일 00:30 인 시각. 요일을 어느 시계로 읽는지가
+# 이 한 값에서 갈린다.
+MIDNIGHT_CROSSING = datetime(2026, 8, 14, 15, 30, 0, tzinfo=timezone.utc)
+
+
+def _switch(zone_id, iso_weekday, at, setpoint_c):
+    """전환점 하나 — 대역에 심을 재료다. 끄기는 `setpoint_c=None` 이다."""
+    return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+
+
+def test_지금_도는_구간의_설정값과_다음_전환_시각을_함께_낸다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(22, 0), None),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert (item.setpoint_c, item.next_switch_at) == (26, time(22, 0))
+
+
+def test_꺼진_구간이면_설정값만_비고_다음_전환은_남는다(world, store_id):
+    """*"지금은 꺼져 있고 밤 10시에 켜져요"* — 두 칸이 서로 독립이라야 나오는 문장이다."""
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(12, 0), None),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(22, 0), 26),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.setpoint_c is None
+    assert item.next_switch_at == time(22, 0)
+
+
+def test_그_요일_마지막_전환점_뒤면_다음_전환만_없다(world, store_id):
+    """자정을 넘겨 찾지 않는다 — 다음 날은 그 날의 시간표가 연다."""
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        # 다음 날 이른 전환점이 있어도 오늘의 "다음" 으로 끌어오지 않는다.
+        _switch(zone.id, KST_WEEKDAY_OF_NOW + 1, time(6, 0), 24),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.setpoint_c == 26
+    assert item.next_switch_at is None
+
+
+def test_시간표가_빈_존은_둘_다_없다(world, store_id):
+    """존을 먼저 열고 시간표를 나중에 짜는 것이 실제 순서다 — 빈 시간표가 정상 상태다."""
+    _open_zone(world, store_id)
+
+    item = _list(world, store_id).items[0]
+
+    assert (item.setpoint_c, item.next_switch_at) == (None, None)
+
+
+def test_요일과_시각을_매장_벽시계로_읽는다(world, store_id):
+    """UTC 로 물으면 자정 언저리에 하루가 어긋나 어제 시간표가 화면에 뜬다.
+
+    `MIDNIGHT_CROSSING` 은 UTC 로 금요일 15:30 이고 KST 로 토요일 00:30 이다. 금요일 값을
+    집으면 23:00 이 아직 안 왔으니 *"지금 꺼짐 · 다음 23:00"* 이 나온다.
+    """
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(23, 0), 20),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW + 1, time(0, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW + 1, time(9, 0), None),
+    ]
+
+    item = _list(world, store_id, now=MIDNIGHT_CROSSING).items[0]
+
+    assert item.setpoint_c == 26
+    assert item.next_switch_at == time(9, 0)
+
+
+def test_존이_셋이어도_시간표를_한_번만_묻는다(world, store_id):
+    """존마다 물으면 그 문장 수가 화면이 그리는 존 수 그대로 늘어난다."""
+    for name in ("라운지", "홀", "테라스"):
+        _open_zone(world, store_id, name)
+
+    listed = _list(world, store_id)
+
+    assert len(listed.items) == 3
+    assert world["schedule_queries"].calls == 1
+
+
+def test_점주_앱_한_줄이_설정값과_다음_전환을_싣고_대시보드_한_줄은_안_싣는다(world, store_id):
+    """새 값 둘도 모바일 갈래에만 나간다 — 대시보드 응답 모양은 이 작업으로 안 바뀐다."""
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(22, 0), None),
+    ]
+
+    listed = _list(world, store_id)
+    folded = MobileZoneListResult.of(listed)
+
+    assert (folded.items[0].setpoint_c, folded.items[0].next_switch_at) == (26, time(22, 0))
+    dumped = listed.items[0].model_dump()
+    assert "setpoint_c" not in dumped
+    assert "next_switch_at" not in dumped
 
 
 def test_상세가_배정_0대인_존도_낸다(world, store_id):

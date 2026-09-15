@@ -73,6 +73,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import
 from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
     PostgresZoneModeQueries,
 )
+from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
+    PostgresZoneScheduleQueries,
+)
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
@@ -490,6 +493,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 조정 폭과 방향(*"덥다 → 1도 낮춘다"*)의 소유자. 재료가 값뿐이라 포트를 안 든다.
     feedback_adjust_service = FeedbackAdjustService()
     zone_schedule_change_queries = PostgresZoneScheduleChangeQueries(session_factory)
+    # 시간표에도 조회 구현이 따로 선다 — 정본(`PostgresZoneScheduleRepository`)은 존 하나의
+    # 전환점을 주고받는 자리라, 존 N개의 지금 구간을 목록 화면에 실으려면 N+1 이 된다.
+    zone_schedule_queries = PostgresZoneScheduleQueries(session_factory)
     # 페어링 판정의 정본. 포트를 안 든다 — 조회는 `NodeService` 가 하고 여기는 그 결과와
     # 요청 목록만 본다(그 서비스 docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에
     # 넘긴다: 단건 판정은 `NodeService` 가 조회와 엮어 부르고, 배치 판정은 창구가 직접 묻는다.
@@ -781,12 +787,18 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         # 추적 창구는 조회 포트 하나만 받는다 — 읽기뿐이라 쓰기 경계가 없다.
         list_zone_schedule_changes_usecase=ListZoneScheduleChangesUsecase(zone_schedule_change_queries),
-        # 목록은 조회 포트 **셋**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
+        # 목록은 조회 포트 **넷**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
         # (`ZoneModeQueries` docstring), 배지를 그리려면 한 창구가 둘을 함께 읽어야 한다.
         # 셋째는 매장 축 조회다 — 존 대표 온도의 재료인 에어컨별 최신 리딩이 거기서 온다.
-        # 판정까지 넷인 것은 모드 조회에 없는 존의 배지를 도메인에 물어 받기 때문이다.
+        # 넷째가 시간표 조회다 — *"지금 몇 도로 돌고 언제 바뀌나"* 를 존마다 물으면 그 수가
+        # 화면이 그리는 존 수만큼 늘어난다(`ZoneScheduleQueries` docstring).
+        # 판정까지 다섯인 것은 모드 조회에 없는 존의 배지를 도메인에 물어 받기 때문이다.
         list_zones_usecase=ListZonesUsecase(
-            zone_queries, zone_mode_queries, store_queries, zone_mode_service
+            zone_queries,
+            zone_mode_queries,
+            store_queries,
+            zone_schedule_queries,
+            zone_mode_service,
         ),
         # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
         # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.
