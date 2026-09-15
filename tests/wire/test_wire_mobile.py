@@ -7,6 +7,8 @@ DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에
 
 NOTE 2026-08-24 9 → 8: 되돌리기(`POST /mobile/schedule-changes/{group_id}/revert`)를
     제품에서 뺐다. 스냅샷 파일(`mobile_revert_schedule_change.json`)도 함께 지웠다.
+NOTE 2026-09-15 8 → 10: 점주 앱 시간표 창구 둘(`GET`·`PATCH /mobile/zones/{zone_id}/schedule`)을
+    열었다(1C-M2-S §A).
 """
 
 from __future__ import annotations
