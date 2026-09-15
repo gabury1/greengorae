@@ -35,7 +35,7 @@ from app.core.ports.repositories.zone_repository import ZoneRepository
 # 1000 인 근거는 화면이 실제로 그리는 폭이다 — 점주 앱의 그래프는 폰 한 화면이라 가로
 # 픽셀이 400 언저리고, 그보다 촘촘한 표본은 화면에서 겹쳐 사라진다. 두 배 남짓 여유를
 # 둔 것은 가로로 눕혀 보거나 태블릿으로 보는 경우다. 이 수가 곧 허용 창의 넓이를 정한다:
-# 30분 해상도면 약 20일, 1시간이면 약 41일, 3시간이면 넉 달이 넘는다.
+# 30분 해상도면 약 20일, 1시간이면 약 41일, 3시간이면 넉 달, 하루면 두 해가 넘는다.
 MAX_SAMPLES = 1000
 
 # 표본 값을 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
@@ -45,12 +45,20 @@ READING_DECIMALS = 1
 
 
 class ReadingResolution(str, Enum):
-    """그래프 눈금의 폭 — **셋으로 닫힌 집합**이다. 그 밖의 값은 창구에서 422 다.
+    """그래프 눈금의 폭 — **넷으로 닫힌 집합**이다. 그 밖의 값은 창구에서 422 다.
 
     열어 두지 않는 이유가 둘이다. 임의의 분 수를 받으면 (1) 표본 수 상한이 실질적으로
     풀린다 — 1분 해상도로 하루를 물으면 1440 표본이고, 상한이 그것을 막더라도 창마다
     "얼마까지 되나" 가 달라져 화면이 규칙을 못 배운다. (2) 캐시나 사전 집계를 나중에 얹을
     때 눈금이 열려 있으면 얹을 자리가 없다.
+
+    **`1d` 는 화면이 한 달을 그리는 자리다**(은수 2026-09-15). 셋만 두면 한 달의 최대 눈금이
+    3시간이라 240 표본이 되는데, 그것으로도 선은 그려지지만 사장님이 한 달을 볼 때 묻는 것은
+    *"날마다 몇 도였나"* 라 눈금이 하루여야 그 물음과 짝이 맞는다.
+
+    눈금의 경계는 **창 시작(`from`)이 정한다** — 조회가 `date_bin` 의 origin 에 그 값을
+    넣는다(`PostgresReadingSeriesQueries` 모듈 docstring). 그래서 `1d` 로 물어도 자정 경계가
+    UTC 로 밀리지 않는다: 부르는 쪽이 `from` 을 매장 벽시계의 자정으로 주면 거기서부터 잘린다.
 
     값이 곧 질의 파라미터의 글자다 — 개명은 API 계약 변경이다.
     """
@@ -58,6 +66,7 @@ class ReadingResolution(str, Enum):
     MINUTES_30 = "30m"
     HOUR_1 = "1h"
     HOURS_3 = "3h"
+    DAY_1 = "1d"
 
     @property
     def bucket(self) -> timedelta:
@@ -71,6 +80,7 @@ _BUCKETS = {
     ReadingResolution.MINUTES_30: timedelta(minutes=30),
     ReadingResolution.HOUR_1: timedelta(hours=1),
     ReadingResolution.HOURS_3: timedelta(hours=3),
+    ReadingResolution.DAY_1: timedelta(days=1),
 }
 
 

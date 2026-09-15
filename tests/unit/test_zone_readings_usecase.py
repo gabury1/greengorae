@@ -143,10 +143,11 @@ def test_values_are_rounded_to_one_decimal():
         (ReadingResolution.MINUTES_30, timedelta(minutes=30)),
         (ReadingResolution.HOUR_1, timedelta(hours=1)),
         (ReadingResolution.HOURS_3, timedelta(hours=3)),
+        (ReadingResolution.DAY_1, timedelta(days=1)),
     ],
 )
 def test_resolution_reaches_the_query_as_a_bucket_width(resolution, expected):
-    """조회는 이름이 아니라 폭을 받는다 — 셋 다 제 폭으로 간다."""
+    """조회는 이름이 아니라 폭을 받는다 — 넷 다 제 폭으로 간다."""
     usecase, queries = _world()
 
     usecase.execute(
@@ -358,9 +359,9 @@ def _ok_usecase():
     )
 
 
-@pytest.mark.parametrize("sent", ["30m", "1h", "3h"])
-def test_the_three_resolutions_are_accepted(sent):
-    """닫힌 집합 셋은 그대로 유즈케이스에 닿는다."""
+@pytest.mark.parametrize("sent", ["30m", "1h", "3h", "1d"])
+def test_the_closed_set_resolutions_are_accepted(sent):
+    """닫힌 집합 넷은 그대로 유즈케이스에 닿는다."""
     usecase = _ok_usecase()
 
     response = _client(usecase).get(
@@ -372,7 +373,7 @@ def test_the_three_resolutions_are_accepted(sent):
     assert usecase.calls[0]["resolution"] is ReadingResolution(sent)
 
 
-@pytest.mark.parametrize("sent", ["5m", "1d", "60", ""])
+@pytest.mark.parametrize("sent", ["5m", "2d", "60", ""])
 def test_a_resolution_outside_the_closed_set_is_422(sent):
     """셋 밖의 해상도는 모양 거절이다 — 유즈케이스에 닿지도 않는다."""
     usecase = _ok_usecase()
@@ -437,3 +438,19 @@ def test_the_default_resolution_is_one_hour():
 
     assert response.status_code == 200, response.text
     assert usecase.calls[0]["resolution"] is ReadingResolution.HOUR_1
+
+
+def test_a_month_passes_at_day_resolution():
+    """한 달을 하루 눈금으로 물으면 지나간다 — `1d` 가 그 창을 위해 있다.
+
+    셋만 있던 때는 한 달의 최대 눈금이 3시간이라 240 표본이었다. 상한에 걸리지는 않았지만
+    사장님이 한 달을 볼 때 묻는 것은 *"날마다 몇 도였나"* 라 눈금이 하루여야 짝이 맞는다.
+    """
+    usecase, queries = _world()
+    end = NOW + timedelta(days=30)
+
+    usecase.execute(
+        store_id=STORE_ID, zone_id=ZONE_ID, start=NOW, end=end, resolution=ReadingResolution.DAY_1
+    )
+
+    assert queries.calls[-1]["bucket"] == timedelta(days=1)
