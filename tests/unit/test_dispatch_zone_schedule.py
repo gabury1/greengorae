@@ -1,19 +1,19 @@
 """application/control — 존 시간표 발사 유즈케이스(5분 틱 한 번)의 경계 테스트.
 
-여기서 못박는 것은 **"안 쏘는 것"** 이 넷, "쏘는 것" 이 넷이다.
+여기서 못박는 것은 **"안 쏘는 것"** 이 셋, "쏘는 것" 이 다섯이다.
 
-1. **시간표가 아예 비면 아무것도 안 쏜다.** 존이 `ACTIVE`·`AUTO` 여도 자동으로 따를 규칙이
-   없다는 뜻이다 — 거기에 끄기를 쏘면 사장님이 리모컨으로 켠 것을 5분마다 끄게 된다.
-2. **`AUTO` 가 아닌 존은 건너뛴다.** 자동을 끄는 창구가 `zone_operation_modes` 하나라는
+1. **`AUTO` 가 아닌 존은 건너뛴다.** 자동을 끄는 창구가 `zone_operation_modes` 하나라는
    결정이 실재하는지. 리모컨과 서버가 싸우지 않게 하는 유일한 관문이다.
-3. **접힌 존·제어 대상이 아닌 매장은 시간표를 묻지도 않는다.**
-4. **쏠 대상이 아닌 에어컨은 건너뛰되 조용히 넘어가지 않는다**(관측 로그).
+2. **접힌 존·제어 대상이 아닌 매장은 시간표를 묻지도 않는다.**
+3. **쏠 대상이 아닌 에어컨은 건너뛰되 조용히 넘어가지 않는다**(관측 로그).
 
-5. **직전 창에 전환점이 없어도 지금의 지배 설정값을 다시 쏜다**(2026-09-16 은수 결정).
+4. **직전 창에 전환점이 없어도 지금의 지배 설정값을 다시 쏜다**(2026-09-16 은수 결정).
    이 판의 본체다 — 이 그물이 무너지면 틱을 놓치거나 서버가 죽은 사이에 어긋난 에어컨이
    다음 전환점까지 그대로 어긋난 채 돈다.
-6. **시간표는 있고 지금이 꺼짐 구간이면 끄기를 재단언한다.** 빈 시간표(1)와 갈리는 자리이고,
-   둘 다 *"지금 설정 온도가 없다"* 로 읽혀 판정이 한 칸 어긋나기 쉽다.
+5. **지금이 꺼짐 구간이면 끄기를 재단언한다.**
+6. **자정을 갓 넘긴 틱은 그 요일의 `00:00` 값을 쏜다** — 요일 경계를 데이터로 옮긴
+   판의 본체다(2026-09-16). `00:00` 이 끄기면 끄기가, 켜기로 바뀌어 있으면 켜기가 나간다.
+   그 행이 없는 존은 끄기로 떨어진다 — **시간표가 비어도 아무것도 안 쏘지 않는다.**
 7. **지금 좌표를 KST 요일·시각으로 잡는다.** UTC 15:00~23:59 는 KST 로 **다음 날**이라, 접지
    않으면 요일이 하루 밀린 채 시간표를 읽는다 — 2026-08-24 에 피드백 경로에서 실제로 났던
    결함이고(`675507e`) 그때 배운 것은 *"픽스처가 UTC 요일을 그대로 쓰면 그 결함을 원리적으로
@@ -24,7 +24,7 @@
 경계 정렬 sleep(`test_zone_schedule_tick.py`) · 실제 DB·브로커.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -54,6 +54,10 @@ from tests.conftest import make_aircon
 # **UTC 와 KST 의 요일이 갈리는 시각.** UTC 로는 2026-08-24(월) 22:05 이고 KST 로는
 # 2026-08-25(화) 07:05 다 — 접지 않으면 화요일 07:00 전환점을 월요일 좌표로 찾는다.
 NOW = datetime(2026, 8, 24, 22, 5, 3, tzinfo=timezone.utc)
+# **자정을 갓 넘긴 틱.** UTC 로는 2026-08-24(월) 15:03 이고 KST 로는 2026-08-25(화) 00:03 다 —
+# 요일 경계 바로 뒤라 그 요일의 `00:00` 전환점이 지금을 지배한다.
+JUST_AFTER_MIDNIGHT = datetime(2026, 8, 24, 15, 3, 0, tzinfo=timezone.utc)
+MIDNIGHT = time(0, 0)
 MONDAY = 1
 TUESDAY = 2
 
@@ -225,6 +229,7 @@ class _Bench:
         mode_rows=None,
         targets=None,
         publish_fails=False,
+        now: datetime = NOW,
     ):
         store_list = stores if stores is not None else [_store()]
         zone_list = zones if zones is not None else [_zone()]
@@ -251,7 +256,7 @@ class _Bench:
             self.command_queries,
             self.command_repository,
             self.command_service,
-            clock=lambda: NOW,
+            clock=lambda: now,
         )
 
 
@@ -304,22 +309,66 @@ class TestReassert:
         assert bench.command_service.sent[0][1][0].payload == {"power": False}
 
     @pytest.mark.asyncio
-    async def test_시간표가_비면_아무것도_안_쏜다(self):
-        # 자동으로 따를 규칙이 없는 존이다. 여기에 끄기를 쏘면 사장님이 리모컨으로 켠 것을
-        # 5분마다 끄게 된다.
+    async def test_시간표가_비어도_끄기를_쏜다(self):
+        """**뜻이 뒤집힌 표다**(2026-09-16). 전에는 빈 시간표가 *"자동으로 따를 규칙이 없다"*
+        라 아무것도 안 쐈다. 요일 경계가 데이터로 서면서 빈 시간표는 **마이그레이션이 못 미친
+        존**이 됐고, 5분 틱이 매 틱 다시 쏘므로 답이 없는 쪽보다 꺼지는 쪽이 안전하다.
+        """
         bench = _Bench(schedules=[])
         result = await bench.usecase.execute()
         assert result.zones_examined == 1
-        assert result.zones_dispatched == 0
-        assert bench.command_service.sent == []
-        assert bench.command_repository.created == []
+        assert result.zones_dispatched == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": False}
 
     @pytest.mark.asyncio
-    async def test_시간표가_비면_모드를_묻지도_않는다(self):
-        # 아무것도 안 쏘는 틱이 존 수만큼 질의를 내지 않는다.
+    async def test_시간표가_비어도_모드는_묻는다(self):
+        # 쏠 값이 있는 존이므로 `AUTO` 인지 물어야 한다 — 안 물으면 수동으로 돌린 존까지
+        # 5분마다 꺼진다.
         bench = _Bench(schedules=[])
         await bench.usecase.execute()
-        assert bench.mode_repository.asked == []
+        assert bench.mode_repository.asked == [(ZONE_ID, NOW)]
+
+
+class TestDayStart:
+    """자정을 갓 넘긴 틱 — **이 판의 본체다.**
+
+    시간표에는 날짜가 없고 요일만 있다. 재단언으로 바꾸기 전에는 전환점이 없는 틱이 아무것도
+    안 쐈으므로 이 자리가 안 보였는데, 매 틱 다시 쏘게 되자 *"그 요일에 앞선 전환점이 없다"*
+    가 자정 직후마다 끄기로 나갔다. 요일 경계를 데이터로 세운 것(`ZoneSchedule` 모듈
+    docstring)이 그 답이고, 여기서 재는 것은 **그 `00:00` 값이 실제로 나가는가**다.
+    """
+
+    @pytest.mark.asyncio
+    async def test_자정_직후_틱은_그_요일의_자정_값을_쏜다(self):
+        # 화요일 00:00 이 끄기다 — 그대로 끄기가 나간다.
+        bench = _Bench(
+            schedules=[_switch(MIDNIGHT, None), _switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+            now=JUST_AFTER_MIDNIGHT,
+        )
+        result = await bench.usecase.execute()
+        assert result.zones_dispatched == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+
+    @pytest.mark.asyncio
+    async def test_자정_칸을_켜기로_바꿔_두면_켜기가_나간다(self):
+        """**24시간 영업 매장이 이것으로 담긴다.** 값을 못 바꾸면 이 갈래가 없다."""
+        bench = _Bench(schedules=[_switch(MIDNIGHT, 24)], now=JUST_AFTER_MIDNIGHT)
+        result = await bench.usecase.execute()
+        assert result.zones_dispatched == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 24, "mode": 1}
+
+    @pytest.mark.asyncio
+    async def test_전날_마지막_켜기는_자정을_안_넘어온다(self):
+        # 월요일 20:00 켜기가 마지막이어도 화요일은 그 요일의 00:00 이 연다.
+        bench = _Bench(
+            schedules=[
+                _switch(datetime(2026, 1, 1, 20, 0).time(), 23, iso_weekday=MONDAY),
+                _switch(MIDNIGHT, None, iso_weekday=TUESDAY),
+            ],
+            now=JUST_AFTER_MIDNIGHT,
+        )
+        await bench.usecase.execute()
+        assert bench.command_service.sent[0][1][0].payload == {"power": False}
 
 
 class TestOperationMode:

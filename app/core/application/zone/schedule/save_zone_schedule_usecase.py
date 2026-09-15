@@ -43,7 +43,7 @@ from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleResult
 from app.core.application.zone.zone_audit import emit_zone_audit
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
-from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule import DAY_START, ZoneSchedule
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
@@ -192,6 +192,7 @@ class SaveZoneScheduleUsecase:
         Raises:
             AppException: 존이 없거나 남의 매장 것이면 ZONE_NOT_FOUND,
                 고치거나 지울 전환점이 없으면 ZONE_SCHEDULE_SWITCH_NOT_FOUND,
+                요일 경계(`00:00`)를 지우거나 옮기려 하면 ZONE_SCHEDULE_DAY_START_UNDELETABLE,
                 값 규칙을 어겼으면 ZONE_SCHEDULE_INVALID,
                 세우거나 옮길 좌표가 이미 차 있으면 ZONE_SCHEDULE_DUPLICATE.
         """
@@ -252,6 +253,12 @@ class SaveZoneScheduleUsecase:
         **값 규칙 위반과 좌표 충돌이 둘 다 `ValueError` 로 온다.** 가르는 것은 누가 냈느냐라,
         엔티티를 **먼저** 세워 값 규칙을 재고(`ZONE_SCHEDULE_INVALID`) 그 뒤에 저장소가 내는
         것을 충돌로 읽는다(`ZONE_SCHEDULE_DUPLICATE`). 순서가 그 구분을 만든다.
+
+        **요일 경계(`00:00`)를 없애는 편집은 저장소에 닿기 전에 거절한다.** 존마다 이레의
+        그 좌표에 전환점이 하나씩 있는 것이 시간표의 불변식이라(`ZoneSchedule` 모듈
+        docstring) 지우기도 그 좌표 밖으로 옮기기도 그 불변식을 깬다. 저장소가 아니라
+        여기서 막는 이유는 저장소가 아는 것이 좌표 하나뿐이라서다 — *"이 칸이 없어지면
+        안 된다"* 는 목록 전체의 성질이다. **값만 바꾸는 편집은 통과한다.**
         """
         common = {
             "store_id": store_id,
@@ -263,6 +270,11 @@ class SaveZoneScheduleUsecase:
         }
 
         if op.op is ScheduleOpKind.DELETE:
+            if op.at == DAY_START:
+                raise AppException(
+                    ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE,
+                    detail=f"{op.iso_weekday}요일 {op.at}",
+                )
             # 좌표만 넘긴다 — 지워진 값(`before_c`)은 지우는 문장이 존 락 안에서 되읽어 준다
             # (`ZoneScheduleWriteService.delete`). 여기서 미리 읽으면 그 읽기가 락 앞이다.
             if not self.zone_schedule_write_service.delete(iso_weekday=op.iso_weekday, at=op.at, **common):
@@ -282,6 +294,13 @@ class SaveZoneScheduleUsecase:
         # UPDATE — 옮길 좌표를 안 보냈으면 제자리다.
         to_iso_weekday = op.to_iso_weekday if op.to_iso_weekday is not None else op.iso_weekday
         to_at = op.to_at if op.to_at is not None else op.at
+        if op.at == DAY_START and to_at != DAY_START:
+            # **옮기는 것도 없애는 것이다.** 값만 바꾸는 편집은 여기 안 걸린다 —
+            # 24시간 영업 매장이 이 칸을 켜기로 돌리는 것이 정상 편집이다.
+            raise AppException(
+                ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE,
+                detail=f"{op.iso_weekday}요일 {op.at} → {to_iso_weekday}요일 {to_at}",
+            )
         # 바꾼 뒤 상태를 **콜백 밖에서 먼저** 세운다. 값 규칙 거절을 여기서 400 으로 접기
         # 위해서다 — 콜백 안에서 터지면 저장소가 낸 충돌과 같은 `ValueError` 로 섞인다.
         moved = self._to_schedule(zone_id, to_iso_weekday, to_at, op.setpoint_c, op.memo)

@@ -11,16 +11,22 @@
 3. **요일이 서로 안 샌다** — 목록은 한 존의 이레치가 섞여 온다.
 4. **겹침을 저장 전에 잡는가** — PK 가 막긴 하지만 그쪽은 트랜잭션을 통째로 못 쓰게 만들어
    무번역 500 이 된다.
-5. **"시간표가 없다" 와 "지금은 꺼짐" 이 갈리는가** — `resolve_setpoint` 만 지는 구별이다.
-   5분 틱이 그 답으로 *"이 존에 쏠 것이 있나"* 를 정한다.
+5. **자정 전환점이 그 요일을 여는가** — 요일 경계가 규칙에서 데이터로 옮겨 온 자리다
+   (2026-09-16). `00:00` 에 적힌 값이 그 요일의 시작 상태이고, 그 행이 없는 존은 끄기로
+   떨어진다.
 
 목록은 인자가 아니라 **대역 저장소**가 낸다(`_service`) — 판정이 좌표로 스스로 읽는 것이 지금의
 전제이고, DB 는 여전히 안 쓴다.
 
 NOTE **좌표 슬롯 셋은 여전히 시각을 안 받는다** — `_resolve_setpoint`·`_run_of`·`_next_switch`
-를 거치는 테스트에 `now` 가 없다. 시각이 들어오는 것은 구간 슬롯(`switch_in_window`) 하나뿐이고,
-그쪽은 창의 양 끝이 곧 인자라 요일·시각 한 벌로는 물음이 안 선다. 그 창은 **이미 KST 로 접힌
-값**이라 이 파일도 KST 로 만들어 넘긴다 — 접는 것은 `now` 를 쥔 바깥의 일이다.
+를 거치는 테스트에 `now` 가 없다. 시각이 들어오는 것은 구간 슬롯(`setpoints_in_window`)
+하나뿐이고, 그쪽은 창의 양 끝이 곧 인자라 요일·시각 한 벌로는 물음이 안 선다. 그 창은
+**이미 KST 로 접힌 값**이라 이 파일도 KST 로 만들어 넘긴다 — 접는 것은 `now` 를 쥔 바깥의
+일이다.
+
+NOTE **`switch_in_window` 를 재던 표 열둘이 2026-09-16 에 슬롯과 함께 걷혔다.** *"그 구간에
+전환이 있었나"* 는 에지 트리거 5분 틱의 물음이었는데, 그 틱이 좌표를 묻는 쪽으로 바뀌면서
+프로덕션 호출자가 0이 됐고 이 파일의 표만 그 슬롯을 살려 두고 있었다.
 
 NOTE **좌표 충돌 판정은 여기에 없다.** 예전엔 `validate_no_conflict` 가 한 목록 안의
 겹침을 미리 쟀는데, 저장이 편집 하나씩으로 바뀌면서(2026-08-24) 미리 잴 목록 자체가
@@ -28,13 +34,13 @@ NOTE **좌표 충돌 판정은 여기에 없다.** 예전엔 `validate_no_confli
 (`ZoneScheduleRepository` 모듈 docstring).
 """
 
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from uuid import UUID, uuid4
 
 import pytest
 
 from app.common.clock import KST
-from app.core.domain.models.zone.schedule import ScheduledSetpoint, ZoneSchedule
+from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 
 
@@ -67,7 +73,7 @@ def _service(schedules: list[ZoneSchedule]) -> ZoneScheduleService:
     return ZoneScheduleService(FakeZoneScheduleRepository(schedules))
 
 
-def _resolve_setpoint(schedules: list[ZoneSchedule], iso_weekday: int, at: time) -> ScheduledSetpoint | None:
+def _resolve_setpoint(schedules: list[ZoneSchedule], iso_weekday: int, at: time) -> int | None:
     """좌표는 이 파일 어디서나 같아서 여기 한 번만 적는다 — 재는 것은 요일·시각뿐이다."""
     return _service(schedules).resolve_setpoint(
         store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at
@@ -84,10 +90,6 @@ def _next_switch(schedules: list[ZoneSchedule], iso_weekday: int, at: time) -> Z
 
 def _switch(at: time, setpoint_c: int | None, *, iso_weekday: int = MONDAY) -> ZoneSchedule:
     return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
-
-
-def _switch_in_window(schedules: list[ZoneSchedule], start: datetime, end: datetime) -> ZoneSchedule | None:
-    return _service(schedules).switch_in_window(store_id=STORE_ID, zone_id=ZONE_ID, start=start, end=end)
 
 
 def _setpoints_in_window(
@@ -112,41 +114,48 @@ def _weekday_schedule() -> list[ZoneSchedule]:
 
 
 class TestResolveSetpoint:
-    """지금을 지배하는 설정 — **끄기와 "시간표가 없다" 를 가르는** 슬롯이다.
+    """지금을 지배하는 설정 온도 — 5분 틱이 매 틱 이 답을 다시 쏜다.
 
-    5분 틱이 매 틱 이 답을 다시 쏘기 때문에(`DispatchZoneScheduleUsecase`) 그 둘이 뭉치면
-    자동으로 따를 규칙이 없는 존까지 5분마다 꺼진다.
+    **답이 `None` 이면 끄기 하나뿐이다**(2026-09-16). 전에는 `None` 이 *"그 존에 시간표가
+    없다"* 도 겸했는데, 요일 경계가 데이터로 서면서(`ZoneSchedule` 모듈 docstring) 그 구별을
+    낼 일이 없어졌다 — 전환점이 없는 존도 끄기로 떨어지는 것이 안전한 기본값이다.
     """
 
     def test_앞선_전환점이_없으면_꺼짐이다(self):
-        # 각 요일은 00:00 에 꺼진 상태로 시작한다 — 전날 마지막 값이 새벽으로 안 넘어온다.
-        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(6, 59)).setpoint_c is None
+        # 데이터가 못 미친 존을 받는 기본값이다 — 전날 마지막 값이 새벽으로 안 넘어온다.
+        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(6, 59)) is None
+
+    def test_자정_전환점이_있으면_그_값이_요일을_연다(self):
+        # 이 판이 세운 모양이다 — 00:00 에 켜기를 적은 요일은 새벽부터 그 값으로 돈다.
+        schedules = [_switch(time(0, 0), 24), _switch(time(7, 0), 23)]
+        assert _resolve_setpoint(schedules, MONDAY, time(0, 5)) == 24
 
     def test_전환점과_같은_시각은_그_값이다(self):
         # 경계 포함 — 5분 틱이 07:00 정각에 도는 물건이라 여기서 한 칸 밀리면 냉방이 늦는다.
-        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(7, 0)).setpoint_c == 23
+        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(7, 0)) == 23
 
     def test_전환점_사이는_앞선_값이_이어진다(self):
-        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(12, 0)).setpoint_c == 23
+        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(12, 0)) == 23
 
     def test_끄기_전환점_뒤는_꺼짐이다(self):
-        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(15, 0)).setpoint_c is None
+        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(15, 0)) is None
 
     def test_마지막_전환점_뒤도_그_값이_이어진다(self):
         # 자정까지 이어진다 — 마지막이 끄기라 밤새 꺼진 상태다.
-        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(23, 59)).setpoint_c is None
+        assert _resolve_setpoint(_weekday_schedule(), MONDAY, time(23, 59)) is None
 
     def test_마지막이_켜기면_자정까지_켜져_있다(self):
         schedules = [_switch(time(10, 0), 23), _switch(time(18, 0), 26)]
-        assert _resolve_setpoint(schedules, MONDAY, time(23, 59)).setpoint_c == 26
+        assert _resolve_setpoint(schedules, MONDAY, time(23, 59)) == 26
 
     def test_다른_요일의_전환점은_안_본다(self):
         # 그 요일에 앞선 것이 없으니 꺼짐이다 — 시간표 자체는 있으므로 답은 나온다.
         schedules = [_switch(time(7, 0), 23, iso_weekday=TUESDAY)]
-        assert _resolve_setpoint(schedules, MONDAY, time(12, 0)).setpoint_c is None
+        assert _resolve_setpoint(schedules, MONDAY, time(12, 0)) is None
 
-    def test_전환점이_하나도_없으면_답이_없다(self):
-        # "꺼짐" 이 아니라 **낼 답이 없다** — 자동으로 따를 규칙이 없는 존이다.
+    def test_전환점이_하나도_없으면_꺼짐이다(self):
+        # 마이그레이션이 못 미친 존이나 옛 데이터가 여기로 온다. 5분 틱이 매 틱 다시 쏘므로
+        # 답이 없는 쪽보다 꺼지는 쪽이 안전한 기본값이다.
         assert _resolve_setpoint([], MONDAY, time(12, 0)) is None
 
 
@@ -234,99 +243,16 @@ class TestReadsItself:
             store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=MONDAY, at=time(12, 0)
         )
 
-        assert (scheduled.setpoint_c, len(repository.reads)) == (23, 1)
-
-
-class TestSwitchInWindow:
-    """창 `[start, end)` 안의 마지막 전환점.
-
-    창이 전환점을 안 품으면 답이 `None` 이어야 한다. **5분 틱은 이제 이 슬롯을 안 쓴다** —
-    매 틱이 좌표로 지금 값을 다시 쏘기 때문이고(`resolve_setpoint`), 그래서 여기서 재는 것은
-    발사 정책이 아니라 구간 판정 자체다.
-    """
-
-    def test_창_안에_전환점이_없으면_아무것도_아니다(self):
-        # 재단언 금지의 뿌리 — 07:00 구간 한가운데를 지나는 창은 "지금 23도" 를 알지만
-        # 그것을 답으로 내지 않는다. 이 갈래가 무너지면 틱이 매번 다시 쏜다.
-        found = _switch_in_window(_weekday_schedule(), _kst(day=24, hour=12), _kst(day=24, hour=12, minute=5))
-        assert found is None
-
-    def test_창_시작_정각의_전환점은_포함한다(self):
-        found = _switch_in_window(_weekday_schedule(), _kst(day=24, hour=7), _kst(day=24, hour=7, minute=5))
-        assert found is not None
-        assert (found.at, found.setpoint_c) == (time(7, 0), 23)
-
-    def test_창_끝_정각의_전환점은_다음_창_것이다(self):
-        # 잇닿은 두 창이 같은 전환점을 두 번 집으면 같은 IR 이 두 번 나간다.
-        found = _switch_in_window(_weekday_schedule(), _kst(day=24, hour=6, minute=55), _kst(day=24, hour=7))
-        assert found is None
-
-    def test_창_안에_둘이면_마지막_것이다(self):
-        # 창이 끝난 시점에 도는 구간은 뒤엣것이다 — 앞엣것은 이미 덮인 값이라 안 쏜다.
-        schedules = [_switch(time(7, 0), 23), _switch(time(7, 3), 26)]
-        found = _switch_in_window(schedules, _kst(day=24, hour=7), _kst(day=24, hour=7, minute=5))
-        assert found is not None
-        assert (found.at, found.setpoint_c) == (time(7, 3), 26)
-
-    def test_끄기_전환점도_전환이다(self):
-        found = _switch_in_window(_weekday_schedule(), _kst(day=24, hour=20), _kst(day=24, hour=20, minute=5))
-        assert found is not None
-        assert found.setpoint_c is None
-
-    def test_다른_요일의_전환점은_안_본다(self):
-        # 8/24 는 월요일이라 화요일 전환점은 이 창에 안 걸린다.
-        schedules = [_switch(time(7, 0), 23, iso_weekday=TUESDAY)]
-        found = _switch_in_window(schedules, _kst(day=24, hour=7), _kst(day=24, hour=7, minute=5))
-        assert found is None
-
-    def test_자정을_넘는_창은_두_요일을_함께_본다(self):
-        # 월 23:57 에 켜기, 화 00:01 에 끄기. 자정을 낀 창은 뒤엣것을 답으로 낸다 —
-        # 좌표 슬롯 셋은 자정을 안 넘어서 이 물음에 답을 못 준다.
-        schedules = [
-            _switch(time(23, 57), 23, iso_weekday=MONDAY),
-            _switch(time(0, 1), None, iso_weekday=TUESDAY),
-        ]
-        found = _switch_in_window(schedules, _kst(day=24, hour=23, minute=55), _kst(day=25, hour=0, minute=0))
-        assert found is not None
-        assert (found.iso_weekday, found.at) == (MONDAY, time(23, 57))
-
-        found = _switch_in_window(schedules, _kst(day=25, hour=0, minute=0), _kst(day=25, hour=0, minute=5))
-        assert found is not None
-        assert (found.iso_weekday, found.at) == (TUESDAY, time(0, 1))
-
-    def test_전환점이_하나도_없으면_아무것도_아니다(self):
-        assert _switch_in_window([], _kst(day=24, hour=7), _kst(day=24, hour=7, minute=5)) is None
-
-    def test_빈_창은_거절한다(self):
-        # 답이 없는 것이 아니라 물음이 안 선 것이라 조용히 None 으로 접지 않는다.
-        with pytest.raises(ValueError):
-            _switch_in_window(_weekday_schedule(), _kst(day=24, hour=7), _kst(day=24, hour=7))
-
-    def test_창을_늘려도_창_밖은_안_집는다(self):
-        # 하루를 통째로 보는 창이면 그날 마지막 전환점이 답이다 — 다음 날은 안 본다.
-        found = _switch_in_window(_weekday_schedule(), _kst(day=24, hour=0), _kst(day=25, hour=0))
-        assert found is not None
-        assert (found.at, found.setpoint_c) == (time(20, 0), None)
-
-    def test_한_존을_한_번만_읽는다(self):
-        # 창을 넓혀 날짜를 여러 개 밟아도 저장소 조회는 한 번이다 — 날마다 읽으면
-        # 5분 틱이 존 수 × 날짜 수만큼 질의를 낸다.
-        repository = FakeZoneScheduleRepository(_weekday_schedule())
-        ZoneScheduleService(repository).switch_in_window(
-            store_id=STORE_ID,
-            zone_id=ZONE_ID,
-            start=_kst(day=24, hour=0),
-            end=_kst(day=24, hour=0) + timedelta(days=3),
-        )
-        assert repository.reads == [(STORE_ID, ZONE_ID)]
+        assert (scheduled, len(repository.reads)) == (23, 1)
 
 
 class TestSetpointsInWindow:
     """창에 펼친 계단 — 통계 탭이 실측 곡선 위에 겹쳐 그리는 재료.
 
-    형제 `switch_in_window` 와 재료가 같고 답이 다르다: 저쪽은 창 안 **마지막** 전환점
-    하나고 이쪽은 창을 지나는 **값의 흐름 전부**다. 그래서 여기서만 재야 하는 것이 셋이다 —
-    창 시작을 지배하던 값이 첫 칸으로 서는가, 자정이 계단으로 서는가, 끄기가 칸으로 남는가.
+    좌표 슬롯 셋(`resolve_setpoint`·`run_of`·`next_switch`)과 재료가 같고 답이 다르다:
+        저쪽은 한 좌표의 답 하나고 이쪽은 창을 지나는 **값의 흐름 전부**다. 그래서 여기서만
+        재야 하는 것이 셋이다 — 창 시작을 지배하던 값이 첫 칸으로 서는가, 자정이 계단으로
+        서는가, 끄기가 칸으로 남는가.
     """
 
     def test_창_안에_전환점이_없으면_시작_값_한_칸만_나온다(self):

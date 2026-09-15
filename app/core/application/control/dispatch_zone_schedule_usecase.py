@@ -6,7 +6,7 @@
 
 - 훑는 순서: 매장 → 존 → 지금의 설정값 → 운영 모드 → 배정 에어컨 → 발행.
 - 규칙을 맡기는 자리: 제어 대상 매장은 `Store.is_controllable`, 제어 대상 존은
-  `Zone.is_controllable`, 지금을 지배하는 설정값은 `ZoneScheduleService.resolve_setpoint`,
+  `Zone.is_controllable`, 지금을 지배하는 설정 온도는 `ZoneScheduleService.resolve_setpoint`,
   지금 모드는 `ZoneModeService.resolve_mode`, 보낼 수 있는 대상인지는
   `DeviceCommand.why_unreachable`, 명령의 유효성은 `Command.build_ir_command` 가 진다.
 - 트랜잭션을 열지 않는다 — 쓰기가 명령 원장 둘(생성·확정)뿐이고 그 사이에 외부 발행이
@@ -18,31 +18,41 @@ NOTE **재단언한다**(2026-09-16 은수 지시). 전환점이 일어난 틱�
 
 NOTE **재단언에 반대하며 들던 2026-07-11 안양성원점 사고는 재단언 때문이 아니었다.** 팀
 메모리의 원본 기록(`memory/product/greengorae/ops/anyang-autocontrol-incident-2026-07-11.md`)
-으로는 사장님이 리모컨이 아니라 **제어기 전원을 뽑았고**, 그날 도는 엔진은 시간표 재단언이
-아니라 실온추종 rule 이었다. 실제 원인은 실온 24℃ 에 목표 18~19도를 발행한 역방향 제어와
-쾌적도 피드백 미반영이다.
+이 적은 것은 **사장님이 제어기 전원을 뽑았다**는 사실이다(리모컨은 그 기록에 안 나온다).
+그날 도는 엔진은 시간표 재단언이 아니라 실온추종 rule 이었고, 기록은 실온 24℃ 에 목표
+18~19도를 발행한 역방향 제어를 **1차 원인**으로 못박았다. OFF 미반영은 아직 미제다 —
+펌웨어 후보 둘(IR 노드가 LG2 헤더 버그 수정 전 빌드로 플래시됐거나, SET_PROTOCOL 미영속으로
+삼성 폴백 시 LG AC 가 프레임을 무시)을 열어 둔 채 *"배포 펌웨어 커밋 해시 확인 필요"* 로
+남아 있다.
 
 NOTE **재단언으로 치르는 것 둘.** 하나, **사장님이 리모컨으로 바꾼 것을 5분 안에 서버가
 덮어쓴다** — 서버는 에어컨의 실제 상태를 모른다(IR 이 단방향이고 `aircons` 에 전원·설정
 칸이 없다). 앱에서 존을 수동으로 돌린 경우는 발사에서 통째로 빠져(`zone_operation_modes`)
-그쪽은 안전하다. 둘, **5분마다 배정 에어컨 전부에 IR 이 나가** 대부분의 기기가 삑 소리를
-내고 명령 원장이 하루 288틱 × 에어컨 수만큼 쌓인다.
+그쪽은 안전하다. 둘, **5분마다 배정 에어컨 전부에 IR 이 나가고 그만큼 명령 원장이 쌓인다** —
+틱 하나가 에어컨 한 대에 `device_commands` 한 행을 세우므로 하루 288틱 × 배정 에어컨 수다.
+**그 행을 지우는 코드가 이 레포에 없다**: `DeviceCommandRepository` 에 삭제 슬롯이 없고
+(`find_latest`·`find_all`·`create`·`update` 넷뿐이다) 오래된 행을 걷는 마이그레이션도 배치도
+없다. 만료(`expire`)는 상태를 `EXPIRED` 로 옮길 뿐 행을 지우지 않는다.
 
-NOTE **이 발사기가 실제로 쏘려면 넷이 동시에 성립해야 한다.** 하나라도 빠지면 틱은 돌지만
+NOTE **이 발사기가 실제로 쏘려면 셋이 동시에 성립해야 한다.** 하나라도 빠지면 틱은 돌지만
 조용히 아무것도 안 나간다 — 안 쏘는 것이 고장인지 설계인지 헷갈리는 자리라 여기 적어 둔다.
+**시간표는 더 이상 게이트가 아니다**: 존마다 이레의 `00:00` 전환점이 서 있어(`ZoneSchedule`
+모듈 docstring) 언제 물어도 답이 나오고, 데이터가 못 미친 존은 끄기로 떨어진다.
 
 | # | 조건 | 판정하는 자리 | 여는 자리 |
 |---|---|---|---|
-| 1 | 매장이 `ACTIVE` | `StoreStatus.is_controllable` | ⚠️ **창구가 없다**(`Store.activate` 호출자 0, 2026-08-26 실측) |
+| 1 | 매장이 `ACTIVE` | `StoreStatus.is_controllable` | 설치 작업지시 완료 — `CompleteWorkOrderUsecase` 가 `Store.open_first_time()` 을 부르고 그것이 `Store.activate()` 를 부른다 |
 | 2 | 존이 `ACTIVE` | `Zone.is_controllable` | 존 생성·수정 창구 |
-| 3 | 그 존에 전환점이 하나라도 있다 | `ZoneScheduleService.resolve_setpoint` | `PATCH .../zones/{id}/schedule` |
-| 4 | 그 존이 `AUTO` | `ZoneModeService.resolve_mode` | `POST /mobile/zones/{id}/operation-mode` (지시가 없으면 기본이 `AUTO` 라 4는 대개 열려 있다) |
+| 3 | 그 존이 `AUTO` | `ZoneModeService.resolve_mode` | `POST /mobile/zones/{id}/operation-mode` (지시가 없으면 기본이 `AUTO` 라 3은 대개 열려 있다) |
 
-⚠️ **2026-08-26 프로덕션 실측: 매장 셋이 전부 `ONBOARDING` 이라 1에서 막혀 있다.** 7/11 에
-IR 을 쏘던 rule 엔진은 매장 상태를 안 보고 `ALLOWLIST` 로만 걸렀기 때문에(그래서 그 목록을
-비우는 것이 킬스위치였다) 같은 매장에서 돌 수 있었다. 이 발사기는 업무 상태가 곧 게이트라
-별도 킬스위치를 두지 않는다 — 그 대신 **매장을 `ACTIVE` 로 올리는 순간 자동제어가 함께
-시작된다.** 그 둘이 한 스위치인 것이 맞는지는 아직 아무도 정하지 않았다.
+⚠️ **2026-09-16 프로덕션 실측: 매장 셋(`SOMA 12F`·`test`·`본죽&비빔밥 안양성원점`)이 전부
+`ONBOARDING` 이라 1에서 막혀 있다**(같은 날 실측으로 그 DB 의 alembic 리비전은
+`20260813_0001` 이고 `zones`·`zone_schedules` 표가 아직 없다). 7/11 에 IR 을 쏘던 rule
+엔진은 매장 상태를 안 보고 `ALLOWLIST` 로만 걸렀기 때문에(그래서 그 목록을 비우는 것이
+킬스위치였다) 같은 매장에서 돌 수 있었다. 이 발사기는 업무 상태가 곧 게이트라 별도
+킬스위치를 두지 않는다 — 그 대신 **설치 작업지시를 완료하는 순간 매장이 `ACTIVE` 로
+올라가고 자동제어가 함께 시작된다.** 그 둘이 한 스위치인 것이 맞는지는 아직 아무도
+정하지 않았다.
 
 NOTE **틱의 좌표는 매장 벽시계(KST)다.** `now` 는 UTC 라 `to_kst` 로 접어야 요일·시각이
 시간표와 같은 축에 선다. 접지 않으면 UTC 15:00 이후가 다음 요일로 넘어가지 않아
@@ -93,7 +103,7 @@ class ZoneScheduleDispatchResult(BaseModel):
     tick_at: datetime
     # 시간표를 물어본 존의 수. 제어 대상 매장의 제어 대상 존만 센다.
     zones_examined: int
-    # 그중 지금 값을 **다시 쏜** 존의 수 — 시간표가 있고 자동으로 도는 존이다.
+    # 그중 지금 값을 **다시 쏜** 존의 수 — 자동으로 도는 존이다.
     # **명령이 실제로 나갔다는 뜻은 아니다**: 배정 에어컨이 없거나 전부 쏠 대상이 아니면
     # 이 수가 1이어도 `commands_published` 는 0이다.
     zones_dispatched: int
@@ -138,11 +148,11 @@ class DispatchZoneScheduleUsecase:
         1. 시계를 한 번 읽어 매장 벽시계(KST) 좌표로 접는다.
         2. 매장 목록을 읽고 제어 대상이 아닌 매장을 뺀다(`Store.is_controllable`).
         3. 매장마다 존과 배정 에어컨을 한 번에 읽고, 접힌 존을 뺀다(`Zone.is_controllable`).
-        4. 존마다 지금을 지배하는 설정값을 묻는다. **시간표가 아예 비면 그 존은 아무것도 안
-           한다** — 자동으로 따를 규칙이 없는 존이라, 끄기를 쏘면 사장님이 리모컨으로 켠 것을
-           5분마다 끄게 된다. 시간표가 있고 지금이 꺼짐 구간이면 끄기를 재단언한다.
-        5. 시간표가 있으면 그 존의 운영 모드를 묻는다. `AUTO` 가 아니면 건너뛴다.
-        6. 그 존의 에어컨마다 지금의 설정값을 내보낸다(`_fire`).
+        4. 존마다 지금을 지배하는 설정 온도를 묻는다. **답은 언제나 나온다** — 이레의
+           `00:00` 전환점이 서 있어서다(`ZoneSchedule` 모듈 docstring). `None` 이면 지금이
+           꺼짐 구간이고, 그때는 끄기를 재단언한다.
+        5. 그 존의 운영 모드를 묻는다. `AUTO` 가 아니면 건너뛴다.
+        6. 그 존의 에어컨마다 지금의 설정 온도를 내보낸다(`_fire`).
 
         한 존이 터져도 나머지 존·매장은 계속 돈다 — 틱은 데몬이라 한 매장의 사정으로
         멈추면 그날 나머지 매장의 시간표가 전부 사라진다.
@@ -195,15 +205,13 @@ class DispatchZoneScheduleUsecase:
                 zones_examined += 1
 
                 try:
-                    # 4 지금을 지배하는 설정값. 시간표가 아예 비면 여기서 끝이다.
-                    scheduled = self.zone_schedule_service.resolve_setpoint(
+                    # 4 지금을 지배하는 설정 온도. `None` 이면 꺼짐 구간이고 그것도 쏠 값이다.
+                    setpoint_c = self.zone_schedule_service.resolve_setpoint(
                         store_id=store.id,
                         zone_id=zone.id,
                         iso_weekday=tick_at.isoweekday(),
                         at=tick_at.time(),
                     )
-                    if scheduled is None:
-                        continue
 
                     # 5 자동으로 도는 존인가. 지시가 하나도 없는 존의 답은 AUTO 다.
                     effective = self.zone_operation_mode_repository.find_effective(zone_id=zone.id, now=now)
@@ -228,7 +236,7 @@ class DispatchZoneScheduleUsecase:
                             store_id=store.id,
                             zone_id=zone.id,
                             aircon_id=aircon.id,
-                            setpoint_c=scheduled.setpoint_c,
+                            setpoint_c=setpoint_c,
                             now=now,
                         )
                         if outcome is None:

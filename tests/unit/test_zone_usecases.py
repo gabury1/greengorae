@@ -58,7 +58,14 @@ from app.core.ports.contracts.zone import (
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
 from app.core.ports.queries.zone_schedule_queries import ZoneScheduleQueries
-from tests.conftest import FakeDeviceRepository, FakeZoneRepository, FakeStoreQueries, make_aircon
+from tests.conftest import (
+    FakeDeviceRepository,
+    FakeStoreQueries,
+    FakeUnitOfWork,
+    FakeZoneRepository,
+    FakeZoneScheduleRepository,
+    make_aircon,
+)
 
 # `member_id` 는 회원 UUID 의 문자열 표기다 — 감사의 행위자가 그것을 UUID 로 되돌려 받으므로
 # 아무 문자열이나 쓰면 실물이 안 세우는 세상을 재게 된다.
@@ -199,6 +206,9 @@ def world(
 
     queries = FakeZoneQueries(fake_zone_repo, aircons)
     service = ZoneService(fake_zone_repo, fake_store_queries)
+    # 존을 열면 이레의 `00:00` 전환점이 함께 선다 — 그 쓰기가 갈 자리와 둘을 묶는 경계다.
+    schedules = FakeZoneScheduleRepository(fake_zone_repo)
+    unit_of_work = FakeUnitOfWork()
     own = [aircon_id for aircon_id, aircon in aircons.items() if aircon.store_id == store_id]
     # 창구마다 받는 것이 다르다 — 판정이 있는 둘(생성·수정)만 서비스를 받고, 나머지는 포트를
     # 직접 받는다(`ZoneService` 모듈 docstring). 해제는 `aircons` 정본 포트 하나만 받고,
@@ -212,6 +222,8 @@ def world(
         # 시간표 축 조회 — *"지금 몇 도로 돌고 언제 바뀌나"* 가 여기서 온다.
         "schedule_queries": FakeZoneScheduleQueries(fake_zone_repo),
         "repo": fake_zone_repo,
+        "schedule_repo": schedules,
+        "unit_of_work": unit_of_work,
         "aircon_repo": fake_repo,
         "aircons": aircons,
         "own_aircon_ids": sorted(own, key=str),
@@ -262,8 +274,12 @@ def _directive(zone_id, mode, effective_at, *, now=NOW):
 
 
 def _open_zone(world, store_id, name="라운지", *, now=NOW):
-    return CreateZoneUsecase(world["service"], clock=lambda: now).execute(
-        admin=ADMIN, store_id=store_id, name=name
+    return _create_usecase(world, now=now).execute(admin=ADMIN, store_id=store_id, name=name)
+
+
+def _create_usecase(world, *, now=NOW):
+    return CreateZoneUsecase(
+        world["service"], world["schedule_repo"], world["unit_of_work"], clock=lambda: now
     )
 
 
@@ -326,6 +342,44 @@ def test_생성이_주입된_시계로_존을_연다(world, store_id):
     # 시계를 주입받았으므로 벽시계가 아니라 이 값이어야 한다.
     assert result.created_at == NOW
     assert result.updated_at == NOW
+
+
+def test_존을_열면_이레의_자정_전환점이_함께_선다(world, store_id):
+    """**이 판의 불변식이다** — 존마다 7요일 `00:00` 에 전환점이 하나씩 있다.
+
+    없으면 5분 틱이 *"그 요일에 앞선 전환점이 없다"* 를 끄기로 읽어, 전날 켜기가 마지막인
+    존에 자정 직후부터 5분마다 끄기가 나간다(`ZoneSchedule` 모듈 docstring).
+    """
+    zone = _open_zone(world, store_id)
+
+    seeded = world["schedule_repo"].find_all(store_id=store_id, zone_id=zone.id)
+    assert [(s.iso_weekday, s.at) for s in seeded] == [(day, time(0, 0)) for day in range(1, 8)]
+
+
+def test_자정_전환점은_끄기로_선다(world, store_id):
+    """옛 판정과 같은 값이라, 채우는 것 자체로는 어느 존의 동작도 안 바뀐다."""
+    zone = _open_zone(world, store_id)
+
+    seeded = world["schedule_repo"].find_all(store_id=store_id, zone_id=zone.id)
+    assert [s.setpoint_c for s in seeded] == [None] * 7
+
+
+def test_존과_자정_전환점이_한_경계_안이다(world, store_id):
+    """존만 서고 전환점이 안 서면 그 존은 불변식이 깨진 채 남고, 고칠 창구가 없다."""
+    _open_zone(world, store_id)
+
+    assert world["unit_of_work"].entered == 1
+
+
+def test_이름이_겹치면_경계를_열지도_않는다(world, store_id):
+    """선판정이 먼저다 — 409 로 끝날 요청이 트랜잭션을 여는 자리가 없어야 한다."""
+    _open_zone(world, store_id)
+
+    with pytest.raises(AppException) as raised:
+        _open_zone(world, store_id)
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NAME_TAKEN
+    assert world["unit_of_work"].entered == 1
 
 
 def test_생성이_행위자와_이름을_감사로_남긴다(world, store_id, caplog):
@@ -1033,7 +1087,7 @@ def _wired_client(world):
     app.include_router(api_v1_router)
     register_error_handlers(app)
     app.state.container = SimpleNamespace(
-        create_zone_usecase=CreateZoneUsecase(world["service"], clock=lambda: NOW),
+        create_zone_usecase=_create_usecase(world),
         update_zone_usecase=UpdateZoneUsecase(
             world["service"], world["repo"], world["queries"], clock=lambda: LATER
         ),

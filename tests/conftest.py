@@ -18,6 +18,8 @@ from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
+from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
+from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.models.zone.zone import Zone
 from app.core.ports.contracts.store import StoreAirconSnapshotView
@@ -623,6 +625,117 @@ class FakeZoneScheduleChangeRepository:
         latest_group_id = owned[-1].group_id
         found = [change for change in owned if change.group_id == latest_group_id]
         return sorted(found, key=self._sort_key)
+
+
+# ---------------------------------------------------------------------------
+# FakeZoneScheduleRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeZoneScheduleRepository(ZoneScheduleRepository):
+    """시간표 포트의 대역 — 행 단위 C/U/D. 경계 판정을 **존 대역에 물어서** 본다.
+
+    실물은 `zone_schedules` 에 `store_id` 가 없어(D3) 매장 경계를 `zones` 조인으로 건다.
+    여기서 그 조인을 대신하는 것이 `zones` 대역 조회다 — 두 벌로 들면 남의 매장 존에
+    저장하는 경로가 대역에서만 초록이 된다.
+
+    **부재는 값, 좌표 충돌은 `ValueError`** 다(포트 docstring). 존이 없거나 남의 매장 것이면
+    `create` 가 `None`·`delete` 가 `False`·`update` 가 `None` 이고, 이미 찬 좌표에 세우거나
+    그리로 옮기면 `ValueError` 다. 그 둘을 뭉개면 창구의 404/400 갈림이 대역 밑에서만
+    성립하는 판정이 된다.
+
+    **행을 제자리에서 안 고친다.** `update` 는 사본에 콜백을 먹여 그것으로 원소를 갈아
+    끼운다 — 실물이 잠근 행을 복원해 통짜로 되쓰는 것과 같은 모양이고, 되감기 대역
+    (`test_zone_schedule_usecases.RecordingUnitOfWork`)이 뜬 스냅숏이 손에 쥔 옛 엔티티를
+    그대로 지켜 준다.
+
+    소비자가 둘이 되어(시간표 저장 창구와 **존 생성 창구**) 이 파일로 올라왔다 — 존을 열면
+    이레의 `00:00` 전환점이 함께 서므로 존 창구 테스트도 이 대역을 쓴다.
+    """
+
+    def __init__(self, zones: FakeZoneRepository):
+        self.zones = zones
+        self.schedules: dict[UUID, list[ZoneSchedule]] = {}
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return []
+        rows = self.schedules.get(zone_id, [])
+        return [row.model_copy() for row in self._sorted(rows)]
+
+    def create(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        schedule: ZoneSchedule,
+        mutate=None,
+    ) -> Optional[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return None
+        rows = self.schedules.setdefault(zone_id, [])
+        if self._index_of(rows, schedule.iso_weekday, schedule.at) is not None:
+            raise ValueError(f"{schedule.iso_weekday}요일 {schedule.at} 에 전환점이 이미 있습니다")
+        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 시간표 편집은 안 넘긴다.
+        if mutate is not None:
+            mutate(schedule)
+        # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 행이 저장된다.
+        stored = schedule.model_copy(update={"zone_id": zone_id})
+        rows.append(stored)
+        return stored.model_copy()
+
+    def update(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+        mutate: Callable[[ZoneSchedule], None],
+    ) -> Optional[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return None
+        rows = self.schedules.setdefault(zone_id, [])
+        locked = self._index_of(rows, iso_weekday, at)
+        if locked is None:
+            return None
+        draft = rows[locked].model_copy()
+        # 콜백이 값 규칙을 어기면 여기서 터진다(`validate_assignment`) — 실물도 UPDATE 를
+        # 발행하기 전이라 남는 것이 없다.
+        mutate(draft)
+        moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
+        if moved and self._index_of(rows, draft.iso_weekday, draft.at) is not None:
+            raise ValueError(f"{draft.iso_weekday}요일 {draft.at} 에 전환점이 이미 있습니다")
+        rows[locked] = draft
+        return draft.model_copy()
+
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> Optional[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return None
+        rows = self.schedules.get(zone_id, [])
+        found = self._index_of(rows, iso_weekday, at)
+        if found is None:
+            return None
+        removed = rows[found]
+        del rows[found]
+        # 지운 행을 되읽어 준다 — 실물의 `RETURNING` 자리다. 창구가 이력의 `before_c` 를
+        # 여기서만 얻으므로, 대역이 값을 안 내면 그 계약이 대역 밑에서 사라진다.
+        return removed.model_copy()
+
+    def _visible(self, store_id: UUID, zone_id: UUID) -> bool:
+        return self.zones.find(store_id=store_id, zone_id=zone_id) is not None
+
+    @staticmethod
+    def _index_of(rows: list[ZoneSchedule], iso_weekday: int, at: time) -> Optional[int]:
+        # 값이 같은 엔티티가 둘일 수 있으므로 `list.index` 가 아니라 좌표로 자리를 찾는다.
+        for position, row in enumerate(rows):
+            if (row.iso_weekday, row.at) == (iso_weekday, at):
+                return position
+        return None
+
+    @staticmethod
+    def _sorted(schedules: list[ZoneSchedule]) -> list[ZoneSchedule]:
+        return sorted(schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
 
 
 # ---------------------------------------------------------------------------

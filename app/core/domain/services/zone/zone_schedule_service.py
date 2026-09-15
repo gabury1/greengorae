@@ -3,13 +3,8 @@
 from datetime import datetime, time, timedelta
 from uuid import UUID
 
-from app.core.domain.models.zone.schedule import ScheduledSetpoint, ZoneSchedule
+from app.core.domain.models.zone.schedule import DAY_START, ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
-
-# 요일이 바뀌는 자리. 각 요일은 이 시각에 꺼진 상태로 시작하므로(`ZoneSchedule` 모듈
-# docstring) 창을 펼칠 때 그 규칙이 계단 한 칸으로 드러난다 — 리터럴 `time(0, 0)` 을
-# 판정 옆에 두면 그것이 자정인지 그냥 이른 시각인지 읽는 사람이 다시 세야 한다.
-DAY_START = time(0, 0)
 
 
 class ZoneScheduleService:
@@ -21,8 +16,9 @@ class ZoneScheduleService:
       존 부재도 그 빈 목록으로 합쳐진다 — 둘을 가르는 자리는 창구다.
     - **시간대를 여기서 안 접는다.** 좌표 슬롯은 (요일, 시각) 을, 구간 슬롯은 이미 매장
       벽시계(KST)로 접힌 datetime 을 받는다. 접는 자리는 `now` 를 쥔 바깥이다.
-    - **각 요일은 00:00 에 꺼진 상태로 시작한다**(`ZoneSchedule` 모듈 docstring). 앞선
-      전환점이 없으면 `None` 인 것도, 창이 자정을 넘을 때 계단이 서는 것도 그 규칙이다.
+    - **요일 경계는 데이터다**(`ZoneSchedule` 모듈 docstring) — 존마다 이레의 `00:00` 에
+      전환점이 하나씩 서 있다. 그래서 *"앞선 전환점이 없다"* 는 정상 상태에서는 안 나오고,
+      그때 끄기로 접는 갈래는 데이터가 못 미친 존을 받는 기본값이다.
     """
 
     def __init__(self, zone_schedule_repository: ZoneScheduleRepository):
@@ -35,16 +31,17 @@ class ZoneScheduleService:
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-    ) -> ScheduledSetpoint | None:
-        """그 요일 그 시각을 지배하는 설정. **전환점이 하나도 없는 존이면 답이 없다.**
+    ) -> int | None:
+        """그 요일 그 시각을 지배하는 설정 온도 — `None` 이면 **끄기**다.
 
-        `at` 보다 앞선(같은 시각 포함) 마지막 전환점의 값이다. **끄기와 미설정이 같은 답으로
-        합쳐진다** — 제어가 쏘는 것은 어느 쪽이든 끄기라 여기서 가를 필요가 없다.
+        `at` 보다 앞선(같은 시각 포함) 마지막 전환점의 값이다. 끄기 전환점과 *"앞선 것이
+        없다"* 가 같은 답으로 합쳐진다 — 제어가 쏘는 것은 어느 쪽이든 끄기다.
 
-        **합치지 않는 것은 그 존에 시간표가 있느냐다.** 전환점이 하나도 없으면 자동으로 따를
-        규칙 자체가 없다는 뜻이라 값이 아니라 `None` 이 나간다. 5분 틱이 매 틱마다 이 답을
-        다시 쏘므로(`DispatchZoneScheduleUsecase`), 빈 시간표를 여기서 끄기로 접으면
-        사장님이 리모컨으로 켠 에어컨이 5분마다 꺼진다.
+        **앞선 전환점이 없는 일은 정상 상태에서 안 일어난다.** 존마다 이레의 `00:00` 에
+        전환점이 서 있어서다(`ZoneSchedule` 모듈 docstring). 그래도 그 갈래를 남겨 끄기로
+        떨어뜨리는 것은 **마이그레이션이 못 미친 존이나 옛 데이터**를 위해서다 — 5분 틱이
+        매 틱 이 답을 다시 쏘므로(`DispatchZoneScheduleUsecase`) 답이 없는 쪽보다 꺼지는
+        쪽이 안전한 기본값이다.
 
         Args:
             store_id: 경계(클래스 docstring).
@@ -52,14 +49,11 @@ class ZoneScheduleService:
             iso_weekday: 1=월 … 7=일.
             at: 판정할 시각.
         Returns:
-            지금을 지배하는 설정. 그 안의 `setpoint_c` 가 `None` 이면 꺼진 구간이고,
-            **답 자체가 `None` 이면 그 존에 전환점이 하나도 없다.**
+            지금을 지배하는 설정 온도. `None` 이면 꺼진 구간이다.
         """
         schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        if not schedules:
-            return None
         switch = self._run_in(schedules, iso_weekday=iso_weekday, at=at)
-        return ScheduledSetpoint(setpoint_c=switch.setpoint_c if switch is not None else None)
+        return switch.setpoint_c if switch is not None else None
 
     def run_of(
         self,
@@ -99,61 +93,6 @@ class ZoneScheduleService:
         earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
         return max(earlier, key=lambda s: s.at, default=None)
 
-    def switch_in_window(
-        self,
-        *,
-        store_id: UUID,
-        zone_id: UUID,
-        start: datetime,
-        end: datetime,
-    ) -> ZoneSchedule | None:
-        """창 `[start, end)` 안에서 **마지막으로 일어난** 전환점. 하나도 없으면 None. **호출자는 0이다.**
-
-        *"그 구간에 전환이 있었나"* 를 묻는 자리다 — 5분 틱이 쓰던 슬롯인데, 그 틱이 지금은
-        구간이 아니라 좌표를 묻는다(`resolve_setpoint`). 좌표 하나가 아니라 구간을 받는 것은
-        창이 요일을 걸칠 수 있어서다 — 자정을 낀 창은 앞 요일의 늦은 시각과 뒤 요일의 이른
-        시각을 함께 봐야 한다.
-
-        **마지막 것 하나만 낸다.** 한 창에 전환점이 둘이면(07:00 켜기 · 07:03 올리기) 창이
-        끝난 시점에 도는 구간은 뒤엣것이다.
-
-        **경계가 앞은 포함, 뒤는 배제다**(`start <= 전환 시각 < end`). 잇닿은 두 창이 같은
-        전환점을 두 번 집거나 둘 다 놓치지 않게 한쪽만 포함한다.
-
-        Args:
-            store_id: 경계(클래스 docstring).
-            zone_id: 판정할 존.
-            start: 창의 시작. **이 순간의 전환점은 포함한다.**
-            end: 창의 끝. **이 순간의 전환점은 다음 창 것이라 포함하지 않는다.**
-        Returns:
-            그 창에서 마지막으로 일어난 전환점. 창이 빈 시간표를 지나거나 그 사이에
-            전환점이 하나도 없으면 None.
-        Raises:
-            ValueError: `end` 가 `start` 보다 앞서거나 같으면. 빈 창은 답이 없는 것이 아니라
-                물음이 안 선 것이라 조용히 None 으로 접지 않는다.
-        """
-        if end <= start:
-            raise ValueError("end must be later than start (빈 창 금지)")
-
-        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        latest: ZoneSchedule | None = None
-        latest_moment: datetime | None = None
-
-        # 창이 걸치는 날짜를 하루씩 밟는다 — 창이 짧아도 자정을 낀 날은 이틀이 된다.
-        # 전환점의 (요일, 시각) 을 그 날짜 위에 얹어 실제 순간으로 만든 뒤 창과 견준다.
-        day = start.date()
-        while day <= end.date():
-            for schedule in schedules:
-                if schedule.iso_weekday != day.isoweekday():
-                    continue
-                moment = datetime.combine(day, schedule.at, tzinfo=start.tzinfo)
-                if not (start <= moment < end):
-                    continue
-                if latest_moment is None or moment > latest_moment:
-                    latest, latest_moment = schedule, moment
-            day += timedelta(days=1)
-        return latest
-
     def setpoints_in_window(
         self,
         *,
@@ -170,10 +109,11 @@ class ZoneScheduleService:
         **첫 칸이 언제나 `start` 다.** 창이 시작되는 순간을 지배하던 값을 안 실으면 화면이
         창 왼쪽 끝을 못 그린다 — 창 안에 전환점이 없으면 이 한 칸만 나간다.
 
-        ⚠️ **자정이 계단이다.** 창이 자정을 넘으면 그 순간 값이 끄기로 떨어지고 그 날의 첫
-        전환점이 다시 연다. 그 칸을 안 세우면 화면이 앞 요일의 값을 다음 날 아침까지 이어
-        그려, 같은 시각에 존 목록이 내는 *"지금 꺼짐"*(`run_of`)과 갈린다. 그 자리에 진짜
-        전환점이 있으면 그것이 이기고, 이미 꺼진 채로 넘으면 세울 계단이 없다.
+        ⚠️ **자정이 계단이다.** 요일 경계가 데이터로 서 있으므로(`ZoneSchedule` 모듈
+        docstring) 그 계단은 대개 **표에 있는 `00:00` 전환점**이 놓고, 아래 `is_midnight`
+        갈래는 그 행이 없는 존을 받는 기본값이다 — 그때는 끄기로 떨어뜨린다. 어느 쪽이든
+        그 칸을 안 세우면 화면이 앞 요일의 값을 다음 날 아침까지 이어 그려, 같은 시각에 존
+        목록이 내는 *"지금 꺼짐"*(`run_of`)과 갈린다. 이미 꺼진 채로 넘으면 세울 계단이 없다.
 
         **표에 있는 전환점은 값이 앞 칸과 같아도 그대로 낸다** — 사장님이 실제로 찍은
         자리다. 끄기 전환점도 거르지 않는다.
@@ -188,7 +128,7 @@ class ZoneScheduleService:
             `None` 이면 그때 꺼져 있었다는 뜻이다.
         Raises:
             ValueError: `end` 가 `start` 보다 앞서거나 같으면. 빈 창은 답이 없는 것이 아니라
-                물음이 안 선 것이라 조용히 한 칸으로 접지 않는다(`switch_in_window` 와 같은 자리).
+                물음이 안 선 것이라 조용히 한 칸으로 접지 않는다.
         """
         if end <= start:
             raise ValueError("end must be later than start (빈 창 금지)")
@@ -202,9 +142,8 @@ class ZoneScheduleService:
         # 다룬다 — 표에 있는 것은 값이 앞 칸과 같아도 그대로 내고(사장님이 실제로 찍은
         # 전환점이다), 자정은 값을 바꿀 때만 세운다.
         candidates: list[tuple[datetime, int | None, bool]] = []
-        # 창이 걸치는 날짜를 하루씩 밟는다 — 창이 짧아도 자정을 낀 날은 이틀이 된다
-        # (`switch_in_window` 와 같은 걸음). 그 날짜 위에 (요일, 시각) 을 얹어 실제 순간으로
-        # 만든 뒤 창과 견준다.
+        # 창이 걸치는 날짜를 하루씩 밟는다 — 창이 짧아도 자정을 낀 날은 이틀이 된다.
+        # 그 날짜 위에 (요일, 시각) 을 얹어 실제 순간으로 만든 뒤 창과 견준다.
         day = start.date()
         while day <= end.date():
             same_day = [s for s in schedules if s.iso_weekday == day.isoweekday()]

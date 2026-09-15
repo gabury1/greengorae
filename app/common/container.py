@@ -765,7 +765,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 배정·해제가 `aircon_repo` 를 받는 것이 이 배선의 요점이다: `aircons` 의 배정을 쓰는
         # 것은 그 테이블 정본의 일이라 존 저장소에는 배정 슬롯이 없다(존 저장소가 그 컬럼을
         # 만지는 자리는 `delete` 의 참조 해제 하나뿐이다).
-        create_zone_usecase=CreateZoneUsecase(zone_service),
+        create_zone_usecase=CreateZoneUsecase(zone_service, zone_schedule_repo, unit_of_work),
         get_zone_detail_usecase=GetZoneDetailUsecase(zone_queries),
         update_zone_usecase=UpdateZoneUsecase(zone_service, zone_repo, zone_queries),
         delete_zone_usecase=DeleteZoneUsecase(zone_repo),
