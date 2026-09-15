@@ -79,6 +79,7 @@ from app.core.application import (
     DetachAirconFromZoneUsecase,
     ExpandFeedbackUsecase,
     GetZoneDetailUsecase,
+    GetZoneReadingsUsecase,
     GetZoneScheduleUsecase,
     ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
@@ -415,6 +416,10 @@ def get_detach_aircon_from_zone_usecase(request: Request) -> DetachAirconFromZon
 
 def get_zone_schedule_usecase(request: Request) -> GetZoneScheduleUsecase:
     return get_container(request).get_zone_schedule_usecase
+
+
+def get_zone_readings_usecase(request: Request) -> GetZoneReadingsUsecase:
+    return get_container(request).get_zone_readings_usecase
 
 
 def get_save_zone_schedule_usecase(request: Request) -> SaveZoneScheduleUsecase:

@@ -1,6 +1,6 @@
-"""mobile_router 11개 엔드포인트의 wire 스냅샷.
+"""mobile_router 12개 엔드포인트의 wire 스냅샷.
 
-mobile은 11개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+mobile은 12개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
 success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
 그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
 DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
@@ -14,11 +14,13 @@ NOTE 2026-08-25 8 → 9: 존 목록(`GET /mobile/zones`)을 냈다. 앱이 `zone
     유일한 길이다(TG-265 1C-M, 슬라이스 S1).
 NOTE 2026-09-15 9 → 11: 점주 앱 시간표 창구 둘(`GET`·`PATCH /mobile/zones/{zone_id}/schedule`)을
     열었다(§A).
+NOTE 2026-09-15 11 → 12: 통계 탭 실측 시계열(`GET /mobile/zones/{zone_id}/readings`)을
+    열었다(§C-뒤 C5).
 """
 
 from __future__ import annotations
 
-from datetime import time
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -33,6 +35,7 @@ from app.common.dependencies import (
     get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
+    get_zone_readings_usecase,
     get_zone_schedule_usecase,
 )
 from app.common.error import AppException, MobileErrorCode
@@ -50,6 +53,11 @@ from app.core.application.store.settings.update_store_business_hours_usecase imp
 )
 from app.core.application.store.settings.update_store_temperature_range_usecase import (
     TemperatureRangeUpdateResult,
+)
+from app.core.application.zone.readings.get_zone_readings_usecase import (
+    ReadingResolution,
+    ZoneReadingSampleResult,
+    ZoneReadingSeriesResult,
 )
 from app.core.application.zone.result.zone_detail_result import ZoneResult
 from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
@@ -434,6 +442,53 @@ def test_wire_mobile_save_zone_schedule(wire_app, client):
     )
 
     assert_wire("mobile_save_zone_schedule", response)
+
+
+# 통계 탭 그래프. 이 스냅샷의 계약은 셋이다: 온도와 습도가 **한 표본 안에** 나란히 실리는
+# 것(칩 전환에 왕복이 없다는 합의가 이 바이트다) · 잰 값이 없는 눈금이 **빠지지 않고** 두
+# 칸 `null` 로 남는 것(빠지면 화면이 시간축을 못 세운다) · 그리고 해상도가 봉투에 되돌아
+# 실리는 것(표본이 시작 시각만 들어서 간격을 아는 자리가 봉투뿐이다).
+
+
+def test_wire_mobile_zone_readings(wire_app, client):
+    stub(
+        wire_app,
+        get_zone_readings_usecase,
+        ZoneReadingSeriesResult(
+            zone_id=ZONE_UUID,
+            resolution=ReadingResolution.MINUTES_30,
+            samples=[
+                ZoneReadingSampleResult(
+                    at=datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc),
+                    temperature_c=24.5,
+                    humidity_percent=51.0,
+                ),
+                # 잰 값이 없는 눈금. 배열에서 빠지지 않는 것이 이 줄의 계약이다.
+                ZoneReadingSampleResult(
+                    at=datetime(2026, 7, 1, 12, 30, tzinfo=timezone.utc),
+                    temperature_c=None,
+                    humidity_percent=None,
+                ),
+                # 습도만 빈 눈금 — 온도가 있어도 습도는 빌 수 있다(저장부터 nullable).
+                ZoneReadingSampleResult(
+                    at=datetime(2026, 7, 1, 13, 0, tzinfo=timezone.utc),
+                    temperature_c=25.0,
+                    humidity_percent=None,
+                ),
+            ],
+        ),
+    )
+
+    response = client.get(
+        f"/api/v1/mobile/zones/{ZONE_ID}/readings",
+        params={
+            "from": "2026-07-01T12:00:00+00:00",
+            "to": "2026-07-01T13:30:00+00:00",
+            "resolution": "30m",
+        },
+    )
+
+    assert_wire("mobile_zone_readings", response)
 
 
 GROUP_ID = "019700aa-0000-7000-8000-000000000051"

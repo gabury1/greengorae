@@ -76,6 +76,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries i
 from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
     PostgresZoneScheduleQueries,
 )
+from app.core.adapters.outbound.persistence.queries.postgres_reading_series_queries import (
+    PostgresReadingSeriesQueries,
+)
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
@@ -192,6 +195,7 @@ from app.core.application import (
     DetachAirconFromZoneUsecase,
     ExpandFeedbackUsecase,
     GetZoneDetailUsecase,
+    GetZoneReadingsUsecase,
     GetZoneScheduleUsecase,
     ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
@@ -311,6 +315,7 @@ class AppContainer:
     assign_aircon_to_zone_usecase: AssignAirconToZoneUsecase
     detach_aircon_from_zone_usecase: DetachAirconFromZoneUsecase
     get_zone_schedule_usecase: GetZoneScheduleUsecase
+    get_zone_readings_usecase: GetZoneReadingsUsecase
     save_zone_schedule_usecase: SaveZoneScheduleUsecase
     set_zone_operation_mode_usecase: SetZoneOperationModeUsecase
     expand_feedback_usecase: ExpandFeedbackUsecase
@@ -496,6 +501,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 시간표에도 조회 구현이 따로 선다 — 정본(`PostgresZoneScheduleRepository`)은 존 하나의
     # 전환점을 주고받는 자리라, 존 N개의 지금 구간을 목록 화면에 실으려면 N+1 이 된다.
     zone_schedule_queries = PostgresZoneScheduleQueries(session_factory)
+    # 실측 시계열도 조회 구현이 따로 선다 — 재료 표(`sensor_readings`)가 존 갈래 밖이고,
+    # 정본(`PostgresTelemetryRepository`)은 원측정을 한 줄씩 내는 자리라 한 달 창을 그리면
+    # 수만 행이 앱으로 나간다. 눈금으로 접는 문장이 이 어댑터다.
+    reading_series_queries = PostgresReadingSeriesQueries(session_factory)
     # 페어링 판정의 정본. 포트를 안 든다 — 조회는 `NodeService` 가 하고 여기는 그 결과와
     # 요청 목록만 본다(그 서비스 docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에
     # 넘긴다: 단건 판정은 `NodeService` 가 조회와 엮어 부르고, 배치 판정은 창구가 직접 묻는다.
@@ -768,6 +777,10 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 그 "안 남은" 상태가 그대로 재발 조건이라 `unit_of_work` 로 묶는다(형제 셋과 같다).
         # 조회는 둘 다 안 받는다 — 읽기뿐이다.
         get_zone_schedule_usecase=GetZoneScheduleUsecase(zone_repo, zone_schedule_repo),
+        # 통계 탭 그래프도 **존 저장소를 함께 받는다** — 빈 창과 존 부재가 조회에서 같은
+        # 빈 배열이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(위 시간표와
+        # 같은 자리·같은 근거).
+        get_zone_readings_usecase=GetZoneReadingsUsecase(zone_repo, reading_series_queries),
         save_zone_schedule_usecase=SaveZoneScheduleUsecase(
             zone_repo,
             zone_schedule_repo,

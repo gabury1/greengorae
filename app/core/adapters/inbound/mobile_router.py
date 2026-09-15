@@ -1,7 +1,7 @@
 """모바일 앱용 인바운드 HTTP 어댑터.
 
 목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 목록/존 운영모드/존 시간표
-  조회·편집/피드백 확장 API를 노출한다.
+  조회·편집/존 실측 시계열/피드백 확장 API를 노출한다.
 핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
   실행 → 표준 success 봉투로 감싸 반환.
 주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
@@ -10,10 +10,10 @@
 NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
 돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 응용층이 돌려준 것이 **그대로** 나간다.
 그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 응용층의 Result 에 있다. 이 파일의
-라우트는 전부 그 규율을 따른다 — 열하나 다 Result 를 그대로 `success()` 로 흘리고, 라우터가
+라우트는 전부 그 규율을 따른다 — 열둘 다 Result 를 그대로 `success()` 로 흘리고, 라우터가
 필드를 손으로 옮겨 담는 자리가 하나도 없다.
 
-열은 유스케이스가 낸 Result 를 곧장 흘리고, 존 목록 하나만 그것을 채널용 Result 로 한 번
+열하나는 유스케이스가 낸 Result 를 곧장 흘리고, 존 목록 하나만 그것을 채널용 Result 로 한 번
 접는다(`MobileZoneListResult.of`). 접는 코드는 그 Result 자신이 가지므로 여기서 하는 일은
 여전히 통과시키는 것뿐이다 — 왜 접는지는 그 타입의 docstring 에 있다.
 """
@@ -22,6 +22,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import AwareDatetime
 
 from app.common.dependencies import (
     get_create_feedback_usecase,
@@ -36,6 +37,7 @@ from app.common.dependencies import (
     get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
+    get_zone_readings_usecase,
     get_zone_schedule_usecase,
 )
 from app.common.response import success
@@ -64,6 +66,10 @@ from app.core.application.feedback.create_feedback_usecase import FeedbackReceip
 from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
+from app.core.application.zone.readings.get_zone_readings_usecase import (
+    ReadingResolution,
+    ZoneReadingSeriesResult,
+)
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleResult
 from app.core.application.zone.zone.list_zones_usecase import MobileZoneListResult
 from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
@@ -74,6 +80,7 @@ from app.core.application import (
     GetMobileHomeUsecase,
     GetRecentEventsUsecase,
     GetStoreSettingsUsecase,
+    GetZoneReadingsUsecase,
     GetZoneScheduleUsecase,
     ListZonesUsecase,
     SaveZoneScheduleUsecase,
@@ -198,6 +205,45 @@ def get_mobile_zone_schedule(
     # 매장 경계는 세션이 진다 — 유즈케이스는 받은 `store_id` 의 출처를 모르므로, 여기서
     # 세션 밖의 값을 넘기면 남의 매장 존 시간표가 열린다.
     return success(usecase.execute(store_id=UUID(session.store_id), zone_id=zone_id))
+
+
+# 통계 탭 그래프는 **창구 하나**다 — 온도와 습도를 함께 싣는다(앱·서버 합의 2026-09-14).
+# 갈라 두면 칩 하나로 즉시 전환되는 그 둘이 전환할 때마다 왕복을 한 번씩 만든다.
+#
+# 창은 `from`·`to` 로 받는다. `from` 이 파이썬 예약어라 함수 인자 이름은 `start`·`end` 고
+# `alias` 가 밖으로 나가는 철자를 든다. 타입이 `AwareDatetime` 인 것은 오프셋 없는 시각이
+# **모양**의 문제라서다 — 어느 순간인지가 안 정해지면 창을 잴 수조차 없다. 그래서 422 고,
+# 창이 뒤집혔거나 너무 넓은 것(값 규칙)은 안쪽이 400 으로 접는다
+# (`SetOperationModeRequest.until` 이 같은 축으로 갈린 자리다).
+#
+# 해상도는 셋으로 닫힌 Enum 이라 그 밖의 값은 FastAPI 가 422 로 접는다 — 이 창구에
+# 손으로 쓴 판정이 없는 이유다. 기본값을 1시간으로 둔 것은 통계 탭이 처음 열릴 때 그리는
+# 창이 하루라서다.
+
+
+@mobile_router.get(
+    "/zones/{zone_id}/readings",
+    response_model=SuccessResponse[ZoneReadingSeriesResult],
+)
+def get_mobile_zone_readings(
+    zone_id: UUID,
+    start: AwareDatetime = Query(alias="from"),
+    end: AwareDatetime = Query(alias="to"),
+    resolution: ReadingResolution = Query(default=ReadingResolution.HOUR_1),
+    session: MobileSession = Depends(get_current_session),
+    usecase: GetZoneReadingsUsecase = Depends(get_zone_readings_usecase),
+):
+    # 매장 경계는 세션이 진다 — 유즈케이스는 받은 `store_id` 의 출처를 모르므로, 여기서
+    # 세션 밖의 값을 넘기면 남의 매장 존의 실측이 열린다(위 시간표 조회와 같은 자리).
+    return success(
+        usecase.execute(
+            store_id=UUID(session.store_id),
+            zone_id=zone_id,
+            start=start,
+            end=end,
+            resolution=resolution,
+        )
+    )
 
 
 @mobile_router.patch(

@@ -1892,7 +1892,12 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 이 스캐너가 `ports/queries/` 를 아직 안 본다(`ZoneQueries` 모듈 docstring 의 같은 이유).
 # 경계가 맨 앞인 것이 여기서도 실해다: 시간표 표에 `store_id` 가 없어(D3) 경계가 `zones`
 # 조인으로만 걸리고, 인자가 빠지면 남의 매장 존의 설정값이 화면에 딸려 나간다.
-_EXPECTED_BOUNDARY_SLOTS = 56
+# 2026-09-15: 56 → 57. 구역 실측 시계열 조회 어댑터
+# (`PostgresReadingSeriesQueries.find_zone_reading_buckets`)가 섰다. 포트 쪽은 스캔 밖이다 —
+# 이 스캐너가 `ports/queries/` 를 아직 안 본다(바로 위 항목과 같은 자리).
+# 경계가 맨 앞인 것이 여기서도 실해다: 리딩 표에 매장 컬럼이 없어 경계가 `aircons` 조인으로만
+# 걸리고, 인자가 빠지면 남의 매장 구역의 실측이 그래프로 딸려 나간다.
+_EXPECTED_BOUNDARY_SLOTS = 57
 
 
 def test_the_boundary_argument_comes_first() -> None:
