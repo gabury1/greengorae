@@ -43,7 +43,12 @@ from app.core.application.zone.schedule.save_zone_schedule_usecase import (
 from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
-from app.core.domain.models.zone.schedule import DAY_START, MAX_MEMO_LENGTH, ZoneSchedule
+from app.core.domain.models.zone.schedule import (
+    DAY_START,
+    MAX_MEMO_LENGTH,
+    MAX_SETPOINT_C,
+    ZoneSchedule,
+)
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
@@ -581,6 +586,32 @@ def test_요일_밖_전환점도_같은_400이다(world, store_id):
     with pytest.raises(AppException) as raised:
         _save(world, store_id, [_create(8, OPEN, 23)])
     assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
+
+
+def test_값_규칙_거절은_걸린_칸만_우리말로_말한다(world, store_id):
+    """사장님이 읽는 문장이라 **검증기 원문이 새면 안 된다.**
+
+    `str(ValidationError)` 를 그대로 실으면 *"Input should be less than or equal to 30"* 이
+    나간다 — 영어인 것도 문제지만 **상한 숫자를 들고 있어**, 그 숫자의 정본이 엔티티라는 규칙
+    까지 함께 어긴다(상한을 옮기는 날 응답만 옛 값을 말한다). 2026-09-16 무대 검증에서 실제로
+    새어 나갔다.
+    """
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_create(MON, OPEN, MAX_SETPOINT_C + 1)])
+
+    message = raised.value.message
+    assert "설정 온도" in message, "어느 칸이 걸렸는지를 말해야 사장님이 다음 행동을 정한다"
+    assert str(MAX_SETPOINT_C) not in message, "상한 숫자가 실렸다 — 정본은 엔티티다"
+    assert "Input should be" not in message, "검증기 원문이 그대로 샜다"
+
+
+def test_메모가_길면_그_칸을_짚는다(world, store_id):
+    """걸린 칸이 온도가 아니라 메모일 때 다른 말이 나온다 — 한 문장으로 뭉치면 못 고친다."""
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_create(MON, OPEN, 23, memo="가" * (MAX_MEMO_LENGTH + 1))])
+
+    assert "메모" in raised.value.message
+    assert "설정 온도" not in raised.value.message
 
 
 def test_UPDATE_의_값_규칙_위반은_충돌이_아니라_400이다(world, store_id):

@@ -51,6 +51,15 @@ from app.core.ports.repositories.zone_repository import ZoneRepository
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
+# 엔티티 필드 이름 → 사장님이 읽는 말. 값 규칙 거절이 어느 칸에서 났는지만 옮긴다
+# (`_to_schedule`). 여기 없는 칸은 필드 이름 그대로 나가므로, 엔티티에 칸을 더하면 여기도 더한다.
+_FIELD_NAMES = {
+    "iso_weekday": "요일",
+    "at": "시각",
+    "setpoint_c": "설정 온도",
+    "memo": "메모",
+}
+
 
 class ScheduleOpKind(StrEnum):
     """이 편집이 무엇을 시키나.
@@ -337,16 +346,27 @@ class SaveZoneScheduleUsecase:
     ) -> ZoneSchedule:
         """전환점 하나를 엔티티로 세운다 — 값 규칙 거절을 채널 어휘로 옮기는 것이 창구 몫이라서.
 
-        거절 메시지에 **좌표만** 싣고 범위·길이 숫자는 안 싣는다 — 그 숫자들의 정본이
-        엔티티라(`MIN/MAX_SETPOINT_C` · `MAX_MEMO_LENGTH`), 여기 베끼면 상한을 옮기는 날
-        응답이 옛 값을 말한다. 메모 본문도 안 싣는다(검증 실패에 요청 원문을 안 싣는 것이
-        이 경계의 정책이다).
+        거절 메시지에 **좌표와 어느 칸이 걸렸는지만** 싣고 범위·길이 숫자는 안 싣는다 — 그
+        숫자들의 정본이 엔티티라(`MIN/MAX_SETPOINT_C` · `MAX_MEMO_LENGTH`), 여기 베끼면 상한을
+        옮기는 날 응답이 옛 값을 말한다. 메모 본문도 안 싣는다(검증 실패에 요청 원문을 안 싣는
+        것이 이 경계의 정책이다).
+
+        🔴 **검증기 원문을 그대로 싣지 않는다.** `str(error)` 는 *"Input should be less than or
+        equal to 30"* 처럼 **영어이고 상한 숫자를 들고 있어** 위 두 규칙을 한 번에 어긴다.
+        사장님이 읽는 문장이라 걸린 칸의 이름만 우리말로 옮긴다(2026-09-16 무대 검증에서 실제로
+        새어 나갔다).
         """
         try:
             return ZoneSchedule(
                 zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
             )
         except ValidationError as error:
+            fields = {
+                _FIELD_NAMES.get(str(first), str(first))
+                for entry in error.errors()
+                for first in entry["loc"][:1]
+            }
             raise AppException(
-                ZoneErrorCode.ZONE_SCHEDULE_INVALID, detail=f"{iso_weekday}요일 {at}: {error}"
+                ZoneErrorCode.ZONE_SCHEDULE_INVALID,
+                detail=f"{iso_weekday}요일 {at}: {' · '.join(sorted(fields))} 값이 규칙에 맞지 않습니다",
             ) from error
