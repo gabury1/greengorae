@@ -261,6 +261,41 @@ def test_creating_on_a_taken_coordinate_raises_value_error_and_writes_nothing(en
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
 
 
+def test_the_create_callback_decides_the_stored_value(engine):
+    """세울 값을 콜백이 정하면 **그 값이 저장된다** — 받은 엔티티의 값이 아니다.
+
+    존 락을 잡은 뒤에 값을 정해야 하는 호출자가 있다(피드백 접수: 재료가 앞선 전환점의
+    값이라 락 밖에서 읽으면 그 사이의 편집을 못 본다). 콜백이 안 불리면 그 호출자는 끄기로
+    선 전환점을 저장하게 된다.
+    """
+    repo = _repo(engine)
+
+    created = repo.create(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        schedule=_schedule(1, time(7, 0), None),
+        mutate=lambda s: setattr(s, "setpoint_c", 24),
+    )
+
+    assert created.setpoint_c == 24
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 24)]
+
+
+def test_a_create_callback_that_raises_stops_before_the_insert(engine):
+    """콜백이 예외를 내면 INSERT 는 발행되지 않는다 — `update` 의 콜백과 같은 자리다."""
+    repo = _repo(engine)
+
+    with pytest.raises(ValueError):
+        repo.create(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            schedule=_schedule(1, time(7, 0), None),
+            mutate=lambda s: setattr(s, "setpoint_c", 99),
+        )
+
+    assert _rows(engine, ZONE_ID) == []
+
+
 # ---------------------------------------------------------------------------- #
 # 고치기 — 값과 좌표를 한 슬롯이 진다                                              #
 # ---------------------------------------------------------------------------- #

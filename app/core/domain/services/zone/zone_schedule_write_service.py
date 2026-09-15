@@ -124,12 +124,17 @@ class ZoneScheduleWriteService:
         store_id: UUID,
         zone_id: UUID,
         schedule: ZoneSchedule,
+        mutate: Callable[[ZoneSchedule], None] | None = None,
         group_id: UUID,
         cause: ScheduleChangeCause,
         actor_member_id: UUID | None,
         now: datetime,
     ) -> ZoneSchedule | None:
         """없던 좌표에 전환점을 세우고 그 사실을 남긴다.
+
+        **`mutate` 는 존 락 뒤에서 값을 정한다.** 세울 값이 *"락 안에서 읽은 지금 시간표"* 에
+        달린 호출자를 위한 자리이고(포트 docstring), 안 넘기면 받은 엔티티가 그대로 저장된다.
+        이력의 `after_c` 는 어느 쪽이든 저장소가 되읽어 준 값에서 온다.
 
         Returns:
             저장된 전환점. 존이 없거나 남의 매장 것이면 `None` — 그때는 **이력도 안 남는다.**
@@ -139,7 +144,7 @@ class ZoneScheduleWriteService:
         """
         with self.unit_of_work:
             created = self.zone_schedule_repository.create(
-                store_id=store_id, zone_id=zone_id, schedule=schedule
+                store_id=store_id, zone_id=zone_id, schedule=schedule, mutate=mutate
             )
             if created is None:
                 return None

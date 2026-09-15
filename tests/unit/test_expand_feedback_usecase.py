@@ -133,11 +133,21 @@ class FakeZoneScheduleRepository:
     def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
         return self._sorted(self.schedules)
 
-    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> ZoneSchedule | None:
+    def create(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        schedule: ZoneSchedule,
+        mutate=None,
+    ) -> ZoneSchedule | None:
         if self.vanished:
             return None
         if self._at(schedule.iso_weekday, schedule.at) is not None:
             raise ValueError("그 좌표에 전환점이 이미 있습니다")
+        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 확장은 안 넘긴다.
+        if mutate is not None:
+            mutate(schedule)
         # 좌표의 존 축은 인자가 정한다 — 실물과 같다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         self.schedules.append(stored)

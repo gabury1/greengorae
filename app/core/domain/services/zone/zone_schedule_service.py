@@ -17,7 +17,7 @@
   `domain/models/zone/schedule.py` 모듈 docstring). 채널 어휘로 옮기는 것은 유즈케이스 몫이다.
 
 **경계를 둘로 가른다** — `resolve_setpoint` 는 `at` 과 **같은 시각을 포함**하고(`at <= ?`),
-`next_switch` 는 **포함하지 않는다**(`at > ?`). 갈라야 전환점 위에 정확히 선 시각이 둘 다에
+`next_switch`·`switches_after` 는 **포함하지 않는다**(`at > ?`). 갈라야 전환점 위에 정확히 선 시각이 둘 다에
 잡히거나 둘 다에서 빠지지 않는다. 앞쪽 술어는 저장 질의(`... WHERE at <= ? ORDER BY at DESC
 LIMIT 1`)와 같은 것이라, 나중에 판정을 SQL 로 내려도 답이 같다.
 `switch_in_window` 는 그 가름을 구간의 양 끝에 나눠 건다 — 앞은 포함, 뒤는 배제라 잇닿은 두
@@ -178,6 +178,39 @@ class ZoneScheduleService:
             day += timedelta(days=1)
         return latest
 
+    def switches_after(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+    ) -> list[ZoneSchedule]:
+        """그 요일에서 `at` **뒤에 오는 전환점 전부**, 시각 오름차순. 없으면 빈 목록.
+
+        같은 시각의 전환점은 안 든다 — 그것은 `run_of` 가 답하는 "지금" 이다. 술어가
+        `next_switch` 와 같은 것이고, 그래서 그쪽이 이 목록의 첫 칸을 꺼낸다.
+
+        *"오늘 남은 시간을 함께 조정한다"* 가 이 목록을 쓴다 — 전환점 하나는 다음 전환점
+        까지만 지배하므로, 그 시각 뒤가 전부 따라오지 않으면 조정이 다음 전환점에서 끊긴다.
+        **자정을 넘겨 찾지 않는다**: 각 요일은 00:00 에 꺼진 상태로 시작하고, 다음 날은
+        그 날의 시간표가 연다.
+
+        **끄기를 걸러내지 않는다.** `setpoint_c` 가 `None` 인 전환점도 그 요일에 남은
+        전환이라 목록에 든다 — 그중 무엇을 건드릴지는 부르는 쪽이 정한다.
+
+        Args:
+            store_id: 경계. 남의 매장 존이면 빈 목록이다.
+            zone_id: 판정할 존.
+            iso_weekday: 1=월 … 7=일.
+            at: 기준 시각. 이 시각은 포함하지 않는다.
+        Returns:
+            그 시각 뒤의 전환점들, 시각 오름차순.
+        """
+        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
+        later = [s for s in schedules if s.iso_weekday == iso_weekday and s.at > at]
+        return sorted(later, key=lambda s: s.at)
+
     def next_switch(
         self,
         *,
@@ -193,6 +226,9 @@ class ZoneScheduleService:
         **값을 안 내고 전환점 자체를 낸다** — 부르는 쪽이 필요로 하는 것이 시각(`at`)일 때도
         있고 값(`setpoint_c`)일 때도 있어서다.
 
+        **술어는 `switches_after` 가 든다** — 이 슬롯은 그 목록의 첫 칸을 꺼낸다. 둘로 갈라
+        적으면 한쪽만 고치는 날 *"다음"* 과 *"뒤에 오는 전부"* 가 서로 안 맞는다.
+
         NOTE **5분 틱이 섰는데도 프로덕션 호출자는 아직 0이다.** 틱은 *"다음이 언제인가"* 가
         아니라 *"직전 창에 무엇이 있었나"* 를 묻는다(`switch_in_window`). 남은 점유자 후보는
         *"오늘 영업 끝까지"* 를 다음 끄기 전환점 시각으로 푸는 복귀 예약 프리셋인데 그것이
@@ -206,6 +242,5 @@ class ZoneScheduleService:
         Returns:
             다음 전환점. 그 요일에 뒤따르는 것이 없으면 None(자정을 넘겨 찾지 않는다).
         """
-        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        later = [s for s in schedules if s.iso_weekday == iso_weekday and s.at > at]
-        return min(later, key=lambda s: s.at, default=None)
+        later = self.switches_after(store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at)
+        return later[0] if later else None

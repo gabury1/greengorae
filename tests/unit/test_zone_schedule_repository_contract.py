@@ -359,10 +359,14 @@ class TestTheStoreBoundaryIsMandatoryAndComesFirst:
             repo.find_all(zone_id=ZONE_ID)
 
     def test_create_takes_an_entity_not_scalars(self):
-        """세울 전환점은 엔티티다 — 값 조립이 저장소로 새면 범위 규칙이 채널마다 갈린다."""
+        """세울 전환점은 엔티티다 — 값 조립이 저장소로 새면 범위 규칙이 채널마다 갈린다.
+
+        `mutate` 는 값 조립이 아니라 **존 락 뒤에 서는 자리**다(`update` 와 같은 모양) —
+        세울 값이 락 안에서 읽은 시간표에 달린 호출자가 그것을 거기서 정한다.
+        """
         for owner in (ZoneScheduleRepository, PostgresZoneScheduleRepository):
             names = [n for n in inspect.signature(owner.create).parameters if n != "self"]
-            assert names == ["store_id", "zone_id", "schedule"]
+            assert names == ["store_id", "zone_id", "schedule", "mutate"]
 
     def test_update_takes_a_callback_not_a_value(self):
         """고칠 값이 아니라 **콜백**을 받는다 — 무엇이 옳은지는 엔티티가 판정하기 때문이다.

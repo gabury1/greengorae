@@ -94,12 +94,22 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
         rows = self.schedules.get(zone_id, [])
         return [row.model_copy() for row in self._sorted(rows)]
 
-    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> Optional[ZoneSchedule]:
+    def create(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        schedule: ZoneSchedule,
+        mutate=None,
+    ) -> Optional[ZoneSchedule]:
         if not self._visible(store_id, zone_id):
             return None
         rows = self.schedules.setdefault(zone_id, [])
         if self._index_of(rows, schedule.iso_weekday, schedule.at) is not None:
             raise ValueError(f"{schedule.iso_weekday}요일 {schedule.at} 에 전환점이 이미 있습니다")
+        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 시간표 편집은 안 넘긴다.
+        if mutate is not None:
+            mutate(schedule)
         # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 행이 저장된다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         rows.append(stored)

@@ -104,7 +104,14 @@ class ZoneScheduleRepository(Protocol):
         """
         ...
 
-    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> ZoneSchedule | None:
+    def create(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        schedule: ZoneSchedule,
+        mutate: Callable[[ZoneSchedule], None] | None = None,
+    ) -> ZoneSchedule | None:
         """없던 좌표에 전환점 하나를 세운다.
 
         **값 규칙을 안 잰다** — 요일·설정 온도 범위는 `schedule` 이 이미 만들어졌다는 사실이
@@ -114,10 +121,17 @@ class ZoneScheduleRepository(Protocol):
         엔티티가 든 값과 갈리면 경계를 지난 것이 인자이므로 그쪽이 옳다(형제 포트들이 같은
         규약을 적어 뒀다).
 
+        **`mutate` 는 존 락 뒤에 선다.** 세울 값이 *"락 안에서 읽은 지금 시간표"* 에 달린
+        호출자가 그것을 여기서 정한다 — 밖에서 미리 정하면 그 사이에 저장된 편집을 못 본
+        절대값이 INSERT 로 나간다(형제 슬롯 `update` 의 콜백과 같은 근거). 콜백이 예외를
+        내면 INSERT 는 발행되지 않는다.
+
         Args:
             store_id: 경계. `zones` 조인으로 걸린다 — 남의 매장 존이면 아무것도 안 저장된다.
             zone_id: 전환점이 매달릴 존.
             schedule: 세울 전환점. 좌표(`iso_weekday`·`at`)와 값(`setpoint_c`)을 든다.
+            mutate: 존 락을 잡은 뒤, INSERT 전에 그 엔티티를 제자리에서 손보는 콜백.
+                반환값을 안 본다. 안 넘기면 받은 엔티티가 그대로 저장된다.
 
         Returns:
             저장된 전환점 — 보낸 것이 아니라 저장소가 되읽어 준 것이다.

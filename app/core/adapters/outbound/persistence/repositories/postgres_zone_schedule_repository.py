@@ -237,7 +237,14 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         )
         return found is not None
 
-    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> ZoneSchedule | None:
+    def create(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        schedule: ZoneSchedule,
+        mutate: Callable[[ZoneSchedule], None] | None = None,
+    ) -> ZoneSchedule | None:
         rows = ZoneScheduleRow.__table__
         with write_tx(self.session_factory) as session:
             if not self._lock_zone(session, store_id=store_id, zone_id=zone_id):
@@ -246,6 +253,10 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                 raise ValueError(
                     f"그 좌표에 전환점이 이미 있습니다: {schedule.iso_weekday}요일 {schedule.at}"
                 )
+            # 존 락 뒤다 — 세울 값이 지금 시간표에 달린 호출자가 여기서 그것을 정한다.
+            # 콜백이 예외를 내면 아래 INSERT 는 발행되지 않는다(`update` 의 3단계와 같다).
+            if mutate is not None:
+                mutate(schedule)
             # `zone_id` 는 **인자**에서 온다: 엔티티가 든 값을 쓰면 방금 잠근 존 밖으로
             # 행이 저장돼, 경계를 통과한 호출이 남의 존 시간표를 덮는다(포트 docstring).
             # `updated_at` 은 넣지 않는다 — `server_default now()` 가 정하는 저장 메타이고,
