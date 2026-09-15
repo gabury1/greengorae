@@ -68,7 +68,7 @@ from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackE
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.application.zone.readings.get_zone_readings_usecase import (
-    ReadingResolution,
+    ReadingInterval,
     ZoneReadingSeriesResult,
 )
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleResult
@@ -221,7 +221,7 @@ def get_mobile_zone_schedule(
 # 창이 뒤집혔거나 너무 넓은 것(값 규칙)은 안쪽이 400 으로 접는다
 # (`SetOperationModeRequest.until` 이 같은 축으로 갈린 자리다).
 #
-# 해상도는 셋으로 닫힌 Enum 이라 그 밖의 값은 FastAPI 가 422 로 접는다 — 이 창구에
+# 눈금는 셋으로 닫힌 Enum 이라 그 밖의 값은 FastAPI 가 422 로 접는다 — 이 창구에
 # 손으로 쓴 판정이 없는 이유다. 기본값을 1시간으로 둔 것은 통계 탭이 처음 열릴 때 그리는
 # 창이 하루라서다.
 
@@ -234,7 +234,7 @@ def get_mobile_zone_readings(
     zone_id: UUID,
     start: AwareDatetime = Query(alias="from"),
     end: AwareDatetime = Query(alias="to"),
-    resolution: ReadingResolution = Query(default=ReadingResolution.HOUR_1),
+    interval: ReadingInterval = Query(default=ReadingInterval.HOUR_1),
     session: MobileSession = Depends(get_current_session),
     usecase: GetZoneReadingsUsecase = Depends(get_zone_readings_usecase),
 ):
@@ -246,18 +246,18 @@ def get_mobile_zone_readings(
             zone_id=zone_id,
             start=start,
             end=end,
-            resolution=resolution,
+            interval=interval,
         )
     )
 
 
-# 계단 오버레이는 실측과 **창구를 가른다** — 저쪽은 창과 해상도로 폭이 정해지는 표본
+# 계단 오버레이는 실측과 **창구를 가른다** — 저쪽은 창과 눈금로 폭이 정해지는 표본
 # 배열이고 이것은 시각과 값이 불규칙한 전환점 목록이다. 넓은 창에서는 계단을 아예 안
-# 그리므로 매번 함께 실어 보내면 대부분 버려지고, 한 창구로 합치면 `resolution` 이 두 축에
+# 그리므로 매번 함께 실어 보내면 대부분 버려지고, 한 창구로 합치면 `interval` 이 두 축에
 # 서로 다른 뜻으로 걸린다.
 #
 # 창은 위 실측 창구와 같은 철자(`from`·`to`·`AwareDatetime`)로 받는다 — 같은 화면의 같은
-# 창이라 철자가 갈리면 앱이 창구마다 다른 규칙을 배운다. **해상도는 안 받는다**: 계단은
+# 창이라 철자가 갈리면 앱이 창구마다 다른 규칙을 배운다. **눈금는 안 받는다**: 계단은
 # 전환점이 있는 자리에만 서므로 접을 눈금이 없다. 창 상한(이틀)은 안쪽이 400 으로 접는다.
 
 

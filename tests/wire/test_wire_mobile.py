@@ -59,7 +59,7 @@ from app.core.application.store.settings.update_store_temperature_range_usecase 
     TemperatureRangeUpdateResult,
 )
 from app.core.application.zone.readings.get_zone_readings_usecase import (
-    ReadingResolution,
+    ReadingInterval,
     ZoneReadingSampleResult,
     ZoneReadingSeriesResult,
 )
@@ -464,7 +464,7 @@ def test_wire_mobile_save_zone_schedule(wire_app, client):
 
 # 통계 탭 그래프. 이 스냅샷의 계약은 셋이다: 온도와 습도가 **한 표본 안에** 나란히 실리는
 # 것(칩 전환에 왕복이 없다는 합의가 이 바이트다) · 잰 값이 없는 눈금이 **빠지지 않고** 두
-# 칸 `null` 로 남는 것(빠지면 화면이 시간축을 못 세운다) · 그리고 해상도가 봉투에 되돌아
+# 칸 `null` 로 남는 것(빠지면 화면이 시간축을 못 세운다) · 그리고 눈금가 봉투에 되돌아
 # 실리는 것(표본이 시작 시각만 들어서 간격을 아는 자리가 봉투뿐이다).
 
 
@@ -474,7 +474,7 @@ def test_wire_mobile_zone_readings(wire_app, client):
         get_zone_readings_usecase,
         ZoneReadingSeriesResult(
             zone_id=ZONE_UUID,
-            resolution=ReadingResolution.MINUTES_30,
+            interval=ReadingInterval.MINUTES_30,
             samples=[
                 ZoneReadingSampleResult(
                     at=datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc),
@@ -502,7 +502,7 @@ def test_wire_mobile_zone_readings(wire_app, client):
         params={
             "from": "2026-07-01T12:00:00+00:00",
             "to": "2026-07-01T13:30:00+00:00",
-            "resolution": "30m",
+            "interval": "30m",
         },
     )
 

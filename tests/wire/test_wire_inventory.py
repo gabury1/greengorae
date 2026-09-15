@@ -183,7 +183,7 @@ def test_wire_route_count_is_83():
     #   (§C-뒤 C5). 78 과 81 사이는 이 주석에 기록이 없다 — 위 docstring 의 NOTE 가 진다.
     # 2026-09-15 82 → 83: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
     #   냈다. 실측과 **창구를 가른 것**은 넓은 창에서 계단을 아예 안 그리기 때문이고, 한
-    #   창구로 합치면 해상도 파라미터가 두 축에 다른 뜻으로 걸린다(§C-뒤 C6).
+    #   창구로 합치면 눈금 파라미터가 두 축에 다른 뜻으로 걸린다(§C-뒤 C6).
     assert len(_actual_routes()) == 83
 
 

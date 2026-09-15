@@ -279,7 +279,7 @@ def test_잰_값이_없는_눈금이_배열에_두_칸_빈_채로_남는다(engi
 
 
 def test_아무것도_안_잰_구역도_눈금은_전부_나온다(engine):
-    """행 0개여도 배열 길이는 창÷해상도다 — 저장 상태가 시간축을 흔들지 않는다."""
+    """행 0개여도 배열 길이는 창÷눈금다 — 저장 상태가 시간축을 흔들지 않는다."""
     samples = _queries(engine).find_zone_reading_buckets(
         store_id=STORE_ID, zone_id=HALL_ID, start=START, end=START + timedelta(hours=2), bucket=HALF_HOUR
     )

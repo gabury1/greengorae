@@ -1,10 +1,10 @@
 """구역 실측 시계열 창구(`GET /mobile/zones/{zone_id}/readings`)의 단위 테스트.
 
 여기서 재는 것은 **창구가 소유한 것들**이다: 창의 방향과 표본 수 상한을 어느 어휘로
-접는가, 구역 부재와 빈 창을 가르는가, 해상도 이름을 어떤 눈금 폭으로 옮겨 조회에 넘기는가,
+접는가, 구역 부재와 빈 창을 가르는가, 눈금 이름을 어떤 눈금 폭으로 옮겨 조회에 넘기는가,
 그리고 조회가 빈 눈금으로 준 것을 응답까지 빈 칸으로 실어 나르는가.
 
-거부 그물 둘(해상도 밖 값 · 오프셋 없는 시각)은 **HTTP 경로에서** 잰다. 그 판정의 주인이
+거부 그물 둘(눈금 밖 값 · 오프셋 없는 시각)은 **HTTP 경로에서** 잰다. 그 판정의 주인이
 FastAPI 의 파라미터 타입이라, 유즈케이스를 직접 부르면 운영 경로가 만들 수 없는 값으로
 재게 된다(`tests/unit/test_mobile_feedback_router.py` 가 같은 이유로 같은 자리를 골랐다).
 
@@ -26,7 +26,7 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.zone.readings.get_zone_readings_usecase import (
     MAX_SAMPLES,
     GetZoneReadingsUsecase,
-    ReadingResolution,
+    ReadingInterval,
 )
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.zone.zone import Zone
@@ -88,7 +88,7 @@ def test_an_empty_bucket_stays_in_the_series_with_both_values_blank():
         zone_id=ZONE_ID,
         start=NOW,
         end=NOW + timedelta(minutes=90),
-        resolution=ReadingResolution.MINUTES_30,
+        interval=ReadingInterval.MINUTES_30,
     )
 
     assert [sample.at for sample in result.samples] == [
@@ -109,7 +109,7 @@ def test_humidity_can_be_blank_while_temperature_is_not():
         zone_id=ZONE_ID,
         start=NOW,
         end=NOW + timedelta(minutes=30),
-        resolution=ReadingResolution.MINUTES_30,
+        interval=ReadingInterval.MINUTES_30,
     )
 
     assert result.samples[0].temperature_c == 24.0
@@ -125,7 +125,7 @@ def test_values_are_rounded_to_one_decimal():
         zone_id=ZONE_ID,
         start=NOW,
         end=NOW + timedelta(minutes=30),
-        resolution=ReadingResolution.MINUTES_30,
+        interval=ReadingInterval.MINUTES_30,
     )
 
     assert result.samples[0].temperature_c == 24.3
@@ -133,20 +133,20 @@ def test_values_are_rounded_to_one_decimal():
 
 
 # ---------------------------------------------------------------------------
-# 해상도 → 눈금 폭
+# 눈금 이름 → 폭
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("resolution", "expected"),
+    ("interval", "expected"),
     [
-        (ReadingResolution.MINUTES_30, timedelta(minutes=30)),
-        (ReadingResolution.HOUR_1, timedelta(hours=1)),
-        (ReadingResolution.HOURS_3, timedelta(hours=3)),
-        (ReadingResolution.DAY_1, timedelta(days=1)),
+        (ReadingInterval.MINUTES_30, timedelta(minutes=30)),
+        (ReadingInterval.HOUR_1, timedelta(hours=1)),
+        (ReadingInterval.HOURS_3, timedelta(hours=3)),
+        (ReadingInterval.DAY_1, timedelta(days=1)),
     ],
 )
-def test_resolution_reaches_the_query_as_a_bucket_width(resolution, expected):
+def test_interval_reaches_the_query_as_a_bucket_width(interval, expected):
     """조회는 이름이 아니라 폭을 받는다 — 넷 다 제 폭으로 간다."""
     usecase, queries = _world()
 
@@ -155,7 +155,7 @@ def test_resolution_reaches_the_query_as_a_bucket_width(resolution, expected):
         zone_id=ZONE_ID,
         start=NOW,
         end=NOW + timedelta(hours=6),
-        resolution=resolution,
+        interval=interval,
     )
 
     assert queries.calls[0]["bucket"] == expected
@@ -166,9 +166,7 @@ def test_the_window_and_the_store_boundary_reach_the_query_unchanged():
     usecase, queries = _world()
     end = NOW + timedelta(hours=6)
 
-    usecase.execute(
-        store_id=STORE_ID, zone_id=ZONE_ID, start=NOW, end=end, resolution=ReadingResolution.HOUR_1
-    )
+    usecase.execute(store_id=STORE_ID, zone_id=ZONE_ID, start=NOW, end=end, interval=ReadingInterval.HOUR_1)
 
     assert queries.calls[0]["store_id"] == STORE_ID
     assert queries.calls[0]["zone_id"] == ZONE_ID
@@ -192,7 +190,7 @@ def test_a_reversed_or_empty_window_is_rejected(span):
             zone_id=ZONE_ID,
             start=NOW,
             end=NOW + span,
-            resolution=ReadingResolution.HOUR_1,
+            interval=ReadingInterval.HOUR_1,
         )
 
     assert caught.value.error_code is MobileErrorCode.MOBILE_READING_WINDOW_INVALID
@@ -202,7 +200,7 @@ def test_a_reversed_or_empty_window_is_rejected(span):
 
 
 def test_a_window_over_the_sample_cap_is_rejected():
-    """창÷해상도가 상한을 넘으면 400 — 상한을 서버가 드는 자리다."""
+    """창÷눈금가 상한을 넘으면 400 — 상한을 서버가 드는 자리다."""
     usecase, queries = _world()
 
     with pytest.raises(AppException) as caught:
@@ -211,7 +209,7 @@ def test_a_window_over_the_sample_cap_is_rejected():
             zone_id=ZONE_ID,
             start=NOW,
             end=NOW + timedelta(minutes=30 * (MAX_SAMPLES + 1)),
-            resolution=ReadingResolution.MINUTES_30,
+            interval=ReadingInterval.MINUTES_30,
         )
 
     assert caught.value.error_code is MobileErrorCode.MOBILE_READING_WINDOW_TOO_WIDE
@@ -220,13 +218,11 @@ def test_a_window_over_the_sample_cap_is_rejected():
 
 
 def test_the_cap_counts_samples_not_hours():
-    """같은 창도 해상도를 낮추면 지나간다 — 상한이 재는 것은 기간이 아니라 표본 수다."""
+    """같은 창도 눈금을 넓히면 지나간다 — 상한이 재는 것은 기간이 아니라 표본 수다."""
     usecase, queries = _world()
     end = NOW + timedelta(minutes=30 * (MAX_SAMPLES + 1))
 
-    usecase.execute(
-        store_id=STORE_ID, zone_id=ZONE_ID, start=NOW, end=end, resolution=ReadingResolution.HOURS_3
-    )
+    usecase.execute(store_id=STORE_ID, zone_id=ZONE_ID, start=NOW, end=end, interval=ReadingInterval.HOURS_3)
 
     assert len(queries.calls) == 1
 
@@ -240,7 +236,7 @@ def test_the_cap_admits_a_window_that_lands_exactly_on_it():
         zone_id=ZONE_ID,
         start=NOW,
         end=NOW + timedelta(minutes=30 * MAX_SAMPLES),
-        resolution=ReadingResolution.MINUTES_30,
+        interval=ReadingInterval.MINUTES_30,
     )
 
     assert len(queries.calls) == 1
@@ -257,7 +253,7 @@ def test_a_partial_last_bucket_counts_as_a_sample():
             start=NOW,
             # 상한만큼의 눈금 + 1분. 내림으로 세면 상한과 같아져 통과해 버린다.
             end=NOW + timedelta(minutes=30 * MAX_SAMPLES + 1),
-            resolution=ReadingResolution.MINUTES_30,
+            interval=ReadingInterval.MINUTES_30,
         )
 
     assert caught.value.error_code is MobileErrorCode.MOBILE_READING_WINDOW_TOO_WIDE
@@ -279,7 +275,7 @@ def test_a_zone_of_another_store_is_not_found():
             zone_id=ZONE_ID,
             start=NOW,
             end=NOW + timedelta(hours=6),
-            resolution=ReadingResolution.HOUR_1,
+            interval=ReadingInterval.HOUR_1,
         )
 
     assert caught.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
@@ -297,7 +293,7 @@ def test_an_unknown_zone_is_not_found():
             zone_id=UUID("019700aa-0000-7000-8000-0000000000d9"),
             start=NOW,
             end=NOW + timedelta(hours=6),
-            resolution=ReadingResolution.HOUR_1,
+            interval=ReadingInterval.HOUR_1,
         )
 
     assert caught.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
@@ -312,12 +308,12 @@ def test_a_zone_that_measured_nothing_answers_with_an_empty_series():
         zone_id=ZONE_ID,
         start=NOW,
         end=NOW + timedelta(hours=6),
-        resolution=ReadingResolution.HOUR_1,
+        interval=ReadingInterval.HOUR_1,
     )
 
     assert result.samples == []
     assert result.zone_id == ZONE_ID
-    assert result.resolution is ReadingResolution.HOUR_1
+    assert result.interval is ReadingInterval.HOUR_1
 
 
 # ---------------------------------------------------------------------------
@@ -354,33 +350,33 @@ def _ok_usecase():
             zone_id=ZONE_ID,
             start=NOW,
             end=NOW + timedelta(hours=6),
-            resolution=ReadingResolution.HOUR_1,
+            interval=ReadingInterval.HOUR_1,
         )
     )
 
 
 @pytest.mark.parametrize("sent", ["30m", "1h", "3h", "1d"])
-def test_the_closed_set_resolutions_are_accepted(sent):
+def test_the_closed_set_intervals_are_accepted(sent):
     """닫힌 집합 넷은 그대로 유즈케이스에 닿는다."""
     usecase = _ok_usecase()
 
     response = _client(usecase).get(
         f"/api/v1/mobile/zones/{ZONE_ID}/readings",
-        params={"from": "2026-09-14T00:00:00+09:00", "to": "2026-09-15T00:00:00+09:00", "resolution": sent},
+        params={"from": "2026-09-14T00:00:00+09:00", "to": "2026-09-15T00:00:00+09:00", "interval": sent},
     )
 
     assert response.status_code == 200, response.text
-    assert usecase.calls[0]["resolution"] is ReadingResolution(sent)
+    assert usecase.calls[0]["interval"] is ReadingInterval(sent)
 
 
 @pytest.mark.parametrize("sent", ["5m", "2d", "60", ""])
-def test_a_resolution_outside_the_closed_set_is_422(sent):
-    """셋 밖의 해상도는 모양 거절이다 — 유즈케이스에 닿지도 않는다."""
+def test_a_interval_outside_the_closed_set_is_422(sent):
+    """셋 밖의 눈금는 모양 거절이다 — 유즈케이스에 닿지도 않는다."""
     usecase = _ok_usecase()
 
     response = _client(usecase).get(
         f"/api/v1/mobile/zones/{ZONE_ID}/readings",
-        params={"from": "2026-09-14T00:00:00+09:00", "to": "2026-09-15T00:00:00+09:00", "resolution": sent},
+        params={"from": "2026-09-14T00:00:00+09:00", "to": "2026-09-15T00:00:00+09:00", "interval": sent},
     )
 
     assert response.status_code == 422, response.text
@@ -427,7 +423,7 @@ def test_the_store_comes_from_the_session_not_the_request():
     assert usecase.calls[0]["store_id"] == STORE_ID
 
 
-def test_the_default_resolution_is_one_hour():
+def test_the_default_interval_is_one_hour():
     """통계 탭이 처음 여는 창이 하루라 기본이 1시간이다."""
     usecase = _ok_usecase()
 
@@ -437,10 +433,10 @@ def test_the_default_resolution_is_one_hour():
     )
 
     assert response.status_code == 200, response.text
-    assert usecase.calls[0]["resolution"] is ReadingResolution.HOUR_1
+    assert usecase.calls[0]["interval"] is ReadingInterval.HOUR_1
 
 
-def test_a_month_passes_at_day_resolution():
+def test_a_month_passes_at_day_interval():
     """한 달을 하루 눈금으로 물으면 지나간다 — `1d` 가 그 창을 위해 있다.
 
     셋만 있던 때는 한 달의 최대 눈금이 3시간이라 240 표본이었다. 상한에 걸리지는 않았지만
@@ -449,8 +445,6 @@ def test_a_month_passes_at_day_resolution():
     usecase, queries = _world()
     end = NOW + timedelta(days=30)
 
-    usecase.execute(
-        store_id=STORE_ID, zone_id=ZONE_ID, start=NOW, end=end, resolution=ReadingResolution.DAY_1
-    )
+    usecase.execute(store_id=STORE_ID, zone_id=ZONE_ID, start=NOW, end=end, interval=ReadingInterval.DAY_1)
 
     assert queries.calls[-1]["bucket"] == timedelta(days=1)

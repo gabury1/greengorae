@@ -1,16 +1,16 @@
 """application · Usecase — 한 구역이 창 안에서 잰 온·습도를 통계 탭 그래프 모양으로 낸다.
 
 **온도와 습도가 한 응답에 함께 실린다.** 통계 탭에서 둘은 칩 하나로 즉시 전환되고 같은
-창·같은 해상도를 쓴다(앱·서버 합의 2026-09-14) — 갈라 두면 전환할 때마다 왕복이 한 번씩
+창·같은 눈금를 쓴다(앱·서버 합의 2026-09-14) — 갈라 두면 전환할 때마다 왕복이 한 번씩
 생기는데 사장님은 그 둘을 자주 오간다.
 
 **창의 상한을 여기서 든다.** 화면은 하루에서 한 달까지 연속으로 줌하므로 막지 않으면 한
-달을 30분 해상도로 물어 표본 천 몇백 개가 한 응답에 실린다. 그 판단을 화면에 맡기지 않는
+달을 30분 눈금로 물어 표본 천 몇백 개가 한 응답에 실린다. 그 판단을 화면에 맡기지 않는
 것은, 맡기면 그 규율이 클라이언트 수만큼 갈리고 그중 하나가 안 지키는 날 서버가 먼저
 무너지기 때문이다.
 
 - 밟는 순서: 요청 모양 판정(창 방향 → 표본 수) → 구역 실재 확인 → 눈금 조회 → 화면 계약.
-- 규칙을 맡기는 협력자: 없다. 해상도 셋과 표본 상한은 **이 창구의 입력 계약**이지 구역
+- 규칙을 맡기는 협력자: 없다. 눈금 셋과 표본 상한은 **이 창구의 입력 계약**이지 구역
   업무 규칙이 아니라, 도메인으로 올리지 않았다(엔티티에 두면 값 규칙의 소유자가 둘이 된다).
 - 트랜잭션을 열지 않는다 — 읽기 둘이고 각자 자기 세션에서 끝난다.
 - NOTE 그래서 두 읽기 사이가 창이다. 그 사이에 구역이 지워지면 배정이 풀려 **빈 눈금만**
@@ -35,7 +35,7 @@ from app.core.ports.repositories.zone_repository import ZoneRepository
 # 1000 인 근거는 화면이 실제로 그리는 폭이다 — 점주 앱의 그래프는 폰 한 화면이라 가로
 # 픽셀이 400 언저리고, 그보다 촘촘한 표본은 화면에서 겹쳐 사라진다. 두 배 남짓 여유를
 # 둔 것은 가로로 눕혀 보거나 태블릿으로 보는 경우다. 이 수가 곧 허용 창의 넓이를 정한다:
-# 30분 해상도면 약 20일, 1시간이면 약 41일, 3시간이면 넉 달, 하루면 두 해가 넘는다.
+# 30분 눈금면 약 20일, 1시간이면 약 41일, 3시간이면 넉 달, 하루면 두 해가 넘는다.
 MAX_SAMPLES = 1000
 
 # 표본 값을 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
@@ -44,11 +44,11 @@ MAX_SAMPLES = 1000
 READING_DECIMALS = 1
 
 
-class ReadingResolution(str, Enum):
+class ReadingInterval(str, Enum):
     """그래프 눈금의 폭 — **넷으로 닫힌 집합**이다. 그 밖의 값은 창구에서 422 다.
 
     열어 두지 않는 이유가 둘이다. 임의의 분 수를 받으면 (1) 표본 수 상한이 실질적으로
-    풀린다 — 1분 해상도로 하루를 물으면 1440 표본이고, 상한이 그것을 막더라도 창마다
+    풀린다 — 1분 눈금로 하루를 물으면 1440 표본이고, 상한이 그것을 막더라도 창마다
     "얼마까지 되나" 가 달라져 화면이 규칙을 못 배운다. (2) 캐시나 사전 집계를 나중에 얹을
     때 눈금이 열려 있으면 얹을 자리가 없다.
 
@@ -70,17 +70,17 @@ class ReadingResolution(str, Enum):
 
     @property
     def bucket(self) -> timedelta:
-        """그 해상도의 눈금 폭. 조회 포트는 이름이 아니라 폭을 받는다."""
+        """그 눈금의 폭. 조회 포트는 이름이 아니라 폭을 받는다."""
         return _BUCKETS[self]
 
 
 # 이름 → 폭. Enum 멤버의 `_value_` 를 파싱해 만들지 않는다 — 파싱하면 `"30m"` 이라는
 # **API 계약 문자열**이 곧 폭의 정본이 되어, 표기를 바꾸는 순간 눈금이 함께 움직인다.
 _BUCKETS = {
-    ReadingResolution.MINUTES_30: timedelta(minutes=30),
-    ReadingResolution.HOUR_1: timedelta(hours=1),
-    ReadingResolution.HOURS_3: timedelta(hours=3),
-    ReadingResolution.DAY_1: timedelta(days=1),
+    ReadingInterval.MINUTES_30: timedelta(minutes=30),
+    ReadingInterval.HOUR_1: timedelta(hours=1),
+    ReadingInterval.HOURS_3: timedelta(hours=3),
+    ReadingInterval.DAY_1: timedelta(days=1),
 }
 
 
@@ -93,7 +93,7 @@ class ZoneReadingSampleResult(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    at: datetime  # 눈금의 **시작** 시각. 간격은 봉투의 `resolution` 이 말한다
+    at: datetime  # 눈금의 **시작** 시각. 간격은 봉투의 `interval` 이 말한다
     temperature_c: float | None  # 그 눈금의 평균 온도(℃). `None` 이면 잰 값이 없다
     # 습도(%). 온도가 있어도 빌 수 있다 — 저장부터 nullable 이다(`sensor_readings.humidity`).
     humidity_percent: float | None
@@ -120,7 +120,7 @@ def _rounded(value: float | None) -> float | None:
 class ZoneReadingSeriesResult(BaseModel):
     """한 구역의 실측 시계열 한 창.
 
-    **해상도를 되돌려 싣는다.** 표본은 시작 시각만 들고 폭을 안 드므로(그 타입 docstring),
+    **눈금를 되돌려 싣는다.** 표본은 시작 시각만 들고 폭을 안 드므로(그 타입 docstring),
     간격을 아는 자리가 봉투뿐이다. 화면이 보낸 값을 그대로 되비추는 것이지만, 요청을 손에
     안 쥔 채 응답만 캐시해 그리는 자리에서 그 간격이 필요하다.
 
@@ -132,29 +132,29 @@ class ZoneReadingSeriesResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     zone_id: UUID  # 이 시계열의 주인. 표본마다 되풀이하지 않고 봉투가 한 번 든다
-    resolution: ReadingResolution
+    interval: ReadingInterval
     # 표본 0개인 창도 유효 → 가변 기본값이지만 pydantic 이 인스턴스마다 새 리스트를
     # 만들어 공유 위험이 없다(`ZoneScheduleResult.entries` 와 같은 자리).
     samples: list[ZoneReadingSampleResult] = []
 
     @classmethod
     def of(
-        cls, zone_id: UUID, resolution: ReadingResolution, buckets: list[ZoneReadingBucketView]
+        cls, zone_id: UUID, interval: ReadingInterval, buckets: list[ZoneReadingBucketView]
     ) -> "ZoneReadingSeriesResult":
-        """눈금 목록을 봉투에 담는다 — 구역 축과 해상도는 인자로 받는다.
+        """눈금 목록을 봉투에 담는다 — 구역 축과 눈금는 인자로 받는다.
 
         목록이 비면 표본에서 뽑을 것이 없고, 그때 봉투의 주인과 간격이 사라지면 빈 응답이
-        어느 구역의 어느 해상도인지 말하지 못한다(`ZoneScheduleResult.of` 와 같은 자리).
+        어느 구역의 어느 눈금인지 말하지 못한다(`ZoneScheduleResult.of` 와 같은 자리).
         """
         return cls(
             zone_id=zone_id,
-            resolution=resolution,
+            interval=interval,
             samples=[ZoneReadingSampleResult.of(view) for view in buckets],
         )
 
 
 class GetZoneReadingsUsecase:
-    """한 구역의 실측 온·습도를 창과 해상도로 접어 그래프 모양으로 낸다."""
+    """한 구역의 실측 온·습도를 창과 눈금로 접어 그래프 모양으로 낸다."""
 
     def __init__(
         self,
@@ -174,12 +174,12 @@ class GetZoneReadingsUsecase:
         zone_id: UUID,
         start: datetime,
         end: datetime,
-        resolution: ReadingResolution,
+        interval: ReadingInterval,
     ) -> ZoneReadingSeriesResult:
-        """그 구역이 `[start, end)` 동안 잰 값을 해상도 눈금으로 접어 낸다.
+        """그 구역이 `[start, end)` 동안 잰 값을 그 눈금으로 접어 낸다.
 
         1. 창의 방향을 본다 — 끝이 시작보다 뒤여야 한다. 아니면 400.
-        2. 창을 해상도로 나눠 표본 수를 세고 상한과 견준다 — 넘으면 400. **조회 전에**
+        2. 창을 눈금로 나눠 표본 수를 세고 상한과 견준다 — 넘으면 400. **조회 전에**
            세는 것은 이 판정의 재료가 요청뿐이라 DB 를 안 봐도 답이 나오기 때문이다.
         3. 구역 실재를 확인한다 — 없거나 남의 매장 것이면 404. 이 확인이 빠지면 없는
            구역과 빈 창이 같은 응답이 된다.
@@ -196,7 +196,7 @@ class GetZoneReadingsUsecase:
             zone_id: 그래프의 주어인 구역. 배정 에어컨이 둘이면 둘의 리딩이 함께 접힌다.
             start: 창의 시작이자 눈금의 원점. 포함이다.
             end: 창의 끝. 배제다.
-            resolution: 눈금 폭. 셋으로 닫힌 집합이고 그 밖의 값은 창구(DTO)가 422 로 접는다.
+            interval: 눈금 폭. 셋으로 닫힌 집합이고 그 밖의 값은 창구(DTO)가 422 로 접는다.
 
         Returns:
             그 창의 표본 전부. 잰 값이 없는 눈금도 두 칸이 빈 표본으로 자리를 지킨다.
@@ -217,7 +217,7 @@ class GetZoneReadingsUsecase:
 
         # 2 표본 수 상한. 정수 나눗셈으로 센다 — 실수로 나누면 한 달치 경계에서 부동소수점
         #   오차가 한 표본을 만들거나 없앤다.
-        bucket = resolution.bucket
+        bucket = interval.bucket
         span = end - start
         samples = span // bucket + (1 if span % bucket else 0)
         if samples > MAX_SAMPLES:
@@ -236,4 +236,4 @@ class GetZoneReadingsUsecase:
         )
 
         # 5 화면 모양으로 옮긴다 — 조회 투영을 그대로 내보내지 않는다.
-        return ZoneReadingSeriesResult.of(zone_id, resolution, buckets)
+        return ZoneReadingSeriesResult.of(zone_id, interval, buckets)
