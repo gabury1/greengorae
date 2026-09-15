@@ -1,27 +1,32 @@
-"""application · Usecase — 존 시간표의 전환점을 그 존의 에어컨에 IR 로 내보낸다.
+"""application · Usecase — 존 시간표가 지금 시각에 내린 설정값을 그 존의 에어컨에 IR 로 내보낸다.
 
-5분 틱 한 번이 이 시나리오 하나다. **직전 창에 전환점이 있었던 존만** 골라 그 전환점에
-적힌 값을 그대로 쏜다 — 무엇을 쏠지는 시간표가 이미 정했고, 여기서는 순서만 짠다.
-센서를 읽지도, 온도를 계산하지도, 상태를 기억하지도 않는다.
+5분 틱 한 번이 이 시나리오 하나다. **매 틱이 그 시각의 지배 설정값을 다시 쏜다** — 무엇을
+쏠지는 시간표가 이미 정했고, 여기서는 순서만 짠다. 센서를 읽지도, 온도를 계산하지도, 상태를
+기억하지도 않는다.
 
-- 훑는 순서: 매장 → 존 → 전환점 → 운영 모드 → 배정 에어컨 → 발행.
+- 훑는 순서: 매장 → 존 → 지금의 설정값 → 운영 모드 → 배정 에어컨 → 발행.
 - 규칙을 맡기는 자리: 제어 대상 매장은 `Store.is_controllable`, 제어 대상 존은
-  `Zone.is_controllable`, 창 안의 전환점은 `ZoneScheduleService.switch_in_window`,
+  `Zone.is_controllable`, 지금을 지배하는 설정값은 `ZoneScheduleService.resolve_setpoint`,
   지금 모드는 `ZoneModeService.resolve_mode`, 보낼 수 있는 대상인지는
   `DeviceCommand.why_unreachable`, 명령의 유효성은 `Command.build_ir_command` 가 진다.
 - 트랜잭션을 열지 않는다 — 쓰기가 명령 원장 둘(생성·확정)뿐이고 그 사이에 외부 발행이
   있어 한 덩어리로 못 묶는다(`ManualControlUsecase` 와 같은 자리·같은 근거).
 
-NOTE **전환점에서만 쏘고 재단언하지 않는다**(2026-08-26 은수 결정). 매 틱마다 *"지금 시각의
-설정값"* 을 다시 쏘는 방식은 채택하지 않았다 — 사장님이 리모컨으로 끈 것을 5분 뒤 서버가
-되살리는 것이 2026-07-11 안양성원점 사고의 모양이다. 수동으로 잡고 싶은 사장님은
-`zone_operation_modes` 로 자동을 끄고, 그 존은 여기서 통째로 빠진다.
+NOTE **재단언한다**(2026-09-16 은수 지시). 전환점이 일어난 틱에만 쏘던 것을 바꿔, 매 틱이
+그 시각의 지배 설정값을 다시 쏜다. 얻는 것은 제자리 복귀다 — 틱을 놓치거나 서버가 한
+주기보다 오래 죽어도 다음 틱이 값을 되찾아, 어긋난 에어컨이 5분 안에 시간표대로 돌아온다.
 
-NOTE **그 대가로 서버가 한 틱보다 오래 죽으면 그 사이의 전환점을 영영 놓친다.** 버그가
-아니라 *"전환점에서만"* 의 필연적 귀결이다 — 놓친 것을 따라잡으려면 어디까지 쐈는지를
-서버가 기억해야 하고, 그 기억이 재기동에서 흔들리면 흔들린 답이 IR 로 나간다. 지금은
-아무 상태도 두지 않는 쪽을 골랐다: 매 틱이 시간표만 보고 직전 창을 다시 계산하므로
-재기동해도 답이 같다.
+NOTE **재단언에 반대하며 들던 2026-07-11 안양성원점 사고는 재단언 때문이 아니었다.** 팀
+메모리의 원본 기록(`memory/product/greengorae/ops/anyang-autocontrol-incident-2026-07-11.md`)
+으로는 사장님이 리모컨이 아니라 **제어기 전원을 뽑았고**, 그날 도는 엔진은 시간표 재단언이
+아니라 실온추종 rule 이었다. 실제 원인은 실온 24℃ 에 목표 18~19도를 발행한 역방향 제어와
+쾌적도 피드백 미반영이다.
+
+NOTE **재단언으로 치르는 것 둘.** 하나, **사장님이 리모컨으로 바꾼 것을 5분 안에 서버가
+덮어쓴다** — 서버는 에어컨의 실제 상태를 모른다(IR 이 단방향이고 `aircons` 에 전원·설정
+칸이 없다). 앱에서 존을 수동으로 돌린 경우는 발사에서 통째로 빠져(`zone_operation_modes`)
+그쪽은 안전하다. 둘, **5분마다 배정 에어컨 전부에 IR 이 나가** 대부분의 기기가 삑 소리를
+내고 명령 원장이 하루 288틱 × 에어컨 수만큼 쌓인다.
 
 NOTE **이 발사기가 실제로 쏘려면 넷이 동시에 성립해야 한다.** 하나라도 빠지면 틱은 돌지만
 조용히 아무것도 안 나간다 — 안 쏘는 것이 고장인지 설계인지 헷갈리는 자리라 여기 적어 둔다.
@@ -30,7 +35,7 @@ NOTE **이 발사기가 실제로 쏘려면 넷이 동시에 성립해야 한다
 |---|---|---|---|
 | 1 | 매장이 `ACTIVE` | `StoreStatus.is_controllable` | ⚠️ **창구가 없다**(`Store.activate` 호출자 0, 2026-08-26 실측) |
 | 2 | 존이 `ACTIVE` | `Zone.is_controllable` | 존 생성·수정 창구 |
-| 3 | 직전 창에 전환점 | `ZoneScheduleService.switch_in_window` | `PATCH .../zones/{id}/schedule` |
+| 3 | 그 존에 전환점이 하나라도 있다 | `ZoneScheduleService.resolve_setpoint` | `PATCH .../zones/{id}/schedule` |
 | 4 | 그 존이 `AUTO` | `ZoneModeService.resolve_mode` | `POST /mobile/zones/{id}/operation-mode` (지시가 없으면 기본이 `AUTO` 라 4는 대개 열려 있다) |
 
 ⚠️ **2026-08-26 프로덕션 실측: 매장 셋이 전부 `ONBOARDING` 이라 1에서 막혀 있다.** 7/11 에
@@ -39,14 +44,14 @@ IR 을 쏘던 rule 엔진은 매장 상태를 안 보고 `ALLOWLIST` 로만 걸�
 별도 킬스위치를 두지 않는다 — 그 대신 **매장을 `ACTIVE` 로 올리는 순간 자동제어가 함께
 시작된다.** 그 둘이 한 스위치인 것이 맞는지는 아직 아무도 정하지 않았다.
 
-NOTE **창 좌표는 매장 벽시계(KST)다.** `now` 는 UTC 라 `to_kst` 로 접어야 요일·시각이
+NOTE **틱의 좌표는 매장 벽시계(KST)다.** `now` 는 UTC 라 `to_kst` 로 접어야 요일·시각이
 시간표와 같은 축에 선다. 접지 않으면 UTC 15:00 이후가 다음 요일로 넘어가지 않아
 *"화 07:30(영업중)"* 이 *"월 20:00 이후(꺼짐)"* 로 읽힌다 — 2026-08-24 에 피드백 경로에서
 실제로 났던 결함이다(`675507e`).
 """
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
 
@@ -58,7 +63,6 @@ from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
-from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.device.command_service import CommandService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
@@ -84,14 +88,16 @@ PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
 class ZoneScheduleDispatchResult(BaseModel):
     """틱 한 번이 무엇을 했는지 — 어댑터가 그대로 로그에 싣고, 테스트가 그대로 잰다."""
 
-    # 이 틱이 살펴본 창. 끝은 포함하지 않는다. 매장 벽시계(KST) 좌표다.
-    window_start: datetime
-    window_end: datetime
-    # 창을 물어본 존의 수. 제어 대상 매장의 제어 대상 존만 센다.
+    # 이 틱이 시간표를 읽은 좌표. 매장 벽시계(KST) 로 접은 시각 그대로이고, 경계로 내리지
+    # 않는다 — 창이 없으므로 내릴 이유도 없다.
+    tick_at: datetime
+    # 시간표를 물어본 존의 수. 제어 대상 매장의 제어 대상 존만 센다.
     zones_examined: int
-    # 그중 창 안에 전환점이 있던 존의 수.
-    switches_found: int
-    # 전환점은 있었으나 자동 운영이 아니라 건너뛴 존의 수.
+    # 그중 지금 값을 **다시 쏜** 존의 수 — 시간표가 있고 자동으로 도는 존이다.
+    # **명령이 실제로 나갔다는 뜻은 아니다**: 배정 에어컨이 없거나 전부 쏠 대상이 아니면
+    # 이 수가 1이어도 `commands_published` 는 0이다.
+    zones_dispatched: int
+    # 시간표는 있었으나 자동 운영이 아니라 건너뛴 존의 수.
     zones_skipped_manual: int
     # 허브로 내보낸 명령 수. **허브에 보냈다는 뜻이지 에어컨이 그렇게 됐다는 뜻이 아니다.**
     commands_published: int
@@ -102,7 +108,7 @@ class ZoneScheduleDispatchResult(BaseModel):
 
 
 class DispatchZoneScheduleUsecase:
-    """직전 창에 전환점이 있었던 존을 찾아 그 값을 배정 에어컨에 IR 로 내보낸다."""
+    """시간표가 지금 시각에 내린 설정값을 존마다 찾아 배정 에어컨에 IR 로 내보낸다."""
 
     def __init__(
         self,
@@ -114,7 +120,6 @@ class DispatchZoneScheduleUsecase:
         device_command_queries: DeviceCommandQueries,
         device_command_repository: DeviceCommandRepository,
         command_service: CommandService,
-        tick_seconds: int,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.store_repository = store_repository
@@ -125,33 +130,33 @@ class DispatchZoneScheduleUsecase:
         self.device_command_queries = device_command_queries
         self.device_command_repository = device_command_repository
         self.command_service = command_service
-        self.tick_seconds = tick_seconds
         self.clock = clock
 
     async def execute(self) -> ZoneScheduleDispatchResult:
-        """틱 한 번 — 직전 창의 전환점을 전부 내보낸다.
+        """틱 한 번 — 지금 시각의 지배 설정값을 존마다 다시 내보낸다.
 
-        1. 시계를 한 번 읽어 직전 창 `[start, end)` 를 잡는다. 창은 KST 좌표다.
+        1. 시계를 한 번 읽어 매장 벽시계(KST) 좌표로 접는다.
         2. 매장 목록을 읽고 제어 대상이 아닌 매장을 뺀다(`Store.is_controllable`).
         3. 매장마다 존과 배정 에어컨을 한 번에 읽고, 접힌 존을 뺀다(`Zone.is_controllable`).
-        4. 존마다 창 안의 마지막 전환점을 묻는다. **없으면 그 존은 아무것도 안 한다** —
-           재단언하지 않는다는 결정이 이 갈래다.
-        5. 전환점이 있으면 그 존의 운영 모드를 묻는다. `AUTO` 가 아니면 건너뛴다.
-        6. 그 존의 에어컨마다 전환점의 값을 내보낸다(`_fire`).
+        4. 존마다 지금을 지배하는 설정값을 묻는다. **시간표가 아예 비면 그 존은 아무것도 안
+           한다** — 자동으로 따를 규칙이 없는 존이라, 끄기를 쏘면 사장님이 리모컨으로 켠 것을
+           5분마다 끄게 된다. 시간표가 있고 지금이 꺼짐 구간이면 끄기를 재단언한다.
+        5. 시간표가 있으면 그 존의 운영 모드를 묻는다. `AUTO` 가 아니면 건너뛴다.
+        6. 그 존의 에어컨마다 지금의 설정값을 내보낸다(`_fire`).
 
         한 존이 터져도 나머지 존·매장은 계속 돈다 — 틱은 데몬이라 한 매장의 사정으로
-        멈추면 그날 나머지 매장의 전환점이 전부 사라진다.
+        멈추면 그날 나머지 매장의 시간표가 전부 사라진다.
 
         Returns:
-            이 틱이 무엇을 했는지. 아무것도 안 쏜 틱도 정상이고, 그때 `switches_found` 가 0이다.
+            이 틱이 무엇을 했는지. 아무것도 안 쏜 틱도 정상이고, 그때 `zones_dispatched` 가 0이다.
         """
 
-        # 1 창을 잡는다. 시계를 한 번만 읽는다 — 매장마다 다시 읽으면 한 틱이 두 창을 본다.
+        # 1 시계를 한 번만 읽는다 — 매장마다 다시 읽으면 한 틱이 두 좌표를 본다.
         now = self.clock()
-        window_start, window_end = self._window(now)
+        tick_at = to_kst(now)
 
         zones_examined = 0
-        switches_found = 0
+        zones_dispatched = 0
         zones_skipped_manual = 0
         published = 0
         failed = 0
@@ -163,10 +168,9 @@ class DispatchZoneScheduleUsecase:
         except Exception:
             self._observe_failure("list_stores", now)
             return ZoneScheduleDispatchResult(
-                window_start=window_start,
-                window_end=window_end,
+                tick_at=tick_at,
                 zones_examined=0,
-                switches_found=0,
+                zones_dispatched=0,
                 zones_skipped_manual=0,
                 commands_published=0,
                 commands_failed=0,
@@ -191,16 +195,15 @@ class DispatchZoneScheduleUsecase:
                 zones_examined += 1
 
                 try:
-                    # 4 창 안에 전환이 있었나. 없으면 여기서 끝이다.
-                    switch = self.zone_schedule_service.switch_in_window(
+                    # 4 지금을 지배하는 설정값. 시간표가 아예 비면 여기서 끝이다.
+                    scheduled = self.zone_schedule_service.resolve_setpoint(
                         store_id=store.id,
                         zone_id=zone.id,
-                        start=window_start,
-                        end=window_end,
+                        iso_weekday=tick_at.isoweekday(),
+                        at=tick_at.time(),
                     )
-                    if switch is None:
+                    if scheduled is None:
                         continue
-                    switches_found += 1
 
                     # 5 자동으로 도는 존인가. 지시가 하나도 없는 존의 답은 AUTO 다.
                     effective = self.zone_operation_mode_repository.find_effective(zone_id=zone.id, now=now)
@@ -217,6 +220,7 @@ class DispatchZoneScheduleUsecase:
                             mode=mode.value,
                         )
                         continue
+                    zones_dispatched += 1
 
                     # 6 그 존의 에어컨 전부에 같은 값을 내보낸다.
                     for aircon in zone_view.aircons:
@@ -224,7 +228,7 @@ class DispatchZoneScheduleUsecase:
                             store_id=store.id,
                             zone_id=zone.id,
                             aircon_id=aircon.id,
-                            switch=switch,
+                            setpoint_c=scheduled.setpoint_c,
                             now=now,
                         )
                         if outcome is None:
@@ -237,29 +241,14 @@ class DispatchZoneScheduleUsecase:
                     self._observe_failure("zone_cycle", now, store_id=str(store.id), zone_id=str(zone.id))
 
         return ZoneScheduleDispatchResult(
-            window_start=window_start,
-            window_end=window_end,
+            tick_at=tick_at,
             zones_examined=zones_examined,
-            switches_found=switches_found,
+            zones_dispatched=zones_dispatched,
             zones_skipped_manual=zones_skipped_manual,
             commands_published=published,
             commands_failed=failed,
             aircons_unreachable=unreachable,
         )
-
-    def _window(self, now: datetime) -> tuple[datetime, datetime]:
-        """직전 한 틱의 창 `[start, end)` — 매장 벽시계(KST) 로 접어서 낸다.
-
-        **경계로 내림한 뒤 창을 뗀다.** 틱은 경계 정각보다 한 뼘 뒤에 깨어나므로 `now` 를
-        그대로 창 끝으로 쓰면 `[13:55:00.4, 14:00:00.4)` 같은 창이 되고, 그러면 `14:00`
-        정각 전환점이 이 창에도 다음 창에도 안 들어가 영영 안 쏜다.
-
-        내림은 KST 로 접기 **전에** 한다 — 접는 것은 같은 순간을 다른 표기로 읽는 일이라
-        순서가 답을 바꾸지 않지만, 경계가 절대 시각 축에 있다는 사실이 여기서 보여야 한다.
-        """
-        aligned = now.timestamp() - (now.timestamp() % self.tick_seconds)
-        end = to_kst(datetime.fromtimestamp(aligned, tz=UTC))
-        return end - timedelta(seconds=self.tick_seconds), end
 
     async def _fire(
         self,
@@ -267,10 +256,10 @@ class DispatchZoneScheduleUsecase:
         store_id: UUID,
         zone_id: UUID,
         aircon_id: UUID,
-        switch: ZoneSchedule,
+        setpoint_c: int | None,
         now: datetime,
     ) -> Optional[bool]:
-        """에어컨 한 대에 그 전환점을 내보낸다.
+        """에어컨 한 대에 지금의 설정값을 내보낸다.
 
         발행 실패를 예외로 올리지 않는다 — 한 대가 못 나갔다고 같은 존의 다른 에어컨까지
         멈추면 존 절반만 바뀐 채 남는다.
@@ -298,18 +287,17 @@ class DispatchZoneScheduleUsecase:
             )
             return None
 
-        # 끄기 전환점(`setpoint_c is None`)은 전원 끄기 하나로 나간다 — 그때 온도도 모드도
-        # 안 싣는다.
+        # 끄기(`setpoint_c is None`)는 전원 끄기 하나로 나간다 — 그때 온도도 모드도 안 싣는다.
         #
         # 켜기는 언제나 냉방이다. 시간표가 든 값은 온도 하나지만 *"이 시각에 24도"* 가 뜻하는
         # 것은 냉방으로 24도이고, 송풍으로 24도는 성립하지 않는 말이다. 모드를 안 실으면
         # 펌웨어가 지금 모드를 유지하므로(`doc["mode"]|default`), 사장님이 리모컨으로 송풍을
         # 켜 둔 채 나간 존은 온도만 바뀐 채 계속 송풍이 된다. 풍량은 그런 뜻이 없어 안 싣는다.
-        is_on = switch.setpoint_c is not None
+        is_on = setpoint_c is not None
         wire_command = Command.build_ir_command(
             target.ir_node_mac,
             power=is_on,
-            temp=switch.setpoint_c,
+            temp=setpoint_c,
             mode=_COOL if is_on else None,
         )
 
@@ -327,14 +315,12 @@ class DispatchZoneScheduleUsecase:
 
         self._observe(
             "zone_schedule_dispatch",
-            "존 시간표 전환점을 내보낸다",
+            "존 시간표가 정한 지금 설정값을 내보낸다",
             store_id=str(store_id),
             zone_id=str(zone_id),
             aircon_id=str(aircon_id),
             command_id=str(issued_command.id),
-            iso_weekday=switch.iso_weekday,
-            at=switch.at.isoformat(),
-            setpoint_c=switch.setpoint_c,
+            setpoint_c=setpoint_c,
         )
 
         published = True

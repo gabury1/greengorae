@@ -3,7 +3,7 @@
 from datetime import datetime, time, timedelta
 from uuid import UUID
 
-from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule import ScheduledSetpoint, ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
 # 요일이 바뀌는 자리. 각 요일은 이 시각에 꺼진 상태로 시작하므로(`ZoneSchedule` 모듈
@@ -35,12 +35,16 @@ class ZoneScheduleService:
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-    ) -> int | None:
-        """그 요일 그 시각의 설정 온도. `None` 이면 끈 상태다. **프로덕션 호출자는 아직 0이다.**
+    ) -> ScheduledSetpoint | None:
+        """그 요일 그 시각을 지배하는 설정. **전환점이 하나도 없는 존이면 답이 없다.**
 
         `at` 보다 앞선(같은 시각 포함) 마지막 전환점의 값이다. **끄기와 미설정이 같은 답으로
-        합쳐진다** — 제어가 쏘는 것은 어느 쪽이든 끄기라 여기서 가를 필요가 없다. 둘을 갈라야
-        하는 창구는 목록이 비었는지로 스스로 판정한다.
+        합쳐진다** — 제어가 쏘는 것은 어느 쪽이든 끄기라 여기서 가를 필요가 없다.
+
+        **합치지 않는 것은 그 존에 시간표가 있느냐다.** 전환점이 하나도 없으면 자동으로 따를
+        규칙 자체가 없다는 뜻이라 값이 아니라 `None` 이 나간다. 5분 틱이 매 틱마다 이 답을
+        다시 쏘므로(`DispatchZoneScheduleUsecase`), 빈 시간표를 여기서 끄기로 접으면
+        사장님이 리모컨으로 켠 에어컨이 5분마다 꺼진다.
 
         Args:
             store_id: 경계(클래스 docstring).
@@ -48,10 +52,14 @@ class ZoneScheduleService:
             iso_weekday: 1=월 … 7=일.
             at: 판정할 시각.
         Returns:
-            설정 온도. 끈 상태(앞선 전환점이 없거나 그 값이 끄기)면 None.
+            지금을 지배하는 설정. 그 안의 `setpoint_c` 가 `None` 이면 꺼진 구간이고,
+            **답 자체가 `None` 이면 그 존에 전환점이 하나도 없다.**
         """
-        switch = self.run_of(store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at)
-        return switch.setpoint_c if switch is not None else None
+        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
+        if not schedules:
+            return None
+        switch = self._run_in(schedules, iso_weekday=iso_weekday, at=at)
+        return ScheduledSetpoint(setpoint_c=switch.setpoint_c if switch is not None else None)
 
     def run_of(
         self,
@@ -64,8 +72,9 @@ class ZoneScheduleService:
         """그 시각을 지배하는 **전환점 자체** — 그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 것.
 
         전환점 하나가 곧 다음 전환점까지의 구간이라, 여기서 내는 것이 *"지금 도는 run"* 이다.
-        값만 필요한 `resolve_setpoint` 도 이것을 부른다 — 값으로는 그것이 어느 좌표의 것인지
-        못 짚어서, run 을 **고쳐야** 하는 자리(피드백 조정 · 확장의 지금 구간 빼기)가 못 쓴다.
+        값만 필요한 `resolve_setpoint` 와 같은 판정을 `_run_in` 으로 나눠 쓰되 **좌표를 낸다** —
+        값으로는 그것이 어느 좌표의 것인지 못 짚어서, run 을 **고쳐야** 하는 자리(피드백 조정 ·
+        확장의 지금 구간 빼기)가 못 쓴다.
 
         **`None` 과 "찾았는데 그 값이 끄기" 를 합치지 않는다.** 부르는 쪽이 둘을 같게 다루더라도
         그 판단은 부르는 쪽 것이다.
@@ -79,6 +88,14 @@ class ZoneScheduleService:
             지금 구간을 여는 전환점. 앞선 것이 아예 없으면 None.
         """
         schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
+        return self._run_in(schedules, iso_weekday=iso_weekday, at=at)
+
+    @staticmethod
+    def _run_in(schedules: list[ZoneSchedule], *, iso_weekday: int, at: time) -> ZoneSchedule | None:
+        """이미 읽어 둔 목록에서 그 좌표를 지배하는 전환점 — 두 슬롯이 같은 판정을 나눠 쓴다.
+
+        목록을 인자로 받는 것이 요점이다. 각자 읽으면 한 존의 시간표를 두 번 조회한다.
+        """
         earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
         return max(earlier, key=lambda s: s.at, default=None)
 
@@ -90,11 +107,12 @@ class ZoneScheduleService:
         start: datetime,
         end: datetime,
     ) -> ZoneSchedule | None:
-        """창 `[start, end)` 안에서 **마지막으로 일어난** 전환점. 하나도 없으면 None.
+        """창 `[start, end)` 안에서 **마지막으로 일어난** 전환점. 하나도 없으면 None. **호출자는 0이다.**
 
-        5분 틱이 *"직전 창에 전환이 있었나"* 를 묻는 자리다. 좌표 하나가 아니라 구간을 받는
-        것은 창이 요일을 걸칠 수 있어서다 — 자정을 낀 창은 앞 요일의 늦은 시각과 뒤 요일의
-        이른 시각을 함께 봐야 한다.
+        *"그 구간에 전환이 있었나"* 를 묻는 자리다 — 5분 틱이 쓰던 슬롯인데, 그 틱이 지금은
+        구간이 아니라 좌표를 묻는다(`resolve_setpoint`). 좌표 하나가 아니라 구간을 받는 것은
+        창이 요일을 걸칠 수 있어서다 — 자정을 낀 창은 앞 요일의 늦은 시각과 뒤 요일의 이른
+        시각을 함께 봐야 한다.
 
         **마지막 것 하나만 낸다.** 한 창에 전환점이 둘이면(07:00 켜기 · 07:03 올리기) 창이
         끝난 시점에 도는 구간은 뒤엣것이다.
@@ -247,7 +265,7 @@ class ZoneScheduleService:
     ) -> ZoneSchedule | None:
         """그 요일에서 `at` **뒤에 오는 첫** 전환점. 그 뒤가 없으면 None. **호출자는 아직 0이다.**
 
-        같은 시각은 집지 않는다 — 그것은 `resolve_setpoint` 가 답한 "지금" 이다.
+        같은 시각은 집지 않는다 — 그것은 `run_of` 가 답한 "지금" 이다.
         값이 아니라 전환점 자체를 내는 것은 부르는 쪽이 시각을 쓸 때도 값을 쓸 때도 있어서다.
 
         Args:

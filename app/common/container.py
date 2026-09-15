@@ -596,9 +596,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
     subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
 
-    # 존 시간표 발사 — 5분 틱. 주기 하나를 어댑터(언제 깨나)와 유즈케이스(어느 창을 보나)에
-    # **같은 값으로** 넘긴다(그 설정 필드 주석). 여기가 `ZoneScheduleService.switch_in_window`
-    # 와 `ZoneOperationModeRepository.find_effective` 의 첫 프로덕션 호출자다.
+    # 존 시간표 발사 — 5분 틱. 주기를 아는 것은 어댑터(언제 깨나)뿐이다: 유즈케이스는 매 틱
+    # 지금 값을 다시 쏘므로 주기를 안 본다(그 파일 모듈 docstring). 여기가
+    # `ZoneScheduleService.resolve_setpoint` 와 `ZoneOperationModeRepository.find_effective`
+    # 의 첫 프로덕션 호출자다.
     zone_schedule_tick = ZoneScheduleTick(
         DispatchZoneScheduleUsecase(
             store_repo,
@@ -609,7 +610,6 @@ def build_app_container(settings: Settings) -> AppContainer:
             device_command_queries,
             device_command_repo,
             command_service,
-            settings.zone_schedule_tick_seconds,
         ),
         settings.zone_schedule_tick_seconds,
     )

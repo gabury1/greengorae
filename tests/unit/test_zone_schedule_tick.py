@@ -7,8 +7,8 @@
 2. **경계 정각에 0 을 안 낸다.** 0 을 내면 같은 창을 두 번 보고, 시계가 그 초에 머무는 동안
    루프가 안 쉰다.
 3. **한 번 도는 것과 루프가 갈려 있다** — `_tick` 이 타이머 없이 위임만 한다.
-4. **자고 나서 일한다** — 기동하자마자 돌지 않는다. 첫 창이 온전한 한 주기여야
-   한 경계 안에서 두 번 기동해도 같은 전환점이 두 번 안 나간다.
+4. **자고 나서 일한다** — 기동하자마자 돌지 않는다. 첫 틱이 다음 경계에 서야 기동 시각이
+   발사 시각을 안 흔든다.
 5. **한 번이 터져도 루프가 산다.**
 
 여기서 **안 재는 것**: 무엇을 쏘는가(`test_dispatch_zone_schedule.py`) · 실제 sleep 시간
@@ -28,15 +28,14 @@ from app.core.application.control.dispatch_zone_schedule_usecase import (
 
 
 TICK_SECONDS = 300
-WINDOW_END = datetime(2026, 8, 25, 7, 5, tzinfo=timezone(timedelta(hours=9)))
+TICK_AT = datetime(2026, 8, 25, 7, 5, 3, tzinfo=timezone(timedelta(hours=9)))
 
 
 def _result() -> ZoneScheduleDispatchResult:
     return ZoneScheduleDispatchResult(
-        window_start=WINDOW_END - timedelta(seconds=TICK_SECONDS),
-        window_end=WINDOW_END,
+        tick_at=TICK_AT,
         zones_examined=1,
-        switches_found=1,
+        zones_dispatched=1,
         zones_skipped_manual=0,
         commands_published=1,
         commands_failed=0,
@@ -96,7 +95,7 @@ class TestDelegation:
             await _tick()._tick()
         payloads = [r._obs["payload"] for r in caplog.records if hasattr(r, "_obs")]
         assert payloads[-1]["commands_published"] == 1
-        assert payloads[-1]["window_end"] == WINDOW_END.isoformat()
+        assert payloads[-1]["tick_at"] == TICK_AT.isoformat()
 
 
 class TestLoopSurvives:
@@ -121,9 +120,8 @@ class TestLoopSurvives:
 class TestSleepsBeforeWorking:
     @pytest.mark.asyncio
     async def test_첫_경계_전에는_유즈케이스를_안_부른다(self, monkeypatch):
-        # 기동하자마자 한 번 돌면 그 창이 기동 시각에 잘려 반 토막이 되고, 한 경계 안에서
-        # 두 번 기동하면 겹친 창이 같은 전환점을 두 번 쏜다. 자고 나서 일해야 창이
-        # 언제나 경계로 잘린 온전한 한 주기다.
+        # 기동하자마자 한 번 돌면 발사 시각이 기동 시각에 끌려가, 재기동할 때마다 달라진다.
+        # 자고 나서 일해야 틱이 언제나 경계에 선다.
         usecase = RecordingUsecase()
         calls_at_each_sleep: list[int] = []
 

@@ -52,6 +52,21 @@ MIN_ISO_WEEKDAY = 1
 MAX_ISO_WEEKDAY = 7
 
 
+class ScheduledSetpoint(BaseModel):
+    """시간표가 어느 시각에 내린 설정 하나 — `setpoint_c` 가 `None` 이면 끄기다.
+
+    **이 값이 있다는 사실 자체가 "그 존에 시간표가 있다" 는 뜻이다.** 전환점이 하나도 없는
+    존은 낼 답이 없어 값 대신 아무것도 안 나가고(`ZoneScheduleService.resolve_setpoint`),
+    그래서 받는 쪽은 *"시간표가 없다"* 와 *"지금은 꺼짐"* 을 이 값의 유무로 가른다. 그 둘을
+    한 값으로 합치면 자동으로 따를 규칙이 없는 존에까지 끄기가 나간다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    # 끄기를 표현할 값이 필요해 범위를 안 잰다 — `ZoneSchedule.setpoint_c` 와 같은 자리다.
+    setpoint_c: int | None = None
+
+
 class ZoneSchedule(BaseModel):
     """존 시간표의 전환점 하나 — `(zone_id, iso_weekday, at)` 로 식별된다.
 
