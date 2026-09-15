@@ -105,7 +105,7 @@ class _ExpandPlan(BaseModel):
 
     이것이 서 있다는 사실이 말하는 것은 *"경계 밖에서 물을 수 있는 것은 다 물었다"* 까지다.
     대상 하나하나가 아직 그 값을 들고 있는지는 존 락 뒤라야 답이 서므로, 저장 슬롯의 콜백이
-    거기서 한 번 더 묻는다(`_expand_under_lock`).
+    거기서 한 번 더 묻는다(`_apply_expand` 본문의 `expand`).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -116,9 +116,9 @@ class _ExpandPlan(BaseModel):
     # 묻는 잣대이고, 그것이 곧 *"사장님이 본 시간표"* 의 정의다.
     base_c: int
     targets: list[ZoneSchedule]  # 함께 조정할 전환점들(조정 전 값) — 이력의 `before_c` 가 여기서 나온다
-    # `targets` 와 좌표가 1:1 대응하는 조정 후 전환점들 — 이미 만들어져 있다는 사실 자체가
-    # 범위 검증을 통과했다는 증거다(생성자가 그 검증을 진다, `ZoneSchedule` 모듈 docstring).
-    after_targets: list[ZoneSchedule]
+    # 번질 값. 대상 전부가 이 하나를 나눠 쓴다 — 원래 조정이 정한 값 그대로다. 이 값이 서 있다는
+    # 사실 자체가 범위 검증을 통과했다는 증거다(`_plan_expand` 가 전환점을 만들어 보고 버린다).
+    after_c: int
 
 
 class ExpandFeedbackUsecase:
@@ -199,8 +199,7 @@ class ExpandFeedbackUsecase:
                         "zone_id": str(plan.zone_id),
                         "feedback_id": str(feedback_id),
                         "group_id": str(group_id),
-                        # 대상 전부가 같은 값을 공유한다(모듈 docstring) — 아무 하나에서 읽으면 된다.
-                        "setpoint_c": plan.after_targets[0].setpoint_c,
+                        "setpoint_c": plan.after_c,
                         "expanded_count": len(plan.targets),
                     },
                 }
@@ -209,7 +208,7 @@ class ExpandFeedbackUsecase:
         return FeedbackExpandResult(
             zone_id=plan.zone_id,
             group_id=group_id,
-            setpoint_c=plan.after_targets[0].setpoint_c,
+            setpoint_c=plan.after_c,
             entries=[ZoneScheduleEntryResult.of(schedule) for schedule in saved],
         )
 
@@ -242,12 +241,33 @@ class ExpandFeedbackUsecase:
         # 승인한 것은 **그 조정 직후의 시간표**이고, 그 뒤로 값이 또 바뀌었으면 지금 번지는
         # 값은 사장님이 본 적 없는 값이다.
         #
-        # NOTE 여기서 재는 것은 **값싼 선거절**이고 정본은 존 락 뒤다(`_expand_under_lock`).
+        # NOTE 여기서 재는 것은 값싼 선거절이고 정본은 존 락 뒤다(`_apply_expand` 의 콜백).
         # 이 자리를 남겨 두는 이유는 판정 차례다 — 아래 NOTE 대로 최신 묶음이 묶음의 내용보다
         # 먼저 답해야 하는데, 락은 첫 쓰기가 잡으므로 그때는 이미 내용 판정이 끝난 뒤다.
-        self._ensure_latest_group(zone_id=zone_id, group_id=group_id)
+        latest = self.zone_schedule_change_repository.find_latest_group(zone_id=zone_id)
+        if not latest or latest[0].group_id != group_id:
+            raise AppException(
+                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
+                detail="그 뒤에 시간표가 또 바뀌었습니다",
+            )
 
-        origin = self._origin_of(changes)
+        # 이미 번진 묶음을 또 번지면 같은 좌표가 두 걸음 움직인다.
+        if any(change.cause is ScheduleChangeCause.FEEDBACK_EXPAND for change in changes):
+            raise AppException(
+                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
+                detail="이미 다른 시간대까지 함께 바꾼 조정입니다",
+            )
+        pressed = [change for change in changes if change.cause is ScheduleChangeCause.FEEDBACK]
+        if not pressed:
+            raise AppException(
+                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
+                detail="더워요·추워요가 조정한 묶음이 아닙니다",
+            )
+        # 사장님이 누른 줄은 **좌표가 가장 이른 줄**이다 — 나머지는 전부 같은 요일에서 그 시각
+        # 뒤에 오는 전환점이라(`switches_after`) 더 이를 수 없다. 까닭이 FEEDBACK 과
+        # FEEDBACK_EXPAND 로 갈린 것은 "내가 누른 데" 와 "같이 번진 데" 를 가르는 축이지 누른 줄
+        # 하나를 짚어 주지 않는다. 차례를 저장소 정렬에 기대지 않고 여기서 잣대를 세운다.
+        origin = min(pressed, key=_coordinate_of)
         origin_coordinate = origin.after_coordinate
         if origin_coordinate is None:
             # 피드백이 전환점을 지운 적은 없다 — 그런 묶음이 왔다면 확장할 대상이 아니다.
@@ -283,16 +303,16 @@ class ExpandFeedbackUsecase:
                 detail="끄기로 바뀐 구간은 함께 바꿀 수 없습니다",
             )
         # 범위 검증은 여기서 다시 하지 않는다 — `ZoneSchedule` 생성자가 그 규칙의 유일한
-        # 소유자다(`feedback_guard_service` 모듈 docstring). 대상마다 조정 후 전환점을
-        # 미리 만들어 그 검증에 걸리게 하고, 실패하면 pydantic 의 에러를 채널 어휘(409)로
-        # 옮긴다 — `after_c` 값은 대상 전부가 공유하므로 검증 결과도 전부 같다.
+        # 소유자다(`feedback_guard_service` 모듈 docstring). 조정 후 전환점을 하나 만들어 그
+        # 검증에 걸리게 하고, 실패하면 pydantic 의 에러를 채널 어휘(409)로 옮긴다. 하나면
+        # 되는 것은 대상 전부가 `after_c` 를 나눠 쓰기 때문이다 — 값이 같으면 답도 같다.
         try:
-            after_targets = [
-                ZoneSchedule(
-                    zone_id=zone_id, iso_weekday=target.iso_weekday, at=target.at, setpoint_c=after_c
-                )
-                for target in targets
-            ]
+            ZoneSchedule(
+                zone_id=zone_id,
+                iso_weekday=targets[0].iso_weekday,
+                at=targets[0].at,
+                setpoint_c=after_c,
+            )
         except ValidationError as error:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED, detail=str(error)) from error
 
@@ -301,56 +321,8 @@ class ExpandFeedbackUsecase:
             zone_id=zone_id,
             base_c=origin.before_c,
             targets=targets,
-            after_targets=after_targets,
+            after_c=after_c,
         )
-
-    def _ensure_latest_group(self, *, zone_id: UUID, group_id: UUID) -> None:
-        """그 묶음이 아직 **그 존의 마지막**인가. 아니면 409 로 접는다.
-
-        두 곳에서 부른다 — 경계 밖의 선거절과 존 락 뒤의 되물음(`_expand_under_lock`). 술어를
-        한 곳에 둔 것은 둘이 갈리면 *"밖에서는 되는데 안에서 거절"* 이 원인 없는 실패로
-        보이기 때문이다.
-
-        Raises:
-            AppException: 그 뒤로 시간표가 또 바뀌었으면 ZONE_SCHEDULE_EXPAND_UNAVAILABLE.
-        """
-        latest = self.zone_schedule_change_repository.find_latest_group(zone_id=zone_id)
-        if not latest or latest[0].group_id != group_id:
-            raise AppException(
-                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
-                detail="그 뒤에 시간표가 또 바뀌었습니다",
-            )
-
-    @staticmethod
-    def _origin_of(changes: list[ZoneScheduleChange]) -> ZoneScheduleChange:
-        """그 묶음에서 **사장님이 누른 좌표** 한 줄을 고른다.
-
-        한 번 누름이 누른 좌표와 그 요일에 남은 전환점을 함께 조정하므로 묶음 안의
-        `FEEDBACK` 은 여럿이다. 그중 누른 것은 **좌표가 가장 이른 줄**이다 — 나머지는 전부
-        같은 요일에서 그 시각 **뒤**에 오는 전환점이라(`ZoneScheduleService.switches_after`)
-        더 이를 수 없다. 까닭이 `FEEDBACK` 과 `FEEDBACK_EXPAND` 로 갈린 것은 *"내가 누른
-        데"* 와 *"같이 번진 데"* 를 가르는 축이지, 누른 줄 하나를 짚어 주지는 않는다.
-
-        **차례를 저장소 정렬에 기대지 않는다.** 그 정렬(`find_by_group` 의 좌표 오름차순)이
-        지금은 같은 답을 내지만, 이 창구가 고르는 것은 *"목록의 첫 줄"* 이 아니라 *"누른
-        좌표"* 라 잣대를 여기 적어 둔다.
-
-        Raises:
-            AppException: 이미 확장된 묶음이거나(그러면 같은 좌표가 두 번 조정된다) 애초에
-                피드백이 조정한 묶음이 아니면 ZONE_SCHEDULE_EXPAND_UNAVAILABLE.
-        """
-        if any(change.cause is ScheduleChangeCause.FEEDBACK_EXPAND for change in changes):
-            raise AppException(
-                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
-                detail="이미 다른 시간대까지 함께 바꾼 조정입니다",
-            )
-        pressed = [change for change in changes if change.cause is ScheduleChangeCause.FEEDBACK]
-        if not pressed:
-            raise AppException(
-                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
-                detail="더워요·추워요가 조정한 묶음이 아닙니다",
-            )
-        return min(pressed, key=_coordinate_of)
 
     def _apply_expand(
         self,
@@ -363,18 +335,12 @@ class ExpandFeedbackUsecase:
         """번진 값을 저장하고 그 조정들을 이력으로 남긴다. **경계 안에서만 부른다.**
 
         대상 하나가 한 번의 변경이고, 편집마다 시간표와 이력이 한 덩어리로 저장된다
-        (`ZoneScheduleWriteService`). 편집들이 **서로에게도** 한 덩어리인 것은 이 메서드를
-        감싼 창구의 경계가 진다 — 안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring).
+        (`ZoneScheduleWriteService`). 편집들이 서로에게도 한 덩어리인 것은 이 메서드를 감싼
+        창구의 경계가 진다 — 안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring).
 
         `group_id` 는 원래 조정 것을 그대로 든다 — 한 번의 승인이 추적 화면에서 한 줄기다.
-        까닭만 `FEEDBACK_EXPAND` 로 갈라 *"내가 누른 데는 어디고 같이 번진 데는 어디냐"* 를
+        까닭만 `FEEDBACK_EXPAND` 로 갈라 "내가 누른 데는 어디고 같이 번진 데는 어디냐" 를
         이력에서 읽게 한다.
-
-        `targets`·`after_targets` 는 `_plan_expand` 가 같은 순서로 1:1 만들어 뒀다.
-
-        **되물음은 첫 대상에서 한 번이다**(`ask_latest`). 존 락은 첫 편집의 첫 단계가 잡고
-        커밋까지 쥐므로, 그 뒤의 대상들은 이미 같은 락 안이다 — 대상마다 다시 물으면 그때는
-        이 트랜잭션이 방금 남긴 이력 행이 보여 자기 묶음을 자기가 확인하는 꼴이 된다.
 
         Returns:
             번진 전환점들 — 저장소가 되돌려준 것이다.
@@ -386,15 +352,49 @@ class ExpandFeedbackUsecase:
                 것도 없다.
         """
         saved: list[ZoneSchedule] = []
-        for index, (target, after) in enumerate(zip(plan.targets, plan.after_targets, strict=True)):
+
+        def expand(schedule: ZoneSchedule) -> None:
+            """**존 락 안이다.** 이 칸이 아직 승인된 그 칸인지 묻고, 맞으면 값을 옮긴다.
+
+            저장소가 대상 행을 잠근 뒤에만 불리고, 여기서 예외가 나가면 그 UPDATE 는 발행되지
+            않는다. 이 레포에서 존 락 뒤에 서는 자리가 콜백 하나뿐이라 되물음도 여기 있다.
+
+            - **묶음이 아직 마지막인가**(첫 대상에서만). 밖에서 이미 물었지만 그 답은 락 앞이라
+              그 뒤에 저장된 것을 못 본다. 존 락은 첫 편집이 잡고 커밋까지 쥐므로 뒤엣것들은
+              이미 같은 락 안이고, 대상마다 다시 물으면 이 트랜잭션이 방금 남긴 이력 행을 보게
+              된다.
+            - **이 칸이 아직 기준값을 들고 있나.** 사장님이 승인한 것은 "23이던 데를 24로" 다.
+              그 사이에 운영자가 26 으로 고쳤으면 26 이던 칸이 24 로 내려가는 것이고, 그것은
+              승인의 뜻 밖이다. 대상 선정 자체는 락 밖이지만 고르는 것과 덮는 것 사이를 이
+              물음이 닫는다.
+
+            NOTE **락 뒤에 새로 생긴 형제는 안 잡는다.** 그 칸은 사장님이 본 목록에 없었으므로
+            승인의 범위 밖이고, 빠지는 쪽이 덮는 쪽보다 안전하다.
+
+            Raises:
+                AppException: 그 뒤에 시간표가 또 바뀌었으면 ZONE_SCHEDULE_EXPAND_UNAVAILABLE.
+            """
+            if not saved:  # 아직 아무것도 저장 안 했다 = 첫 대상이다
+                latest = self.zone_schedule_change_repository.find_latest_group(zone_id=plan.zone_id)
+                if not latest or latest[0].group_id != group_id:
+                    raise AppException(
+                        ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
+                        detail="그 뒤에 시간표가 또 바뀌었습니다",
+                    )
+            if schedule.setpoint_c != plan.base_c:
+                raise AppException(
+                    ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
+                    detail="그 뒤에 시간표가 또 바뀌었습니다",
+                )
+            schedule.setpoint_c = plan.after_c
+
+        for target in plan.targets:
             updated = self.zone_schedule_write_service.update(
                 store_id=plan.store_id,
                 zone_id=plan.zone_id,
                 iso_weekday=target.iso_weekday,
                 at=target.at,
-                mutate=lambda schedule, value=after.setpoint_c, first=index == 0: self._expand_under_lock(
-                    schedule, plan=plan, group_id=group_id, after_c=value, ask_latest=first
-                ),
+                mutate=expand,
                 group_id=group_id,
                 cause=ScheduleChangeCause.FEEDBACK_EXPAND,
                 actor_member_id=member_id,
@@ -404,40 +404,3 @@ class ExpandFeedbackUsecase:
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND)
             saved.append(updated)
         return saved
-
-    def _expand_under_lock(
-        self,
-        schedule: ZoneSchedule,
-        *,
-        plan: _ExpandPlan,
-        group_id: UUID,
-        after_c: int | None,
-        ask_latest: bool,
-    ) -> None:
-        """**존 락 안이다.** 이 칸이 아직 승인된 그 칸인지 묻고, 맞으면 값을 옮긴다.
-
-        저장소가 대상 행을 잠근 뒤에만 불리고(`ZoneScheduleRepository.update` 의 3단계),
-        여기서 예외가 나가면 그 UPDATE 는 발행되지 않는다. **이 레포에서 존 락 뒤에 서는
-        자리가 콜백 하나뿐이라** 확장의 되물음도 여기 있다.
-
-        - **묶음이 아직 마지막인가**(첫 대상에서만). 밖에서 이미 물었지만 그 답은 락 앞이라
-          그 뒤에 저장된 것을 못 본다.
-        - **이 칸이 아직 기준값을 들고 있나.** 사장님이 승인한 것은 *"23이던 데를 24로"* 다.
-          그 사이에 운영자가 26 으로 고쳤으면 26 이던 칸이 24 로 내려가는 것이고, 그것은
-          승인의 뜻 밖이다. 대상 선정 자체는 락 밖이지만, **고르는 것과 덮는 것 사이를 이
-          물음이 닫는다.**
-
-        NOTE **락 뒤에 새로 생긴 형제는 안 잡는다.** 그 칸은 사장님이 본 목록에 없었으므로
-        승인의 범위 밖이고, 빠지는 쪽이 덮는 쪽보다 안전하다.
-
-        Raises:
-            AppException: 그 뒤에 시간표가 또 바뀌었으면 ZONE_SCHEDULE_EXPAND_UNAVAILABLE.
-        """
-        if ask_latest:
-            self._ensure_latest_group(zone_id=plan.zone_id, group_id=group_id)
-        if schedule.setpoint_c != plan.base_c:
-            raise AppException(
-                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
-                detail="그 뒤에 시간표가 또 바뀌었습니다",
-            )
-        schedule.setpoint_c = after_c
