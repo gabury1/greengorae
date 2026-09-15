@@ -202,19 +202,14 @@ class CreateFeedbackUsecase:
         store_id = UUID(session.store_id)
         member_id = UUID(session.member_id)
 
-        # 1 매장 소속 확인. 남의 매장 존과 없는 존이 같은 `None` 인 것은 의도다 — 가르면
-        #   남의 매장 존 id 를 넣어 보는 것만으로 그 id 의 실재 여부가 샌다.
+        # 1 매장 소속 확인. 남의 매장 존과 없는 존을 같은 `None` 으로 접는다 — 가르면 실재 여부가 샌다.
         if zone_id is not None and self.zone_repository.find(store_id=store_id, zone_id=zone_id) is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
 
-        # 2 조정 대상들을 고른다. 읽기뿐이다 — 꺼진 구간이면 `None` 이고, 그것은 거절이
-        #   아니라 접수증에 실리는 결과다.
+        # 2 조정 대상을 고른다(읽기만). 꺼진 구간이면 `None` 이고, 그것은 거절이 아니라 접수증에 실린다.
         plan = self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now) if zone_id is not None else None
 
-        # 3 `comfort_feedback`·시간표·이력을 한 경계 안에서 저장한다.
-        #
-        #   **거절도 이 안에서 난다** — 연속 입력 제한과 안전 범위는 존 락 뒤라야 낡은 값
-        #   위에 안 선다. 거절된 누름은 여기까지 왔다가 통째로 되감긴다.
+        # 3 `comfort_feedback`·시간표·이력을 한 경계 안에서 저장한다. 거절도 이 안에서 나고 되감긴다.
         group_id = uuid7() if plan is not None else None
         saved: list[ZoneSchedule] | None = None
         with self.unit_of_work:
@@ -234,8 +229,7 @@ class CreateFeedbackUsecase:
 
         adjust = self._receipt_adjust(zone_id=zone_id, plan=plan, saved=saved, group_id=group_id)
 
-        # 4 응답이 무엇을 접수했는지 안 싣는다 — 되짚을 유일한 곳이 이 로그다. 조정하지
-        #   못한 이유도 여기에만 남는다(이력 표는 조정된 것만 든다).
+        # 4 응답은 접수 내용을 안 싣는다 — 조정하지 못한 이유가 남는 유일한 곳이 이 로그다.
         logger.info(
             "모바일 피드백 접수",
             extra={
