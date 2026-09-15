@@ -413,8 +413,10 @@ def test_wire_mobile_get_zone_schedule(wire_app, client):
         ZoneScheduleResult(
             zone_id=ZONE_UUID,
             entries=[
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None),
+                ZoneScheduleEntryResult(
+                    iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+                ),
+                ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
             ],
         ),
     )
@@ -432,8 +434,10 @@ def test_wire_mobile_save_zone_schedule(wire_app, client):
         ZoneScheduleResult(
             zone_id=ZONE_UUID,
             entries=[
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(15, 50), setpoint_c=24),
+                ZoneScheduleEntryResult(
+                    iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+                ),
+                ZoneScheduleEntryResult(iso_weekday=1, at=time(15, 50), setpoint_c=24, memo=None),
             ],
         ),
     )
@@ -442,7 +446,13 @@ def test_wire_mobile_save_zone_schedule(wire_app, client):
         f"/api/v1/mobile/zones/{ZONE_ID}/schedule",
         json={
             "ops": [
-                {"op": "CREATE", "iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
+                {
+                    "op": "CREATE",
+                    "iso_weekday": 1,
+                    "at": "07:00",
+                    "setpoint_c": 23,
+                    "memo": "점심 손님 몰릴 때라 1도 낮춤",
+                },
                 {"op": "UPDATE", "iso_weekday": 1, "at": "16:00", "to_at": "15:50", "setpoint_c": 24},
                 {"op": "DELETE", "iso_weekday": 1, "at": "20:00"},
             ]
@@ -543,8 +553,8 @@ def test_wire_mobile_expand_feedback(wire_app, client):
             group_id=GROUP_UUID,
             setpoint_c=24,
             entries=[
-                ZoneScheduleEntryResult(iso_weekday=2, at=time(7, 0), setpoint_c=24),
-                ZoneScheduleEntryResult(iso_weekday=3, at=time(7, 0), setpoint_c=24),
+                ZoneScheduleEntryResult(iso_weekday=2, at=time(7, 0), setpoint_c=24, memo=None),
+                ZoneScheduleEntryResult(iso_weekday=3, at=time(7, 0), setpoint_c=24, memo=None),
             ],
         ),
     )

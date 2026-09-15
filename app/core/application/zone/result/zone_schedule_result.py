@@ -26,6 +26,11 @@ class ZoneScheduleEntryResult(BaseModel):
     필드 이름이 외부 계약이다 — 대시보드가 이 모양을 그대로 읽고 wire 스냅샷이 바이트로
     박제한다. `setpoint_c` 가 `null` 이면 **끄기**이고, 그것이 "값이 빠졌다" 와 같은 모양인
     것은 저장 모델 그대로다(별도 플래그를 두지 않는다).
+
+    **`memo` 는 두 화면에 함께 나간다.** 점주 앱의 온도 바꾸기 시트가 적는 칸이지만 시간표를
+    내는 유즈케이스가 하나라, 대시보드 갈래에도 같은 칸이 실린다 — 운영자가 사장님이 왜 그
+    온도를 골랐는지 보게 되는 것이 잃는 것 없는 쪽이다. `null` 은 **안 적었다**이고 빈
+    문자열과 갈린다(저장 모델 그대로).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -33,11 +38,17 @@ class ZoneScheduleEntryResult(BaseModel):
     iso_weekday: int  # 1=월 … 7=일. Postgres 의 `dow`(0=일)와 한 칸 어긋난다
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로다
     setpoint_c: int | None  # 설정 온도. None 이면 끄기
+    memo: str | None  # 이 전환점에 적은 까닭. None 이면 안 적었다
 
     @classmethod
     def of(cls, schedule: ZoneSchedule) -> "ZoneScheduleEntryResult":
         """엔티티에서 화면 모양으로 옮긴다 — 필요한 것만 골라서."""
-        return cls(iso_weekday=schedule.iso_weekday, at=schedule.at, setpoint_c=schedule.setpoint_c)
+        return cls(
+            iso_weekday=schedule.iso_weekday,
+            at=schedule.at,
+            setpoint_c=schedule.setpoint_c,
+            memo=schedule.memo,
+        )
 
 
 class ZoneScheduleResult(BaseModel):

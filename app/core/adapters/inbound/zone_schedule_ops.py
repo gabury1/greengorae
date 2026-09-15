@@ -34,6 +34,8 @@ class ZoneScheduleOpFields(Protocol):
     def to_at(self) -> Optional[time]: ...
     @property
     def setpoint_c(self) -> Optional[int]: ...
+    @property
+    def memo(self) -> Optional[str]: ...
 
 
 def build_zone_schedule_ops(items: Iterable[ZoneScheduleOpFields]) -> list[ZoneScheduleOp]:
@@ -62,6 +64,7 @@ def build_zone_schedule_ops(items: Iterable[ZoneScheduleOpFields]) -> list[ZoneS
                 to_iso_weekday=item.to_iso_weekday,
                 to_at=item.to_at,
                 setpoint_c=item.setpoint_c,
+                memo=item.memo,
             )
             for item in items
         ]

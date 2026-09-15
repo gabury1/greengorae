@@ -66,6 +66,8 @@ def _row(iso_weekday: int, at: time, setpoint_c: int | None, *, zone_id: UUID = 
         "iso_weekday": iso_weekday,
         "at": at,
         "setpoint_c": setpoint_c,
+        # 메모 칸이 없으면 행 대역이 실제 컬럼 모양과 갈리고, 복원이 대역 밑에서만 선다.
+        "memo": None,
         "updated_at": STAMP,
     }
 

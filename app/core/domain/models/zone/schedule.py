@@ -19,9 +19,9 @@
 **이 타입은 `AppException` 을 던지지 않는다** — `Zone` 과 같은 자리·같은 근거다. 값 규칙은
 `ValueError` 로 세우고, 그것을 채널 어휘로 옮기는 것은 유즈케이스 몫이다.
 
-- 불변식 셋을 필드가 진다: `iso_weekday` 가 1~7 일 것 · `at` 이 `datetime.time` 일 것 ·
-  `setpoint_c` 가 `None` 이거나 안전 범위 안일 것.
-- **범위 상수를 이 파일이 소유한다** — 판정과 같은 자리에 있어야 둘이 안 갈린다
+- 불변식 넷을 필드가 진다: `iso_weekday` 가 1~7 일 것 · `at` 이 `datetime.time` 일 것 ·
+  `setpoint_c` 가 `None` 이거나 안전 범위 안일 것 · `memo` 가 `None` 이거나 상한 안일 것.
+- **값 상수(범위 둘 · 메모 길이)를 이 파일이 소유한다** — 판정과 같은 자리에 있어야 둘이 안 갈린다
   (`TemperatureRange` 가 같은 이유로 같은 모양이다). 값을 넣는 채널이 넷이라(운영자 창구 ·
   점주 창구 · 이관 · 피드백) 상한을 DTO 에 두면 규칙이 채널 수만큼 갈린다.
 """
@@ -38,6 +38,13 @@ from pydantic import BaseModel, ConfigDict, Field
 # 겨눌 수 있는 물리 한계고, 이쪽은 사람이 예약으로 적는 값의 상식 범위다.
 MIN_SETPOINT_C = 18
 MAX_SETPOINT_C = 30
+
+# 메모 한 칸의 글자 상한. 범위 상수와 **같은 자리에 둔다** — 메모를 적는 채널이 둘이라
+# (운영자 창구 · 점주 창구) 상한을 DTO 에 두면 같은 규칙이 채널 수만큼 갈린다. 200 자는
+# 온도 바꾸기 시트의 메모 칸이 접히지 않고 보여 주는 분량이다(*"점심 손님 몰릴 때라 1도
+# 낮춤"* 같은 한두 문장). 늘리거나 줄이는 날 고치는 자리는 이 상수 하나이고, 저장 CHECK
+# (`ck_zone_schedules_memo_length`)가 그 값에서 조립된다.
+MAX_MEMO_LENGTH = 200
 
 # 1=월 … 7=일. 레포가 이미 쓰는 말이다(`isoweekday`). Postgres 의 `dow` 는 0=일이라 한 칸
 # 밀리는데, 두 규약이 한 코드베이스에 섞이면 요일이 하루씩 어긋난 채 조용히 돈다.
@@ -65,11 +72,25 @@ class ZoneSchedule(BaseModel):
     #
     # NOTE `Device.MAX_LENGTHS` 가 "필드 제약을 걸지 마라" 고 적은 것과 어긋나지 않는다 —
     # 그쪽 근거는 상한 밖 옛 행이 복원 경로에서 통째로 터진다는 것인데, 이 둘은 저장 CHECK
-    # (`ck_zone_schedules_weekday` · `ck_zone_schedules_temp`)가 같은 범위를 들고 있어
-    # 제약을 어긴 행이 애초에 저장되지 못한다.
+    # (`ck_zone_schedules_weekday` · `ck_zone_schedules_temp` · `ck_zone_schedules_memo_length`)가
+    # 같은 범위를 들고 있어 제약을 어긴 행이 애초에 저장되지 못한다.
     zone_id: UUID
     iso_weekday: int = Field(ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)  # 1=월 … 7=일
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로 들어간다
 
     # None 은 끄기라 범위를 재지 않는다 — 재면 "끄기" 를 표현할 값이 사라진다.
     setpoint_c: int | None = Field(default=None, ge=MIN_SETPOINT_C, le=MAX_SETPOINT_C)
+
+    # **메모가 좌표에 붙는다** — 사장님이 온도 바꾸기 시트에서 *"왜 이 온도인가"* 를 적는
+    # 칸이고, 저장 단위가 전환점이라 붙을 자리가 여기밖에 없다. 존에 붙이면 *"이 시각에는
+    # 왜"* 를 못 적고, 요일에 붙이면 같은 요일의 전환점 둘이 한 문장을 나눠 갖는다.
+    #
+    # `None` 은 **안 적었다**다 — 빈 문자열과 갈리지만 그 둘을 여기서 접지 않는다. 접으면
+    # *"지웠다"* 를 표현할 값이 사라지고(메모를 지우는 편집이 `null` 을 보낸다), 채널이
+    # 보낸 것을 저장이 말없이 고치는 자리가 생긴다.
+    #
+    # 길이 상한을 **필드 제약으로 건다** — `setpoint_c` 범위와 같은 근거다(`validate_assignment`
+    # 가 켜져 있어 `model_validator` 로 재면 거절한 값이 인스턴스에 남는다). 상한 밖 옛 행이
+    # 복원에서 터지는 `Device.MAX_LENGTHS` 의 실패 모드도 여기엔 없다: 저장 CHECK 가 같은
+    # 상한을 들고 있어 그런 행이 애초에 저장되지 못한다.
+    memo: str | None = Field(default=None, max_length=MAX_MEMO_LENGTH)

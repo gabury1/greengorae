@@ -4,7 +4,7 @@
 마지막 전환점 · 다음 전환점 · 좌표 겹침)은 `tests/unit/test_zone_schedule_service.py` 가 진다.
 여기서 못박는 것은 셋이다.
 
-1. **범위 상수의 정본이 이 파일인가** — 18~30 을 채널 DTO 나 유즈케이스가 따로 적으면 값을
+1. **값 상수의 정본이 이 파일인가**(범위 둘과 메모 길이) — 18~30 을 채널 DTO 나 유즈케이스가 따로 적으면 값을
    넣는 경로가 넷이라(운영자 창구 · 점주 창구 · 이관 · 피드백) 규칙이 경로마다 갈린다.
 2. **`setpoint_c is None` 이 끄기로 살아 있는가** — 범위 검사가 None 까지 재면 "끄기" 를
    표현할 값이 사라진다. 저장 CHECK(`ck_zone_schedules_temp`)가 같은 예외를 들고 있다.
@@ -19,6 +19,7 @@ import pytest
 
 from app.core.domain.models.zone.schedule import (
     MAX_ISO_WEEKDAY,
+    MAX_MEMO_LENGTH,
     MAX_SETPOINT_C,
     MIN_ISO_WEEKDAY,
     MIN_SETPOINT_C,
@@ -34,8 +35,9 @@ def _schedule(
     iso_weekday: int = 1,
     at: time = time(7, 0),
     setpoint_c: int | None = 23,
+    memo: str | None = None,
 ) -> ZoneSchedule:
-    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo)
 
 
 class TestCoordinate:
@@ -105,3 +107,31 @@ class TestOff:
 
     def test_기본값도_끄기다(self):
         assert ZoneSchedule(zone_id=ZONE_ID, iso_weekday=1, at=time(20, 0)).setpoint_c is None
+
+
+class TestMemo:
+    def test_적은_문장이_그대로_들어간다(self):
+        assert _schedule(memo="점심 손님 몰릴 때라 1도 낮춤").memo == "점심 손님 몰릴 때라 1도 낮춤"
+
+    def test_기본값은_안_적음이다(self):
+        # `None` 이 *"안 적었다"* 다 — 빈 문자열과 갈리고, 저장도 NULL 하나로 같은 뜻을 담는다.
+        assert _schedule().memo is None
+
+    def test_빈_문자열을_None_으로_접지_않는다(self):
+        # 접으면 채널이 보낸 것을 저장이 말없이 고치는 자리가 생긴다.
+        assert _schedule(memo="").memo == ""
+
+    def test_상한_길이는_들어간다(self):
+        assert _schedule(memo="가" * MAX_MEMO_LENGTH).memo == "가" * MAX_MEMO_LENGTH
+
+    def test_상한을_넘으면_거절한다(self):
+        # 이 규칙의 주인이 여기 하나다 — 창구가 다시 재면 둘이 갈리는 날이 온다.
+        with pytest.raises(ValueError):
+            _schedule(memo="가" * (MAX_MEMO_LENGTH + 1))
+
+    def test_상한을_넘는_대입도_거절한다(self):
+        # 편집이 메모를 대입으로 고치는 자리가 있다(`SaveZoneScheduleUsecase.move_and_set`).
+        schedule = _schedule(memo="짧은 메모")
+        with pytest.raises(ValueError):
+            schedule.memo = "가" * (MAX_MEMO_LENGTH + 1)
+        assert schedule.memo == "짧은 메모"

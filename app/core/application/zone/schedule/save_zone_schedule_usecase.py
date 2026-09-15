@@ -12,7 +12,7 @@
 아니라 `UPDATE` 다(`at` 이 PK 안에 있어도 Postgres 는 그 컬럼을 UPDATE 한다). 쪼개면 같은
 사건이 이력 두 줄이 되어 추적 화면이 *"옮겼다"* 를 한 줄로 못 그린다.
 
-값 규칙은 짓지 않는다 — 요일·설정 온도 범위는 `ZoneSchedule` 엔티티가 지고(D4), 좌표 충돌은
+값 규칙은 짓지 않는다 — 요일·설정 온도 범위와 메모 길이는 `ZoneSchedule` 엔티티가 지고(D4), 좌표 충돌은
 저장소가 존 락 안에서 잰다. 이 파일이 하는 일은 **그 둘이 낸 `ValueError` 를 채널 어휘로
 옮기고 편집 순서를 지키는 것**이다.
 
@@ -77,10 +77,11 @@ class ZoneScheduleOp(BaseModel):
     그 둘이 갈리는 날 *"여기선 되는데 저장이 거부"* 가 원인 없는 실패로 보인다. 여기가 보는
     것은 **편집의 모양**뿐이다 — 어느 종류가 어느 칸을 요구하나.
 
-    `UPDATE` 는 **바꾼 뒤의 상태를 통째로** 싣는다(`to_*` 와 `setpoint_c`). 부분 갱신을
-    받지 않는 이유는 `setpoint_c=None` 이 *"끄기"* 라는 뜻을 이미 갖고 있어서다 — *"안
-    바꿈"* 을 표현하려면 어휘가 하나 더 필요한데, 편집 화면은 그 행의 전체 상태를 어차피
-    쥐고 있다.
+    `UPDATE` 는 **바꾼 뒤의 상태를 통째로** 싣는다(`to_*` 와 `setpoint_c`·`memo`). 부분
+    갱신을 받지 않는 이유는 `setpoint_c=None` 이 *"끄기"* 라는 뜻을 이미 갖고 있어서다 —
+    *"안 바꿈"* 을 표현하려면 어휘가 하나 더 필요한데, 편집 화면은 그 행의 전체 상태를
+    어차피 쥐고 있다. `memo=None` 도 같은 자리다: *"안 적었다"* 이자 *"지운다"* 이고, 메모만
+    고치는 편집도 그 행의 설정 온도를 함께 실어 보낸다.
 
     `zone_id` 가 없다 — 좌표의 존 축은 경로가 정하고, 본문이 그것을 말할 자리가 없다.
     """
@@ -96,22 +97,29 @@ class ZoneScheduleOp(BaseModel):
     to_at: time | None = None
     # `CREATE`·`UPDATE` 가 저장할 값. `None` 은 끄기다.
     setpoint_c: int | None = None
+    # 그 전환점에 적는 까닭. `None` 은 안 적었다(그리고 `UPDATE` 에서는 지운다)이고,
+    # 길이 상한은 여기서 안 잰다 — 그 규칙의 주인은 `ZoneSchedule` 하나다.
+    memo: str | None = None
 
     @model_validator(mode="after")
     def validate_shape(self) -> "ZoneScheduleOp":
         """편집 종류가 요구하는 칸만 왔는지 본다.
 
         `DELETE` 에 값이나 옮길 좌표가 실려 오면 화면과 서버가 서로 다른 일을 하고 있다는
-        뜻이다 — 조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다.
+        뜻이다 — 조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다. 메모도
+        같은 자리다: 지우는 편집에 메모가 실려 오면 화면은 *"고쳤다"* 를 보낸 것이다.
 
         Raises:
-            ValueError: `DELETE` 가 `to_*` 나 `setpoint_c` 를, `CREATE` 가 `to_*` 를
+            ValueError: `DELETE` 가 `to_*` 나 `setpoint_c`·`memo` 를, `CREATE` 가 `to_*` 를
                 실었으면.
         """
         if self.op is ScheduleOpKind.DELETE and (
-            self.to_iso_weekday is not None or self.to_at is not None or self.setpoint_c is not None
+            self.to_iso_weekday is not None
+            or self.to_at is not None
+            or self.setpoint_c is not None
+            or self.memo is not None
         ):
-            raise ValueError("DELETE 편집은 옮길 좌표나 설정 온도를 싣지 않습니다")
+            raise ValueError("DELETE 편집은 옮길 좌표나 설정 온도·메모를 싣지 않습니다")
         if self.op is ScheduleOpKind.CREATE and (self.to_iso_weekday is not None or self.to_at is not None):
             raise ValueError("CREATE 편집은 옮길 좌표를 싣지 않습니다 — 세울 자리가 곧 좌표입니다")
         return self
@@ -262,7 +270,7 @@ class SaveZoneScheduleUsecase:
             return
 
         if op.op is ScheduleOpKind.CREATE:
-            schedule = self._to_schedule(zone_id, op.iso_weekday, op.at, op.setpoint_c)
+            schedule = self._to_schedule(zone_id, op.iso_weekday, op.at, op.setpoint_c, op.memo)
             try:
                 created = self.zone_schedule_write_service.create(schedule=schedule, **common)
             except ValueError as error:
@@ -276,12 +284,13 @@ class SaveZoneScheduleUsecase:
         to_at = op.to_at if op.to_at is not None else op.at
         # 바꾼 뒤 상태를 **콜백 밖에서 먼저** 세운다. 값 규칙 거절을 여기서 400 으로 접기
         # 위해서다 — 콜백 안에서 터지면 저장소가 낸 충돌과 같은 `ValueError` 로 섞인다.
-        moved = self._to_schedule(zone_id, to_iso_weekday, to_at, op.setpoint_c)
+        moved = self._to_schedule(zone_id, to_iso_weekday, to_at, op.setpoint_c, op.memo)
 
         def move_and_set(schedule: ZoneSchedule) -> None:
             schedule.iso_weekday = moved.iso_weekday
             schedule.at = moved.at
             schedule.setpoint_c = moved.setpoint_c
+            schedule.memo = moved.memo
 
         try:
             updated = self.zone_schedule_write_service.update(
@@ -293,14 +302,20 @@ class SaveZoneScheduleUsecase:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND)
 
     @staticmethod
-    def _to_schedule(zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:
+    def _to_schedule(
+        zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None, memo: str | None
+    ) -> ZoneSchedule:
         """전환점 하나를 엔티티로 세운다 — 값 규칙 거절을 채널 어휘로 옮기는 것이 창구 몫이라서.
 
-        거절 메시지에 **좌표만** 싣고 범위 숫자는 안 싣는다 — 그 숫자의 정본이 엔티티라
-        (`MIN/MAX_SETPOINT_C`), 여기 베끼면 상한을 옮기는 날 응답이 옛 값을 말한다.
+        거절 메시지에 **좌표만** 싣고 범위·길이 숫자는 안 싣는다 — 그 숫자들의 정본이
+        엔티티라(`MIN/MAX_SETPOINT_C` · `MAX_MEMO_LENGTH`), 여기 베끼면 상한을 옮기는 날
+        응답이 옛 값을 말한다. 메모 본문도 안 싣는다(검증 실패에 요청 원문을 안 싣는 것이
+        이 경계의 정책이다).
         """
         try:
-            return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+            return ZoneSchedule(
+                zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
+            )
         except ValidationError as error:
             raise AppException(
                 ZoneErrorCode.ZONE_SCHEDULE_INVALID, detail=f"{iso_weekday}요일 {at}: {error}"

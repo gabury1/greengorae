@@ -44,7 +44,7 @@ from app.core.application.zone.schedule.save_zone_schedule_usecase import (
 from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
-from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule import MAX_MEMO_LENGTH, ZoneSchedule
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
@@ -290,8 +290,12 @@ def audit_records(caplog, event: str) -> list:
     return [record for record in caplog.records if getattr(record, "_obs", {}).get("event") == event]
 
 
-def _create(iso_weekday: int, at: time, setpoint_c: int | None = None) -> ZoneScheduleOp:
-    return ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+def _create(
+    iso_weekday: int, at: time, setpoint_c: int | None = None, *, memo: str | None = None
+) -> ZoneScheduleOp:
+    return ZoneScheduleOp(
+        op=ScheduleOpKind.CREATE, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
+    )
 
 
 def _update(
@@ -301,6 +305,7 @@ def _update(
     setpoint_c: int | None = None,
     to_iso_weekday: int | None = None,
     to_at: time | None = None,
+    memo: str | None = None,
 ) -> ZoneScheduleOp:
     return ZoneScheduleOp(
         op=ScheduleOpKind.UPDATE,
@@ -309,6 +314,7 @@ def _update(
         to_iso_weekday=to_iso_weekday,
         to_at=to_at,
         setpoint_c=setpoint_c,
+        memo=memo,
     )
 
 
@@ -388,6 +394,63 @@ def test_끄기_전환점이_None_으로_그대로_나온다(world, store_id):
 
 
 # ---------------------------------------------------------------------------
+# 메모 — 전환점에 붙는다(저장 단위가 전환점이라서)
+# ---------------------------------------------------------------------------
+
+
+def test_적은_메모가_조회에_그대로_나온다(world, store_id):
+    """사장님이 온도 바꾸기 시트에 적은 문장이 저장을 왕복해 그대로 돌아온다."""
+    _save(world, store_id, [_create(MON, OPEN, 23, memo="점심 손님 몰릴 때라 1도 낮춤")])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert [(e.at, e.setpoint_c, e.memo) for e in result.entries] == [
+        (OPEN, 23, "점심 손님 몰릴 때라 1도 낮춤")
+    ]
+
+
+def test_메모_없이_저장하면_None_이다(world, store_id):
+    """안 적은 전환점이 정상이고 그 뜻이 `None` 이다 — 빈 문자열로 접지 않는다."""
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert result.entries[0].memo is None
+
+
+def test_메모만_바꾸는_편집은_설정_온도를_안_건드린다(world, store_id):
+    """편집이 바꾼 뒤의 상태를 통째로 싣는 모양이라, 온도를 함께 실어야 그대로 남는다."""
+    _save(world, store_id, [_create(MON, OPEN, 23, memo="처음 적은 까닭")])
+
+    _save(world, store_id, [_update(MON, OPEN, setpoint_c=23, memo="손님이 춥다고 해서 그대로 둠")])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+    assert [(e.iso_weekday, e.at, e.setpoint_c, e.memo) for e in result.entries] == [
+        (MON, OPEN, 23, "손님이 춥다고 해서 그대로 둠")
+    ]
+
+
+def test_메모를_null_로_보내면_적혀_있던_문장이_지워진다(world, store_id):
+    """`None` 이 *"안 적었다"* 이자 *"지운다"* 다 — 부분 갱신 어휘가 없어서다."""
+    _save(world, store_id, [_create(MON, OPEN, 23, memo="처음 적은 까닭")])
+
+    _save(world, store_id, [_update(MON, OPEN, setpoint_c=23, memo=None)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+    assert result.entries[0].memo is None
+    assert result.entries[0].setpoint_c == 23
+
+
+def test_상한을_넘는_메모는_400_이다(world, store_id):
+    """길이 규칙의 주인은 엔티티 하나다 — 창구가 다시 재지 않고 그 거절을 어휘로 옮긴다."""
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_create(MON, OPEN, 23, memo="가" * (MAX_MEMO_LENGTH + 1))])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
+    assert _stored(world) == []
+
+
+# ---------------------------------------------------------------------------
 # 편집의 모양 — 아직 저장소에 닿기 전이다
 # ---------------------------------------------------------------------------
 
@@ -396,6 +459,12 @@ def test_DELETE_편집은_설정_온도를_못_싣는다():
     """조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다."""
     with pytest.raises(ValidationError):
         ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=OPEN, setpoint_c=23)
+
+
+def test_DELETE_편집은_메모도_못_싣는다():
+    """지우는 편집에 메모가 실려 오면 화면은 *"고쳤다"* 를 보낸 것이다."""
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=OPEN, memo="지우면서 남기는 말")
 
 
 def test_DELETE_편집은_옮길_좌표도_못_싣는다():
@@ -1013,7 +1082,7 @@ def test_모양_규칙_거절_문구는_사람이_읽을_한_문장이다(world,
     )
 
     message = response.json()["message"]
-    assert message == "DELETE 편집은 옮길 좌표나 설정 온도를 싣지 않습니다"
+    assert message == "DELETE 편집은 옮길 좌표나 설정 온도·메모를 싣지 않습니다"
     assert "input_value" not in message and "pydantic" not in message
 
 

@@ -945,8 +945,11 @@ def test_wire_dashboard_detach_zone_aircon(wire_app, client):
 ZONE_SCHEDULE = ZoneScheduleResult(
     zone_id=ZONE_UUID,
     entries=[
-        ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
-        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None),
+        # 메모는 점주 앱이 적지만 시간표를 내는 유즈케이스가 하나라 이 갈래에도 실린다.
+        ZoneScheduleEntryResult(
+            iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+        ),
+        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
     ],
 )
 

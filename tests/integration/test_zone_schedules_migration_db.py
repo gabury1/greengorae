@@ -1,12 +1,13 @@
 """`zone_schedules` 스키마 실 DB 통합 테스트 — 마이그레이션이 실제로 세운 것을 잰다.
 
-`20260821_0001` 이 만든 표의 **제약**을 재는 자리다. 단위 테스트는 `ZoneScheduleRow` 의
+`20260821_0001` 이 만든 표와 그 뒤에 붙은 칸(`20260915_0002` 의 `memo`)의 **제약**을 재는
+자리다. 단위 테스트는 `ZoneScheduleRow` 의
 `__table_args__` 선언만 볼 수 있어서 *"선언은 맞는데 DB 에는 안 섰다"* 를 원리적으로 못
 가른다 — 마이그레이션과 ORM 이 각자 리터럴을 들고 있는 구조(D25)라 둘이 갈리는 것이 바로
 이 표의 실패 모드다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 표에서만 재야 하는 것이 넷이다.
+이 표에서만 재야 하는 것이 다섯이다.
 
 - **PK 가 자연키다.** `(zone_id, iso_weekday, at)` 에 채번 `id` 가 없다. 같은 좌표에 두
   값이 못 생기는 것을 산문이 아니라 이 제약이 막는다.
@@ -15,6 +16,9 @@
 - **`setpoint_c IS NULL` 이 통과한다.** 끄기 전환점이라 NULL 이 정상값이다 — 온도 CHECK 가
   `IS NULL OR` 를 잃으면 시간표에 "끄기" 를 적을 수 없게 되는데, 그 회귀는 값을 넣어 봐야
   드러난다.
+- **메모 칸이 nullable text 이고 길이 CHECK 이 막는다.** 상한을 `varchar(n)` 이 아니라 CHECK
+  으로 재기로 했으므로(`20260915_0002`), 그 CHECK 이 안 서면 아무 길이나 들어간다 — 타입만
+  보는 눈에는 안 보이는 자리다.
 - **FK 가 CASCADE 다.** 존을 지우면 시간표가 함께 사라진다 — 이 사실 위에서
   `postgres_zone_repository.delete` 가 이 표를 안 건드리기로 돼 있어서, CASCADE 가
   NO ACTION 으로 바뀌면 그 슬롯이 IntegrityError 로 번역 없는 500 이 된다.
@@ -79,12 +83,12 @@ def _seed(engine) -> None:
         )
 
 
-def _insert(conn, iso_weekday: int, at: time, setpoint_c: int | None) -> None:
+def _insert(conn, iso_weekday: int, at: time, setpoint_c: int | None, memo: str | None = None) -> None:
     conn.execute(
         text(
             """
-            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
-            values (:zone_id, :iso_weekday, :at, :setpoint_c)
+            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, memo)
+            values (:zone_id, :iso_weekday, :at, :setpoint_c, :memo)
             """
         ),
         {
@@ -92,12 +96,13 @@ def _insert(conn, iso_weekday: int, at: time, setpoint_c: int | None) -> None:
             "iso_weekday": iso_weekday,
             "at": at,
             "setpoint_c": setpoint_c,
+            "memo": memo,
         },
     )
 
 
 def test_table_stands_with_the_declared_columns(engine) -> None:
-    """컬럼 다섯이 선언한 타입·널 허용 그대로 서 있다 — 그리고 채번 `id` 가 없다."""
+    """컬럼 여섯이 선언한 타입·널 허용 그대로 서 있다 — 그리고 채번 `id` 가 없다."""
     with engine.connect() as conn:
         columns = {
             row.column_name: (row.data_type, row.is_nullable)
@@ -117,8 +122,10 @@ def test_table_stands_with_the_declared_columns(engine) -> None:
         "iso_weekday": ("smallint", "NO"),
         # 벽시계 시각이라 시간대를 안 붙인다.
         "at": ("time without time zone", "NO"),
-        # 끄기를 담아야 하므로 유일하게 NULL 을 받는 칸이다.
+        # 끄기를 담아야 하므로 NULL 을 받는다.
         "setpoint_c": ("smallint", "YES"),
+        # 안 적은 전환점이 정상이라 NULL 을 받고, 길이 상한은 타입이 아니라 CHECK 이 잰다.
+        "memo": ("text", "YES"),
         "updated_at": ("timestamp with time zone", "NO"),
     }
 
@@ -200,6 +207,40 @@ def test_the_range_edges_and_off_are_accepted(engine, setpoint_c: int | None) ->
         ).scalar_one()
 
     assert stored == setpoint_c
+
+
+def test_the_memo_check_rejects_a_string_over_the_cap(engine) -> None:
+    """상한(200자)을 한 글자라도 넘으면 저장되지 못한다.
+
+    도메인 `ZoneSchedule` 이 같은 상한을 재지만, 이관처럼 도메인을 안 지나는 경로가 있다.
+    """
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, 1, time(7, 0), 23, "가" * 201)
+
+
+@pytest.mark.parametrize("memo", ["가" * 200, "", None])
+def test_the_memo_cap_edge_and_absence_are_accepted(engine, memo: str | None) -> None:
+    """경계 길이와 빈 문자열은 통과하고, **NULL 은 안 적었다라 통과한다.**
+
+    메모 CHECK 이 `IS NULL OR` 를 잃으면 메모를 안 적은 전환점이 아예 저장되지 못하는데,
+    그 회귀는 거절만 재는 테스트로는 안 보인다(그리고 그 전환점이 이 표의 대부분이다).
+    """
+    with engine.begin() as conn:
+        _insert(conn, 1, time(21, 0), 23, memo)
+
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text(
+                """
+                select memo from zone_schedules
+                where zone_id = :zone_id and iso_weekday = 1 and at = :at
+                """
+            ),
+            {"zone_id": str(ZONE_ID), "at": time(21, 0)},
+        ).scalar_one()
+
+    assert stored == memo
 
 
 def test_arbitrary_minutes_survive_the_round_trip(engine) -> None:
