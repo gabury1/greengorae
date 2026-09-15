@@ -165,6 +165,23 @@ PATCH /api/v1/mobile/zones/{zone_id}/schedule
 `protocol`(IR 프로토콜 이름) 같은 설치·운영자 값을 받지 않고, 존 한 줄도 `zone` 봉투 없이
 펴서 내려간다(`MobileZoneListResult`).
 
+그 응답이 싣는 값이 TG-265 로 넷 늘었다. 존 한 줄(`MobileZoneListItemResult`)에 셋이 붙는다.
+`temperature_c` 는 구역 대표 온도(℃)로, 그 존에 배정된 에어컨들의 **stale 아닌** 최신 리딩을
+산술평균해 소수 첫째 자리에서 반올림한 값이다 — 셀 것이 하나도 없으면 `null` 이고 앱이 그
+자리에 `--` 를 그린다. `setpoint_c` 는 지금 도는 시간표 구간의 설정 온도(℃), `next_switch_at`
+은 그 요일에 올 다음 전환점의 시각(매장 벽시계 KST · 날짜가 안 붙는다)이다. **뒤의 두 칸은
+비는 뜻이 서로 다르다** — `setpoint_c` 가 `null` 이면 *"지금은 냉방을 안 하는 구간"*,
+`next_switch_at` 이 `null` 이면 *"그 요일 끝까지 안 바뀜"* 이라 한 칸으로 합치지 않는다.
+네 번째는 봉투(`MobileZoneListResult`)에 붙는 `unassigned_aircon_count` — 어느 존에도 안 걸린
+매장 에어컨 대수이고, 앱은 0이면 그 줄을 감춘다.
+
+이 넷은 **점주 앱 갈래에만 실린다.** 대시보드 `GET /dashboard/stores/{store_id}/zones` 의 응답
+모양은 그대로다 — 채널을 모르는 한 벌(`ZoneListItemResult`·`ZoneListResult`)이 같은 이름의 칸을
+들되 네 칸 모두 `exclude=True` 라 직렬화에서 빠지고, 모바일 갈래가 속성으로 읽어 자기 칸에 옮겨
+담는다. 존마다 묻는 질의는 없다: 대표 온도와 미배정 대수는 이미 내던 매장 에어컨 스냅샷 한
+문장에서 나오고(`list_store_aircon_snapshots` 에 `aircons.zone_id` 한 칼럼이 붙었다), 시간표만
+매장 단위 조회 한 번(`ZoneScheduleQueries`)을 새로 낸다.
+
 `dashboard_router.py`는 아래 endpoint가 구현되어 있으며, FastAPI에서 Supabase bearer token과 `members.is_platform_admin`을 검증한다. `POST /api/v1/dashboard/stores/{store_id}/commands`는 `dashboard_ac_control_requests`와 `device_commands`에 기록하고 MQTT `IR_SEND`를 발행한다. `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`는 ACK 된 `device_commands`와 `control_decisions.reasoning.avoided_runtime_min` 기준으로 추정한다.
 
 Dashboard routes:
