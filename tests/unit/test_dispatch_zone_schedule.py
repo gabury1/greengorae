@@ -1,6 +1,7 @@
 """application/control — 존 시간표 발사 유즈케이스(5분 틱 한 번)의 경계 테스트.
 
-여기서 못박는 것은 **"안 쏘는 것"** 이 셋, "쏘는 것" 이 다섯이다.
+여기서 못박는 것은 아홉이다 — **"안 쏘는 것"** 셋(1~3), **"쏘는 것"** 다섯(4~8),
+그리고 **"쏘면서 알리는 것"** 하나(9).
 
 1. **`AUTO` 가 아닌 존은 건너뛴다.** 자동을 끄는 창구가 `zone_operation_modes` 하나라는
    결정이 실재하는지. 리모컨과 서버가 싸우지 않게 하는 유일한 관문이다.
@@ -19,6 +20,9 @@
    결함이고(`675507e`) 그때 배운 것은 *"픽스처가 UTC 요일을 그대로 쓰면 그 결함을 원리적으로
    못 잡는다"* 였다. 그래서 이 파일의 기준 시각은 **UTC 와 KST 의 요일이 갈리는 자리**에 둔다.
 8. **끄기는 전원 끄기 하나로 나간다** — 온도를 안 싣는다.
+9. **자정 행이 빠진 존은 관측 로그로 나간다.** 그 존과 *"자정이 끄기"* 인 존은 쏘는 값이
+   같아(둘 다 끄기) 명령만 보아서는 안 갈린다 — 안전하게 실패하는 것과 실패한 줄 모르는
+   것은 다르다. 발사 자체는 끄기로 그대로 진행한다.
 
 여기서 **안 재는 것**: 지배 전환점 판정 자체(그건 `test_zone_schedule_service.py` 가 진다) ·
 경계 정렬 sleep(`test_zone_schedule_tick.py`) · 실제 DB·브로커.
@@ -356,6 +360,36 @@ class TestDayStart:
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
         assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 24, "mode": 1}
+
+    @pytest.mark.asyncio
+    async def test_자정_행이_빠진_존을_관측_로그로_낸다(self, caplog):
+        # 쏘는 값이 안전해도 깨진 존인 것은 맞다 — 24시간 영업 매장의 자정 행이 사라지면
+        # 이 판이 고친 증상이 그대로 돌아오는데, 로그가 안 갈리면 알 방법이 없다.
+        bench = _Bench(schedules=[], now=JUST_AFTER_MIDNIGHT)
+
+        with caplog.at_level("INFO"):
+            await bench.usecase.execute()
+
+        missing = [
+            record._obs
+            for record in caplog.records
+            if getattr(record, "_obs", {}).get("event") == "zone_schedule_dispatch_day_start_missing"
+        ]
+        assert len(missing) == 1
+        assert missing[0]["payload"]["zone_id"] == str(ZONE_ID)
+        # 동작은 그대로다 — 끄기로 진행한다.
+        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+
+    @pytest.mark.asyncio
+    async def test_자정이_끄기로_서_있는_존은_그_로그가_안_나간다(self, caplog):
+        # 거짓 양성이 없는지 — 여기서 나가면 온전한 존 전부가 매 틱 깨진 것으로 보인다.
+        bench = _Bench(schedules=[_switch(MIDNIGHT, None)], now=JUST_AFTER_MIDNIGHT)
+
+        with caplog.at_level("INFO"):
+            await bench.usecase.execute()
+
+        events = [getattr(record, "_obs", {}).get("event") for record in caplog.records]
+        assert "zone_schedule_dispatch_day_start_missing" not in events
 
     @pytest.mark.asyncio
     async def test_전날_마지막_켜기는_자정을_안_넘어온다(self):

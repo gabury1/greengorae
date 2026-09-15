@@ -469,6 +469,44 @@ def test_자정_전환점을_다른_시각으로_옮기는_편집도_거절한�
     assert [(row.iso_weekday, row.at) for row in _stored(world)] == [(MON, DAY_START)]
 
 
+def test_자정_전환점을_다른_요일의_자정으로_옮기는_편집도_거절한다(world, store_id):
+    """**시각 축만 보면 빠져나가는 편집이다** — `to_at` 이 `00:00` 이라서다.
+
+    옮겨 갈 좌표가 이미 차 있으므로 저장소가 막기는 하지만, 그때 나가는 어휘는 좌표
+    충돌(`ZONE_SCHEDULE_DUPLICATE`)이다. 사장님이 받는 문장이 *"같은 시각에 전환점이 둘
+    이상"* 이면 실제 이유(**월요일의 경계를 없앤다**)를 말하지 않는다.
+    """
+    _save(world, store_id, [_create(MON, DAY_START, None), _create(SAT, DAY_START, None)])
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_update(MON, DAY_START, to_iso_weekday=SAT, setpoint_c=23)])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE
+    assert [(row.iso_weekday, row.at) for row in _stored(world)] == [(MON, DAY_START), (SAT, DAY_START)]
+
+
+def test_대상_요일의_자정_행이_없어도_요일_축_이동을_막는다(world, store_id):
+    """**저장소가 안 막아 주는 세상이다.** 옮겨 갈 좌표가 비어 있으면 저장은 성공하고,
+    원래 요일의 경계가 사라진 채로 구멍이 요일을 옮겨 간다. 막는 자리는 여기뿐이다."""
+    _save(world, store_id, [_create(MON, DAY_START, None)])
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_update(MON, DAY_START, to_iso_weekday=SAT, setpoint_c=23)])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE
+    assert [(row.iso_weekday, row.at) for row in _stored(world)] == [(MON, DAY_START)]
+
+
+def test_자정이_아닌_전환점을_다른_요일로_옮기는_것은_통과한다(world, store_id):
+    """가드가 요일 축까지 보되 **자정 한 좌표에만** 걸리는지 — 넓게 걸면 요일을 옮기는
+    정상 편집이 통째로 막힌다."""
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+
+    result = _save(world, store_id, [_update(MON, OPEN, to_iso_weekday=SAT, setpoint_c=23)])
+
+    assert [(e.iso_weekday, e.at) for e in result.entries] == [(SAT, OPEN)]
+
+
 def test_자정이_아닌_전환점은_그대로_지워진다(world, store_id):
     """거절이 자정 한 좌표에만 걸리는지 — 넓게 걸면 편집 창구가 통째로 막힌다."""
     _save(world, store_id, [_create(MON, DAY_START, None), _create(MON, OPEN, 23)])

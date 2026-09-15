@@ -256,9 +256,17 @@ class SaveZoneScheduleUsecase:
 
         **요일 경계(`00:00`)를 없애는 편집은 저장소에 닿기 전에 거절한다.** 존마다 이레의
         그 좌표에 전환점이 하나씩 있는 것이 시간표의 불변식이라(`ZoneSchedule` 모듈
-        docstring) 지우기도 그 좌표 밖으로 옮기기도 그 불변식을 깬다. 저장소가 아니라
+        docstring) 지우기도 그 좌표 밖으로 옮기기도 그 불변식을 깬다. **같은 불변식을 지는
+        자리가 셋이다** — 존을 여는 창구의 이레 루프(`CreateZoneUsecase`), 여기 가드 둘,
+        마이그레이션 `20260916_0001` 의 `generate_series`. 저장소가 아니라
         여기서 막는 이유는 저장소가 아는 것이 좌표 하나뿐이라서다 — *"이 칸이 없어지면
         안 된다"* 는 목록 전체의 성질이다. **값만 바꾸는 편집은 통과한다.**
+
+        **옮기기 판정은 요일 축과 시각 축을 함께 본다.** 시각만 보면 월 `00:00` → 화
+        `00:00` 이 통과하고, 그 편집은 월요일의 경계를 없앤다. 대상 좌표가 차 있는
+        존에서는 저장소가 막아 주지만 그때 나가는 어휘가 충돌
+        (`ZONE_SCHEDULE_DUPLICATE`)이라 사장님이 받는 문장이 실제 이유를 안 말하고,
+        자정 행이 빠진 존에서는 아예 성공해 구멍이 요일을 옮겨 간다.
         """
         common = {
             "store_id": store_id,
@@ -294,9 +302,12 @@ class SaveZoneScheduleUsecase:
         # UPDATE — 옮길 좌표를 안 보냈으면 제자리다.
         to_iso_weekday = op.to_iso_weekday if op.to_iso_weekday is not None else op.iso_weekday
         to_at = op.to_at if op.to_at is not None else op.at
-        if op.at == DAY_START and to_at != DAY_START:
-            # **옮기는 것도 없애는 것이다.** 값만 바꾸는 편집은 여기 안 걸린다 —
-            # 24시간 영업 매장이 이 칸을 켜기로 돌리는 것이 정상 편집이다.
+        if op.at == DAY_START and (to_at, to_iso_weekday) != (DAY_START, op.iso_weekday):
+            # **옮기는 것도 없애는 것이다.** 시각 축만 보면 월 `00:00` → 화 `00:00` 이
+            # 빠져나간다 — `to_at` 이 `00:00` 이라서다. 그 편집은 월요일의 경계를 없애고
+            # 화요일 좌표로 밀어 넣는 것이라, 두 축을 함께 견줘야 *"제자리인가"* 가 선다.
+            # 값만 바꾸는 편집은 여기 안 걸린다 — 24시간 영업 매장이 이 칸을 켜기로
+            # 돌리는 것이 정상 편집이다.
             raise AppException(
                 ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE,
                 detail=f"{op.iso_weekday}요일 {op.at} → {to_iso_weekday}요일 {to_at}",

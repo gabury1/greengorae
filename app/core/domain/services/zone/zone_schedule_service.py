@@ -24,37 +24,6 @@ class ZoneScheduleService:
     def __init__(self, zone_schedule_repository: ZoneScheduleRepository):
         self.zone_schedule_repository = zone_schedule_repository
 
-    def resolve_setpoint(
-        self,
-        *,
-        store_id: UUID,
-        zone_id: UUID,
-        iso_weekday: int,
-        at: time,
-    ) -> int | None:
-        """그 요일 그 시각을 지배하는 설정 온도 — `None` 이면 **끄기**다.
-
-        `at` 보다 앞선(같은 시각 포함) 마지막 전환점의 값이다. 끄기 전환점과 *"앞선 것이
-        없다"* 가 같은 답으로 합쳐진다 — 제어가 쏘는 것은 어느 쪽이든 끄기다.
-
-        **앞선 전환점이 없는 일은 정상 상태에서 안 일어난다.** 존마다 이레의 `00:00` 에
-        전환점이 서 있어서다(`ZoneSchedule` 모듈 docstring). 그래도 그 갈래를 남겨 끄기로
-        떨어뜨리는 것은 **마이그레이션이 못 미친 존이나 옛 데이터**를 위해서다 — 5분 틱이
-        매 틱 이 답을 다시 쏘므로(`DispatchZoneScheduleUsecase`) 답이 없는 쪽보다 꺼지는
-        쪽이 안전한 기본값이다.
-
-        Args:
-            store_id: 경계(클래스 docstring).
-            zone_id: 판정할 존.
-            iso_weekday: 1=월 … 7=일.
-            at: 판정할 시각.
-        Returns:
-            지금을 지배하는 설정 온도. `None` 이면 꺼진 구간이다.
-        """
-        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        switch = self._run_in(schedules, iso_weekday=iso_weekday, at=at)
-        return switch.setpoint_c if switch is not None else None
-
     def run_of(
         self,
         *,
@@ -66,12 +35,20 @@ class ZoneScheduleService:
         """그 시각을 지배하는 **전환점 자체** — 그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 것.
 
         전환점 하나가 곧 다음 전환점까지의 구간이라, 여기서 내는 것이 *"지금 도는 run"* 이다.
-        값만 필요한 `resolve_setpoint` 와 같은 판정을 `_run_in` 으로 나눠 쓰되 **좌표를 낸다** —
-        값으로는 그것이 어느 좌표의 것인지 못 짚어서, run 을 **고쳐야** 하는 자리(피드백 조정 ·
-        확장의 지금 구간 빼기)가 못 쓴다.
+        값이 아니라 **좌표를 낸다** — 값으로는 그것이 어느 좌표의 것인지 못 짚어서, run 을
+        **고쳐야** 하는 자리(피드백 조정 · 확장의 지금 구간 빼기)가 못 쓴다.
 
         **`None` 과 "찾았는데 그 값이 끄기" 를 합치지 않는다.** 부르는 쪽이 둘을 같게 다루더라도
-        그 판단은 부르는 쪽 것이다.
+        그 판단은 부르는 쪽 것이다 — 5분 틱은 둘 다 끄기로 쏘면서 `None` 만 관측 로그로
+        낸다(`DispatchZoneScheduleUsecase`). 값 하나만 내주던 형제 슬롯
+        (`resolve_setpoint`)을 2026-09-16 에 걷은 것이 그래서다: 그 틱이 마지막 호출자였고,
+        같은 판정을 두 슬롯이 나눠 지면 *"답이 끄기"* 와 *"답이 없다"* 를 가를 자리가
+        한쪽에서 사라진다.
+
+        **앞선 전환점이 없는 일은 정상 상태에서 안 일어난다.** 존마다 이레의 `00:00` 에
+        전환점이 서 있어서다(`ZoneSchedule` 모듈 docstring). 그래도 `None` 갈래가 남아 있는
+        것은 **마이그레이션이 못 미친 존이나 옛 데이터**를 위해서다 — 5분 틱이 매 틱 답을
+        다시 쏘므로 답이 없는 쪽보다 꺼지는 쪽이 안전한 기본값이다.
 
         Args:
             store_id: 경계(클래스 docstring).
@@ -82,14 +59,8 @@ class ZoneScheduleService:
             지금 구간을 여는 전환점. 앞선 것이 아예 없으면 None.
         """
         schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        return self._run_in(schedules, iso_weekday=iso_weekday, at=at)
-
-    @staticmethod
-    def _run_in(schedules: list[ZoneSchedule], *, iso_weekday: int, at: time) -> ZoneSchedule | None:
-        """이미 읽어 둔 목록에서 그 좌표를 지배하는 전환점 — 두 슬롯이 같은 판정을 나눠 쓴다.
-
-        목록을 인자로 받는 것이 요점이다. 각자 읽으면 한 존의 시간표를 두 번 조회한다.
-        """
+        # 판정을 사이 슬롯으로 빼지 않는다 — 값만 내주던 형제(`resolve_setpoint`)가 걷히면서
+        # 이 판정을 나눠 쓰던 자리가 하나로 줄었다.
         earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
         return max(earlier, key=lambda s: s.at, default=None)
 

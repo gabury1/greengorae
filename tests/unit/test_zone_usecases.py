@@ -179,6 +179,49 @@ class FakeZoneScheduleQueries(ZoneScheduleQueries):
         return views
 
 
+class RewindingUnitOfWork:
+    """경계 대역 — 최상위가 예외로 나가면 **존 대역과 시간표 대역을 함께 되감는다.**
+
+    `tests/conftest.py` 의 `FakeUnitOfWork` 를 안 쓰는 이유는 그쪽이 되감기를 일부러
+    흉내내지 않아서다(그 클래스 docstring). 여기서 재려는 문장이 *"자정 행이 못 서면 존도
+    안 남는다"* 라, 되감기가 없으면 존 저장을 `with` 밖으로 도로 빼도 표가 초록으로 남는다.
+    형제 창구의 같은 자리가 같은 모양의 대역을 쓴다
+    (`tests/unit/test_zone_schedule_usecases.py` 의 `RecordingUnitOfWork`).
+
+    중첩은 흉내내지 않는다 — 존 생성 창구의 쓰기는 저장소 포트를 바로 부르므로 안쪽에서
+    경계를 다시 여는 자리가 없다.
+
+    되감기 대역으로 재는 것이 실 트랜잭션의 롤백은 아니다 — 그것은
+    `tests/integration/test_transaction_boundary_db.py` 가 실 DB 로 잰다.
+    """
+
+    def __init__(self, zone_repository: FakeZoneRepository, schedule_repository: FakeZoneScheduleRepository):
+        self.zone_repository = zone_repository
+        self.schedule_repository = schedule_repository
+        self.entered = 0
+        self.committed = 0
+        self.rolled_back = 0
+        self._zones: dict[UUID, object] = {}
+        self._schedules: dict[UUID, list] = {}
+
+    def __enter__(self) -> "RewindingUnitOfWork":
+        self._zones = dict(self.zone_repository.zones)
+        self._schedules = {
+            zone_id: list(rows) for zone_id, rows in self.schedule_repository.schedules.items()
+        }
+        self.entered += 1
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        if exc_type is None:
+            self.committed += 1
+            return
+        self.rolled_back += 1
+        self.zone_repository.zones = self._zones
+        self.schedule_repository.schedules = self._schedules
+        # 예외를 삼키지 않는다 — None 반환(실물과 같다).
+
+
 @pytest.fixture
 def store_id() -> UUID:
     return uuid4()
@@ -364,11 +407,47 @@ def test_자정_전환점은_끄기로_선다(world, store_id):
     assert [s.setpoint_c for s in seeded] == [None] * 7
 
 
-def test_존과_자정_전환점이_한_경계_안이다(world, store_id):
-    """존만 서고 전환점이 안 서면 그 존은 불변식이 깨진 채 남고, 고칠 창구가 없다."""
+def test_존과_자정_전환점이_한_경계에서_열린다(world, store_id):
+    """경계가 **한 번만** 열리는지 — 존과 일곱 행이 각자 열면 반만 저장된 존이 남는다.
+
+    *"깨지면 되감긴다"* 까지는 이 표가 안 잰다(`FakeUnitOfWork` 는 되감기를 흉내내지
+    않는다). 그쪽은 아래 `test_자정_행_쓰기가_실패하면_존도_안_남는다` 가 잰다.
+    """
     _open_zone(world, store_id)
 
     assert world["unit_of_work"].entered == 1
+
+
+def test_자정_행_쓰기가_실패하면_존도_안_남는다(world, store_id):
+    """**되감기를 재는 표다.** 일곱 행 중 넷째에서 터뜨리고, 존이 남았는지를 본다.
+
+    존만 서고 전환점이 안 서면 그 존은 불변식이 깨진 채 남는데 채워 넣을 창구가 없다
+    (편집 창구는 있는 칸을 고치지 없는 칸을 세우지 않는다). 그래서 이 둘은 한 덩어리여야
+    하고, *"한 경계 안에서 부른다"* 만으로는 그것이 안 선다 — 존 저장이 `with` 밖에
+    있어도 경계는 한 번 열린다.
+    """
+    schedules = world["schedule_repo"]
+    unit_of_work = RewindingUnitOfWork(world["repo"], schedules)
+    written = 0
+    create_row = schedules.create
+
+    def fail_on_fourth(**kwargs):
+        nonlocal written
+        written += 1
+        if written == 4:
+            raise RuntimeError("넷째 자정 행을 못 썼다")
+        return create_row(**kwargs)
+
+    schedules.create = fail_on_fourth
+
+    with pytest.raises(RuntimeError):
+        CreateZoneUsecase(world["service"], schedules, unit_of_work, clock=lambda: NOW).execute(
+            admin=ADMIN, store_id=store_id, name="라운지"
+        )
+
+    assert unit_of_work.rolled_back == 1
+    assert world["repo"].zones == {}
+    assert schedules.schedules == {}
 
 
 def test_이름이_겹치면_경계를_열지도_않는다(world, store_id):
