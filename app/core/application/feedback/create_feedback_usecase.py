@@ -274,31 +274,32 @@ class CreateFeedbackUsecase:
         """
         # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
         local = to_kst(now)
-        coordinate = {
-            "store_id": store_id,
-            "zone_id": zone_id,
-            "iso_weekday": local.isoweekday(),
-            "at": local.time(),
-        }
-        run = self.zone_schedule_service.run_of(**coordinate)
+        iso_weekday = local.isoweekday()
+        at = local.time()
+
+        run = self.zone_schedule_service.run_of(
+            store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
+        )
         if run is None or run.setpoint_c is None:
             # 냉방이 꺼진 구간. 접수는 그대로 진행하고, 그 사실이 응답에 실린다.
             return None
-        remaining = self.zone_schedule_service.switches_after(**coordinate)
+        remaining = self.zone_schedule_service.switches_after(
+            store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
+        )
         # 끄기는 뺀다 — 밀 값이 없다. 그 전환점은 제자리에 남아 구간을 그대로 닫는다.
         later = [switch for switch in remaining if switch.setpoint_c is not None]
         # 조정이 닿는 끝은 **마지막으로 미는 전환점 다음**이다. 밀 것이 하나도 없으면 누른
         # 시각 자체가 마지막이고, 그 뒤가 아예 없으면 조정은 그 요일 끝까지 간다(`None`).
-        last_at = later[-1].at if later else coordinate["at"]
+        last_at = later[-1].at if later else at
         beyond = [switch for switch in remaining if switch.at > last_at]
         return _AdjustPlan(
             store_id=store_id,
             zone_id=zone_id,
-            iso_weekday=coordinate["iso_weekday"],
-            at=coordinate["at"],
+            iso_weekday=iso_weekday,
+            at=at,
             # 누른 시각에 전환점이 이미 서 있으면 그것을 고친다 — 같은 좌표에 또 세우면 PK 가
             # 막는다. `run_of` 가 같은 시각을 포함하므로 그 답이 곧 이 판정이다.
-            pressed=run if run.at == coordinate["at"] else None,
+            pressed=run if run.at == at else None,
             later=later,
             effective_until=beyond[0].at if beyond else None,
             # 끝에 선 끄기는 조정을 **닫는** 것이지 토막 내는 것이 아니라, 그 앞의 것만 센다.
@@ -406,28 +407,32 @@ class CreateFeedbackUsecase:
                     detail=f"{schedule.iso_weekday}요일 {schedule.at}: {error}",
                 ) from error
 
-        common = {
-            "store_id": plan.store_id,
-            "zone_id": plan.zone_id,
-            "group_id": group_id,
-            "cause": ScheduleChangeCause.FEEDBACK,
-            "actor_member_id": member_id,
-            "now": now,
-        }
-
         # 1 누른 좌표 — 비어 있으면 세우고, 이미 있으면 고친다. 두 갈래가 같은 콜백을 먹는다:
         #   재료가 "락 안에서 본 지금 설정값" 하나라, 갈래마다 다르면 같은 누름이 좌표에 따라
         #   다른 폭으로 움직인다. 세울 값도 이력에 실을 조정 전 값도 콜백이 락 안에서 정한다.
         if plan.pressed is not None:
             pressed = self.zone_schedule_write_service.update(
-                iso_weekday=plan.iso_weekday, at=plan.at, mutate=press, **common
+                store_id=plan.store_id,
+                zone_id=plan.zone_id,
+                iso_weekday=plan.iso_weekday,
+                at=plan.at,
+                mutate=press,
+                group_id=group_id,
+                cause=ScheduleChangeCause.FEEDBACK,
+                actor_member_id=member_id,
+                now=now,
             )
         else:
             try:
                 pressed = self.zone_schedule_write_service.create(
+                    store_id=plan.store_id,
+                    zone_id=plan.zone_id,
                     schedule=ZoneSchedule(zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at),
                     mutate=press,
-                    **common,
+                    group_id=group_id,
+                    cause=ScheduleChangeCause.FEEDBACK,
+                    actor_member_id=member_id,
+                    now=now,
                 )
             except ValueError as error:
                 # 고르는 것과 세우는 것 사이에 남이 그 좌표를 차지했다. 편집 창구와 같은 어휘로 접는다.
@@ -439,7 +444,15 @@ class CreateFeedbackUsecase:
         saved = [pressed]
         for target in plan.later:
             moved = self.zone_schedule_write_service.update(
-                iso_weekday=target.iso_weekday, at=target.at, mutate=follow, **common
+                store_id=plan.store_id,
+                zone_id=plan.zone_id,
+                iso_weekday=target.iso_weekday,
+                at=target.at,
+                mutate=follow,
+                group_id=group_id,
+                cause=ScheduleChangeCause.FEEDBACK,
+                actor_member_id=member_id,
+                now=now,
             )
             if moved is None:
                 raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
