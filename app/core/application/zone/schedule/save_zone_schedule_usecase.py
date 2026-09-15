@@ -274,14 +274,14 @@ class SaveZoneScheduleUsecase:
         # UPDATE — 옮길 좌표를 안 보냈으면 제자리다.
         to_iso_weekday = op.to_iso_weekday if op.to_iso_weekday is not None else op.iso_weekday
         to_at = op.to_at if op.to_at is not None else op.at
-        # 값 규칙을 **대입 전에** 잰다: 엔티티를 한 벌 세워 보고 거절이면 400 으로 접는다.
-        # 이 검사 없이 콜백 안에서 터지면 저장소가 낸 충돌과 같은 `ValueError` 로 섞인다.
-        self._to_schedule(zone_id, to_iso_weekday, to_at, op.setpoint_c)
+        # 바꾼 뒤 상태를 **콜백 밖에서 먼저** 세운다. 값 규칙 거절을 여기서 400 으로 접기
+        # 위해서다 — 콜백 안에서 터지면 저장소가 낸 충돌과 같은 `ValueError` 로 섞인다.
+        moved = self._to_schedule(zone_id, to_iso_weekday, to_at, op.setpoint_c)
 
         def move_and_set(schedule: ZoneSchedule) -> None:
-            schedule.iso_weekday = to_iso_weekday
-            schedule.at = to_at
-            schedule.setpoint_c = op.setpoint_c
+            schedule.iso_weekday = moved.iso_weekday
+            schedule.at = moved.at
+            schedule.setpoint_c = moved.setpoint_c
 
         try:
             updated = self.zone_schedule_write_service.update(
@@ -294,12 +294,9 @@ class SaveZoneScheduleUsecase:
 
     @staticmethod
     def _to_schedule(zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:
-        """전환점 하나를 엔티티로 옮기고, 값 규칙 위반을 채널 어휘로 접는다.
+        """전환점 하나를 엔티티로 세운다 — 값 규칙 거절을 채널 어휘로 옮기는 것이 창구 몫이라서.
 
-        엔티티는 `AppException` 을 던지지 않는다 — 값 규칙은 `ValueError` 로 세우고 그것을
-        채널 어휘로 옮기는 것이 창구 몫이라고 그 파일이 적어 뒀다.
-
-        거절 메시지에 **좌표만** 싣고 범위 숫자는 안 싣는다. 그 숫자의 정본은 엔티티이고
+        거절 메시지에 **좌표만** 싣고 범위 숫자는 안 싣는다 — 그 숫자의 정본이 엔티티라
         (`MIN/MAX_SETPOINT_C`), 여기 베끼면 상한을 옮기는 날 응답이 옛 값을 말한다.
         """
         try:
