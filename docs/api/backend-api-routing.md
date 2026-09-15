@@ -156,6 +156,8 @@ GET  /api/v1/mobile/zones
 POST /api/v1/mobile/zones/{zone_id}/operation-mode
 GET  /api/v1/mobile/zones/{zone_id}/schedule
 PATCH /api/v1/mobile/zones/{zone_id}/schedule
+GET  /api/v1/mobile/zones/{zone_id}/readings
+GET  /api/v1/mobile/zones/{zone_id}/setpoint-history
 ```
 
 `GET /api/v1/mobile/zones`는 앱이 `zone_id`를 얻는 유일한 경로다 — `POST /mobile/feedback`의
@@ -181,6 +183,33 @@ PATCH /api/v1/mobile/zones/{zone_id}/schedule
 담는다. 존마다 묻는 질의는 없다: 대표 온도와 미배정 대수는 이미 내던 매장 에어컨 스냅샷 한
 문장에서 나오고(`list_store_aircon_snapshots` 에 `aircons.zone_id` 한 칼럼이 붙었다), 시간표만
 매장 단위 조회 한 번(`ZoneScheduleQueries`)을 새로 낸다.
+
+통계 탭 그래프의 재료로 존 창구 둘이 TG-265 로 더 열렸다(`GET .../readings` ·
+`GET .../setpoint-history`). 둘은 창을 같은 철자로 받는다 — `from`·`to` 가 오프셋 붙은 ISO
+시각이고, 끝이 시작보다 뒤여야 한다(뒤집혔거나 길이가 0이면 둘 다 같은 400
+`MOBILE_READING_WINDOW_INVALID` 다 — 사람이 할 다음 행동이 같아서 이름을 하나 더 만들지
+않았다). `zone_id` 는 경로에서, 매장은 세션에서 온다 — 다른 매장의 존을 물으면 404 다.
+
+`GET /api/v1/mobile/zones/{zone_id}/readings` 는 **곡선의 재료**다. 그 존에 배정된
+에어컨들이 잰 값을 `resolution` 눈금(`30m`·`1h`·`3h` 셋으로 닫힌 집합 · 그 밖의 값은 422)
+으로 접어 표본 배열로 낸다. 온도와 습도가 한 응답에 함께 실리는 것은 통계 탭에서 둘이 칩
+하나로 즉시 전환되고 같은 창·같은 해상도를 쓰기 때문이다(앱·서버 합의 2026-09-14). 잰 값이
+없는 눈금도 두 칸이 빈 표본으로 자리를 지킨다 — 빼면 화면이 시간축을 표본 차례로 세우다
+눈금을 밀어 버린다. **창 상한은 표본 수로 건다**: 한 응답에 1000 표본까지이고 넘으면 400
+(`MOBILE_READING_WINDOW_TOO_WIDE`)이다. 해상도별 창 넓이로 환산하면 30분이 약 20일, 1시간이
+약 41일, 3시간이 넉 달 남짓이다.
+
+`GET /api/v1/mobile/zones/{zone_id}/setpoint-history` 는 그 곡선 위에 겹치는 **계단
+오버레이의 재료**다. 시간표(`zone_schedules`)를 창 안의 실제 시각으로 펼쳐
+`(at, setpoint_c)` 전환점 목록을 내고, `setpoint_c` 가 `null` 인 칸은 끄기다. 첫 칸의 시각은
+언제나 창의 시작이다 — 그 순간을 지배하던 값을 안 실으면 화면이 창 왼쪽 끝을 못 그린다.
+시각은 매장 벽시계(KST)라 오프셋 `+09:00` 을 달고 나간다. 해상도는 안 받는다: 계단은
+전환점이 있는 자리에만 서므로 접을 눈금이 없다. **창 상한은 이틀이고 넘으면 400**
+(`MOBILE_SETPOINT_HISTORY_WINDOW_TOO_WIDE`) — 그 상한이 *"넓은 창에서는 계단을 안 그린다"*
+를 강제하는 자리다(30일치 계단은 폰 화면에서 서로 붙어 선 하나가 된다). 재료는 시간표
+하나이고 이력 표(`zone_schedule_changes`)를 안 섞는다: 「1도 내리기」 같은 피드백 조정도
+시간표에 전환점으로 서므로 시간표가 그 조정을 이미 안다. 출처가 둘이면 갈릴 때 무엇이
+맞는지 답할 자리가 없다.
 
 `dashboard_router.py`는 아래 endpoint가 구현되어 있으며, FastAPI에서 Supabase bearer token과 `members.is_platform_admin`을 검증한다. `POST /api/v1/dashboard/stores/{store_id}/commands`는 `dashboard_ac_control_requests`와 `device_commands`에 기록하고 MQTT `IR_SEND`를 발행한다. `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`는 ACK 된 `device_commands`와 `control_decisions.reasoning.avoided_runtime_min` 기준으로 추정한다.
 
