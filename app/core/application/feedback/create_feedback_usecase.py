@@ -111,7 +111,7 @@ class _AdjustPlan(BaseModel):
     """**어느 좌표들을 건드릴 것인가** — 값은 아직 정해지지 않았다.
 
     조정 후 값을 안 든다. 그 값은 락이 잡은 진짜 값에서 ±1℃ 해야 나오고, 그 자리는 저장소
-    콜백 안이다(`_press_under_lock`·`_step_under_lock`) — 여기서 미리 계산해 두면 그 절대값이
+    콜백 안이다(`_apply_adjust` 본문의 `press`·`follow`) — 여기서 미리 계산해 두면 그 절대값이
     락 안의 진짜 값을 덮어, 그 사이에 저장된 운영자의 편집이 이력에만 남고 시간표에서는
     사라진다.
 
@@ -321,8 +321,9 @@ class CreateFeedbackUsecase:
         건드리는 것은 **누른 좌표 하나와 그 요일에 남은 전환점 전부**다. 좌표마다 시간표와
         이력이 한 덩어리로 저장되는 것은 도메인 서비스가 지고(`ZoneScheduleWriteService`),
         그 편집들이 서로에게도 한 덩어리인 것은 이 메서드를 감싼 창구의 경계가 진다.
-        여기 남는 것은 **어느 좌표를 어느 차례로 건드릴 것인가**와 **실패를 어느 채널 어휘로
-        옮길 것인가** 둘뿐이다 — 얼마로 고칠지는 콜백이 락 안에서 정한다.
+
+        **값을 정하는 콜백 둘이 이 본문 안에 산다.** 쓰기 슬롯이 존 락을 잡은 **뒤에** 부르는
+        자리라, 밖으로 빼면 조정의 재료가 어디서 오는지를 읽는 사람이 파일을 뒤져야 한다.
 
         **누른 좌표가 먼저다.** 존 락은 첫 쓰기의 첫 단계가 잡고 커밋까지 쥐므로, 연속 입력
         제한이 그 콜백에서 한 번 돌면 뒤엣것들은 이미 같은 락 안이다.
@@ -334,11 +335,77 @@ class CreateFeedbackUsecase:
             온도가 이 값이라야 화면이 보는 값과 표에 남은 값이 갈리지 않는다.
 
         Raises:
-            AppException: 1단계와 여기 사이에 존이나 그 전환점이 사라졌으면
-                ZONE_NOT_IN_STORE, 누른 좌표가 그 사이에 차 버렸으면
-                ZONE_SCHEDULE_DUPLICATE, 콜백이 낸 거절이면 그 어휘 그대로 — 어느 쪽이든
-                트랜잭션이 롤백하므로 `comfort_feedback` 에 남는 것도 없다.
+            AppException: 1단계와 여기 사이에 존이나 그 전환점이 사라졌으면 ZONE_NOT_IN_STORE,
+                누른 좌표가 그 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE, 직전 조정 뒤로 덜
+                기다렸으면 ZONE_SCHEDULE_COOLDOWN, 조정할 값이 없거나 조정 후 값이 안전 범위
+                밖이면 ZONE_SCHEDULE_LIMIT_REACHED — 어느 쪽이든 트랜잭션이 롤백하므로
+                `comfort_feedback` 에 남는 것도 없다.
         """
+
+        def press(schedule: ZoneSchedule) -> int | None:
+            """누른 좌표 — **존 락 안이다.** 연속 입력 제한을 재고 한 걸음 옮긴다.
+
+            제한은 **여기서 한 번만** 잰다. 뒤 좌표에서 또 재면 이 트랜잭션이 방금 남긴 이력을
+            자기가 읽어 제 누름을 연타로 거절한다. 락 앞에서 재도 안 된다 — 같은 존을 거의
+            동시에 누른 둘이 **둘 다** 빈 이력을 읽고 통과한다(락은 쓰기만 줄 세운다).
+            기준은 사유를 안 가린다 — 운영자가 방금 고친 값도 손님은 아직 체감하지 못했다.
+
+            재료는 잠근 엔티티가 아니라 `run_of` 가 낸 값이다 — 세우는 갈래에서 그 값은 **누른
+            시각을 지배하는 앞선 전환점**에 있고, 그 행은 이 요청이 잠그지 않는다.
+
+            Returns:
+                조정 전 설정 온도. 세우는 갈래에서 이력의 `before_c` 가 되고, 확장이 *"같은
+                온도이던 다른 시간대"* 를 고를 때 쓰는 기준이 그것이다.
+            """
+            latest = self.zone_schedule_change_repository.find_latest_group(zone_id=plan.zone_id)
+            try:
+                self.feedback_guard_service.ensure_cooldown_passed(
+                    max((change.created_at for change in latest), default=None), now
+                )
+            except ValueError as error:
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
+            run = self.zone_schedule_service.run_of(
+                store_id=plan.store_id, zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at
+            )
+            current_c = run.setpoint_c if run is not None else None
+            if current_c is None:
+                raise AppException(
+                    ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
+                    detail=f"{plan.iso_weekday}요일 {plan.at}: 그 사이에 이 구간이 꺼져 조정할 값이 없습니다",
+                )
+            try:
+                schedule.setpoint_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
+            except ValidationError as error:
+                raise AppException(
+                    ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
+                    detail=f"{plan.iso_weekday}요일 {plan.at}: {error}",
+                ) from error
+            return current_c
+
+        def follow(schedule: ZoneSchedule) -> None:
+            """뒤따르는 전환점 — **존 락 안이다.** 잠근 제 값에서 같은 폭으로 한 걸음 옮긴다.
+
+            재료가 계획할 때 읽은 값이면 그 사이의 편집을 절대값으로 덮는다. 고르고 난 뒤에
+            누가 이 구간을 껐으면 조정할 값이 없다.
+
+            거절 메시지에 **어느 좌표가 막았는지**를 싣는다 — 전환점 하나가 안전 범위에 걸리면
+            그 누름은 통째로 거절되므로(경계가 되감는다), 말하지 않으면 사장님은 30℃ 인 칸 하나
+            때문에 막힌 것을 알 길이 없다. 범위 숫자 자체는 안 싣는다(정본은 `ZoneSchedule`).
+            """
+            current_c = schedule.setpoint_c
+            if current_c is None:
+                raise AppException(
+                    ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
+                    detail=f"{schedule.iso_weekday}요일 {schedule.at}: 그 사이에 이 구간이 꺼져 조정할 값이 없습니다",
+                )
+            try:
+                schedule.setpoint_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
+            except ValidationError as error:
+                raise AppException(
+                    ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
+                    detail=f"{schedule.iso_weekday}요일 {schedule.at}: {error}",
+                ) from error
+
         common = {
             "store_id": plan.store_id,
             "zone_id": plan.zone_id,
@@ -347,164 +414,37 @@ class CreateFeedbackUsecase:
             "actor_member_id": member_id,
             "now": now,
         }
-        saved = [self._write_press(plan, feedback_type=feedback_type, now=now, common=common)]
+
+        # 1 누른 좌표 — 비어 있으면 세우고, 이미 있으면 고친다. 두 갈래가 같은 콜백을 먹는다:
+        #   재료가 "락 안에서 본 지금 설정값" 하나라, 갈래마다 다르면 같은 누름이 좌표에 따라
+        #   다른 폭으로 움직인다. 세울 값도 이력에 실을 조정 전 값도 콜백이 락 안에서 정한다.
+        if plan.pressed is not None:
+            pressed = self.zone_schedule_write_service.update(
+                iso_weekday=plan.iso_weekday, at=plan.at, mutate=press, **common
+            )
+        else:
+            try:
+                pressed = self.zone_schedule_write_service.create(
+                    schedule=ZoneSchedule(zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at),
+                    mutate=press,
+                    **common,
+                )
+            except ValueError as error:
+                # 고르는 것과 세우는 것 사이에 남이 그 좌표를 차지했다. 편집 창구와 같은 어휘로 접는다.
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
+        if pressed is None:
+            raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
+
+        # 2 그 뒤에 오는 전환점들을 같은 폭으로 민다. 하나라도 사라졌으면 전부 거절이다.
+        saved = [pressed]
         for target in plan.later:
             moved = self.zone_schedule_write_service.update(
-                iso_weekday=target.iso_weekday,
-                at=target.at,
-                # 미는 값의 재료는 **그 좌표가 락 안에서 든 값**이다 — 계획할 때 읽은 값을
-                # 쓰면 그 사이의 편집을 절대값으로 덮는다.
-                mutate=lambda schedule: self._step_under_lock(
-                    schedule, current_c=schedule.setpoint_c, feedback_type=feedback_type
-                ),
-                **common,
+                iso_weekday=target.iso_weekday, at=target.at, mutate=follow, **common
             )
             if moved is None:
                 raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
             saved.append(moved)
         return saved
-
-    def _write_press(
-        self,
-        plan: _AdjustPlan,
-        *,
-        feedback_type: FeedbackType,
-        now: datetime,
-        common: dict,
-    ) -> ZoneSchedule:
-        """누른 좌표 하나 — 비어 있으면 세우고, 이미 있으면 고친다.
-
-        두 갈래가 같은 콜백을 먹는다(`_press_under_lock`) — 세우든 고치든 재료는 *"락 안에서
-        본 지금 설정값"* 하나라, 갈래마다 다른 값을 쓰면 같은 누름이 좌표에 따라 다른 폭으로
-        움직인다.
-
-        Raises:
-            AppException: 존이 사라졌으면 ZONE_NOT_IN_STORE, 고르고 나서 그 좌표에 남이
-                전환점을 세웠으면 ZONE_SCHEDULE_DUPLICATE.
-        """
-
-        def press(schedule: ZoneSchedule) -> int | None:
-            return self._press_under_lock(schedule, plan=plan, feedback_type=feedback_type, now=now)
-
-        if plan.pressed is not None:
-            # 고치는 갈래는 잠근 행이 곧 그 시각의 값이라 쓰기 서비스가 `before_c` 를 스스로 든다.
-            updated = self.zone_schedule_write_service.update(
-                iso_weekday=plan.iso_weekday, at=plan.at, mutate=press, **common
-            )
-            if updated is None:
-                raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
-            return updated
-
-        # 값 없이 세운다 — 세울 값도, 이력에 실을 조정 전 값도 콜백이 락 안에서 정한다.
-        try:
-            created = self.zone_schedule_write_service.create(
-                schedule=ZoneSchedule(zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at),
-                mutate=press,
-                **common,
-            )
-        except ValueError as error:
-            # 고르는 것과 세우는 것 사이에 남이 그 좌표를 차지했다. 편집 창구와 같은 어휘로 접는다.
-            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
-        if created is None:
-            raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
-        return created
-
-    def _press_under_lock(
-        self,
-        schedule: ZoneSchedule,
-        *,
-        plan: _AdjustPlan,
-        feedback_type: FeedbackType,
-        now: datetime,
-    ) -> int | None:
-        """**존 락 안이다.** 지금 눌러도 되는지 묻고, 누른 시각의 설정값에서 한 걸음 옮긴다.
-
-        저장소가 존을 잠근 뒤에만 불리고(쓰기 슬롯의 첫 단계), 여기서 예외가 나가면 그 문장은
-        발행되지 않는다. **요청의 첫 쓰기가 이것이라** 연속 입력 제한이 여기 있다.
-
-        - **연속 입력 제한.** 기준은 시간표가 마지막으로 조정된 시각이고 사유를 구분하지
-          않는다 — 운영자가 방금 고친 값도 손님은 아직 체감하지 못했으므로 기다림의 근거가
-          같다. 락 앞에서 재면 같은 존을 거의 동시에 누른 둘이 **둘 다** 빈 이력을 읽고
-          통과한다(락은 쓰기만 줄 세운다). 락 뒤에서는 뒤엣것이 앞엣것의 이력을 보므로 그
-          연타가 닫힌다 — `find_latest_group` 이 `read_tx` 라 이 트랜잭션의 세션으로 읽는다.
-        - **한 걸음의 재료를 락 안에서 다시 읽는다.** 세우는 갈래에서는 그 값이 이 엔티티가
-          아니라 **누른 시각을 지배하는 앞선 전환점**에 있고, 그 전환점은 이 요청이 잠그는
-          행이 아니다. 계획할 때 읽은 값을 쓰면 그 사이에 운영자가 고친 값이 ±1℃ 로 설명
-          안 되는 걸음이 되어 시간표에서 조용히 사라진다.
-        - **그 사이에 꺼졌으면 접는다.** 고를 때는 켜져 있었는데 락을 잡아 보니 꺼져 있으면
-          조정할 값이 없다(`_step_under_lock`).
-
-        Returns:
-            한 걸음의 재료였던 값 — **누른 시각을 지배하던 조정 전 설정 온도**다. 세우는
-            갈래에서 이 값이 이력의 `before_c` 가 되고(`ZoneScheduleWriteService.create`),
-            그것이 곧 확장이 *"같은 온도이던 다른 시간대"* 를 고를 때 쓰는 기준이다 — 빈
-            좌표에 세운 행은 그 기준을 여기서 말하지 않으면 어디서도 못 읽는다.
-
-        Raises:
-            AppException: 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN, 조정할 값이 없거나 조정 후
-                값이 안전 범위 밖이면 ZONE_SCHEDULE_LIMIT_REACHED.
-        """
-        self._ensure_cooldown_passed(zone_id=plan.zone_id, now=now)
-        run = self.zone_schedule_service.run_of(
-            store_id=plan.store_id, zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at
-        )
-        current_c = run.setpoint_c if run is not None else None
-        self._step_under_lock(schedule, current_c=current_c, feedback_type=feedback_type)
-        return current_c
-
-    def _ensure_cooldown_passed(self, *, zone_id: UUID, now: datetime) -> None:
-        """직전 조정 뒤로 충분히 기다렸나. **한 요청에서 한 번만 부른다**(첫 쓰기의 콜백).
-
-        두 번째 좌표에서 또 부르면 이 트랜잭션이 방금 남긴 이력 행을 자기가 읽어, 자기
-        누름을 연타로 거절한다.
-
-        Raises:
-            AppException: 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN.
-        """
-        latest = self.zone_schedule_change_repository.find_latest_group(zone_id=zone_id)
-        last_applied_at = max((change.created_at for change in latest), default=None)
-        try:
-            self.feedback_guard_service.ensure_cooldown_passed(last_applied_at, now)
-        except ValueError as error:
-            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
-
-    def _step_under_lock(
-        self,
-        schedule: ZoneSchedule,
-        *,
-        current_c: int | None,
-        feedback_type: FeedbackType,
-    ) -> None:
-        """락이 잡은 값에서 한 걸음. **거절 메시지에 어느 좌표가 막았는지를 싣는다.**
-
-        전환점 하나가 안전 범위에 걸리면 그 누름은 통째로 거절되므로(경계가 되감는다), 어느
-        좌표였는지를 말하지 않으면 사장님은 30℃ 인 칸 하나 때문에 막힌 것을 알 길이 없다.
-        범위 숫자 자체는 안 싣는다 — 그 값의 정본은 엔티티다(`MIN/MAX_SETPOINT_C`).
-
-        범위 검증을 손으로 다시 하지 않는다 — 대입 그 자체가 검증이다(`ZoneSchedule` 이
-        `validate_assignment` 를 켜 뒀고, 그 모델이 범위 규칙의 유일한 소유자다).
-
-        Args:
-            schedule: 저장소가 잠근(또는 세울) 전환점. 제자리에서 고친다.
-            current_c: 한 걸음의 재료. `None` 이면 지금 조정할 값이 없다는 뜻이다.
-            feedback_type: 손님이 누른 방향.
-
-        Raises:
-            AppException: 조정할 값이 없거나 조정 후 값이 안전 범위 밖이면
-                ZONE_SCHEDULE_LIMIT_REACHED.
-        """
-        if current_c is None:
-            raise AppException(
-                ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
-                detail=f"{schedule.iso_weekday}요일 {schedule.at}: 그 사이에 이 구간이 꺼져 조정할 값이 없습니다",
-            )
-        try:
-            schedule.setpoint_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
-        except ValidationError as error:
-            raise AppException(
-                ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
-                detail=f"{schedule.iso_weekday}요일 {schedule.at}: {error}",
-            ) from error
 
     @staticmethod
     def _receipt_adjust(
