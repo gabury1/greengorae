@@ -18,6 +18,7 @@ from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
+from app.core.ports.repositories.zone_schedule_change_repository import FEEDBACK_CAUSES
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
@@ -582,7 +583,7 @@ class FakeZoneRepository(ZoneRepository):
 
 
 class FakeZoneScheduleChangeRepository:
-    """시간표 변경 이력 포트의 대역 — 남기기 · 묶음 조회 · 마지막 묶음 셋.
+    """시간표 변경 이력 포트의 대역 — 남기기 · 묶음 조회 · 마지막 묶음 · 쿨다운 시각 넷.
 
     실물처럼 **저장된 차례**로 마지막 묶음을 고른다. 시각으로 고르지 않는 것은 이 대역이
     같은 `now` 로 여러 묶음을 받아도 차례가 정해져야 확장의 409 를 잴 수 있어서다.
@@ -625,6 +626,21 @@ class FakeZoneScheduleChangeRepository:
         latest_group_id = owned[-1].group_id
         found = [change for change in owned if change.group_id == latest_group_id]
         return sorted(found, key=self._sort_key)
+
+    def find_last_feedback_adjusted_at(self, *, zone_id: UUID) -> datetime | None:
+        """마지막 묶음에서 거르지 **않는다** — 실물처럼 이력 전체에서 어휘로 고른다.
+
+        마지막 묶음이 운영자 것이면 그 앞의 피드백이 그 목록에 없다. 대역이 거기서 답하면
+        쿨다운이 대역에서만 풀린다.
+        """
+        return max(
+            (
+                change.created_at
+                for change in self.changes
+                if change.zone_id == zone_id and change.cause in FEEDBACK_CAUSES
+            ),
+            default=None,
+        )
 
 
 # ---------------------------------------------------------------------------

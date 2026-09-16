@@ -6,7 +6,7 @@
 그물 밖이다. 이 파일이 그 자리를 맡는다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 저장소에서만 재야 하는 것이 넷이다.
+이 저장소에서만 재야 하는 것이 다섯이다.
 
 - **한 묶음이 한 시각이다.** `created_at` 을 DB 가 정하므로 대역으로는 그 값이 안 보인다 —
   같은 트랜잭션의 행들이 같은 시각을 갖는다는 성질 위에 아래 *"마지막 묶음"* 이 선다.
@@ -16,6 +16,8 @@
   대역에서는 술어가 문장에 있다는 것까지만 보인다.
 - **귀속이 풀린 이력도 되읽힌다.** `zone_id IS NULL` 인 행을 엔티티로 복원하지 못하면
   존을 지운 매장의 추적·되돌리기가 통째로 터진다.
+- **쿨다운의 재료가 어휘 둘만 센다.** 대역에서는 술어가 문장에 있다는 것까지만 보이고,
+  운영자 묶음이 그 앞의 피드백을 가리는지는 행이 여럿인 실 표라야 갈린다.
 """
 
 from __future__ import annotations
@@ -328,6 +330,70 @@ def test_an_operator_group_is_still_a_candidate(engine) -> None:
 
     assert {change.group_id for change in found} == {operator}
     assert {change.cause for change in found} == {ScheduleChangeCause.OPERATOR}
+
+
+# ---------------------------------------------------------------------------
+# 쿨다운의 재료 — `find_last_feedback_adjusted_at`
+# ---------------------------------------------------------------------------
+
+
+def test_the_cooldown_time_counts_only_the_feedback_causes(engine) -> None:
+    """어휘 다섯 중 둘만 센다 — 운영자·점주 편집과 이관은 쿨다운을 안 건다.
+
+    사장님이 누른 적이 없는 변경에는 *"효과를 보기 전에 또 누른다"* 가 성립하지 않는다.
+    이 그물이 없으면 운영자가 대시보드로 전환점 하나만 고쳐도 그 직후의 피드백이 429 다.
+    """
+    repo = _repo(engine)
+    repo.record(changes=[_change(group_id=uuid4(), cause=ScheduleChangeCause.OPERATOR)])
+    repo.record(changes=[_change(group_id=uuid4(), cause=ScheduleChangeCause.OWNER)])
+    repo.record(changes=[_change(group_id=uuid4(), cause=ScheduleChangeCause.MIGRATION)])
+
+    assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) is None
+
+
+def test_an_expansion_counts_as_a_feedback_adjustment(engine) -> None:
+    """확장으로 함께 밀린 행도 센다 — 같은 승인이 민 값이다."""
+    repo = _repo(engine)
+    repo.record(changes=[_change(group_id=uuid4(), cause=ScheduleChangeCause.FEEDBACK_EXPAND)])
+
+    assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) is not None
+
+
+def test_an_operator_group_does_not_hide_the_feedback_before_it(engine) -> None:
+    """**이 판의 샘을 재는 표다.** 마지막 묶음이 운영자 것이어도 그 앞의 피드백이 남는다.
+
+    `find_latest_group` 이 낸 묶음에서 어휘로 거르면 여기서 빈손이 되어 쿨다운이 풀린다 —
+    피드백으로부터 얼마 안 지났는데 통과한다. 그래서 시각을 직접 묻는 슬롯을 따로 열었다.
+    """
+    repo = _repo(engine)
+    pressed = repo.record(changes=[_change(group_id=uuid4(), cause=ScheduleChangeCause.FEEDBACK)])
+    repo.record(changes=[_change(group_id=uuid4(), cause=ScheduleChangeCause.OPERATOR)])
+
+    assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) == pressed[0].created_at
+
+
+def test_the_cooldown_time_is_the_newest_feedback(engine) -> None:
+    """피드백이 여럿이면 **가장 최근** 것이다."""
+    repo = _repo(engine)
+    repo.record(changes=[_change(group_id=uuid4())])
+    newest = repo.record(changes=[_change(group_id=uuid4(), iso_weekday=2)])
+
+    assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) == newest[0].created_at
+
+
+def test_the_cooldown_time_is_per_zone(engine) -> None:
+    """형제 존의 피드백이 이 존의 쿨다운을 걸지 않는다."""
+    repo = _repo(engine)
+    repo.record(changes=[_change(group_id=uuid4(), zone_id=OTHER_ZONE_ID)])
+
+    assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) is None
+
+
+def test_a_zone_without_history_has_no_cooldown_time(engine) -> None:
+    """이력이 없으면 `None` 이고, **없는 존도 같은 답**이다 — 첫 피드백을 막지 않는다."""
+    repo = _repo(engine)
+    assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) is None
+    assert repo.find_last_feedback_adjusted_at(zone_id=uuid4()) is None
 
 
 def test_a_zone_without_history_is_an_empty_list(engine) -> None:

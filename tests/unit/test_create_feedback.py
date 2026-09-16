@@ -36,6 +36,7 @@ from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChan
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.ports.repositories.zone_schedule_change_repository import FEEDBACK_CAUSES
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
@@ -199,14 +200,18 @@ class FakeZoneScheduleRepository:
 
 
 class FakeZoneScheduleChangeRepository:
-    """이력 포트 대역 — 남기기와 *"마지막 묶음"* 둘만.
+    """이력 포트 대역 — 남기기 · *"마지막 묶음"* · *"피드백 계열의 마지막 조정 시각"*.
 
-    `find_latest_group` 이 심어 둔 목록을 그대로 주는 것은 쿨다운의 재료를 시험이 손으로
-    쥐기 위해서다 — 실물은 그 존의 가장 최근 묶음을 준다.
+    심어 둔 이력을 **저장된 차례대로** 들고 두 조회가 그 목록에서 각자 답한다. 실물처럼
+    **갈라서** 답하는 것이 요점이다 — 쿨다운의 재료를 `find_latest_group` 이 낸 목록에서
+    거르면 그 앞의 피드백 묶음이 시야에서 사라지고, 그 샘이 대역에서만 초록이 된다.
+
+    `record` 는 이 목록에 안 쌓는다 — 심은 세상을 시험이 손으로 쥐는 대역이고, 쌓으면 한
+    요청이 방금 남긴 줄을 자기가 되읽는다.
     """
 
-    def __init__(self, latest: list[ZoneScheduleChange] | None = None):
-        self.latest = list(latest or [])
+    def __init__(self, history: list[ZoneScheduleChange] | None = None):
+        self.history = list(history or [])
         self.recorded: list[ZoneScheduleChange] = []
 
     def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
@@ -214,7 +219,16 @@ class FakeZoneScheduleChangeRepository:
         return list(changes)
 
     def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
-        return list(self.latest)
+        if not self.history:
+            return []
+        latest_group_id = self.history[-1].group_id
+        return [change for change in self.history if change.group_id == latest_group_id]
+
+    def find_last_feedback_adjusted_at(self, *, zone_id: UUID) -> datetime | None:
+        return max(
+            (change.created_at for change in self.history if change.cause in FEEDBACK_CAUSES),
+            default=None,
+        )
 
 
 class RewindingUnitOfWork:
@@ -330,13 +344,13 @@ class LockObservingScheduleRepository(FakeZoneScheduleRepository):
 class OrderRecordingChangeRepository(FakeZoneScheduleChangeRepository):
     """이력 슬롯이 **언제** 불렸는지를 공유 목록에 적는다 — 이 판의 문장이 곧 차례다."""
 
-    def __init__(self, events: list[str], latest: list[ZoneScheduleChange] | None = None):
-        super().__init__(latest)
+    def __init__(self, events: list[str], history: list[ZoneScheduleChange] | None = None):
+        super().__init__(history)
         self.events = events
 
-    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+    def find_last_feedback_adjusted_at(self, *, zone_id: UUID) -> datetime | None:
         self.events.append("쿨다운 판정")
-        return super().find_latest_group(zone_id=zone_id)
+        return super().find_last_feedback_adjusted_at(zone_id=zone_id)
 
     def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
         self.events.append("이력 저장")
@@ -546,15 +560,20 @@ def _known_zone() -> FakeZoneLookup:
     return FakeZoneLookup({ZONE_ID: UUID(STORE_ID)})
 
 
-def _change(created_at: datetime) -> ZoneScheduleChange:
-    """쿨다운의 재료 한 줄 — 값은 안 보고 `created_at` 만 본다.
+def _change(
+    created_at: datetime,
+    *,
+    cause: ScheduleChangeCause = ScheduleChangeCause.FEEDBACK,
+    group_id: UUID | None = None,
+) -> ZoneScheduleChange:
+    """이력 한 줄 — 쿨다운이 보는 것은 `cause` 와 `created_at` 둘이다.
 
     좌표가 **전·후 두 벌**이고, 값만 바뀐 편집은 두 벌이 같다 — 그래야 `kind` 가
     `UPDATED` 로 유도되고 엔티티 검증을 통과한다(어긋나면 생성자가 거절한다).
     """
     return ZoneScheduleChange(
         id=uuid4(),
-        group_id=uuid4(),
+        group_id=group_id or uuid4(),
         store_id=UUID(STORE_ID),
         zone_id=ZONE_ID,
         before_iso_weekday=TODAY,
@@ -564,7 +583,7 @@ def _change(created_at: datetime) -> ZoneScheduleChange:
         kind=ScheduleChangeKind.UPDATED,
         before_c=24,
         after_c=23,
-        cause=ScheduleChangeCause.FEEDBACK,
+        cause=cause,
         created_at=created_at,
     )
 
@@ -988,6 +1007,82 @@ def test_a_second_press_within_the_cooldown_is_refused_and_nothing_remains():
     assert (uow.entered, uow.committed, uow.rolled_back) == (1, 0, 1)
 
 
+def test_an_operator_edit_does_not_start_the_cooldown():
+    """**운영자가 고친 직후의 누름은 통과한다.** 사장님은 누른 적이 없다.
+
+    쿨다운이 막는 것은 *"설정을 1℃ 옮긴 결과가 실내에 나타나기 전의 재조작"*
+    (`FeedbackGuardService` 모듈 docstring)이고, 사장님이 안 누른 편집에는 그 근거가
+    없다. 설치 기사가 현장에서 시간표를 손보는 동안 사장님이 더워서 누르면 바로 이
+    자리이고, 하필 온보딩 때다.
+    """
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository(
+        [_change(READ_AT - timedelta(seconds=7), cause=ScheduleChangeCause.OPERATOR)]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+
+
+def test_an_owner_edit_does_not_start_the_cooldown():
+    """점주가 편집 창구로 직접 고친 것도 안 센다 — 누른 것이 아니라 **고친** 것이다.
+
+    편집은 사장님이 값을 직접 정한 것이라 *"효과를 못 보고 또 누른다"* 가 성립하지 않는다.
+    같은 근거로 이관(`MIGRATION`)도 안 센다.
+    """
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository(
+        [_change(READ_AT - timedelta(seconds=7), cause=ScheduleChangeCause.OWNER)]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+
+
+def test_an_expansion_starts_the_cooldown_too():
+    """확장으로 함께 밀린 것도 센다 — 그것도 사장님의 승인이 민 값이다."""
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository(
+        [_change(READ_AT - timedelta(seconds=60), cause=ScheduleChangeCause.FEEDBACK_EXPAND)]
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
+
+
+def test_피드백_뒤에_운영자_편집이_끼어도_그_피드백이_쿨다운을_건다():
+    """**마지막 묶음 하나만 보면 이 자리가 샌다.**
+
+    14:00 피드백 · 14:03 운영자 편집 · 14:05 피드백 이면, 마지막 묶음은 운영자 것이라
+    거기서 피드백을 거르면 빈손이 되어 쿨다운이 풀린다 — 5분밖에 안 지났는데 통과한다.
+    재료를 묶음이 아니라 **피드백 계열의 마지막 시각**으로 직접 묻는 이유가 이것이다.
+    """
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository(
+        [
+            _change(READ_AT - timedelta(minutes=5)),
+            _change(READ_AT - timedelta(minutes=2), cause=ScheduleChangeCause.OPERATOR),
+        ]
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
+
+
 def test_a_press_after_the_cooldown_moves_again():
     """기다림이 지났으면 다시 조정한다 — 쿨다운이 존을 영구히 잠그지 않는다."""
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
@@ -1083,7 +1178,7 @@ def test_쿨다운은_락을_잡은_뒤에_잰다():
     schedules = LockObservingScheduleRepository(_weekday_schedules())
     changes = FakeZoneScheduleChangeRepository()
     # 락을 잡는 순간, 앞 손님의 조정이 방금 커밋됐다.
-    schedules.on_lock = lambda: changes.latest.append(_change(READ_AT - timedelta(seconds=60)))
+    schedules.on_lock = lambda: changes.history.append(_change(READ_AT - timedelta(seconds=60)))
     uow = RewindingUnitOfWork(repository, schedules)
 
     with pytest.raises(AppException) as exc_info:

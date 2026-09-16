@@ -78,13 +78,18 @@ class FeedbackGuardService:
         밀면 *"10분 뒤에 다시"* 라고 안내해 놓고 그 10분째에 또 거절하게 된다.
 
         **좌표가 아니라 시각을 받는다.** 이 판정의 재료는 시간표가 아니라 이력 표
-        (`ZoneScheduleChangeRepository.find_latest_group`)에서 오고, 그 포트는 이 서비스가
-        안 든다 — 그래서 형제 슬롯과 달리 스스로 읽지 않고 부르는 쪽이 읽어 넘긴다.
+        (`ZoneScheduleChangeRepository.find_last_feedback_adjusted_at`)에서 오고, 그 포트는
+        이 서비스가 안 든다 — 그래서 형제 슬롯과 달리 스스로 읽지 않고 부르는 쪽이 읽어 넘긴다.
+
+        **무엇을 센 시각인지는 그 슬롯이 정한다.** 사장님이 누른 계열(직접 누른 조정과 그
+        승인으로 함께 번진 것)만 세고, 편집 창구가 고친 것과 이관은 안 센다 — 이 가드가 막는
+        것이 *"자기가 옮긴 결과를 보기 전의 재조작"* 이라 누른 적 없는 변경에는 근거가 없다
+        (2026-09-16 결정).
 
         Args:
-            last_applied_at: 이 존의 시간표를 **실제로 조정한** 마지막 시각. 누르기만 하고 아무것도
-                안 바뀐 건은 여기 안 온다 — 그런 건까지 세면 거절이 다음 거절을 낳는다.
-                tz-aware 여야 한다.
+            last_applied_at: 사장님이 누른 계열이 이 존의 시간표를 **실제로 조정한** 마지막 시각.
+                누르기만 하고 아무것도 안 바뀐 건은 여기 안 온다 — 그런 건까지 세면 거절이 다음
+                거절을 낳는다. tz-aware 여야 한다.
             now: 판정 시각. tz-aware 여야 한다 — naive 를 섞어 넘기면 비교에서 터진다.
             cooldown_seconds: 기다림. 기본값의 근거는 `DEFAULT_FEEDBACK_COOLDOWN_SECONDS`.
         Raises:

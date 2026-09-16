@@ -19,7 +19,8 @@
 - 끄기(`setpoint_c is None`) 전환점은 건너뛴다 — 밀 값이 없고, 밀면 안 켜는 시간대에
   온도가 선다.
 - 연속 입력 제한은 **첫 쓰기에서 한 번만** 잰다. 뒤 좌표에서 다시 재면 이 트랜잭션이 방금
-  남긴 이력을 자기가 읽어 제 누름을 연타로 거절한다.
+  남긴 이력을 자기가 읽어 제 누름을 연타로 거절한다. 그 제한이 세는 것은 **사장님이 누른
+  계열의 조정**뿐이다(2026-09-16) — 운영자가 대시보드로 고친 직후의 누름은 통과한다.
 - 요일·시각은 매장 벽시계(KST)다. `self.clock()` 은 UTC 라 `to_kst` 로 접고 쓴다.
 """
 
@@ -353,7 +354,11 @@ class CreateFeedbackUsecase:
             제한은 **여기서 한 번만** 잰다. 뒤 좌표에서 또 재면 이 트랜잭션이 방금 남긴 이력을
             자기가 읽어 제 누름을 연타로 거절한다. 락 앞에서 재도 안 된다 — 같은 존을 거의
             동시에 누른 둘이 둘 다 빈 이력을 읽고 통과한다(락은 쓰기만 줄 세운다).
-            기준은 사유를 안 가린다 — 운영자가 방금 고친 값도 손님은 아직 체감하지 못했다.
+
+            **제한이 세는 것은 사장님이 누른 계열의 조정뿐이다** — 저장소가 그 시각 하나를
+            골라 낸다(`find_last_feedback_adjusted_at`). 운영자·점주가 편집 창구로 고친 것은
+            안 센다: 사장님이 누른 적이 없으니 기다릴 근거도 없다. 묶음을 받아 여기서 거르지
+            않는 것은 마지막 묶음이 운영자 것이면 그 앞의 피드백이 그 목록에 아예 없어서다.
 
             재료는 잠근 엔티티가 아니라 `run_of` 가 낸 값이다 — 세우는 갈래에서 그 값은 누른
             시각을 지배하는 앞선 전환점에 있고, 그 행은 이 요청이 잠그지 않는다.
@@ -362,11 +367,11 @@ class CreateFeedbackUsecase:
                 조정 전 설정 온도. 세우는 갈래에서 이력의 `before_c` 가 되고, 확장이 *"같은
                 온도이던 다른 시간대"* 를 고를 때 쓰는 기준이 그것이다.
             """
-            latest = self.zone_schedule_change_repository.find_latest_group(zone_id=plan.zone_id)
+            last_adjusted_at = self.zone_schedule_change_repository.find_last_feedback_adjusted_at(
+                zone_id=plan.zone_id
+            )
             try:
-                self.feedback_guard_service.ensure_cooldown_passed(
-                    max((change.created_at for change in latest), default=None), now
-                )
+                self.feedback_guard_service.ensure_cooldown_passed(last_adjusted_at, now)
             except ValueError as error:
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
             run = self.zone_schedule_service.run_of(
