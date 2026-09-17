@@ -206,12 +206,13 @@ class TestMoved:
 
 
 class TestCause:
-    def test_어휘는_넷이다(self):
+    def test_어휘는_다섯이다(self):
         assert {cause.value for cause in ScheduleChangeCause} == {
             "FEEDBACK",
             "FEEDBACK_EXPAND",
             "OPERATOR",
             "MIGRATION",
+            "OWNER",
         }
 
     def test_운영자가_고친_것도_같은_표에_남는다(self):

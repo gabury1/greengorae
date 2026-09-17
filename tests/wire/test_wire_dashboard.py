@@ -850,6 +850,10 @@ def test_wire_dashboard_list_zones(wire_app, client):
     # 목록 한 줄만 모드 배지를 든다 — 상세(`dashboard_get_zone_detail`)는 그 포트를 안 읽어
     # 모양이 갈린다. 이 스냅샷의 계약은 `operation_mode` 가 배열 원소마다 붙는 것과
     # `until` 이 필드 생략이 아니라 시각으로 나가는 것이다.
+    #
+    # 유즈케이스가 채운 셋 — 존 대표 온도 · 지금 설정값 · 다음 전환 시각 — 을 **일부러
+    # 먹인다.** 전부 점주 앱 갈래에만 실리기로 한 값이라, 여기 들어와도 응답 바이트가 안
+    # 바뀌어야 한다.
     stub(
         wire_app,
         get_list_zones_usecase,
@@ -859,12 +863,20 @@ def test_wire_dashboard_list_zones(wire_app, client):
                     zone=ZoneResult.of(ZONE),
                     aircons=[AirconDetailResult.of(AIRCON)],
                     operation_mode=ZoneModeBadgeResult(mode=OperationMode.MANUAL, effective_at=DT, until=DT2),
+                    temperature_c=24.5,
+                    setpoint_c=26,
+                    next_switch_at=time(22, 0),
                 )
             ]
         ),
     )
 
-    assert_wire("dashboard_list_zones", client.get(f"{BASE}/stores/{STORE_ID}/zones"))
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones")
+
+    assert_wire("dashboard_list_zones", response)
+    assert "temperature_c" not in response.text
+    assert "setpoint_c" not in response.text
+    assert "next_switch_at" not in response.text
 
 
 def test_wire_dashboard_create_zone(wire_app, client):
@@ -933,8 +945,11 @@ def test_wire_dashboard_detach_zone_aircon(wire_app, client):
 ZONE_SCHEDULE = ZoneScheduleResult(
     zone_id=ZONE_UUID,
     entries=[
-        ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
-        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None),
+        # 메모는 점주 앱이 적지만 시간표를 내는 유즈케이스가 하나라 이 갈래에도 실린다.
+        ZoneScheduleEntryResult(
+            iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+        ),
+        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
     ],
 )
 

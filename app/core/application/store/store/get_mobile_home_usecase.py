@@ -11,7 +11,7 @@
 - NOTE 조회 셋이 각자 트랜잭션을 연다 — 한 응답 안에서 서로 다른 순간을 볼 수 있다.
   쟀고 안 고쳤다: `InsightsQueries` 가 다른 어댑터라 세션 공유가 선행 조건이다
 - NOTE **모바일 홈 전용이다.** 다른 채널이 이걸 부르면 안 된다 — 판정에 한국어 화면
-  문구가 붙어 나온다(`"자동제어 중지 요청 반영"` · `"쾌적함을 유지하며 운영 중입니다"`).
+  문구가 붙어 나온다(`"자동제어 비활성"` · `"쾌적함을 유지하며 운영 중입니다"`).
 
 - NOTE **판정 넷이 비공개라 밖에서 못 부른다. 지금은 그게 맞다.** 08 문서 D4 에서 가르는
   안을 검토했고 **안 가르기로 했다** — 실측으로 수요가 0이다:
@@ -27,7 +27,7 @@
            `Literal` 로 서 있어 StrEnum 으로 올리기 좋다.
 
   수요를 다시 재는 법 — 판정에 쓰이는 입력이 이 파일 밖에서도 읽히는지 본다:
-  `grep -rn "pause_reflected_at" app/core --include=*.py`
+  `grep -rn "active_policy_exists" app/core --include=*.py`
 """
 
 from collections.abc import Callable
@@ -59,7 +59,7 @@ FRESHNESS_DELAYED_AFTER = timedelta(minutes=5)
 FRESHNESS_STALE_AFTER = timedelta(minutes=15)
 
 
-AutomationStatus = Literal["paused", "inactive", "running"]
+AutomationStatus = Literal["inactive", "running"]
 FreshnessStatus = Literal["fresh", "delayed", "stale", "no_data"]
 ComfortStatus = Literal["unknown", "warm", "cold", "comfortable"]
 AlertLevel = Literal["info", "warning"]
@@ -73,12 +73,11 @@ class StoreBriefResult(BaseModel):
 
 
 class AutomationResult(BaseModel):
-    """`MobileHomeResult.automation` — 스냅샷의 중지 시각·매장 상태·정책 유무로 판정한 결과."""
+    """`MobileHomeResult.automation` — 스냅샷의 매장 상태·정책 유무로 판정한 결과."""
 
     status: AutomationStatus
-    # `paused` 중지 요청 반영됨 · `inactive` 매장이 ACTIVE 가 아니거나 활성 정책 없음 · `running` 도는 중.
+    # `inactive` 매장이 ACTIVE 가 아니거나 활성 정책 없음 · `running` 도는 중.
     label: str  # 화면에 그대로 뿌리는 한국어 문구.
-    pause_reflected_at: Optional[str] = None  # ISO-8601. `paused` 일 때만 값이 있다.
 
 
 class SensorStatusResult(BaseModel):
@@ -128,7 +127,7 @@ class SavingsEstimateResult(BaseModel):
 
 
 class QuickAlertResult(BaseModel):
-    """`MobileHomeResult.quick_alert` — 위 판정 셋을 우선순위로 훑어 고른 하나. 없으면 그 자리가 빈다."""
+    """`MobileHomeResult.quick_alert` — 신선도·쾌적도 판정을 우선순위로 훑어 고른 하나. 없으면 그 자리가 빈다."""
 
     level: AlertLevel  # `warning` 조치가 필요 · `info` 알려만 준다.
     title: str
@@ -197,7 +196,7 @@ class GetMobileHomeUsecase:
         2. 없으면 도메인 에러로 승격한다.
         3. `StoreQueries.list_store_aircon_snapshots` 로 에어컨별 최신 리딩을 읽는다.
         4. 시각을 한 번만 읽어 아래 판정 전부에 같은 값을 내린다.
-        5. 화면 규칙 넷을 판정한다 — 자동제어·신선도·쾌적도, 그리고 그 셋을 받아 알림 하나.
+        5. 화면 규칙 넷을 판정한다 — 자동제어·신선도·쾌적도, 그리고 뒤 둘을 받아 알림 하나.
         6. `InsightsQueries` + `SavingsEstimateService` 로 절감 조각을 만든다.
         7. `MobileHomeResult` 로 옮겨 담는다.
 
@@ -220,14 +219,13 @@ class GetMobileHomeUsecase:
         #   안에서 freshness 와 에어컨 stale 판정이 다른 시각을 기준으로 갈릴 수 있다.
         server_time = self.clock()
 
-        # 5 화면 규칙 넷. 앞의 셋을 판정하고, 그 결과를 받아 알림 하나를 고른다.
+        # 5 화면 규칙 넷. 앞의 셋을 판정하고, 그중 신선도·쾌적도를 받아 알림 하나를 고른다.
         rep_temperature_c, rep_humidity_percent = self._representative_reading(aircon_snapshots, server_time)
         automation = self._automation(snapshot)
         freshness = self._freshness(snapshot, server_time)
         comfort = self._comfort(rep_temperature_c, snapshot)
         quick_alert = self._quick_alert(
             freshness.status,
-            automation.status,
             comfort.status,
             snapshot,
             server_time,
@@ -252,13 +250,7 @@ class GetMobileHomeUsecase:
         )
 
     def _automation(self, snapshot: StoreStatusSnapshotView) -> AutomationResult:
-        """자동제어 상태와 라벨을 판정한다 — 중지 요청이 반영 상태보다 앞선다."""
-        if snapshot.pause_reflected_at is not None:
-            return AutomationResult(
-                status="paused",
-                label="자동제어 중지 요청 반영",
-                pause_reflected_at=snapshot.pause_reflected_at.isoformat(),
-            )
+        """자동제어 상태와 라벨을 판정한다 — 제어 대상 매장이고 활성 정책이 있어야 도는 중이다."""
         if not snapshot.store_status.is_controllable or not snapshot.active_policy_exists:
             return AutomationResult(status="inactive", label="자동제어 비활성")
         return AutomationResult(status="running", label="자동제어 중")
@@ -375,12 +367,11 @@ class GetMobileHomeUsecase:
     def _quick_alert(
         self,
         freshness_status: FreshnessStatus,
-        automation_status: AutomationStatus,
         comfort_status: ComfortStatus,
         snapshot: StoreStatusSnapshotView,
         server_time: datetime,
     ) -> Optional[QuickAlertResult]:
-        """freshness·automation·comfort를 우선순위로 훑어 가장 시급한 알림 하나를 고른다(없으면 None)."""
+        """freshness·comfort를 우선순위로 훑어 가장 시급한 알림 하나를 고른다(없으면 None)."""
         if freshness_status == "no_data":
             return QuickAlertResult(
                 level="warning",
@@ -397,12 +388,6 @@ class GetMobileHomeUsecase:
                 level="warning",
                 title="센서 수신이 지연되고 있습니다",
                 message=f"마지막 센서 수신이 {age_minutes}분 전입니다.",
-            )
-        if automation_status == "paused":
-            return QuickAlertResult(
-                level="info",
-                title="자동제어 중지 요청이 반영됐습니다",
-                message="자동제어 중지 요청이 시스템에 반영됐습니다.",
             )
         if comfort_status == "warm":
             return QuickAlertResult(

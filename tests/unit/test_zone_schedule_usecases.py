@@ -15,14 +15,14 @@
 그리고 시간표 한 행과 이력 한 줄을 묶는 규칙 자체(`ZoneScheduleWriteService` 의 제 테스트) —
 여기서 재는 것은 창구가 그 슬롯들을 **부르고 한 묶음으로 저장하는가**다.
 
-NOTE `FakeZoneScheduleRepository` 를 이 파일에 두고 `tests/conftest.py` 로 안 올린 것은
-    오늘 쓰는 테스트가 여기뿐이기 때문이다(형제 파일의 `FakeZoneQueries` 와 같은 근거).
-    두 번째 소비자가 생기면 그때 올린다.
+NOTE `FakeZoneScheduleRepository` 는 2026-09-16 에 `tests/conftest.py` 로 올라갔다 —
+    존 생성 창구가 이레의 `00:00` 전환점을 함께 세우게 되면서 `test_zone_usecases.py` 가
+    두 번째 소비자가 됐다. 그 파일의 NOTE 가 예고한 그대로다.
 """
 
 from datetime import datetime, time, timezone
 from types import SimpleNamespace
-from typing import Callable, Optional
+from typing import Optional
 from uuid import UUID, uuid4
 
 import pytest
@@ -30,30 +30,34 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.common.dependencies import get_dashboard_admin_session
+from app.common.dependencies import get_current_session, get_dashboard_admin_session
 from app.common.error import AppException, ZoneErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.zone.zone.create_zone_usecase import CreateZoneUsecase
 from app.core.application.zone.schedule.get_zone_schedule_usecase import GetZoneScheduleUsecase
 from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     SaveZoneScheduleUsecase,
     ScheduleOpKind,
     ZoneScheduleOp,
 )
-from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
-from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule import (
+    DAY_START,
+    MAX_MEMO_LENGTH,
+    MAX_SETPOINT_C,
+    ZoneSchedule,
+)
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
 from app.core.domain.services.zone.zone_service import ZoneService
-from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 from tests.conftest import (
     FakeStoreQueries,
     FakeZoneRepository,
     FakeZoneScheduleChangeRepository,
+    FakeZoneScheduleRepository,
 )
 
 # `member_id` 는 회원 UUID 의 문자열 표기다 — 이력의 `actor_member_id` 가 그것을 UUID 로
@@ -65,98 +69,6 @@ NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
 MON, SAT = 1, 6
 # `EARLY` 는 격자에 없는 시각이다 — 시각을 옮기는 편집(`MOVED`)이 이 값으로 간다.
 EARLY, OPEN, CLOSE = time(6, 50), time(7, 0), time(20, 0)
-
-
-class FakeZoneScheduleRepository(ZoneScheduleRepository):
-    """시간표 포트의 대역 — 행 단위 C/U/D. 경계 판정을 **존 대역에 물어서** 본다.
-
-    실물은 `zone_schedules` 에 `store_id` 가 없어(D3) 매장 경계를 `zones` 조인으로 건다.
-    여기서 그 조인을 대신하는 것이 `zones` 대역 조회다 — 두 벌로 들면 남의 매장 존에
-    저장하는 경로가 대역에서만 초록이 된다.
-
-    **부재는 값, 좌표 충돌은 `ValueError`** 다(포트 docstring). 존이 없거나 남의 매장 것이면
-    `create` 가 `None`·`delete` 가 `False`·`update` 가 `None` 이고, 이미 찬 좌표에 세우거나
-    그리로 옮기면 `ValueError` 다. 그 둘을 뭉개면 창구의 404/400 갈림이 대역 밑에서만
-    성립하는 판정이 된다.
-
-    **행을 제자리에서 안 고친다.** `update` 는 사본에 콜백을 먹여 그것으로 원소를 갈아
-    끼운다 — 실물이 잠근 행을 복원해 통짜로 되쓰는 것과 같은 모양이고, 되감기 대역
-    (`RecordingUnitOfWork`)이 뜬 스냅숏이 손에 쥔 옛 엔티티를 그대로 지켜 준다.
-    """
-
-    def __init__(self, zones: FakeZoneRepository):
-        self.zones = zones
-        self.schedules: dict[UUID, list[ZoneSchedule]] = {}
-
-    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
-        if not self._visible(store_id, zone_id):
-            return []
-        rows = self.schedules.get(zone_id, [])
-        return [row.model_copy() for row in self._sorted(rows)]
-
-    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> Optional[ZoneSchedule]:
-        if not self._visible(store_id, zone_id):
-            return None
-        rows = self.schedules.setdefault(zone_id, [])
-        if self._index_of(rows, schedule.iso_weekday, schedule.at) is not None:
-            raise ValueError(f"{schedule.iso_weekday}요일 {schedule.at} 에 전환점이 이미 있습니다")
-        # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 행이 저장된다.
-        stored = schedule.model_copy(update={"zone_id": zone_id})
-        rows.append(stored)
-        return stored.model_copy()
-
-    def update(
-        self,
-        *,
-        store_id: UUID,
-        zone_id: UUID,
-        iso_weekday: int,
-        at: time,
-        mutate: Callable[[ZoneSchedule], None],
-    ) -> Optional[ZoneSchedule]:
-        if not self._visible(store_id, zone_id):
-            return None
-        rows = self.schedules.setdefault(zone_id, [])
-        locked = self._index_of(rows, iso_weekday, at)
-        if locked is None:
-            return None
-        draft = rows[locked].model_copy()
-        # 콜백이 값 규칙을 어기면 여기서 터진다(`validate_assignment`) — 실물도 UPDATE 를
-        # 발행하기 전이라 남는 것이 없다.
-        mutate(draft)
-        moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
-        if moved and self._index_of(rows, draft.iso_weekday, draft.at) is not None:
-            raise ValueError(f"{draft.iso_weekday}요일 {draft.at} 에 전환점이 이미 있습니다")
-        rows[locked] = draft
-        return draft.model_copy()
-
-    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> Optional[ZoneSchedule]:
-        if not self._visible(store_id, zone_id):
-            return None
-        rows = self.schedules.get(zone_id, [])
-        found = self._index_of(rows, iso_weekday, at)
-        if found is None:
-            return None
-        removed = rows[found]
-        del rows[found]
-        # 지운 행을 되읽어 준다 — 실물의 `RETURNING` 자리다. 창구가 이력의 `before_c` 를
-        # 여기서만 얻으므로, 대역이 값을 안 내면 그 계약이 대역 밑에서 사라진다.
-        return removed.model_copy()
-
-    def _visible(self, store_id: UUID, zone_id: UUID) -> bool:
-        return self.zones.find(store_id=store_id, zone_id=zone_id) is not None
-
-    @staticmethod
-    def _index_of(rows: list[ZoneSchedule], iso_weekday: int, at: time) -> Optional[int]:
-        # 값이 같은 엔티티가 둘일 수 있으므로 `list.index` 가 아니라 좌표로 자리를 찾는다.
-        for position, row in enumerate(rows):
-            if (row.iso_weekday, row.at) == (iso_weekday, at):
-                return position
-        return None
-
-    @staticmethod
-    def _sorted(schedules: list[ZoneSchedule]) -> list[ZoneSchedule]:
-        return sorted(schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
 
 
 class RecordingUnitOfWork:
@@ -259,9 +171,12 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
     changes = FakeZoneScheduleChangeRepository()
     unit_of_work = RecordingUnitOfWork(schedules)
     write_service = ZoneScheduleWriteService(schedules, changes, unit_of_work)
-    zone = CreateZoneUsecase(ZoneService(fake_zone_repo, fake_store_queries), clock=lambda: NOW).execute(
-        admin=ADMIN, store_id=store_id, name="라운지"
-    )
+    # **시간표가 빈 존을 세운다** — `CreateZoneUsecase` 를 안 쓰고 도메인 서비스로 바로
+    # 만드는 것은 그 창구가 이레의 `00:00` 전환점을 함께 세우기 때문이다. 이 파일이 재는
+    # 것은 저장 창구가 **받은 편집을 어떻게 다루나**라, 배경에 일곱 행이 깔리면 모든 표가
+    # 그 일곱 줄을 되풀이하면서 무엇을 재는 판인지가 가려진다. 그 일곱 행이 실제로 서는지는
+    # `test_zone_usecases.py` 가 잰다.
+    zone = ZoneService(fake_zone_repo, fake_store_queries).create(store_id, "라운지", now=NOW)
     return {
         "zone_repo": fake_zone_repo,
         "schedule_repo": schedules,
@@ -280,8 +195,12 @@ def audit_records(caplog, event: str) -> list:
     return [record for record in caplog.records if getattr(record, "_obs", {}).get("event") == event]
 
 
-def _create(iso_weekday: int, at: time, setpoint_c: int | None = None) -> ZoneScheduleOp:
-    return ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+def _create(
+    iso_weekday: int, at: time, setpoint_c: int | None = None, *, memo: str | None = None
+) -> ZoneScheduleOp:
+    return ZoneScheduleOp(
+        op=ScheduleOpKind.CREATE, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
+    )
 
 
 def _update(
@@ -291,6 +210,7 @@ def _update(
     setpoint_c: int | None = None,
     to_iso_weekday: int | None = None,
     to_at: time | None = None,
+    memo: str | None = None,
 ) -> ZoneScheduleOp:
     return ZoneScheduleOp(
         op=ScheduleOpKind.UPDATE,
@@ -299,6 +219,7 @@ def _update(
         to_iso_weekday=to_iso_weekday,
         to_at=to_at,
         setpoint_c=setpoint_c,
+        memo=memo,
     )
 
 
@@ -306,9 +227,10 @@ def _delete(iso_weekday: int, at: time) -> ZoneScheduleOp:
     return ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=iso_weekday, at=at)
 
 
-def _save(world, store_id, ops, *, zone_id=None):
+def _save(world, store_id, ops, *, zone_id=None, cause=ScheduleChangeCause.OPERATOR):
     return world["save"].execute(
-        admin=ADMIN,
+        actor_member_id=MEMBER_ID,
+        cause=cause,
         store_id=store_id,
         zone_id=world["zone_id"] if zone_id is None else zone_id,
         ops=ops,
@@ -377,6 +299,63 @@ def test_끄기_전환점이_None_으로_그대로_나온다(world, store_id):
 
 
 # ---------------------------------------------------------------------------
+# 메모 — 전환점에 붙는다(저장 단위가 전환점이라서)
+# ---------------------------------------------------------------------------
+
+
+def test_적은_메모가_조회에_그대로_나온다(world, store_id):
+    """사장님이 온도 바꾸기 시트에 적은 문장이 저장을 왕복해 그대로 돌아온다."""
+    _save(world, store_id, [_create(MON, OPEN, 23, memo="점심 손님 몰릴 때라 1도 낮춤")])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert [(e.at, e.setpoint_c, e.memo) for e in result.entries] == [
+        (OPEN, 23, "점심 손님 몰릴 때라 1도 낮춤")
+    ]
+
+
+def test_메모_없이_저장하면_None_이다(world, store_id):
+    """안 적은 전환점이 정상이고 그 뜻이 `None` 이다 — 빈 문자열로 접지 않는다."""
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert result.entries[0].memo is None
+
+
+def test_메모만_바꾸는_편집은_설정_온도를_안_건드린다(world, store_id):
+    """편집이 바꾼 뒤의 상태를 통째로 싣는 모양이라, 온도를 함께 실어야 그대로 남는다."""
+    _save(world, store_id, [_create(MON, OPEN, 23, memo="처음 적은 까닭")])
+
+    _save(world, store_id, [_update(MON, OPEN, setpoint_c=23, memo="손님이 춥다고 해서 그대로 둠")])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+    assert [(e.iso_weekday, e.at, e.setpoint_c, e.memo) for e in result.entries] == [
+        (MON, OPEN, 23, "손님이 춥다고 해서 그대로 둠")
+    ]
+
+
+def test_메모를_null_로_보내면_적혀_있던_문장이_지워진다(world, store_id):
+    """`None` 이 *"안 적었다"* 이자 *"지운다"* 다 — 부분 갱신 어휘가 없어서다."""
+    _save(world, store_id, [_create(MON, OPEN, 23, memo="처음 적은 까닭")])
+
+    _save(world, store_id, [_update(MON, OPEN, setpoint_c=23, memo=None)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+    assert result.entries[0].memo is None
+    assert result.entries[0].setpoint_c == 23
+
+
+def test_상한을_넘는_메모는_400_이다(world, store_id):
+    """길이 규칙의 주인은 엔티티 하나다 — 창구가 다시 재지 않고 그 거절을 어휘로 옮긴다."""
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_create(MON, OPEN, 23, memo="가" * (MAX_MEMO_LENGTH + 1))])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
+    assert _stored(world) == []
+
+
+# ---------------------------------------------------------------------------
 # 편집의 모양 — 아직 저장소에 닿기 전이다
 # ---------------------------------------------------------------------------
 
@@ -385,6 +364,48 @@ def test_DELETE_편집은_설정_온도를_못_싣는다():
     """조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다."""
     with pytest.raises(ValidationError):
         ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=OPEN, setpoint_c=23)
+
+
+def test_새로_세우는_좌표에_초가_실리면_거절한다():
+    """점주가 고르는 눈금은 분이고, 피드백이 세우는 좌표도 분으로 자른다."""
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=time(7, 0, 30), setpoint_c=23)
+
+
+def test_자정에_한_틱_붙은_좌표도_거절한다():
+    """**이레의 자정 칸이 하나씩**이라는 불변식이 여기서 깨진다.
+
+    `00:00:00.000001` 은 `DAY_START` 와 다른 좌표라 자정 가드를 지나간다. 그러면 그 요일에
+    자정 행이 둘이 되고, `run_of` 가 `at <= 지금` 으로 고르므로 **둘째 행이 자정 직후를
+    지배한다** — 점주가 자정 칸을 켜기로 돌려 둬도 그 값이 안 나간다.
+    """
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=time(0, 0, 0, 1), setpoint_c=23)
+
+
+def test_옮길_자리에_초가_실려도_거절한다():
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(
+            op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=OPEN, to_at=time(8, 0, 15), setpoint_c=23
+        )
+
+
+def test_초가_실린_옛_행은_가리킬_수_있다():
+    """가리키는 좌표까지 막으면 **손댈 수 없는 행**이 된다.
+
+    절삭이 들어오기 전에 앉은 행이 실제로 있다(무대에서 `03:30:35.072171` 관측). 그것을
+    지우거나 고치려면 그 좌표를 그대로 보내야 한다.
+    """
+    stale = time(3, 30, 35, 72171)
+
+    ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=stale)
+    ZoneScheduleOp(op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=stale, setpoint_c=23)
+
+
+def test_DELETE_편집은_메모도_못_싣는다():
+    """지우는 편집에 메모가 실려 오면 화면은 *"고쳤다"* 를 보낸 것이다."""
+    with pytest.raises(ValidationError):
+        ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=OPEN, memo="지우면서 남기는 말")
 
 
 def test_DELETE_편집은_옮길_좌표도_못_싣는다():
@@ -448,6 +469,92 @@ def test_DELETE_편집이_전환점을_지운다(world, store_id):
     result = _save(world, store_id, [_delete(MON, CLOSE)])
 
     assert [(e.iso_weekday, e.at) for e in result.entries] == [(MON, OPEN)]
+
+
+# ---------------------------------------------------------------------------
+# 요일 경계(00:00) — 지울 수 없고, 값은 바꿀 수 있다
+#
+# 존마다 이레의 `00:00` 에 전환점이 하나씩 있는 것이 시간표의 불변식이다
+# (`ZoneSchedule` 모듈 docstring). 그 칸이 사라지면 5분 틱이 자정 직후마다 끄기를 쏜다.
+# ---------------------------------------------------------------------------
+
+
+def test_자정_전환점을_지우는_편집은_업무_오류로_거절한다(world, store_id):
+    """**500 이 아니다** — 화면이 읽을 수 있는 코드로 나가야 한다."""
+    _save(world, store_id, [_create(MON, DAY_START, None)])
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_delete(MON, DAY_START)])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE
+    assert [(row.iso_weekday, row.at) for row in _stored(world)] == [(MON, DAY_START)]
+
+
+def test_자정_전환점의_값_바꾸기는_통과한다(world, store_id):
+    """막으면 24시간 영업 매장이 그 칸을 켜기로 못 돌린다."""
+    _save(world, store_id, [_create(MON, DAY_START, None)])
+
+    result = _save(world, store_id, [_update(MON, DAY_START, setpoint_c=24)])
+
+    assert [(e.iso_weekday, e.at, e.setpoint_c) for e in result.entries] == [(MON, DAY_START, 24)]
+
+
+def test_자정_전환점을_다른_시각으로_옮기는_편집도_거절한다(world, store_id):
+    """옮기는 것도 없애는 것이다 — 그 좌표가 비면 지운 것과 같은 결과다."""
+    _save(world, store_id, [_create(MON, DAY_START, None)])
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_update(MON, DAY_START, to_at=EARLY, setpoint_c=23)])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE
+    assert [(row.iso_weekday, row.at) for row in _stored(world)] == [(MON, DAY_START)]
+
+
+def test_자정_전환점을_다른_요일의_자정으로_옮기는_편집도_거절한다(world, store_id):
+    """**시각 축만 보면 빠져나가는 편집이다** — `to_at` 이 `00:00` 이라서다.
+
+    옮겨 갈 좌표가 이미 차 있으므로 저장소가 막기는 하지만, 그때 나가는 어휘는 좌표
+    충돌(`ZONE_SCHEDULE_DUPLICATE`)이다. 사장님이 받는 문장이 *"같은 시각에 전환점이 둘
+    이상"* 이면 실제 이유(**월요일의 경계를 없앤다**)를 말하지 않는다.
+    """
+    _save(world, store_id, [_create(MON, DAY_START, None), _create(SAT, DAY_START, None)])
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_update(MON, DAY_START, to_iso_weekday=SAT, setpoint_c=23)])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE
+    assert [(row.iso_weekday, row.at) for row in _stored(world)] == [(MON, DAY_START), (SAT, DAY_START)]
+
+
+def test_대상_요일의_자정_행이_없어도_요일_축_이동을_막는다(world, store_id):
+    """**저장소가 안 막아 주는 세상이다.** 옮겨 갈 좌표가 비어 있으면 저장은 성공하고,
+    원래 요일의 경계가 사라진 채로 구멍이 요일을 옮겨 간다. 막는 자리는 여기뿐이다."""
+    _save(world, store_id, [_create(MON, DAY_START, None)])
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_update(MON, DAY_START, to_iso_weekday=SAT, setpoint_c=23)])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_DAY_START_UNDELETABLE
+    assert [(row.iso_weekday, row.at) for row in _stored(world)] == [(MON, DAY_START)]
+
+
+def test_자정이_아닌_전환점을_다른_요일로_옮기는_것은_통과한다(world, store_id):
+    """가드가 요일 축까지 보되 **자정 한 좌표에만** 걸리는지 — 넓게 걸면 요일을 옮기는
+    정상 편집이 통째로 막힌다."""
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+
+    result = _save(world, store_id, [_update(MON, OPEN, to_iso_weekday=SAT, setpoint_c=23)])
+
+    assert [(e.iso_weekday, e.at) for e in result.entries] == [(SAT, OPEN)]
+
+
+def test_자정이_아닌_전환점은_그대로_지워진다(world, store_id):
+    """거절이 자정 한 좌표에만 걸리는지 — 넓게 걸면 편집 창구가 통째로 막힌다."""
+    _save(world, store_id, [_create(MON, DAY_START, None), _create(MON, OPEN, 23)])
+
+    result = _save(world, store_id, [_delete(MON, OPEN)])
+
+    assert [(e.iso_weekday, e.at) for e in result.entries] == [(MON, DAY_START)]
 
 
 def test_UPDATE_편집이_시각을_옮긴다(world, store_id):
@@ -515,6 +622,32 @@ def test_요일_밖_전환점도_같은_400이다(world, store_id):
     with pytest.raises(AppException) as raised:
         _save(world, store_id, [_create(8, OPEN, 23)])
     assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
+
+
+def test_값_규칙_거절은_걸린_칸만_우리말로_말한다(world, store_id):
+    """사장님이 읽는 문장이라 **검증기 원문이 새면 안 된다.**
+
+    `str(ValidationError)` 를 그대로 실으면 *"Input should be less than or equal to 30"* 이
+    나간다 — 영어인 것도 문제지만 **상한 숫자를 들고 있어**, 그 숫자의 정본이 엔티티라는 규칙
+    까지 함께 어긴다(상한을 옮기는 날 응답만 옛 값을 말한다). 2026-09-16 무대 검증에서 실제로
+    새어 나갔다.
+    """
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_create(MON, OPEN, MAX_SETPOINT_C + 1)])
+
+    message = raised.value.message
+    assert "설정 온도" in message, "어느 칸이 걸렸는지를 말해야 사장님이 다음 행동을 정한다"
+    assert str(MAX_SETPOINT_C) not in message, "상한 숫자가 실렸다 — 정본은 엔티티다"
+    assert "Input should be" not in message, "검증기 원문이 그대로 샜다"
+
+
+def test_메모가_길면_그_칸을_짚는다(world, store_id):
+    """걸린 칸이 온도가 아니라 메모일 때 다른 말이 나온다 — 한 문장으로 뭉치면 못 고친다."""
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_create(MON, OPEN, 23, memo="가" * (MAX_MEMO_LENGTH + 1))])
+
+    assert "메모" in raised.value.message
+    assert "설정 온도" not in raised.value.message
 
 
 def test_UPDATE_의_값_규칙_위반은_충돌이_아니라_400이다(world, store_id):
@@ -609,6 +742,15 @@ def test_저장이_행위자와_편집_수를_감사로_남긴다(world, store_i
     assert payload["saved_at"] == NOW.isoformat()
 
 
+def test_감사가_받은_까닭을_싣는다(world, store_id, caplog):
+    """두 채널이 같은 사건 이름으로 남으므로 로그에서 채널을 가르는 것은 `cause` 다."""
+    with caplog.at_level("INFO"):
+        _save(world, store_id, [_create(MON, OPEN, 23)], cause=ScheduleChangeCause.FEEDBACK)
+
+    payload = audit_records(caplog, "zone_schedule_saved")[0]._obs["payload"]
+    assert payload["cause"] == "FEEDBACK"
+
+
 def test_지우는_편집이면_편집_수와_전환점_수가_갈린다(world, store_id, caplog):
     _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, 24)])
 
@@ -654,6 +796,24 @@ def test_CREATE_편집이_OPERATOR_이력을_남긴다(world, store_id):
     assert {c.zone_id for c in recorded} == {world["zone_id"]}
     # 감사와 같은 순간이어야 둘이 한 저장을 가리킨다.
     assert {c.created_at for c in recorded} == {NOW}
+
+
+def test_받은_까닭이_그대로_이력에_남는다(world, store_id):
+    """`cause` 는 부르는 쪽이 정한다 — 유즈케이스가 한 값으로 덮으면 채널이 안 갈린다."""
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+    before_count = len(_changes(world))
+
+    _save(
+        world,
+        store_id,
+        [_update(MON, OPEN, setpoint_c=24), _create(SAT, OPEN, 25)],
+        cause=ScheduleChangeCause.FEEDBACK,
+    )
+
+    assert [c.cause for c in _changes(world)[before_count:]] == [
+        ScheduleChangeCause.FEEDBACK,
+        ScheduleChangeCause.FEEDBACK,
+    ]
 
 
 def test_값만_바꾼_UPDATE_는_UPDATED_로_남는다(world, store_id):
@@ -755,9 +915,10 @@ def test_지우는_편집의_이력은_락_안에서_지워진_값을_싣는다(
         clock=lambda: NOW,
     )
     zone_id = world["zone_id"]
-    save.execute(admin=ADMIN, store_id=store_id, zone_id=zone_id, ops=[_create(MON, CLOSE, 23)])
+    operator = {"actor_member_id": MEMBER_ID, "cause": ScheduleChangeCause.OPERATOR}
+    save.execute(**operator, store_id=store_id, zone_id=zone_id, ops=[_create(MON, CLOSE, 23)])
 
-    save.execute(admin=ADMIN, store_id=store_id, zone_id=zone_id, ops=[_delete(MON, CLOSE)])
+    save.execute(**operator, store_id=store_id, zone_id=zone_id, ops=[_delete(MON, CLOSE)])
 
     removal = [change for change in changes.changes if change.kind is ScheduleChangeKind.DELETED]
     assert [change.before_c for change in removal] == [27], "락 앞에서 읽은 옛 값이 이력에 실렸다"
@@ -869,6 +1030,20 @@ def _wired_client(world):
     return TestClient(app, raise_server_exceptions=False)
 
 
+def test_자정_삭제_거절이_라우터에서_400_으로_나간다(world, store_id):
+    """거절이 채널까지 업무 오류로 도착하는지 — 여기까지 재야 *"500 이 아니다"* 가 참이다."""
+    _save(world, store_id, [_create(MON, DAY_START, None)])
+    client = _wired_client(world)
+
+    response = client.patch(
+        f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "DELETE", "iso_weekday": MON, "at": "00:00"}]},
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_DAY_START_UNDELETABLE"
+
+
 def test_라우터가_편집을_유즈케이스까지_넘긴다(world, store_id):
     client = _wired_client(world)
     path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"
@@ -883,6 +1058,10 @@ def test_라우터가_편집을_유즈케이스까지_넘긴다(world, store_id)
         },
     )
     assert saved.status_code == 200, saved.text[:200]
+    # 대시보드 창구는 운영자 편집이다 — 세션의 회원이 행위자로 남는다.
+    assert {(c.cause, c.actor_member_id) for c in _changes(world)} == {
+        (ScheduleChangeCause.OPERATOR, MEMBER_ID)
+    }
 
     read = client.get(path)
     assert read.status_code == 200, read.text[:200]
@@ -970,7 +1149,7 @@ def test_모양_규칙_거절_문구는_사람이_읽을_한_문장이다(world,
     )
 
     message = response.json()["message"]
-    assert message == "DELETE 편집은 옮길 좌표나 설정 온도를 싣지 않습니다"
+    assert message == "DELETE 편집은 옮길 좌표나 설정 온도·메모를 싣지 않습니다"
     assert "input_value" not in message and "pydantic" not in message
 
 
@@ -1026,3 +1205,122 @@ def test_라우터가_모르는_편집_종류를_422로_막는다(world, store_i
     response = client.patch(path, json={"ops": [{"op": "REPLACE_ALL", "iso_weekday": MON, "at": "07:00"}]})
 
     assert response.status_code == 422, response.text[:200]
+
+
+# ---------------------------------------------------------------------------
+# 모바일 조회·편집 관통 — 매장 경계와 행위자는 세션이 진다
+#
+# 모바일 경로에는 매장이 없다. 유즈케이스는 받은 `store_id` 의 출처를 모르므로, 라우터가
+# 세션 밖의 값을 넘기면 남의 매장 시간표가 열린다 — 그 경계는 이 경로에서만 보인다.
+# ---------------------------------------------------------------------------
+
+
+def _mobile_client(world, session: MobileSession):
+    app = FastAPI()
+    app.include_router(api_v1_router)
+    register_error_handlers(app)
+    app.state.container = SimpleNamespace(
+        get_zone_schedule_usecase=world["get"],
+        save_zone_schedule_usecase=world["save"],
+    )
+    app.dependency_overrides[get_current_session] = lambda: session
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _owner_of(store_id: UUID) -> MobileSession:
+    return MobileSession(member_id=str(MEMBER_ID), store_id=str(store_id), store_role="owner")
+
+
+def test_모바일_라우터가_자기_매장_존_시간표를_낸다(world, store_id):
+    _save(world, store_id, [_create(MON, CLOSE), _create(MON, OPEN, 23)])
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.get(f"/api/v1/mobile/zones/{world['zone_id']}/schedule")
+
+    assert response.status_code == 200, response.text[:200]
+    data = response.json()["data"]
+    assert data["zone_id"] == str(world["zone_id"])
+    assert [(e["iso_weekday"], e["at"], e["setpoint_c"]) for e in data["entries"]] == [
+        (MON, "07:00:00", 23),
+        (MON, "20:00:00", None),
+    ]
+
+
+def test_모바일_라우터가_남의_매장_존_id_를_404로_낸다(world, store_id, fake_store_queries):
+    """남의 매장 존에 전환점이 있어도 안 보인다 — 빈 목록도 아니고 없는 존과 같은 404 다."""
+    other_store_id = uuid4()
+    fake_store_queries.stores.add(other_store_id)
+    other_zone = ZoneService(world["zone_repo"], fake_store_queries).create(other_store_id, "주방", now=NOW)
+    _save(world, other_store_id, [_create(MON, OPEN, 23)], zone_id=other_zone.id)
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.get(f"/api/v1/mobile/zones/{other_zone.id}/schedule")
+
+    assert response.status_code == 404, response.text[:200]
+    assert response.json()["code"] == "ZONE_NOT_FOUND"
+
+
+def test_모바일_라우터가_자기_매장_존_시간표를_고치고_점주_편집으로_남긴다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23},
+                {"op": "CREATE", "iso_weekday": MON, "at": "20:00"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    assert [(e["iso_weekday"], e["at"], e["setpoint_c"]) for e in response.json()["data"]["entries"]] == [
+        (MON, "07:00:00", 23),
+        (MON, "20:00:00", None),
+    ]
+    assert [(row.iso_weekday, row.at, row.setpoint_c) for row in _stored(world)] == [
+        (MON, OPEN, 23),
+        (MON, CLOSE, None),
+    ]
+    # 사장님이 앱에서 직접 고친 것이다 — 운영자 편집과 이력에서 갈려야 한다.
+    assert {(c.cause, c.actor_member_id, c.store_id) for c in _changes(world)} == {
+        (ScheduleChangeCause.OWNER, MEMBER_ID, store_id)
+    }
+
+
+def test_모바일_라우터가_남의_매장_존_편집을_404로_막고_아무것도_안_남긴다(
+    world, store_id, fake_store_queries
+):
+    other_store_id = uuid4()
+    fake_store_queries.stores.add(other_store_id)
+    other_zone = ZoneService(world["zone_repo"], fake_store_queries).create(other_store_id, "주방", now=NOW)
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{other_zone.id}/schedule",
+        json={"ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23}]},
+    )
+
+    assert response.status_code == 404, response.text[:200]
+    assert response.json()["code"] == "ZONE_NOT_FOUND"
+    assert world["schedule_repo"].schedules.get(other_zone.id, []) == []
+    assert _changes(world) == []
+
+
+def test_모바일_라우터가_모양_규칙_위반을_400으로_막고_아무것도_안_남긴다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23},
+                {"op": "DELETE", "iso_weekday": MON, "at": "20:00", "setpoint_c": 22},
+            ]
+        },
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+    assert _stored(world) == []
+    assert _changes(world) == []

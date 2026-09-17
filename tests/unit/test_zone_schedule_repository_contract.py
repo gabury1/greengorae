@@ -66,6 +66,8 @@ def _row(iso_weekday: int, at: time, setpoint_c: int | None, *, zone_id: UUID = 
         "iso_weekday": iso_weekday,
         "at": at,
         "setpoint_c": setpoint_c,
+        # 메모 칸이 없으면 행 대역이 실제 컬럼 모양과 갈리고, 복원이 대역 밑에서만 선다.
+        "memo": None,
         "updated_at": STAMP,
     }
 
@@ -359,10 +361,14 @@ class TestTheStoreBoundaryIsMandatoryAndComesFirst:
             repo.find_all(zone_id=ZONE_ID)
 
     def test_create_takes_an_entity_not_scalars(self):
-        """세울 전환점은 엔티티다 — 값 조립이 저장소로 새면 범위 규칙이 채널마다 갈린다."""
+        """세울 전환점은 엔티티다 — 값 조립이 저장소로 새면 범위 규칙이 채널마다 갈린다.
+
+        `mutate` 는 값 조립이 아니라 **존 락 뒤에 서는 자리**다(`update` 와 같은 모양) —
+        세울 값이 락 안에서 읽은 시간표에 달린 호출자가 그것을 거기서 정한다.
+        """
         for owner in (ZoneScheduleRepository, PostgresZoneScheduleRepository):
             names = [n for n in inspect.signature(owner.create).parameters if n != "self"]
-            assert names == ["store_id", "zone_id", "schedule"]
+            assert names == ["store_id", "zone_id", "schedule", "mutate"]
 
     def test_update_takes_a_callback_not_a_value(self):
         """고칠 값이 아니라 **콜백**을 받는다 — 무엇이 옳은지는 엔티티가 판정하기 때문이다.
@@ -761,7 +767,7 @@ class TestUpdateFeedsTheLockedValueToTheCallback:
 class TestTheReadSlotJoinsTheSurroundingTransaction:
     """`find_all` 이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
 
-    확장(`ExpandFeedbackUsecase`)이 여기서 읽은 목록으로 **무엇을 고칠지 정하고**, 운영자
+    확장(`ExpandFeedbackUsecase`)이 여기서 읽은 목록으로 **무엇을 고칠지 정하고**, 시간표
     편집(`SaveZoneScheduleUsecase`)은 같은 경계 안에서 방금 쓴 것을 되읽어 응답에 싣는다.
     읽기와 쓰기가 다른 트랜잭션이면 쓰기 셋이 잡는 존 락은 쓰기만 줄 세우고, 줄 뒤에서
     깨어난 판정은 그 사이에 저장된 남의 저장을 못 본 채 고칠 좌표를 고른다.

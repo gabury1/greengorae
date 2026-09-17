@@ -135,5 +135,9 @@ class StoreQueries(Protocol):
 
         페어링된 SENSOR_NODE(nodes.aircon_id) 기준 — 리딩 없는 에어컨도 포함(latest_* None).
         매장이 없거나 ACTIVE 에어컨이 없으면 빈 리스트다.
+
+        배정 구역(`zone_id`)도 함께 온다 — 미배정 에어컨은 `None` 이다. 구역 대표 온도가
+        이 결과를 구역으로 묶어 내므로(`ListZonesUsecase`), 구현체는 이 값을 **같은 문장**
+        으로 실어라. 구역마다 따로 묻는 조회를 열면 그 수가 화면이 그리는 구역 수만큼 는다.
         """
         ...

@@ -167,7 +167,7 @@ def _change(
     )
 
 
-_ALL_SLOTS = ["record", "find_by_group", "find_latest_group"]
+_ALL_SLOTS = ["record", "find_by_group", "find_latest_group", "find_last_feedback_adjusted_at"]
 
 
 class TestSlotSetIsExactlyTheContract:
@@ -242,6 +242,7 @@ class TestArgumentsAreKeywordOnlyAndTheBoundaryIsPerSlot:
             ("record", ["changes"]),
             ("find_by_group", ["store_id", "group_id"]),
             ("find_latest_group", ["zone_id"]),
+            ("find_last_feedback_adjusted_at", ["zone_id"]),
         ],
     )
     def test_every_argument_is_keyword_only_without_a_default(self, owner, slot, names):
@@ -269,6 +270,7 @@ class TestArgumentsAreKeywordOnlyAndTheBoundaryIsPerSlot:
         for owner in (ZoneScheduleChangeRepository, PostgresZoneScheduleChangeRepository):
             assert "store_id" in inspect.signature(owner.find_by_group).parameters
             assert "store_id" not in inspect.signature(owner.find_latest_group).parameters
+            assert "store_id" not in inspect.signature(owner.find_last_feedback_adjusted_at).parameters
             assert "store_id" not in inspect.signature(owner.record).parameters
 
     def test_calling_positionally_is_a_runtime_error(self):
@@ -426,13 +428,50 @@ class TestTheLatestGroupIsOneStatement:
         assert len(factory.opened) == 1
 
 
+class TestTheFeedbackCooldownMaterialIsATimeNotAGroup:
+    """쿨다운이 묻는 것은 묶음이 아니라 **시각 하나**다 — 슬롯도 그만큼만 연다."""
+
+    def test_it_counts_only_the_feedback_causes(self):
+        """어휘 다섯 중 둘(`FEEDBACK`·`FEEDBACK_EXPAND`)만 술어에 실린다.
+
+        운영자·점주가 편집 창구로 고친 것과 이관이 깐 것은 사장님이 누른 적이 없어 기다릴
+        근거가 없다(`FeedbackGuardService` 모듈 docstring).
+        """
+        repo, factory = _repo([_row()])
+        repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID)
+        # 확장 바인딩이라 값이 목록 하나로 실린다 — 문장 문자열에는 안 남는다.
+        bound = factory.compiled[0].params
+        counted = [value for key, value in bound.items() if key.startswith("cause")]
+        assert counted == [[ScheduleChangeCause.FEEDBACK.value, ScheduleChangeCause.FEEDBACK_EXPAND.value]]
+
+    def test_it_takes_the_newest_one_in_a_single_statement(self):
+        repo, factory = _repo([_row()])
+        repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID)
+        assert len(factory.statements) == 1, f"문장이 하나가 아니다 — {factory.statements}"
+        statement = factory.statements[0]
+        assert "zone_schedule_changes.zone_id = " in statement
+        assert "ORDER BY zone_schedule_changes.created_at DESC" in statement, (
+            "방향이 뒤집히면 그 존의 **첫** 조정으로 쿨다운을 잰다"
+        )
+        assert "LIMIT" in statement
+
+    def test_it_does_not_hand_back_the_group(self):
+        """묶음째 내면 부르는 쪽이 목록을 걸러 답하게 되고, 그 자리가 이 판에서 샜던 곳이다."""
+        repo, _ = _repo([_row()])
+        assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) == NOW
+
+    def test_a_zone_without_feedback_history_is_none(self):
+        repo, _ = _repo()
+        assert repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID) is None
+
+
 class TestTheReadSlotsJoinTheSurroundingTransaction:
-    """조회 슬롯 둘이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
+    """조회 슬롯 셋이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
 
     확장(`ExpandFeedbackUsecase`)이 `find_by_group` 으로 번지게 할 묶음을 읽고,
-    `find_latest_group` 으로 *"아직 그 존의 마지막 묶음인가"* 를 되묻는다(연타 방지도 같은
-    슬롯이다 — `CreateFeedbackUsecase` 의 쿨다운). 그 두 읽기가 락 밖이면 락은 쓰기만 줄
-    세우고 판정은 낡은 채다.
+    `find_latest_group` 으로 *"아직 그 존의 마지막 묶음인가"* 를 되묻는다. 피드백 접수
+    (`CreateFeedbackUsecase`)는 `find_last_feedback_adjusted_at` 으로 연타를 잰다. 그
+    읽기들이 락 밖이면 락은 쓰기만 줄 세우고 판정은 낡은 채다.
 
     **경계 밖 호출자의 동작은 안 바뀐다** — 그때는 `read_tx()` 가 자기 세션을 연다.
     """
@@ -442,6 +481,7 @@ class TestTheReadSlotsJoinTheSurroundingTransaction:
         with write_tx(factory):
             repo.find_by_group(store_id=STORE_ID, group_id=GROUP_ID)
             repo.find_latest_group(zone_id=ZONE_ID)
+            repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID)
         assert len(factory.opened) == 1, (
             "조회가 자기 세션을 열었다 — 확장의 판정과 쓰기가 두 트랜잭션으로 갈린다"
         )
@@ -450,4 +490,5 @@ class TestTheReadSlotsJoinTheSurroundingTransaction:
         repo, factory = _repo()
         repo.find_by_group(store_id=STORE_ID, group_id=GROUP_ID)
         repo.find_latest_group(zone_id=ZONE_ID)
-        assert len(factory.opened) == 2, "경계 밖인데 슬롯들이 세션을 나눠 썼다"
+        repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID)
+        assert len(factory.opened) == 3, "경계 밖인데 슬롯들이 세션을 나눠 썼다"

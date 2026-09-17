@@ -9,18 +9,17 @@
 기준으로 5분을 세면 매번 `07:02:13` 같은 자리에서 깨어나 전환이 최대 한 주기만큼 늦고
 그 지연이 재기동마다 달라진다. 경계에 붙이면 지연이 늘 같은 모양이다.
 
-**자고 나서 일한다 — 기동하자마자 한 번 돌지 않는다.** 첫 틱이 다음 경계에 서므로 그 창은
-언제나 온전한 한 주기이고, 기동 중에 지나간 전환점도 그 창 안에 있으면 함께 나간다.
-반대로 한 경계 안에서 두 번 기동해도 각 프로세스가 보는 창은 경계로 잘려 있어 같은
-전환점을 두 번 쏘지 않는다.
+**자고 나서 일한다 — 기동하자마자 한 번 돌지 않는다.** 첫 틱이 다음 경계에 서므로 기동
+시각이 발사 시각을 흔들지 않고, 기동 중에 지나간 전환점도 다음 경계가 지금 값으로 다시
+말한다.
 
-NOTE **틱이 돈다고 IR 이 나가는 것은 아니다.** 발사에는 매장·존 상태와 시간표·운영 모드
-넷이 다 서야 하고, 그 사슬과 오늘의 실측은 `DispatchZoneScheduleUsecase` 모듈 docstring 에
+NOTE **틱이 돈다고 IR 이 나가는 것은 아니다.** 발사에는 매장 상태·존 상태·운영 모드 셋이
+다 서야 하고, 그 사슬과 오늘의 실측은 `DispatchZoneScheduleUsecase` 모듈 docstring 에
 있다. 로그에 `zone_schedule_tick` 은 찍히는데 명령이 0이면 거기부터 본다.
 
-NOTE **틱을 건너뛰는 것을 따라잡지 않는다.** 한 번 도는 데 한 주기보다 오래 걸리면 그
-다음 경계는 지나가 버리고, 그 사이의 전환점은 영영 안 나간다. 유즈케이스가 *"직전 창"* 만
-보기 때문이고 그것이 재단언하지 않기로 한 결정의 대가다(그 파일 모듈 docstring).
+NOTE **틱을 건너뛰어도 따라잡을 것이 없다.** 한 번 도는 데 한 주기보다 오래 걸려 다음
+경계가 지나가도, 그 다음 틱이 그때의 지배 설정값을 다시 쏜다 — 유즈케이스가 매 틱 재단언하기
+때문이다(그 파일 모듈 docstring). 늦어지는 것은 값이 제자리로 돌아오는 시각뿐이다.
 """
 
 import asyncio
@@ -77,10 +76,9 @@ class ZoneScheduleTick:
                     "event": "zone_schedule_tick_complete",
                     "log_group": "control",
                     "payload": {
-                        "window_start": result.window_start.isoformat(),
-                        "window_end": result.window_end.isoformat(),
+                        "tick_at": result.tick_at.isoformat(),
                         "zones_examined": result.zones_examined,
-                        "switches_found": result.switches_found,
+                        "zones_dispatched": result.zones_dispatched,
                         "zones_skipped_manual": result.zones_skipped_manual,
                         "commands_published": result.commands_published,
                         "commands_failed": result.commands_failed,
@@ -93,7 +91,7 @@ class ZoneScheduleTick:
     def _seconds_until_next_boundary(self, now: datetime) -> float:
         """다음 경계까지 남은 초 — **경계 정각이면 0 이 아니라 한 주기**다.
 
-        0 을 내면 같은 경계에서 곧바로 다시 깨어나 한 창을 두 번 보게 되고, 시계가 그 초에
+        0 을 내면 같은 경계에서 곧바로 다시 깨어나 한 경계를 두 번 돌게 되고, 시계가 그 초에
         머무는 동안 루프가 쉬지 않는다. 나머지가 0 일 때 `주기 - 0` 이 이미 한 주기라
         갈래를 따로 두지 않는다 — 옛 판본에는 `if remainder else` 갈래가 있었는데 두 갈래가
         같은 값을 내는 죽은 조건이었다(2026-08-26 뮤테이션에서 드러났다).

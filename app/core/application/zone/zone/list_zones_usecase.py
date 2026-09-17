@@ -1,19 +1,36 @@
-"""application · Usecase — 매장의 존 목록(각 존의 배정 에어컨·운영 모드 포함)을 조회한다."""
+"""application · Usecase — 매장의 존 목록(각 존의 배정 에어컨·운영 모드 포함)을 조회한다.
 
-from datetime import datetime
+**채널이 둘이고 유즈케이스는 하나다.** 대시보드와 점주 앱이 같은 목록을 읽는데 이
+유즈케이스는 세션을 아예 모르므로(`execute(store_id)`) 채널마다 다시 세우지 않는다 —
+매장 경계는 각 라우터가 진다. 대신 **나가는 모양은 갈린다**: 점주 앱은 IR 프로토콜 같은
+설치·운영자 값을 받지 않으므로 좁힌 한 벌(`MobileZoneListResult`)이 이 파일에 함께 산다.
+둘을 함께 두는 것은 존 필드가 하나 늘 때 짝을 한 파일에서 보게 하기 위해서다.
+"""
+
+from datetime import datetime, time
 from typing import Callable
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.common.clock import utc_now
+from app.common.clock import to_kst, utc_now
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
+from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
-from app.core.ports.contracts.zone import ZoneWithModeView
+from app.core.ports.contracts.store import StoreAirconSnapshotView
+from app.core.ports.contracts.zone import ZoneScheduleRunView, ZoneWithModeView
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
+from app.core.ports.queries.zone_schedule_queries import ZoneScheduleQueries
+
+
+# 대표 온도를 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
+# 남긴다 — 더 내면 화면에 `24.333333` 이 뜨고, 덜 내면 존 사이 차이가 뭉개진다.
+TEMPERATURE_DECIMALS = 1
 
 
 class ZoneModeBadgeResult(BaseModel):
@@ -61,11 +78,44 @@ class ZoneListItemResult(BaseModel):
     # 공유 위험이 없다(`ZoneDetailResult.aircons` 와 같은 자리).
     aircons: list[AirconDetailResult] = []
     operation_mode: ZoneModeBadgeResult  # 모드 배지. 모드를 모르는 존은 없다(기본값이 `AUTO`)
+    # 존 대표 온도(℃) — 배정 에어컨의 stale 아닌 최신 리딩들의 산술 평균이다. 잴 값이 하나도
+    # 없으면 `None` 이고, 화면은 그 자리에 `--` 를 그린다.
+    #
+    # **직렬화에서 뺀다(`exclude=True`).** 이 타입은 대시보드 창구가 응답 본문으로 그대로
+    # 내보내는 모양이라(`list_zones` 는 `response_model` 없이 이것을 흘린다), 실리는 순간
+    # 그쪽 계약이 바뀐다. 이 값을 그리는 화면은 점주 앱뿐이므로, 모바일 갈래가 속성으로
+    # 읽어 자기 칸(`MobileZoneListItemResult.temperature_c`)에 옮겨 담는다.
+    temperature_c: float | None = Field(default=None, exclude=True)
+    # 지금 도는 시간표 구간의 설정 온도(℃). `None` 은 *"지금은 냉방을 안 하는 구간"* 이다.
+    # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
+    setpoint_c: int | None = Field(default=None, exclude=True)
+    # 그 요일에 올 다음 전환점의 시각(매장 벽시계). `None` 은 *"그 요일 끝까지 안 바뀜"* 이다.
+    # 역시 직렬화에서 뺀다 — 점주 앱 갈래만 이 값을 그린다.
+    next_switch_at: time | None = Field(default=None, exclude=True)
 
     @classmethod
-    def of(cls, detail: ZoneDetailResult, badge: ZoneModeBadgeResult) -> "ZoneListItemResult":
-        """존 상세와 배지를 한 줄로 합친다."""
-        return cls(zone=detail.zone, aircons=detail.aircons, operation_mode=badge)
+    def of(
+        cls,
+        detail: ZoneDetailResult,
+        badge: ZoneModeBadgeResult,
+        *,
+        temperature_c: float | None,
+        setpoint_c: int | None,
+        next_switch_at: time | None,
+    ) -> "ZoneListItemResult":
+        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 셋을 한 줄로 합친다.
+
+        **값 셋은 키워드로 받는다** — 전부 `Optional` 이라 위치로 세면 순서가 어긋나도
+        타입이 안 걸러 준다(온도와 설정값이 자리를 바꾸면 화면만 이상해진다).
+        """
+        return cls(
+            zone=detail.zone,
+            aircons=detail.aircons,
+            operation_mode=badge,
+            temperature_c=temperature_c,
+            setpoint_c=setpoint_c,
+            next_switch_at=next_switch_at,
+        )
 
 
 class ZoneListResult(BaseModel):
@@ -89,6 +139,120 @@ class ZoneListResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     items: list[ZoneListItemResult]  # 매장의 존 전부. 없으면 빈 리스트
+    # 어느 존에도 안 걸린 매장 에어컨 대수. 존 줄이 아니라 **목록 전체에 하나** 붙는 값이라
+    # 봉투가 든다. 재료는 대표 온도와 같은 조회라 문장이 하나도 안 는다.
+    #
+    # **직렬화에서 뺀다(`exclude=True`).** 근거는 `ZoneListItemResult.temperature_c` 와
+    # 같다 — 이 타입이 대시보드 응답 본문 그 자체라, 실리는 순간 그쪽 계약이 바뀐다.
+    unassigned_aircon_count: int = Field(default=0, exclude=True)
+
+
+class MobileZoneAirconResult(BaseModel):
+    """존 한 줄에 딸려 나가는 에어컨 — 점주 앱이 *"이 존에 무엇이 걸려 있나"* 를 읽는 둘뿐.
+
+    `AirconDetailResult` 를 빌려 쓰지 않는다. 저쪽은 `protocol`(IR 프로토콜 이름) ·
+    `brand` · `rated_kw` 처럼 설치·운영자 관심사를 싣는데, 점주 앱에는 그것을 읽는 화면이
+    없다(Result 규율 §2 *"소비자가 필요로 하는 것만 담는다"*). 한번 나가면 되무를 수 없는
+    외부 계약이라 안 내보내는 쪽이 기본이다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID  # 에어컨 uuid7
+    name: str  # 매장이 부르는 말. 매장 안에서 유일하다(`uq_aircons_store_id_name`)
+
+    @classmethod
+    def of(cls, aircon: AirconDetailResult) -> "MobileZoneAirconResult":
+        """채널을 모르는 에어컨 모양에서 점주 앱이 받을 둘만 골라 옮긴다."""
+        return cls(id=aircon.id, name=aircon.name)
+
+
+class MobileZoneListItemResult(BaseModel):
+    """점주 앱 존 목록 한 줄 — 존 하나와 배정 에어컨 이름, 그리고 모드 배지.
+
+    대시보드 한 줄(`ZoneListItemResult`)과 갈리는 자리 셋이다. 존을 `zone` 봉투로 한 겹
+    싸지 않고 펴서 들고, `store_id`·`created_at`·`updated_at` 을 안 싣고, 에어컨을 얇은
+    모양으로 든다 — 매장은 세션이 이미 정하고 나머지는 앱에 읽는 화면이 없다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID  # 존 uuid7. 앱이 피드백·모드 전환 경로에 실을 값이 이것이다
+    name: str  # 매장이 부르는 말. 운영 중인 존끼리는 매장 안에서 유일하다
+    # `ACTIVE`(제어 대상) 또는 `INACTIVE`(접힌 존). 접힌 존도 목록에 함께 나가므로
+    # 거르려면 읽는 쪽이 이 값으로 판정한다(`ListZonesUsecase.execute` Returns 절).
+    status: ZoneStatus
+    # 배정 0대인 존도 유효 → 가변 기본값이지만 pydantic 이 인스턴스마다 새 리스트를 만들어
+    # 공유 위험이 없다(`ZoneListItemResult.aircons` 와 같은 자리).
+    aircons: list[MobileZoneAirconResult] = []
+    # 모드 배지. 대시보드와 **같은 타입을 쓴다** — 이미 얇고(모드·시작·복귀 셋), 두 채널이
+    # 같은 배지를 그린다. 모드를 모르는 존은 없다(기본값이 `AUTO`).
+    operation_mode: ZoneModeBadgeResult
+    # 존 대표 온도(℃). 잴 값이 하나도 없으면 `None` 이고 앱이 그 자리에 `--` 를 그린다 —
+    # 0.0 으로 위장하지 않는다(그건 "영하에 가까운 실측"과 구분이 안 된다).
+    # **대시보드 한 줄에는 이 칸이 없다** — 그쪽 응답 계약을 안 건드리기로 한 자리다
+    # (`ZoneListItemResult.temperature_c` 의 `exclude`).
+    temperature_c: float | None = None
+    # 지금 도는 시간표 구간의 설정 온도(℃) — 홈 B 의 *"지금 26℃로 돌고 있어요"* 가 이 값이다.
+    # **`None` 은 "지금은 냉방을 안 하는 구간"** 이고, 앱은 그때 그 줄을 *"지금은 꺼져
+    # 있어요"* 로 바꿔 그린다. 아래 칸이 비는 것과 뜻이 다르다.
+    setpoint_c: int | None = None
+    # 그 요일에 올 다음 전환점의 시각 — *"오후 10시에 꺼져요"* 가 이 값이다. 매장
+    # 벽시계(KST)의 시각이고 날짜가 안 붙는다(전환점은 요일에 매인 값이다).
+    #
+    # **`None` 은 "그 요일 끝까지 안 바뀜"** 이다 — 위 칸이 비는 것(지금 꺼짐)과 뜻이
+    # 다르므로 한 칸으로 합치지 않는다. 자정을 넘겨 찾지 않는다.
+    next_switch_at: time | None = None
+
+    @classmethod
+    def of(cls, item: ZoneListItemResult) -> "MobileZoneListItemResult":
+        """채널을 모르는 한 줄에서 점주 앱이 받을 것만 골라 옮긴다."""
+        return cls(
+            id=item.zone.id,
+            name=item.zone.name,
+            status=item.zone.status,
+            aircons=[MobileZoneAirconResult.of(aircon) for aircon in item.aircons],
+            operation_mode=item.operation_mode,
+            temperature_c=item.temperature_c,
+            setpoint_c=item.setpoint_c,
+            next_switch_at=item.next_switch_at,
+        )
+
+
+class MobileZoneListResult(BaseModel):
+    """점주 앱 존 목록이 응용을 떠나는 모양 — `ZoneListResult` 를 채널에 맞게 좁힌 것.
+
+    NOTE **유즈케이스가 이것을 돌려주지 않는다.** `ListZonesUsecase` 는 채널을 모르는 한
+    벌(`ZoneListResult`)만 내고, 모바일 라우터가 그것을 이 타입의 `of` 로 접어 내보낸다.
+    새 유즈케이스를 안 세우는 것은 조회 갈래가 두 채널에서 차이가 0이기 때문이고
+    (`execute(store_id)` 가 세션을 아예 모른다), 그래도 모양을 좁히는 것은 `protocol` 이
+    점주 앱에 나갈 값이 아니어서다. 접는 코드가 응용층에 남아 있어야 라우터가 필드를 손으로
+    옮겨 담지 않는다 — 그 규율은 `mobile_router` 모듈 docstring 이 진다.
+
+    NOTE `total` 을 두지 않는 이유는 `ZoneListResult` 와 같다 — 이 조회에는 잘림이 없어
+    그 값이 늘 `len(items)` 와 같다.
+    """
+
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 그대로 통과시킨다.
+    model_config = ConfigDict(frozen=True)
+
+    items: list[MobileZoneListItemResult]  # 매장의 존 전부. 없으면 빈 리스트
+    # 어느 존에도 안 걸린 매장 에어컨 대수 — 앱이 *"구역에 없는 에어컨 N대"* 한 줄을 그리고
+    # **0이면 그 줄을 감춘다.** 늘 0인 값이 아니다: 새로 등록된 에어컨은 예외 없이 미배정으로
+    # 태어나고(팩토리 둘 `Aircon.register`·`Aircon.register_as_submitted` 가 `zone_id` 를
+    # 받지도 세우지도 않는다), 배정 해제와 존 삭제로도 생긴다.
+    #
+    # **대시보드 응답에는 이 칸이 없다** — `ZoneListResult.unassigned_aircon_count` 의
+    # `exclude` 가 그 자리를 막는다.
+    unassigned_aircon_count: int
+
+    @classmethod
+    def of(cls, result: ZoneListResult) -> "MobileZoneListResult":
+        """채널을 모르는 목록을 점주 앱 모양으로 접는다."""
+        return cls(
+            items=[MobileZoneListItemResult.of(item) for item in result.items],
+            unassigned_aircon_count=result.unassigned_aircon_count,
+        )
 
 
 class ListZonesUsecase:
@@ -98,6 +262,8 @@ class ListZonesUsecase:
         self,
         zone_queries: ZoneQueries,
         zone_mode_queries: ZoneModeQueries,
+        store_queries: StoreQueries,
+        zone_schedule_queries: ZoneScheduleQueries,
         zone_mode_service: ZoneModeService,
         clock: Callable[[], datetime] = utc_now,
     ):
@@ -109,6 +275,16 @@ class ListZonesUsecase:
         # 에 얹으면 import-linter 독립성 계약 노드 하나가 두 축을 함께 뜻하게 된다.
         self.zone_queries = zone_queries
         self.zone_mode_queries = zone_mode_queries
+        # 대표 온도와 구역 미배정 대수의 재료는 **에어컨별 최신 리딩**이라 매장 축 조회에서
+        # 온다(한 문장을 둘이 나눠 쓴다). 존 축 포트에
+        # 얹지 않은 것은 그 리딩이 존이 아니라 에어컨에 달려 있어서고(`aircons.zone_id` 로
+        # 묶는다), 이 조회가 이미 매장 전체를 한 번에 내므로 존마다 묻는 자리가 안 생긴다.
+        self.store_queries = store_queries
+        # 시간표 축도 **조회 포트**로 받는다 — 정본 포트(`ZoneScheduleRepository`)를 지나는
+        # 도메인 서비스(`ZoneScheduleService`)는 존 하나씩 읽으므로 목록에서 쓰면 N+1 이고,
+        # 그 N 은 화면이 그리는 존 수 그대로다. 그 포트가 존별 판정을 매장 단위 문장으로
+        # 내려 둔 것이 이 조회다(`ZoneScheduleQueries` 모듈 docstring).
+        self.zone_schedule_queries = zone_schedule_queries
         # 판정도 함께 받는다 — 조회에 없는 존의 배지를 그 판정에게 물어 받는다(`_badge`).
         self.zone_mode_service = zone_mode_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
@@ -122,7 +298,11 @@ class ListZonesUsecase:
         2. 매장의 존을 배정 에어컨까지 묶어 조회한다.
         3. 같은 매장의 존별 현재 모드를 **한 번에** 조회해 존 축으로 접는다 — 존마다
            물으면 N+1 이고 그 N 은 화면이 그리는 존 수 그대로다.
-        4. 하나씩 결과 타입으로 옮겨 봉투에 담는다.
+        4. 같은 매장의 에어컨별 최신 리딩을 **한 번에** 조회한다 — 존별 대표 온도와 구역
+           미배정 대수가 이 한 목록에서 나온다.
+        5. 그 시각을 매장 벽시계로 접어(`to_kst`) 존별 지금 구간·다음 전환을 **한 번에**
+           조회한다 — 요일과 시각이 판정 좌표라 UTC 로 물으면 자정 언저리에 하루가 어긋난다.
+        6. 하나씩 결과 타입으로 옮겨 봉투에 담고, 봉투에 미배정 대수를 함께 싣는다.
 
         존이 없는 매장은 빈 목록이다 — 정상이라 예외로 올리지 않는다. **없는 매장도 빈
         목록**이다: 존재 판정은 조회 갈래의 일이 아니다(`ZoneQueries` 계약).
@@ -130,11 +310,22 @@ class ListZonesUsecase:
         접힌(INACTIVE) 존도 함께 나간다. 거르는 축을 안 여는 것은 오늘 거르는 화면이 없어서고,
         읽는 쪽이 빼려면 `status` 로 판정한다.
 
+        대표 온도는 배정 에어컨의 **stale 아닌** 최신 리딩들의 산술 평균이고 소수 첫째
+        자리에서 반올림한다. 셀 것이 하나도 없는 존은 `None` 이다 — 화면이 `--` 를 그린다.
+
+        설정값과 다음 전환은 **비는 뜻이 서로 다르다.** `setpoint_c` 가 비면 *"지금은 냉방을
+        안 하는 구간"* 이고, `next_switch_at` 이 비면 *"그 요일 끝까지 안 바뀜"* 이다 — 한
+        줄에서 둘 다 빌 수 있고 그것도 정상이다(시간표를 아직 안 짠 존).
+
+        구역 미배정 대수는 존 줄이 아니라 **봉투**에 실린다 — 어느 존에도 안 걸린 에어컨은
+        그릴 줄이 없어서다. 배정이 다 끝난 매장은 0 이고, 그것도 정상이다.
+
         Args:
             store_id: 목록의 경계가 되는 매장.
 
         Returns:
-            존 상세와 모드 배지를 담은 봉투. `items` 의 정렬은 생성순이다 — 정하는 것은
+            존 상세와 모드 배지, 그리고 구역 미배정 에어컨 대수를 담은 봉투.
+            `items` 의 정렬은 생성순이다 — 정하는 것은
             조회 어댑터 `PostgresZoneQueries.find_zones_with_aircons` 이고(`zones.created_at`
             오름차순), 이 유즈케이스는 `ZoneRepository` 를 아예 안 만진다.
         """
@@ -144,12 +335,74 @@ class ListZonesUsecase:
             view.zone_id: ZoneModeBadgeResult.of(view)
             for view in self.zone_mode_queries.find_modes_by_store(store_id=store_id, now=now)
         }
+        # 이 목록을 **여기서 한 번** 읽는다 — 대표 온도와 미배정 대수가 같은 재료를 쓰므로
+        # 각자 읽게 두면 같은 화면을 그리는 데 문장이 둘이 된다.
+        snapshots = self.store_queries.list_store_aircon_snapshots(str(store_id))
+        temperatures = self._temperatures(snapshots, now)
+        runs = self._runs(store_id, now)
+        items: list[ZoneListItemResult] = []
+        for view in views:
+            # 시간표가 빈 존은 키가 없다 — 그 존의 답은 *"지금 꺼짐 · 다음 전환 없음"* 이라
+            # 두 칸이 모두 빈 줄과 같다(그 계약은 `ZoneScheduleQueries` 가 든다).
+            run = runs.get(view.zone.id)
+            items.append(
+                ZoneListItemResult.of(
+                    ZoneDetailResult.of(view),
+                    self._badge(badges, view.zone.id, now),
+                    temperature_c=temperatures.get(view.zone.id),
+                    setpoint_c=run.setpoint_c if run is not None else None,
+                    next_switch_at=run.next_switch_at if run is not None else None,
+                )
+            )
         return ZoneListResult(
-            items=[
-                ZoneListItemResult.of(ZoneDetailResult.of(view), self._badge(badges, view.zone.id, now))
-                for view in views
-            ]
+            items=items,
+            # 미배정은 같은 목록을 한 번 더 훑어 센다 — 존 축으로 접지 않는 값이라
+            # `_temperatures` 에 얹으면 그 함수가 두 가지를 돌려주게 된다.
+            unassigned_aircon_count=sum(1 for snapshot in snapshots if snapshot.zone_id is None),
         )
+
+    def _temperatures(self, snapshots: list[StoreAirconSnapshotView], now: datetime) -> dict[UUID, float]:
+        """존별 대표 온도 — 이미 읽어 둔 매장 에어컨 리딩을 존 축으로 접는다.
+
+        본문에 두지 않고 갈라 둔 것은 `execute` 의 조립 식이 읽히지 않게 되기 때문이다.
+        조회를 안 내고 **읽은 것을 받는** 것은 미배정 대수가 같은 목록을 쓰기 때문이다.
+        잴 값이 하나도 없는 존은 **키가 아예 없다** — 부르는 쪽이 `get` 으로 `None` 을 받아
+        그 자리를 비운다. 여기서 `None` 을 담으면 "0대"와 "평균 미상"이 같은 모양이 된다.
+        """
+        readings: dict[UUID, list[float]] = {}
+        for snapshot in snapshots:
+            # 미배정 에어컨(`zone_id` 없음)과 온도가 없는 에어컨은 셈에서 빠진다.
+            if snapshot.zone_id is None or snapshot.latest_temperature_c is None:
+                continue
+            # 오래된 리딩은 빼고 센다 — 임계의 정본은 도메인이고(`SensorReading.STALE_AFTER`),
+            # 판정 시각은 `execute` 가 쥔 것을 그대로 받는다. 여기서 다시 읽으면 배지와
+            # 온도가 한 목록 안에서 다른 시각을 본다.
+            if SensorReading.judge_stale(
+                snapshot.latest_sensor_seen_at, now, stale_after=SensorReading.STALE_AFTER
+            ):
+                continue
+            readings.setdefault(UUID(snapshot.zone_id), []).append(snapshot.latest_temperature_c)
+        return {
+            zone_id: round(sum(values) / len(values), TEMPERATURE_DECIMALS)
+            for zone_id, values in readings.items()
+        }
+
+    def _runs(self, store_id: UUID, now: datetime) -> dict[UUID, ZoneScheduleRunView]:
+        """존별 지금 구간 — 매장 시간표를 한 번 읽어 존 축으로 접는다. KST 로 접는 자리다.
+
+        갈라 둔 것은 `execute` 의 조립부에 시간대 변환이 섞이면 그 식이 안 읽히기 때문이다.
+        시각은 `execute` 가 쥔 것을 그대로 받는다 — 여기서 다시 읽으면 배지·대표 온도와
+        한 목록 안에서 다른 시각을 본다.
+        """
+        # 앱 시계는 UTC 고 전환점 좌표는 매장 벽시계다 — `ZoneInfo` 를 여는 파일은
+        # `app.common.clock` 하나뿐이라 그 변환을 빌려 쓴다(그 모듈 §8).
+        wall = to_kst(now)
+        return {
+            view.zone_id: view
+            for view in self.zone_schedule_queries.find_runs_by_store(
+                store_id=store_id, iso_weekday=wall.isoweekday(), at=wall.time()
+            )
+        }
 
     def _badge(
         self, badges: dict[UUID, ZoneModeBadgeResult], zone_id: UUID, now: datetime

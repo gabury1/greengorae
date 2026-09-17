@@ -50,11 +50,7 @@ class PostgresFeedbackRepository(FeedbackRepository):
                     # 아래 RETURNING 이 DB 가 찍은 값을 되읽어 반환 엔티티를 세우므로,
                     # 입력 엔티티와 반환 엔티티의 `created_at` 이 다를 수 있다 —
                     # 정본은 반환값이다. 이 비대칭을 없애려고 `created_at=feedback.created_at`
-                    # 을 넣지 마라. clock 규약 §4 의 (a)·(b) 를 둘 다 어긴다:
-                    #   (a) `postgres_store_queries` 의 `latest_pause` 가 이 컬럼을
-                    #       `>= now() - make_interval(…분)` 으로 DB 시계와 **직접 비교**
-                    #       한다 — 앱 시계를 섞으면 skew 만큼 "자동제어 중지 창"이
-                    #       늘거나 준다.
+                    # 을 넣지 마라. clock 규약 §4 의 (b) 를 어긴다:
                     #   (b) `postgres_feedback_queries` 가 이 컬럼과
                     #       `device_commands.created_at` 을 `union_all` 한 뒤
                     #       `order_by(created_at desc)` + 커서로 자른다 — 한쪽만 앱

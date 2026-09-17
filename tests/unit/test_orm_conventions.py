@@ -1887,7 +1887,17 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 빠지면 남의 매장 존의 전환점을 세우고 고치고 지운다. 어댑터의 `_lock_zone` 은 그 조인을
 # 실제로 내는 사설 헬퍼인데 이름이 밑줄로 시작해 스캔 밖이다 — 그 자리를 재는 것은
 # `tests/unit/test_zone_schedule_repository_contract.py` 다.
-_EXPECTED_BOUNDARY_SLOTS = 55
+# 2026-09-15: 55 → 56. 매장 단위 시간표 조회 어댑터
+# (`PostgresZoneScheduleQueries.find_runs_by_store`)가 섰다. 포트 쪽은 스캔 밖이다 —
+# 이 스캐너가 `ports/queries/` 를 아직 안 본다(`ZoneQueries` 모듈 docstring 의 같은 이유).
+# 경계가 맨 앞인 것이 여기서도 실해다: 시간표 표에 `store_id` 가 없어(D3) 경계가 `zones`
+# 조인으로만 걸리고, 인자가 빠지면 남의 매장 존의 설정값이 화면에 딸려 나간다.
+# 2026-09-15: 56 → 57. 구역 실측 시계열 조회 어댑터
+# (`PostgresReadingSeriesQueries.find_zone_reading_buckets`)가 섰다. 포트 쪽은 스캔 밖이다 —
+# 이 스캐너가 `ports/queries/` 를 아직 안 본다(바로 위 항목과 같은 자리).
+# 경계가 맨 앞인 것이 여기서도 실해다: 리딩 표에 매장 컬럼이 없어 경계가 `aircons` 조인으로만
+# 걸리고, 인자가 빠지면 남의 매장 구역의 실측이 그래프로 딸려 나간다.
+_EXPECTED_BOUNDARY_SLOTS = 57
 
 
 def test_the_boundary_argument_comes_first() -> None:

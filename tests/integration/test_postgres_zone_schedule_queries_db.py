@@ -1,0 +1,187 @@
+"""매장 단위 시간표 조회(`ZoneScheduleQueries`) 실 DB 통합 테스트.
+
+단위 테스트는 창구 쪽 대역(`tests/unit/test_zone_usecases.py`)이라 *"두 칸이 언제 비는가"*
+까지만 본다 — `DISTINCT ON` 이 존마다 **어느 행**을 남기는지, 두 문장의 정렬 방향이 서로
+반대인 것이 실제로 *"앞선 마지막"* 과 *"뒤따르는 첫"* 을 내는지, 매장 경계가 조인으로만
+걸리는지는 그 그물 밖이다. 이 파일이 그 자리를 맡는다. 로컬 Postgres 가 떠 있을 때만 실행
+— 없으면 skip. 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
+
+이 조회에서만 재야 하는 것이 넷이다.
+
+- **존 N개가 한 번에 나온다.** 이 슬롯의 존재 이유가 그것이다(존마다 `ZoneScheduleService`
+  를 부르면 N+1). 존이 여럿인 채로 한 번 물어 각자 제 답을 들고 나오는지를 잰다.
+- **`DISTINCT ON` 의 정렬이 곧 답이다.** 방향이 뒤집혀도 문장은 유효하고 결과도 그럴듯해서,
+  같은 존 같은 요일에 전환점이 여럿 쌓인 상태라야 갈린다.
+- **경계 두 개가 서로 다르다.** 지금 구간은 `at` 을 포함하고 다음 전환은 배제한다 —
+  전환점 위에 정확히 선 시각에서만 갈린다.
+- **경계가 조인으로만 걸린다.** `zone_schedules` 에 `store_id` 컬럼이 없어서(D3) 매장
+  술어가 `zones` 를 지난다 — 조인이 빠져도 SQL 은 유효하고 결과만 틀린다.
+
+NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 붙은 DB 에서 이 파일이
+**조용히 skip** 되면 새 조회 구현이 검증 0 인 채로 초록이 된다.
+"""
+
+from __future__ import annotations
+
+from datetime import time
+from uuid import UUID
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
+
+from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
+    PostgresZoneScheduleQueries,
+)
+
+from tests.integration.conftest import DB_URL, make_integration_engine
+
+
+# 이 파일 전용 id 블록. `_cleanup` 을 이 값들로 좁혀 형제 파일의 행을 안 건드린다
+# (`tests/integration/conftest.py` 의 DB_URL 주석 — 병렬의 실제 경계는 DB 다).
+STORE_ID = UUID("019701ce-0000-7000-8000-0000000f4a01")
+OTHER_STORE_ID = UUID("019701ce-0000-7000-8000-0000000f4a02")
+HALL_ID = UUID("019701ce-0000-7000-8000-0000000f4b01")
+KITCHEN_ID = UUID("019701ce-0000-7000-8000-0000000f4b02")
+TERRACE_ID = UUID("019701ce-0000-7000-8000-0000000f4b03")
+# 남의 매장 존. 매장 경계가 실제로 막는지를 재는 유일한 재료다.
+FOREIGN_ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f4b04")
+
+MONDAY = 1
+TUESDAY = 2
+_ZONE_IDS = [HALL_ID, KITCHEN_ID, TERRACE_ID, FOREIGN_ZONE_ID]
+
+
+@pytest.fixture()
+def engine():
+    engine = make_integration_engine(
+        DB_URL,
+        required_tables={"zone_schedules": "20260821_0001_add_zone_schedules"},
+    )
+    _cleanup(engine)
+    _seed_zones(engine)
+    yield engine
+    _cleanup(engine)
+    engine.dispose()
+
+
+def _cleanup(engine) -> None:
+    with engine.begin() as conn:
+        # 자식 → 부모 순서다. `zone_schedules` 는 CASCADE 지만 그 사실에 기대지 않고
+        # 명시로 지운다 — CASCADE 는 이 파일의 검사 대상이 아니라 전제다.
+        conn.execute(
+            text("delete from zone_schedules where zone_id = any(:ids)"),
+            {"ids": [str(zone_id) for zone_id in _ZONE_IDS]},
+        )
+        conn.execute(
+            text("delete from zones where store_id = any(:ids)"),
+            {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
+        )
+        conn.execute(
+            text("delete from stores where id = any(:ids)"),
+            {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
+        )
+
+
+def _seed_zones(engine) -> None:
+    with engine.begin() as conn:
+        for store_id, name in ((STORE_ID, "시간표조회 매장"), (OTHER_STORE_ID, "시간표조회 남의 매장")):
+            conn.execute(
+                text(
+                    """
+                    insert into stores (id, name, address, region, store_type, status)
+                    values (:id, :name, '주소', '지역', 'CAFE', 'ACTIVE')
+                    """
+                ),
+                {"id": str(store_id), "name": name},
+            )
+        for zone_id, store_id, name in (
+            (HALL_ID, STORE_ID, "홀"),
+            (KITCHEN_ID, STORE_ID, "주방"),
+            (TERRACE_ID, STORE_ID, "테라스"),
+            (FOREIGN_ZONE_ID, OTHER_STORE_ID, "남의 홀"),
+        ):
+            conn.execute(
+                text("insert into zones (id, store_id, name) values (:id, :store_id, :name)"),
+                {"id": str(zone_id), "store_id": str(store_id), "name": name},
+            )
+
+
+def _switch(engine, zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None) -> None:
+    """전환점 하나를 직접 심는다 — 저장소를 안 지난다(이 파일이 재는 것은 읽기다)."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
+                values (:zone_id, :iso_weekday, :at, :setpoint_c)
+                """
+            ),
+            {
+                "zone_id": str(zone_id),
+                "iso_weekday": iso_weekday,
+                "at": at,
+                "setpoint_c": setpoint_c,
+            },
+        )
+
+
+def _runs(engine, *, iso_weekday: int = MONDAY, at: time) -> dict[UUID, tuple]:
+    views = PostgresZoneScheduleQueries(sessionmaker(engine)).find_runs_by_store(
+        store_id=STORE_ID, iso_weekday=iso_weekday, at=at
+    )
+    return {view.zone_id: (view.setpoint_c, view.next_switch_at) for view in views}
+
+
+def test_존_셋이_한_번에_각자의_답을_들고_나온다(engine):
+    """존마다 묻지 않고도 존별 답이 갈려 나오는가 — 이 슬롯이 선 이유가 이것이다."""
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+    _switch(engine, HALL_ID, MONDAY, time(22, 0), None)
+    _switch(engine, KITCHEN_ID, MONDAY, time(9, 0), 24)
+
+    runs = _runs(engine, at=time(18, 0))
+
+    assert runs[HALL_ID] == (26, time(22, 0))
+    assert runs[KITCHEN_ID] == (24, None)
+    # 시간표가 빈 존은 줄이 아예 안 선다 — 답이 두 `None` 인 줄과 같기 때문이다.
+    assert TERRACE_ID not in runs
+
+
+def test_같은_요일에_전환점이_쌓여도_앞선_마지막과_뒤따르는_첫을_집는다(engine):
+    """`DISTINCT ON` 의 정렬 방향이 뒤집히면 여기가 빨개진다 — 둘의 방향이 서로 반대다."""
+    for at, setpoint_c in ((time(7, 0), 26), (time(12, 0), 25), (time(20, 0), 24), (time(22, 0), None)):
+        _switch(engine, HALL_ID, MONDAY, at, setpoint_c)
+
+    runs = _runs(engine, at=time(18, 0))
+
+    # 이르게 집으면 26(07:00), 다음을 늦게 집으면 22:00 이 나온다.
+    assert runs[HALL_ID] == (25, time(20, 0))
+
+
+def test_전환점_위에_정확히_선_시각은_지금_구간에만_잡힌다(engine):
+    """앞은 포함(`at <= ?`) 뒤는 배제(`at > ?`) — 갈라야 한 전환점이 두 칸에 겹치지 않는다."""
+    _switch(engine, HALL_ID, MONDAY, time(12, 0), 25)
+    _switch(engine, HALL_ID, MONDAY, time(20, 0), 24)
+
+    runs = _runs(engine, at=time(12, 0))
+
+    assert runs[HALL_ID] == (25, time(20, 0))
+
+
+def test_다른_요일의_전환점은_안_섞인다(engine):
+    """자정을 넘겨 찾지 않는다 — 다음 날은 그 날의 시간표가 연다."""
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+    _switch(engine, HALL_ID, TUESDAY, time(6, 0), 24)
+
+    runs = _runs(engine, at=time(18, 0))
+
+    assert runs[HALL_ID] == (26, None)
+
+
+def test_남의_매장_존은_안_나온다(engine):
+    """경계가 `zones` 조인으로만 걸린다 — 빠져도 SQL 은 유효하고 결과만 틀린다."""
+    _switch(engine, FOREIGN_ZONE_ID, MONDAY, time(7, 0), 26)
+
+    runs = _runs(engine, at=time(18, 0))
+
+    assert runs == {}

@@ -20,7 +20,7 @@ from app.core.adapters.outbound.persistence.orm.base import Base
 
 
 class ComfortFeedbackRow(Base):
-    """`comfort_feedback` 테이블 — 손님 쾌적도 피드백(추워요/더워요/일시정지)."""
+    """`comfort_feedback` 테이블 — 손님 쾌적도 피드백(1도 내리기/1도 올리기)."""
 
     __tablename__ = "comfort_feedback"
     __table_args__ = (
@@ -32,7 +32,7 @@ class ComfortFeedbackRow(Base):
         # 때문이다 — 그때 정렬 방향이 어긋나면 별도 정렬이 붙는다.
         Index("ix_comfort_feedback_zone_created", "zone_id", text("created_at desc")),
         CheckConstraint(
-            "feedback_type IN ('TOO_HOT', 'TOO_COLD', 'PAUSE_AUTOMATION')",
+            "feedback_type IN ('STEP_DOWN', 'STEP_UP')",
             name="ck_comfort_feedback_feedback_type",
         ),
     )

@@ -3,8 +3,9 @@
 손님이 남긴 반응이 무엇인지를 가르는 어휘. `comfort_feedback.feedback_type` 컬럼이 담는
 값의 정본이고, 저장·조회·모바일 요청 파싱이 이 타입 하나를 공용 계약으로 쓴다.
 
-- 각 값은 손님이 누른 버튼 하나다: 덥다(TOO_HOT) · 춥다(TOO_COLD) · 자동제어 잠깐 멈춤
-  (PAUSE_AUTOMATION).
+- 각 값은 손님이 누른 버튼 하나다: 1도 내리기(STEP_DOWN) · 1도 올리기(STEP_UP). 값이
+  체감이 아니라 **방향**을 말한다 — 앱 버튼이 가리키는 것도 그것이고, 조정 방향을 읽는 쪽이
+  값에서 바로 읽는다.
 - 값은 DB CHECK(`ck_comfort_feedback_feedback_type`)와 1:1이다 — 짝이라 함께 늘린다.
 - 멤버마다 **모바일 앱이 그것을 적어 보내는 말**을 함께 든다(두 번째 인자). 그래서 종류를
   늘리면 그 표기도 같은 줄에서 정해진다 — 따로 둔 사전은 빠뜨릴 수 있지만 인자는 못 빠뜨린다.
@@ -40,6 +41,5 @@ class FeedbackType(StrEnum):
         """
         return next((member for member in cls if member.alias == value), None)
 
-    TOO_HOT = ("TOO_HOT", "hot")
-    TOO_COLD = ("TOO_COLD", "cold")
-    PAUSE_AUTOMATION = ("PAUSE_AUTOMATION", "pause")
+    STEP_DOWN = ("STEP_DOWN", "down")
+    STEP_UP = ("STEP_UP", "up")

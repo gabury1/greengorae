@@ -6,7 +6,7 @@ SQL 문자열과 시그니처만 본다 — 좌표를 옮기는 UPDATE 가 실�
 그 자리를 맡는다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 저장소에서만 재야 하는 것이 넷이다.
+이 저장소에서만 재야 하는 것이 다섯이다.
 
 - **좌표 이동이 진짜 이동이다.** `update` 의 콜백이 `at` 을 바꾸면 행이 옮겨지고 PK 도
   따라간다 — 지우고 다시 세우는 것으로 대신하지 않는다(그러면 같은 사건이 이력 두 줄이
@@ -17,6 +17,9 @@ SQL 문자열과 시그니처만 본다 — 좌표를 옮기는 UPDATE 가 실�
 - **좌표 충돌이 `ValueError` 로 나온다.** 선판정(`_taken`)이 존 락 안에서 서서 PK 위반
   앞을 막는다. 그 판정이 빠지면 `IntegrityError` 가 나고, 그때 트랜잭션은 그 자리에서
   못 쓰게 된다(주변 `UnitOfWork` 경계까지 함께) — 잡아 봐야 되살아나지 않는다.
+- **메모 칸이 문장마다 실린다.** `memo` 를 INSERT·UPDATE 에서 빠뜨려도 `RETURNING` 은 NULL 을
+  돌려주므로 반환 엔티티만 보면 *"안 적은 것"* 과 글자 하나까지 같다 — 행을 직접 읽어야
+  갈린다. 지우는 대입(`None`)이 SET 절에서 빠지는 회귀도 같은 자리다.
 - **존 락의 강도가 뜻대로 작동한다.** `FOR NO KEY UPDATE` 가 무엇을 막고 무엇을 안 막는지는
   Postgres 의 행 락 충돌표에 있는 사실이고 SQL 문자열로는 안 보인다. 단위 계약 테스트는
   *"그 강도가 렌더된다"* 까지만 재고, *"그 강도가 존 삭제는 막고 자식 FK INSERT 는 안
@@ -136,8 +139,36 @@ def _repo(engine) -> PostgresZoneScheduleRepository:
     return PostgresZoneScheduleRepository(sessionmaker(engine))
 
 
-def _schedule(iso_weekday: int, at: time, setpoint_c: int | None, *, zone_id: UUID = ZONE_ID):
-    return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+def _schedule(
+    iso_weekday: int,
+    at: time,
+    setpoint_c: int | None,
+    *,
+    zone_id: UUID = ZONE_ID,
+    memo: str | None = None,
+):
+    return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo)
+
+
+def _memos(engine, zone_id: UUID) -> list[tuple]:
+    """저장된 메모를 좌표와 함께 뜬다 — 엔티티를 안 거치고 행을 직접 본다.
+
+    저장소가 낸 엔티티만 보면 `memo` 를 INSERT·UPDATE 에서 빠뜨린 회귀가 안 잡힌다:
+    빠뜨려도 `RETURNING` 이 NULL 을 돌려주므로 *"안 적은 것"* 과 글자 하나까지 같다.
+    """
+    with engine.connect() as conn:
+        return [
+            (row.iso_weekday, row.at, row.memo)
+            for row in conn.execute(
+                text(
+                    """
+                    select iso_weekday, at, memo from zone_schedules
+                    where zone_id = :zone_id order by iso_weekday, at
+                    """
+                ),
+                {"zone_id": str(zone_id)},
+            )
+        ]
 
 
 def _rows(engine, zone_id: UUID) -> list[tuple]:
@@ -259,6 +290,122 @@ def test_creating_on_a_taken_coordinate_raises_value_error_and_writes_nothing(en
         repo.create(store_id=STORE_ID, zone_id=ZONE_ID, schedule=_schedule(1, time(7, 0), 25))
 
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
+
+
+def test_the_create_callback_decides_the_stored_value(engine):
+    """세울 값을 콜백이 정하면 **그 값이 저장된다** — 받은 엔티티의 값이 아니다.
+
+    존 락을 잡은 뒤에 값을 정해야 하는 호출자가 있다(피드백 접수: 재료가 앞선 전환점의
+    값이라 락 밖에서 읽으면 그 사이의 편집을 못 본다). 콜백이 안 불리면 그 호출자는 끄기로
+    선 전환점을 저장하게 된다.
+    """
+    repo = _repo(engine)
+
+    created = repo.create(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        schedule=_schedule(1, time(7, 0), None),
+        mutate=lambda s: setattr(s, "setpoint_c", 24),
+    )
+
+    assert created.setpoint_c == 24
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 24)]
+
+
+def test_a_create_callback_that_raises_stops_before_the_insert(engine):
+    """콜백이 예외를 내면 INSERT 는 발행되지 않는다 — `update` 의 콜백과 같은 자리다."""
+    repo = _repo(engine)
+
+    with pytest.raises(ValueError):
+        repo.create(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            schedule=_schedule(1, time(7, 0), None),
+            mutate=lambda s: setattr(s, "setpoint_c", 99),
+        )
+
+    assert _rows(engine, ZONE_ID) == []
+
+
+# ---------------------------------------------------------------------------- #
+# 메모 — 전환점에 붙는 nullable text 한 칸                                        #
+# ---------------------------------------------------------------------------- #
+
+
+def test_the_memo_round_trips_through_the_store(engine):
+    """적은 문장이 행에 그대로 앉고 조회로 그대로 돌아온다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23, memo="점심 손님 몰릴 때라 1도 낮춤"))
+
+    listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+
+    assert [(s.at, s.setpoint_c, s.memo) for s in listed] == [
+        (time(7, 0), 23, "점심 손님 몰릴 때라 1도 낮춤")
+    ]
+    assert _memos(engine, ZONE_ID) == [(1, time(7, 0), "점심 손님 몰릴 때라 1도 낮춤")]
+
+
+def test_a_switch_saved_without_a_memo_reads_back_as_none(engine):
+    """안 적은 전환점이 정상이고, 그 뜻이 NULL 이다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+
+    assert listed[0].memo is None
+    assert _memos(engine, ZONE_ID) == [(1, time(7, 0), None)]
+
+
+def test_editing_only_the_memo_leaves_the_setpoint_alone(engine):
+    """메모만 고치는 콜백은 설정 온도도 좌표도 안 건드린다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23, memo="처음 적은 까닭"))
+
+    updated = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: setattr(s, "memo", "손님이 춥다고 해서 그대로 둠"),
+    )
+
+    assert updated is not None
+    assert (updated.iso_weekday, updated.at, updated.setpoint_c) == (1, time(7, 0), 23)
+    assert updated.memo == "손님이 춥다고 해서 그대로 둠"
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
+    assert _memos(engine, ZONE_ID) == [(1, time(7, 0), "손님이 춥다고 해서 그대로 둠")]
+
+
+def test_clearing_the_memo_actually_empties_the_column(engine):
+    """`None` 대입이 적혀 있던 문장을 지운다 — SET 절에서 빠지면 옛 문장이 그대로 남는다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23, memo="처음 적은 까닭"))
+
+    repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: setattr(s, "memo", None),
+    )
+
+    assert _memos(engine, ZONE_ID) == [(1, time(7, 0), None)]
+
+
+def test_a_moved_switch_carries_its_memo(engine):
+    """좌표를 옮겨도 그 전환점에 적힌 까닭은 따라간다 — 메모가 좌표에 붙어서다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23, memo="오픈 10분 전부터 돌림"))
+
+    repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: setattr(s, "at", time(6, 50)),
+    )
+
+    assert _memos(engine, ZONE_ID) == [(1, time(6, 50), "오픈 10분 전부터 돌림")]
 
 
 # ---------------------------------------------------------------------------- #
@@ -614,7 +761,7 @@ class TestTheZoneLockStrength:
                 conn.execute(
                     text(
                         "insert into comfort_feedback (id, store_id, member_id, feedback_type, zone_id)"
-                        " values (:id, :store_id, :member_id, 'TOO_HOT', :zone_id)"
+                        " values (:id, :store_id, :member_id, 'STEP_DOWN', :zone_id)"
                     ),
                     {
                         "id": str(uuid4()),

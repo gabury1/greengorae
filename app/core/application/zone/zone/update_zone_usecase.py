@@ -112,7 +112,7 @@ class UpdateZoneUsecase:
         emit_zone_audit(
             event="zone_updated",
             message="존 수정",
-            admin=admin,
+            actor_member_id=UUID(admin.member_id),
             store_id=store_id,
             zone_id=zone_id,
             changed=sorted(sent),

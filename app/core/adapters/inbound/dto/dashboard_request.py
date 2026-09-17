@@ -517,10 +517,10 @@ class UpdateZoneRequest(BaseModel):
 # --- 존 시간표(전환점) ---
 #
 # **모양만 본다.** 요일 1~7 · 설정 온도 안전 범위는 여기서 재지 않는다 — 그 규칙의 정본은
-# `ZoneSchedule` 엔티티다(D4). 값을 넣는 채널이 셋이라(운영자 창구 · 이관 · 피드백) 상한을
-# 채널에 두면 규칙이 채널 수만큼 갈리고, 그때 *"여기선 되는데 저장이 거부"* 가 원인 없는
-# 실패로 보인다. 존 이름 상한(`_ZONE_NAME_MAX_LENGTH`)이 반대편 사례인데, 그쪽은 엔티티도
-# 저장 컬럼도 그 규칙을 안 지고 있어 채널이 유일한 가드다.
+# `ZoneSchedule` 엔티티다(D4). 값을 넣는 채널이 넷이라(운영자 창구 · 점주 창구 · 이관 ·
+# 피드백) 상한을 채널에 두면 규칙이 채널 수만큼 갈리고, 그때 *"여기선 되는데 저장이 거부"* 가
+# 원인 없는 실패로 보인다. 존 이름 상한(`_ZONE_NAME_MAX_LENGTH`)이 반대편 사례인데, 그쪽은
+# 엔티티도 저장 컬럼도 그 규칙을 안 지고 있어 채널이 유일한 가드다.
 #
 # 그래서 범위 밖 값의 답이 갈린다 — 모양 위반(타입·필드)은 여기서 422, 값 규칙 위반은
 # 유즈케이스가 엔티티의 거절을 옮겨 400(`ZONE_SCHEDULE_INVALID`)이다.
@@ -536,7 +536,7 @@ class ZoneScheduleOpRequest(BaseModel):
 
     `setpoint_c` 를 **생략하면 끄기**다(`null` 도 같다). 저장 모델이 별도 플래그를 두지
     않으므로 여기서도 두 모양을 가르지 않는다 — 그래서 `UPDATE` 는 *"안 바꿈"* 을 표현하지
-    못하고, 바꾼 뒤의 상태를 통째로 싣는다.
+    못하고, 바꾼 뒤의 상태를 통째로 싣는다. `memo` 도 같은 자리다.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -551,6 +551,16 @@ class ZoneScheduleOpRequest(BaseModel):
     setpoint_c: Optional[int] = Field(
         default=None,
         description="CREATE·UPDATE 가 저장할 설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다.",
+    )
+    # 길이 상한을 여기서 안 건다 — 그 규칙의 주인은 `ZoneSchedule` 하나다(모바일 갈래와
+    # 같은 자리). 이 칸은 점주 앱이 적는 것이지만 시간표를 저장하는 유즈케이스가 하나라
+    # 운영자 창구도 같은 칸을 받는다.
+    memo: Optional[str] = Field(
+        default=None,
+        description=(
+            "CREATE·UPDATE 가 저장할 메모 — 그 전환점에 이 온도를 고른 까닭. "
+            "생략하거나 null 이면 안 적은 것이고, UPDATE 에서는 적혀 있던 메모를 지운다."
+        ),
     )
 
 

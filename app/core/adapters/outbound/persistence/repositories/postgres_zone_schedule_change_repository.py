@@ -1,6 +1,7 @@
 """`ZoneScheduleChangeRepository` 포트의 Postgres 구현.
 
-바뀐 전환점 한 묶음을 남기고, 묶음 하나를 찾아 읽는다. 업무 판정은 지지 않는다 — 좌표·
+바뀐 전환점 한 묶음을 남기고, 묶음 하나와 쿨다운이 볼 시각 하나를 찾아 읽는다. 업무 판정은
+지지 않는다 — 좌표·
 어휘 규칙은 엔티티가, *"이 묶음을 아직 확장할 수 있나"* 는 확장 창구가 이미 말했고, 여기는
 행과 엔티티 사이를 오가며 문장을 발행할 뿐이다.
 
@@ -41,6 +42,7 @@ NOTE 그래서 **락 순서 사슬이 늘지 않는다.** `zones → …` 사슬
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -52,6 +54,7 @@ from app.core.adapters.outbound.persistence.orm.zone_schedule_change import Zone
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.ports.repositories.zone_schedule_change_repository import (
+    FEEDBACK_CAUSES,
     ZoneScheduleChangeRepository,
 )
 
@@ -78,18 +81,19 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
     `Session.close()` 의 암묵적 rollback 으로 닫는다 — **어느 헬퍼를 쓰는지가 곧 그
     메서드의 읽기/쓰기 구분이다**(형제 어댑터들과 같은 규율).
 
-    ## 그 구분의 예외가 둘이다 — 조회 슬롯 둘 다 `read_tx()` 로 연다
+    ## 그 구분의 예외가 셋이다 — 조회 슬롯 셋 다 `read_tx()` 로 연다
 
-    `find_by_group` · `find_latest_group` 은 **주변 `UnitOfWork` 세션이 있으면 빌려 쓴다.**
-    없으면 자기 세션을 여니, 경계 밖에서 부르는 호출자의 동작은 한 톨도 안 바뀐다.
+    `find_by_group` · `find_latest_group` · `find_last_feedback_adjusted_at` 은 **주변
+    `UnitOfWork` 세션이 있으면 빌려 쓴다.** 없으면 자기 세션을 여니, 경계 밖에서 부르는
+    호출자의 동작은 한 톨도 안 바뀐다.
 
     예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯들의 호출자 중에 있다는 것이다.
-    `find_latest_group` 을 오늘 그렇게 부르는 곳이 둘이다 — 확장(`ExpandFeedbackUsecase`)은
-    존 락을 잡은 뒤 *"이게 아직 마지막 묶음인가"* 를 다시 묻고, 피드백 접수
-    (`CreateFeedbackUsecase`)는 같은 락 뒤에서 이 묶음의 시각으로 연속 입력 제한을 잰다.
-    둘 다 저장소 쓰기 슬롯의 콜백 안이라(락을 잡는 것이 그 슬롯의 첫 단계다) 이 읽기가 그
-    트랜잭션의 세션을 빌려야 락 뒤의 세상을 본다 — 자기 세션을 열면 락은 쓰기만 줄 세우고
-    판정 재료는 낡은 채라, 옛 묶음에 새 행을 얹거나 연타를 그대로 통과시킨다.
+    확장(`ExpandFeedbackUsecase`)은 존 락을 잡은 뒤 `find_latest_group` 으로 *"이게 아직
+    마지막 묶음인가"* 를 다시 묻고, 피드백 접수(`CreateFeedbackUsecase`)는 같은 락 뒤에서
+    `find_last_feedback_adjusted_at` 으로 연속 입력 제한을 잰다. 둘 다 저장소 쓰기 슬롯의
+    콜백 안이라(락을 잡는 것이 그 슬롯의 첫 단계다) 이 읽기가 그 트랜잭션의 세션을 빌려야
+    락 뒤의 세상을 본다 — 자기 세션을 열면 락은 쓰기만 줄 세우고 판정 재료는 낡은 채라,
+    옛 묶음에 새 행을 얹거나 연타를 그대로 통과시킨다.
 
     NOTE **`record` 의 반환값 규약은 그대로다.** 한 트랜잭션 안에서 *"방금 남긴
     행"* 을 다시 읽을 일이 생겨도 그 값은 `record` 가 돌려준다 — 그래서 이 슬롯이
@@ -209,6 +213,36 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
         with read_tx(self.session_factory) as session:
             found = session.execute(statement).mappings().all()
         return [self._change(row) for row in found]
+
+    def find_last_feedback_adjusted_at(self, *, zone_id: UUID) -> datetime | None:
+        """피드백 계열이 마지막으로 조정한 시각 — **시각 하나만 싣고 온다.**
+
+        행을 통째로 세워 버리지 않는다. 부르는 쪽이 쓰는 것이 `created_at` 하나라, 나머지
+        열넷을 실어 오면 그만큼이 읽는 사람에게 *"여기서 그 값들도 본다"* 로 읽힌다.
+
+        까닭 술어는 `FEEDBACK_CAUSES` 가 든다 — 어느 둘인지를 여기서 글자로 다시 적으면
+        어휘가 바뀐 날 이 문장만 옛 목록을 든 채 남는다.
+        """
+        rows = ZoneScheduleChangeRow.__table__
+        statement = (
+            select(rows.c.created_at)
+            .where(
+                rows.c.zone_id == zone_id,
+                # 저장에서 `cause` 는 `Text` 라 어휘가 아니라 그 값으로 견준다(`record` 와 같다).
+                rows.c.cause.in_([cause.value for cause in FEEDBACK_CAUSES]),
+            )
+            # `zone_id` 술어 + `created_at DESC` 는 인덱스
+            # `ix_zone_schedule_changes_zone_created` 의 앞머리 그대로다. 까닭 술어는 그
+            # 인덱스가 안 드니 고른 행 위에서 걸러진다 — 한 존의 이력이 그만큼 짧다.
+            .order_by(rows.c.created_at.desc())
+            .limit(1)
+        )
+        # `read_tx()` 다 — 주변 `UnitOfWork` 세션이 있으면 빌린다(클래스 docstring 의
+        # "그 규율의 예외"). 이 슬롯은 존 락 뒤에서 불리므로 그 합류가 판정의 전제다.
+        with read_tx(self.session_factory) as session:
+            found = session.execute(statement).mappings().all()
+        # 빈 결과가 그대로 *"잰 적 없는 존"* 이다 — 부재를 따로 분기하지 않는다(포트 docstring).
+        return found[0]["created_at"] if found else None
 
     def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
         """그 존의 마지막 묶음 전부 — **문장 하나**다.

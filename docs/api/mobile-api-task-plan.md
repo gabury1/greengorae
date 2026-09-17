@@ -119,7 +119,7 @@ Scope:
 
 - source는 `comfort_feedback`, `device_commands`다.
 - `control_decisions`는 직접 노출하지 않는다.
-- 더워요/추워요/중지 요청은 "요청 반영"으로 보여준다.
+- 1도 내리기/1도 올리기 요청은 "요청 반영"으로 보여준다.
 - 자동제어 적용은 어떤 설정을 몇 도로 넣었는지 보여준다.
 - 내부 MQTT 상태 `PENDING`, `SENT`, `EXPIRED`는 앱에 노출하지 않는다.
 - pagination은 `limit` 기본 20, 최대 50, `next_cursor` 방식이다.
@@ -164,8 +164,8 @@ Scope:
 
 - Home 센서는 온도와 습도만 반환한다.
 - `summary` object는 쓰지 않는다.
-- `automation.status`는 `running`, `paused`, `inactive`, `unknown`만 사용한다.
-- `paused`는 자동제어 중지 요청이 반영됐다는 뜻이다.
+- `automation.status`는 `running`, `inactive`만 사용한다.
+- 자동제어를 멈춘 사실은 구역 단위이고 `zone_operation_modes`가 진다. Home 응답은 그것을 말하지 않는다.
 - `comfort.status`는 최신 실내 온도와 active policy 목표 온도 범위로 계산한다.
 - `freshness.status`는 `fresh`, `delayed`, `stale`, `no_data`만 사용한다.
 - `offline`은 앱 네트워크 상태라 API 응답값으로 쓰지 않는다.
@@ -178,7 +178,6 @@ Scope:
 - 15분 초과 센서는 `stale`과 quick alert를 반환한다.
 - 온도가 max보다 높으면 `comfort.status = warm`이다.
 - 온도가 min보다 낮으면 `comfort.status = cold`다.
-- pause가 반영됐으면 `automation.status = paused`다.
 - `control.last_applied_at`은 최신 ACK command 시각이다.
 - 절감 근거가 부족하면 `estimated_kwh = null`, `confidence = "insufficient_data"`, `is_metered = false`다.
 - 여러 alert 후보가 있으면 우선순위가 가장 높은 하나만 반환한다.
@@ -186,5 +185,4 @@ Scope:
 Dependency:
 
 - Auth 태스크가 제공하는 `CurrentSession`만 사용한다.
-- 제어 엔진의 영구 pause 상태 저장소가 없으면 `comfort_feedback`의 pause 반영 상태까지만 사용한다.
 - 절감 추정 근거 데이터가 없으면 숫자를 만들지 않고 `insufficient_data`로 반환한다.

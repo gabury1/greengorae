@@ -100,7 +100,6 @@ def _build_client(engine) -> TestClient:
         sessionmaker(engine),
         device_offline_threshold_seconds=90,
         hub_offline_threshold_seconds=90,
-        pause_automation_window_minutes=30,
     )
     control_aircon_queries = PostgresControlAirconQueries(sessionmaker(engine))
 

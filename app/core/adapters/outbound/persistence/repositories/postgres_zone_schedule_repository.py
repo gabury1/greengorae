@@ -104,7 +104,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     부르는 호출자(`GetZoneScheduleUsecase` · `SaveZoneScheduleUsecase` ·
     `CreateFeedbackUsecase` · `ExpandFeedbackUsecase`)의 동작은 한 톨도 안 바뀐다.
 
-    예외의 근거는 **경계 안에서 방금 쓴 것을 되읽는 호출자**다. 운영자 편집
+    예외의 근거는 **경계 안에서 방금 쓴 것을 되읽는 호출자**다. 시간표 편집
     (`SaveZoneScheduleUsecase`)은 편집을 전부 적용한 뒤 같은 경계 안에서 그 존의 전량을 읽어
     응답에 싣는다 — 자기 세션을 열면 아직 커밋되지 않은 자기 편집을 못 봐서 응답이 저장 전
     시간표를 말한다.
@@ -135,7 +135,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         갈래가 서는 날 그때 올린다.
 
         `updated_at` 은 엔티티에 없어 버려진다 — 그 컬럼은 "언제 저장됐나" 라는 저장
-        메타이고, 업무 판정이 읽는 값이 아니다(전환점의 뜻은 좌표와 `setpoint_c` 가
+        메타이고, 업무 판정이 읽는 값이 아니다(전환점의 뜻은 좌표와 `setpoint_c`·`memo` 가
         전부다).
         """
         return ZoneSchedule(
@@ -143,6 +143,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
             iso_weekday=row["iso_weekday"],
             at=row["at"],
             setpoint_c=row["setpoint_c"],
+            memo=row["memo"],
         )
 
     # ------------------------------------------------------------------ #
@@ -237,7 +238,14 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         )
         return found is not None
 
-    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> ZoneSchedule | None:
+    def create(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        schedule: ZoneSchedule,
+        mutate: Callable[[ZoneSchedule], None] | None = None,
+    ) -> ZoneSchedule | None:
         rows = ZoneScheduleRow.__table__
         with write_tx(self.session_factory) as session:
             if not self._lock_zone(session, store_id=store_id, zone_id=zone_id):
@@ -246,10 +254,15 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                 raise ValueError(
                     f"그 좌표에 전환점이 이미 있습니다: {schedule.iso_weekday}요일 {schedule.at}"
                 )
+            # 존 락 뒤다 — 세울 값이 지금 시간표에 달린 호출자가 여기서 그것을 정한다.
+            # 콜백이 예외를 내면 아래 INSERT 는 발행되지 않는다(`update` 의 3단계와 같다).
+            if mutate is not None:
+                mutate(schedule)
             # `zone_id` 는 **인자**에서 온다: 엔티티가 든 값을 쓰면 방금 잠근 존 밖으로
             # 행이 저장돼, 경계를 통과한 호출이 남의 존 시간표를 덮는다(포트 docstring).
             # `updated_at` 은 넣지 않는다 — `server_default now()` 가 정하는 저장 메타이고,
-            # 엔티티에 그 필드가 없어 내려보낼 앱 시계 자체가 없다.
+            # 엔티티에 그 필드가 없어 내려보낼 앱 시계 자체가 없다. `memo` 는 반대로
+            # **넣는다**: 안 적은 전환점의 `None` 과 적은 문장이 여기서 갈린다.
             inserted = (
                 session.execute(
                     pg_insert(rows)
@@ -258,6 +271,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                         iso_weekday=schedule.iso_weekday,
                         at=schedule.at,
                         setpoint_c=schedule.setpoint_c,
+                        memo=schedule.memo,
                     )
                     .returning(*rows.c)
                 )
@@ -308,7 +322,8 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
             if moved and self._taken(session, zone_id=zone_id, iso_weekday=entity.iso_weekday, at=entity.at):
                 raise ValueError(f"옮길 좌표에 전환점이 이미 있습니다: {entity.iso_weekday}요일 {entity.at}")
 
-            # (5) 통짜 UPDATE — **좌표 컬럼까지 SET 한다.** WHERE 는 옛 좌표다.
+            # (5) 통짜 UPDATE — **좌표 컬럼까지 SET 한다.** WHERE 는 옛 좌표다. `memo` 도
+            #     SET 절에 선다: 콜백이 지운 메모(`None`)가 빠지면 옛 문장이 그대로 남는다.
             updated = (
                 session.execute(
                     sa_update(rows)
@@ -321,6 +336,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                         iso_weekday=entity.iso_weekday,
                         at=entity.at,
                         setpoint_c=entity.setpoint_c,
+                        memo=entity.memo,
                     )
                     .returning(*rows.c)
                 )

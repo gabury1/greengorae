@@ -73,6 +73,12 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import
 from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
     PostgresZoneModeQueries,
 )
+from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
+    PostgresZoneScheduleQueries,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_reading_series_queries import (
+    PostgresReadingSeriesQueries,
+)
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
@@ -189,7 +195,9 @@ from app.core.application import (
     DetachAirconFromZoneUsecase,
     ExpandFeedbackUsecase,
     GetZoneDetailUsecase,
+    GetZoneReadingsUsecase,
     GetZoneScheduleUsecase,
+    GetZoneSetpointHistoryUsecase,
     ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
     SaveZoneScheduleUsecase,
@@ -308,6 +316,8 @@ class AppContainer:
     assign_aircon_to_zone_usecase: AssignAirconToZoneUsecase
     detach_aircon_from_zone_usecase: DetachAirconFromZoneUsecase
     get_zone_schedule_usecase: GetZoneScheduleUsecase
+    get_zone_readings_usecase: GetZoneReadingsUsecase
+    get_zone_setpoint_history_usecase: GetZoneSetpointHistoryUsecase
     save_zone_schedule_usecase: SaveZoneScheduleUsecase
     set_zone_operation_mode_usecase: SetZoneOperationModeUsecase
     expand_feedback_usecase: ExpandFeedbackUsecase
@@ -406,8 +416,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         session_factory,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
     )
-    # 정본은 session_factory 하나만 받는다 — 오프라인 임계·중지 창은 전부 조회 쪽
-    # 판정에만 쓰여 PostgresStoreQueries 가 받는다(아래 store_queries 참조).
+    # 정본은 session_factory 하나만 받는다 — 오프라인 임계는 전부 조회 쪽 판정에만
+    # 쓰여 PostgresStoreQueries 가 받는다(아래 store_queries 참조).
     store_repo = PostgresStoreRepository(session_factory)
     # 매장 대표 제어정책(control_policies)의 쓰기는 별도 포트다 — 한 저장소가 엔티티
     # 둘을 이고 있으면 CRUD 슬롯이 두 벌 충돌한다(포트 docstring 참조). 그 정책 행의
@@ -422,7 +432,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         session_factory,
         device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
-        pause_automation_window_minutes=settings.store_pause_automation_window_minutes,
     )
     device_command_queries = PostgresDeviceCommandQueries(session_factory)
     work_order_queries = PostgresWorkOrderQueries(session_factory)
@@ -476,9 +485,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 소비자 셋(피드백 반영 · 확장 · 추적 창구)이 전부 유즈케이스라 지역변수로만
     # 산다 — 라우터가 이 포트를 직접 받는 창구가 하나도 없다(모드 갈래가 밟은 길 그대로다).
     zone_schedule_change_repo = PostgresZoneScheduleChangeRepository(session_factory)
-    # 전환점 하나의 변경과 그 이력을 한 트랜잭션으로 묶는 도메인 서비스. 창구 넷(피드백 조정·
-    # 확장·운영자 편집)이 이 하나를 나눠 쓴다 — 그 원자성의 소유자가 셋으로 갈리면
-    # 그중 하나가 빠뜨리는 날 시간표만 바뀌고 이력이 없는 상태가 남는다.
+    # 전환점 하나의 변경과 그 이력을 한 트랜잭션으로 묶는 도메인 서비스. 창구 셋(피드백 조정·
+    # 확장·시간표 편집 — 편집은 운영자와 점주가 함께 쓴다)이 이 하나를 나눠 쓴다 — 그
+    # 원자성의 소유자가 셋으로 갈리면 그중 하나가 빠뜨리는 날 시간표만 바뀌고 이력이 없는
+    # 상태가 남는다.
     zone_schedule_write_service = ZoneScheduleWriteService(
         zone_schedule_repo, zone_schedule_change_repo, unit_of_work
     )
@@ -490,6 +500,13 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 조정 폭과 방향(*"덥다 → 1도 낮춘다"*)의 소유자. 재료가 값뿐이라 포트를 안 든다.
     feedback_adjust_service = FeedbackAdjustService()
     zone_schedule_change_queries = PostgresZoneScheduleChangeQueries(session_factory)
+    # 시간표에도 조회 구현이 따로 선다 — 정본(`PostgresZoneScheduleRepository`)은 존 하나의
+    # 전환점을 주고받는 자리라, 존 N개의 지금 구간을 목록 화면에 실으려면 N+1 이 된다.
+    zone_schedule_queries = PostgresZoneScheduleQueries(session_factory)
+    # 실측 시계열도 조회 구현이 따로 선다 — 재료 표(`sensor_readings`)가 존 갈래 밖이고,
+    # 정본(`PostgresTelemetryRepository`)은 원측정을 한 줄씩 내는 자리라 한 달 창을 그리면
+    # 수만 행이 앱으로 나간다. 눈금으로 접는 문장이 이 어댑터다.
+    reading_series_queries = PostgresReadingSeriesQueries(session_factory)
     # 페어링 판정의 정본. 포트를 안 든다 — 조회는 `NodeService` 가 하고 여기는 그 결과와
     # 요청 목록만 본다(그 서비스 docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에
     # 넘긴다: 단건 판정은 `NodeService` 가 조회와 엮어 부르고, 배치 판정은 창구가 직접 묻는다.
@@ -579,9 +596,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
     subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
 
-    # 존 시간표 발사 — 5분 틱. 주기 하나를 어댑터(언제 깨나)와 유즈케이스(어느 창을 보나)에
-    # **같은 값으로** 넘긴다(그 설정 필드 주석). 여기가 `ZoneScheduleService.switch_in_window`
-    # 와 `ZoneOperationModeRepository.find_effective` 의 첫 프로덕션 호출자다.
+    # 존 시간표 발사 — 5분 틱. 주기를 아는 것은 어댑터(언제 깨나)뿐이다: 유즈케이스는 매 틱
+    # 지금 값을 다시 쏘므로 주기를 안 본다(그 파일 모듈 docstring). 여기가
+    # `ZoneOperationModeRepository.find_effective` 의 첫 프로덕션 호출자다.
     zone_schedule_tick = ZoneScheduleTick(
         DispatchZoneScheduleUsecase(
             store_repo,
@@ -592,7 +609,6 @@ def build_app_container(settings: Settings) -> AppContainer:
             device_command_queries,
             device_command_repo,
             command_service,
-            settings.zone_schedule_tick_seconds,
         ),
         settings.zone_schedule_tick_seconds,
     )
@@ -748,7 +764,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 배정·해제가 `aircon_repo` 를 받는 것이 이 배선의 요점이다: `aircons` 의 배정을 쓰는
         # 것은 그 테이블 정본의 일이라 존 저장소에는 배정 슬롯이 없다(존 저장소가 그 컬럼을
         # 만지는 자리는 `delete` 의 참조 해제 하나뿐이다).
-        create_zone_usecase=CreateZoneUsecase(zone_service),
+        create_zone_usecase=CreateZoneUsecase(zone_service, zone_schedule_repo, unit_of_work),
         get_zone_detail_usecase=GetZoneDetailUsecase(zone_queries),
         update_zone_usecase=UpdateZoneUsecase(zone_service, zone_repo, zone_queries),
         delete_zone_usecase=DeleteZoneUsecase(zone_repo),
@@ -762,6 +778,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 그 "안 남은" 상태가 그대로 재발 조건이라 `unit_of_work` 로 묶는다(형제 셋과 같다).
         # 조회는 둘 다 안 받는다 — 읽기뿐이다.
         get_zone_schedule_usecase=GetZoneScheduleUsecase(zone_repo, zone_schedule_repo),
+        # 통계 탭 그래프도 **존 저장소를 함께 받는다** — 빈 창과 존 부재가 조회에서 같은
+        # 빈 배열이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(위 시간표와
+        # 같은 자리·같은 근거).
+        get_zone_readings_usecase=GetZoneReadingsUsecase(zone_repo, reading_series_queries),
+        # 계단 오버레이는 **시간표 저장소 대신 도메인 서비스를 받는다** — 창 시작을
+        # 지배하던 값과 자정 계단은 둘 다 전환점 전량을 봐야 나오는 판정이라, 창구가
+        # 목록을 손에 쥐면 그 판정이 여기로 새어 나온다(그 서비스 모듈 docstring).
+        get_zone_setpoint_history_usecase=GetZoneSetpointHistoryUsecase(zone_repo, zone_schedule_service),
         save_zone_schedule_usecase=SaveZoneScheduleUsecase(
             zone_repo,
             zone_schedule_repo,
@@ -781,10 +805,19 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         # 추적 창구는 조회 포트 하나만 받는다 — 읽기뿐이라 쓰기 경계가 없다.
         list_zone_schedule_changes_usecase=ListZoneScheduleChangesUsecase(zone_schedule_change_queries),
-        # 목록은 조회 포트 **둘**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
+        # 목록은 조회 포트 **넷**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
         # (`ZoneModeQueries` docstring), 배지를 그리려면 한 창구가 둘을 함께 읽어야 한다.
-        # 판정까지 셋인 것은 모드 조회에 없는 존의 배지를 도메인에 물어 받기 때문이다.
-        list_zones_usecase=ListZonesUsecase(zone_queries, zone_mode_queries, zone_mode_service),
+        # 셋째는 매장 축 조회다 — 존 대표 온도의 재료인 에어컨별 최신 리딩이 거기서 온다.
+        # 넷째가 시간표 조회다 — *"지금 몇 도로 돌고 언제 바뀌나"* 를 존마다 물으면 그 수가
+        # 화면이 그리는 존 수만큼 늘어난다(`ZoneScheduleQueries` docstring).
+        # 판정까지 다섯인 것은 모드 조회에 없는 존의 배지를 도메인에 물어 받기 때문이다.
+        list_zones_usecase=ListZonesUsecase(
+            zone_queries,
+            zone_mode_queries,
+            store_queries,
+            zone_schedule_queries,
+            zone_mode_service,
+        ),
         # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
         # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.
         set_zone_operation_mode_usecase=SetZoneOperationModeUsecase(

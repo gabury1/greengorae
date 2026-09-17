@@ -12,6 +12,9 @@
   모양이다(그쪽은 MAC).
 - **`setpoint_c IS NULL` 이 곧 "끄기" 다** — 별도 플래그 컬럼을 두지 않는다. 그래서 아래
   온도 CHECK 가 `IS NULL OR` 로 시작한다: NULL 까지 범위로 재면 "끄기" 를 적을 값이 사라진다.
+- **`memo` 는 전환점에 붙는 메모다**(nullable). 저장 단위가 전환점이라 붙을 자리가 여기다 —
+  사장님이 온도 바꾸기 시트에서 적고, 그 값을 실어 나르는 것은 이미 있던 시간표 조회·저장
+  창구다(새 표도 새 창구도 서지 않는다). 마이그레이션 정본은 `20260915_0002`.
 - FK: `ZoneScheduleRow.zone_id → zones.id`(ON DELETE CASCADE, orm/zone.py)는 대상 테이블이
   같은 Base.metadata 에 매핑된 뒤에야 붙는다 — 문자열 대상이라 import 순서는 무관하고,
   배럴(orm/__init__.py)이 전 엔티티 전량 등록을 보장한다.
@@ -33,11 +36,21 @@ import uuid
 from datetime import datetime, time
 from typing import Optional
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, PrimaryKeyConstraint, SmallInteger, Time, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    PrimaryKeyConstraint,
+    SmallInteger,
+    Text,
+    Time,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.domain.models.zone.schedule import (
     MAX_ISO_WEEKDAY,
+    MAX_MEMO_LENGTH,
     MAX_SETPOINT_C,
     MIN_ISO_WEEKDAY,
     MIN_SETPOINT_C,
@@ -49,9 +62,9 @@ from app.core.adapters.outbound.persistence.orm.base import Base
 class ZoneScheduleRow(Base):
     """`zone_schedules` 테이블 — 존 시간표의 전환점 하나.
 
-    - 범위 둘(요일 1~7 · 온도 18~30)의 정본은 도메인 `ZoneSchedule` 이 든 상수다. 아래
-      CHECK 가 그 상수에서 조립되므로 한쪽만 움직이는 사고가 나지 않는다. 실제 DB 반영은
-      마이그레이션이 별도로 진다(그쪽은 그 시점 스냅샷 리터럴이다).
+    - 값 상수 셋(요일 1~7 · 온도 18~30 · 메모 길이 상한)의 정본은 도메인 `ZoneSchedule` 이
+      든 상수다. 아래 CHECK 가 그 상수들에서 조립되므로 한쪽만 움직이는 사고가 나지 않는다.
+      실제 DB 반영은 마이그레이션이 별도로 진다(그쪽은 그 시점 스냅샷 리터럴이다).
     - 같은 존 같은 요일 같은 시각에 두 값이 못 생기는 것은 PK 가 진다. 저장 전에 같은
       판정을 한 벌 더 하는 것은 저장소가 존 락 안에서 내는 좌표 선판정이다 —
       여기까지 오면 PK 위반이 트랜잭션을 통째로 못 쓰게 만들어 번역 없는 500 이 되기
@@ -76,6 +89,14 @@ class ZoneScheduleRow(Base):
             f"setpoint_c IS NULL OR setpoint_c BETWEEN {MIN_SETPOINT_C} AND {MAX_SETPOINT_C}",
             name="ck_zone_schedules_temp",
         ),
+        # 메모도 `IS NULL OR` 로 시작한다 — 안 적은 전환점이 정상이고, 그것이 이 칸의
+        # 대부분이다. 길이를 `Text` 대신 CHECK 으로 재는 이유는 이 레포가 문자열 컬럼을
+        # 전부 `Text` 로 두기 때문이다(varchar(n) 이 한 자리도 없다) — 상한을 타입에
+        # 박으면 이 표만 다른 어휘를 쓰고, 상한을 옮길 때 타입 변경 마이그레이션이 된다.
+        CheckConstraint(
+            f"memo IS NULL OR char_length(memo) <= {MAX_MEMO_LENGTH}",
+            name="ck_zone_schedules_memo_length",
+        ),
     )
 
     zone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"))
@@ -86,4 +107,7 @@ class ZoneScheduleRow(Base):
     # 접는 것은 `now` 를 쥔 바깥의 일이다.
     at: Mapped[time] = mapped_column(Time)
     setpoint_c: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
+    # 사장님이 *"왜 이 온도인가"* 를 적는 칸. NULL 이 **안 적었다**이고 빈 문자열과 갈린다 —
+    # 저장이 그 둘을 접지 않는 것은 도메인 `ZoneSchedule.memo` 와 같은 근거다.
+    memo: Mapped[Optional[str]] = mapped_column(Text, default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -94,7 +94,7 @@ class DetachAirconFromZoneUsecase:
         emit_zone_audit(
             event="zone_aircon_detached",
             message="존 에어컨 배정 해제",
-            admin=admin,
+            actor_member_id=UUID(admin.member_id),
             store_id=store_id,
             zone_id=zone_id,
             aircon_id=str(aircon_id),

@@ -425,7 +425,7 @@ class TestFindActiveMembershipContext:
 
 
 def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
-    results = [FakeResult() for _ in range(14)] + [FakeResult(value=membership_context_row())]
+    results = [FakeResult() for _ in range(13)] + [FakeResult(value=membership_context_row())]
     session = FakeSession(results)
     # container와 동일하게 dev_seed_fn을 명시 주입 — 저장소는 dev_seed를 스스로 import하지 않는다.
     repo = PostgresRefreshTokenRepository(
@@ -457,14 +457,13 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     assert "insert into device_commands" in sql
     # 시드는 원자적 upsert(ON CONFLICT DO UPDATE)로 표현된다.
     assert "on conflict" in sql
-    # comfort_feedback 3종 중 PAUSE_AUTOMATION 타입이 바인드로 실려 나간다
+    # comfort_feedback 두 종 중 STEP_UP 타입이 바인드로 실려 나간다
     # (구 raw params["feedback_type"] 단언의 표현식 대응).
-    assert any("PAUSE_AUTOMATION" in _pg_params(st).values() for st in session.statements)
+    assert any("STEP_UP" in _pg_params(st).values() for st in session.statements)
     # 마지막은 memberships 조인 컨텍스트 SELECT.
     assert "from memberships" in sql
-    # 15 → 14: control_decisions upsert 1건이 빠졌다(자동제어 철거로 시드 대상 아님).
-    # 14 → 15: devices(기기 대장) upsert 1건이 배치 앞에 붙었다.
-    assert len(session.calls) == 15
+    # 시드가 여는 문장 수. 숫자 자체가 아니라 **시드가 조용히 늘거나 줄지 않았나** 를 잰다.
+    assert len(session.calls) == 14
     assert session.committed is True
 
 

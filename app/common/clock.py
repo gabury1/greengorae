@@ -240,7 +240,7 @@ UPDATE 에서도 **복원한 저장값 그대로** 되쓰인다.
 
 | 컬럼 | 쓰는 곳 | 읽는 소비자 | 어긴 기준 |
 |---|---|---|---|
-| `comfort_feedback.created_at` | `postgres_feedback_repository.create` (안 넣는다 → `server_default`) | `postgres_store_queries` 의 `latest_pause` 가 `created_at >= now() - make_interval(…)` · `postgres_feedback_queries` 가 `device_commands` 와 `union_all` 후 `order_by(created_at desc).limit(500)` + 커서 | (a)(b) |
+| `comfort_feedback.created_at` | `postgres_feedback_repository.create` (안 넣는다 → `server_default`) | `postgres_feedback_queries` 가 `device_commands` 와 `union_all` 후 `order_by(created_at desc).limit(500)` + 커서 | (b) |
 | `store_invitations.created_at` | `postgres_store_invitation_repository.create` (**일부러** 안 넣는다 — `StoreInvitation.issue()` 가 앱 시계 값을 채워 오는데도 `.values()` 로 안 옮긴다) · 정본 U 는 복원한 저장값을 그대로 되쓴다 | 30초 쿨다운이 `created_at > now() - 30s` | (a) |
 | `memberships.created_at` / `updated_at` | `postgres_membership_repository.create` 가 안 넣는다 → `server_default` · 정본 U 의 통짜 UPDATE 가 `updated_at=func.now()` | `membership_helpers.fetch_memberships` 의 `order_by(status asc, created_at desc, id desc)` · wire `DashboardMembershipResponse` | (b)(c) |
 | `work_orders.created_at` / `updated_at` | `postgres_work_order_repository.schedule` (안 넣는다) | `postgres_work_order_queries` 의 `order_by(scheduled_date asc, created_at asc)` | (b) |

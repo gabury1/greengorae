@@ -104,7 +104,7 @@ def source(**overrides) -> _SourceRow:
         "source_type": "comfort_feedback",
         "source_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a66",
         "created_at": dt(12),
-        "feedback_type": "TOO_HOT",
+        "feedback_type": "STEP_DOWN",
     }
     data.update(overrides)
     return _SourceRow(**data)
@@ -114,12 +114,8 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
     usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
-                source(source_id="hot", feedback_type="TOO_HOT", created_at=dt(12)),
-                source(
-                    source_id="pause",
-                    feedback_type="PAUSE_AUTOMATION",
-                    created_at=dt(11),
-                ),
+                source(source_id="down", feedback_type="STEP_DOWN", created_at=dt(12)),
+                source(source_id="up", feedback_type="STEP_UP", created_at=dt(11)),
             ]
         )
     )
@@ -129,22 +125,22 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
     # `model_dump()` 로 비교한다 — wire 로 나가는 키 집합·값을 그대로 재는 자리다
     # (`success()` 가 이 모델을 `jsonable_encoder` 로 낮춰 그대로 내보낸다).
     assert result.items[0].model_dump() == {
-        "id": "comfort_feedback:hot",
+        "id": "comfort_feedback:down",
         "event_type": "comfort_feedback_reflected",
         "created_at": "2026-06-07T12:00:00+00:00",
         "location": None,
-        "action": "더워요 요청 반영",
+        "action": "1도 내리기 요청 반영",
         "status": "reflected",
-        "title": "더워요 요청이 반영됐습니다",
-        "body": "더워요 요청이 시스템에 반영됐습니다.",
+        "title": "1도 내리기 요청이 반영됐습니다",
+        "body": "1도 내리기 요청이 시스템에 반영됐습니다.",
         "detail_rows": [
             {"label": "발생 시각", "value": "2026-06-07T12:00:00+00:00"},
-            {"label": "동작", "value": "더워요 요청 반영"},
+            {"label": "동작", "value": "1도 내리기 요청 반영"},
             {"label": "상태", "value": "요청 반영"},
         ],
     }
-    assert result.items[1].event_type == "automation_pause_reflected"
-    assert result.items[1].action == "자동제어 중지 요청 반영"
+    assert result.items[1].event_type == "comfort_feedback_reflected"
+    assert result.items[1].action == "1도 올리기 요청 반영"
     assert result.items[1].status == "reflected"
 
 
@@ -260,19 +256,19 @@ def test_recent_events_pages_with_a_stable_tiebreak():
                     source_type="comfort_feedback",
                     source_id="c",
                     created_at=same_time,
-                    feedback_type="PAUSE_AUTOMATION",
+                    feedback_type="STEP_UP",
                 ),
                 source(
                     source_type="comfort_feedback",
                     source_id="b",
                     created_at=same_time,
-                    feedback_type="TOO_COLD",
+                    feedback_type="STEP_UP",
                 ),
                 source(
                     source_type="comfort_feedback",
                     source_id="a",
                     created_at=same_time,
-                    feedback_type="TOO_HOT",
+                    feedback_type="STEP_DOWN",
                 ),
             ]
         )
@@ -305,13 +301,13 @@ def test_filtered_rows_do_not_consume_page_slots():
                     source_type="comfort_feedback",
                     source_id="b-visible",
                     created_at=same_time,
-                    feedback_type="TOO_HOT",
+                    feedback_type="STEP_DOWN",
                 ),
                 source(
                     source_type="comfort_feedback",
                     source_id="c-visible",
                     created_at=same_time,
-                    feedback_type="TOO_COLD",
+                    feedback_type="STEP_UP",
                 ),
             ]
         )
@@ -408,10 +404,10 @@ def test_scope_comes_from_the_session_not_from_anywhere_else():
     """
     other_store = "018ff6f2-7b4a-7000-8d84-54c93f5b8a99"
     mine = source(
-        source_type="comfort_feedback", source_id="mine", created_at=dt(12), feedback_type="TOO_HOT"
+        source_type="comfort_feedback", source_id="mine", created_at=dt(12), feedback_type="STEP_DOWN"
     )
     theirs = source(
-        source_type="comfort_feedback", source_id="theirs", created_at=dt(13), feedback_type="TOO_HOT"
+        source_type="comfort_feedback", source_id="theirs", created_at=dt(13), feedback_type="STEP_DOWN"
     )
     repo = FakeRecentEventsRepository([mine, theirs], store_ids=[current_session().store_id, other_store])
     usecase = GetRecentEventsUsecase(repo)

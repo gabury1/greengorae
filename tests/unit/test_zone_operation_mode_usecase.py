@@ -27,7 +27,6 @@ from app.common.dependencies import get_current_session, get_dashboard_admin_ses
 from app.common.error import AppException, ZoneErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.zone.zone.create_zone_usecase import CreateZoneUsecase
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import SetZoneOperationModeUsecase
 from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
@@ -37,7 +36,9 @@ from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 from tests.conftest import FakeStoreQueries, FakeZoneRepository
 
-ADMIN = DashboardSession(member_id="admin-1", email="a@example.com", is_platform_admin=True)
+ADMIN = DashboardSession(
+    member_id="019700aa-0000-7000-8000-0000000000a1", email="a@example.com", is_platform_admin=True
+)
 NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
 UNTIL = NOW + timedelta(hours=8)
 
@@ -92,9 +93,9 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
     """매장 하나와 그 매장 존 하나가 심긴 세상."""
     fake_store_queries.stores.add(store_id)
     modes = FakeZoneOperationModeRepository(fake_zone_repo, clock=lambda: NOW)
-    zone = CreateZoneUsecase(ZoneService(fake_zone_repo, fake_store_queries), clock=lambda: NOW).execute(
-        admin=ADMIN, store_id=store_id, name="라운지"
-    )
+    # 존은 도메인 서비스로 바로 세운다 — `CreateZoneUsecase` 는 이레의 `00:00` 전환점까지
+    # 함께 세우는데, 이 파일은 시간표를 한 번도 안 읽는다(재는 것은 운영 모드 지시다).
+    zone = ZoneService(fake_zone_repo, fake_store_queries).create(store_id, "라운지", now=NOW)
     return {
         "zone_repo": fake_zone_repo,
         "mode_repo": modes,

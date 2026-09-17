@@ -1,9 +1,9 @@
 """domain · Service — 전환점 하나를 고치고, 그 변경을 이력으로 남기는 **한 단위**.
 
-세 창구가 이 셋을 부른다 — 피드백 조정·확장이 `update`, 운영자 편집이 셋 다. 어느 쪽이든
-**시간표를 건드리는 것과 이력을 남기는 것이 갈리면 안 된다**: 갈리면 시간표는 바뀌었는데
-그 값이 왜 그렇게 됐는지 답할 자리가 없는 상태가 남고, 확장은 *"그 조정 전 값"* 을 잃어
-형제 구간을 못 찾는다.
+세 창구가 이 셋을 부른다 — 피드백 조정·확장이 `update`, 시간표 편집(대시보드의 운영자와
+모바일의 점주가 같은 유즈케이스로 한다)이 셋 다. 어느 쪽이든 **시간표를 건드리는 것과
+이력을 남기는 것이 갈리면 안 된다**: 갈리면 시간표는 바뀌었는데 그 값이 왜 그렇게 됐는지
+답할 자리가 없는 상태가 남고, 확장은 *"그 조정 전 값"* 을 잃어 형제 구간을 못 찾는다.
 
 **그래서 경계를 이 서비스가 연다.** 원자성을 *"경계 안에서만 부른다"* 는 문장으로 걸면
 규칙의 소유자가 부르는 쪽 전부가 되고, 그중 하나가 빠뜨리는 날 아무것도 그것을 안 잡는다.
@@ -16,7 +16,9 @@
 `create` 는 세운 좌표를, `delete` 는 지운 좌표와 값을, `update` 는 잠근 값과 고친 값을 손에
 쥔 채로 이력 행을 세운다. **셋 다 그 값을 존 락 안에서 얻는다** — `create` 와 `delete` 는
 자기 문장의 `RETURNING` 으로, `update` 는 콜백으로. 밖에서 미리 읽어 넘긴 값을 이력에
-실으면 그 사이에 남이 고쳤을 때 추적 화면이 존재한 적 없는 값을 싣는다.
+실으면 그 사이에 남이 고쳤을 때 추적 화면이 존재한 적 없는 값을 싣는다. `create` 는 세울
+좌표가 비어 있어 `RETURNING` 이 못 말하는 것 하나를 콜백에서 더 받는다 — **그 시각을
+지배하던 설정 온도**(이력의 `before_c`)다.
 
 **묶음(`group_id`)은 부르는 쪽이 짓는다.** 그 값이 저장 전에 이미 필요하기 때문이다 —
 피드백 접수는 그것을 응답과 감사 로그에 싣고, 확장은 **원래 조정의 묶음을 그대로** 든다
@@ -124,6 +126,7 @@ class ZoneScheduleWriteService:
         store_id: UUID,
         zone_id: UUID,
         schedule: ZoneSchedule,
+        mutate: Callable[[ZoneSchedule], int | None] | None = None,
         group_id: UUID,
         cause: ScheduleChangeCause,
         actor_member_id: UUID | None,
@@ -131,15 +134,33 @@ class ZoneScheduleWriteService:
     ) -> ZoneSchedule | None:
         """없던 좌표에 전환점을 세우고 그 사실을 남긴다.
 
+        **`mutate` 는 존 락 뒤에서 값을 정한다.** 세울 값이 *"락 안에서 읽은 지금 시간표"* 에
+        달린 호출자를 위한 자리이고(포트 docstring), 안 넘기면 받은 엔티티가 그대로 저장된다.
+        이력의 `after_c` 는 어느 쪽이든 저장소가 되읽어 준 값에서 온다.
+
+        **그 콜백이 이력의 `before_c` 도 함께 낸다** — 돌려준 값이 *"이 좌표가 생기기 전에 그
+        시각을 지배하던 설정 온도"* 이고, 모르면 `None` 이다. 세우기에는 고치기의 `before` 가
+        없지만(빈 좌표였다) 그 시각에 유효하던 값은 있고, 그 값을 아는 자리는 **락 안**
+        하나뿐이다 — 밖에서 읽어 넘기면 그 사이의 편집이 이력에서 사라진다. 형제 슬롯
+        `update` 가 잠근 값을 콜백에서 낚아채는 것과 같은 근거다.
+
         Returns:
             저장된 전환점. 존이 없거나 남의 매장 것이면 `None` — 그때는 **이력도 안 남는다.**
 
         Raises:
             ValueError: 그 좌표에 전환점이 이미 있으면(저장소가 낸다).
         """
+        governing: list[int | None] = [None]
+
+        def mutate_then_capture(target: ZoneSchedule) -> None:
+            governing[0] = mutate(target)
+
         with self.unit_of_work:
             created = self.zone_schedule_repository.create(
-                store_id=store_id, zone_id=zone_id, schedule=schedule
+                store_id=store_id,
+                zone_id=zone_id,
+                schedule=schedule,
+                mutate=None if mutate is None else mutate_then_capture,
             )
             if created is None:
                 return None
@@ -147,7 +168,7 @@ class ZoneScheduleWriteService:
                 store_id=store_id,
                 zone_id=zone_id,
                 before=None,
-                before_c=None,
+                before_c=governing[0],
                 after=(created.iso_weekday, created.at),
                 after_c=created.setpoint_c,
                 group_id=group_id,

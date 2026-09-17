@@ -1,12 +1,23 @@
 """wire 스냅샷 커버리지 가드.
 
-`tests/wire/`의 나머지 파일들이 아래 78개 엔드포인트를 **전부** 박제하고 있다
-(2026-07-27 계측 확인: 61/61 — control/overrides 3종은 「사용처 0 경로 정리」
-작업 R로 철거되어 64에서 줄었다). 이 테스트는 그 사실을 유지시키는 래칫이다 —
+`tests/wire/`의 나머지 파일들이 아래 83개 엔드포인트를 **전부** 박제하고 있다.
+이 테스트는 그 사실을 유지시키는 래칫이다 —
 라우터에 엔드포인트를 추가·삭제·경로변경 하면 여기서 먼저 빨개지고, 그때
 `tests/wire/test_wire_<도메인>.py`에 스냅샷을 같이 추가하라는 신호가 된다.
 
 경로 목록만 검사한다(응답 본문은 각 test_wire_* 파일의 스냅샷이 본다).
+
+개수가 바뀔 때마다 까닭을 한 줄 남긴다 — 그 줄이 없으면 나중에 충돌을 풀 때
+"N 다음이 왜 N+2 인가"를 이력만으로 복원하지 못한다.
+
+NOTE 2026-07-27 64 → 61: control/overrides 3종을 「사용처 0 경로 정리」 작업 R로 철거했다.
+NOTE 2026-09-15 78 → 80: 점주 앱 시간표 창구 둘(`GET`·`PATCH /mobile/zones/{zone_id}/schedule`)을
+    열었다(1C-M2-S §A). 61 과 78 사이는 이 파일에 기록이 없다.
+NOTE 2026-09-15 81 → 82: 통계 탭 실측 시계열(`GET /mobile/zones/{zone_id}/readings`)을
+    열었다(§C-뒤 C5). 온도와 습도가 한 창구다 — 갈라 두면 칩 전환마다 왕복이 생긴다.
+NOTE 2026-09-15 82 → 83: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
+    열었다(§C-뒤 C6). 실측과 창구를 가른 것은 모양이 달라서다 — 균일한 표본 배열이 아니라
+    불규칙한 전환점 목록이고, 넓은 창에서는 아예 안 그린다.
 """
 
 from __future__ import annotations
@@ -59,6 +70,10 @@ EXPECTED_ROUTES = [
     "GET /api/v1/mobile/home",
     "GET /api/v1/mobile/recent-events",
     "GET /api/v1/mobile/settings",
+    "GET /api/v1/mobile/zones",
+    "GET /api/v1/mobile/zones/{zone_id}/readings",
+    "GET /api/v1/mobile/zones/{zone_id}/schedule",
+    "GET /api/v1/mobile/zones/{zone_id}/setpoint-history",
     "PATCH /api/v1/dashboard/devices/{mac}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes",
@@ -66,6 +81,7 @@ EXPECTED_ROUTES = [
     "PATCH /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/schedule",
     "PATCH /api/v1/dashboard/users/{member_id}",
     "PATCH /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
+    "PATCH /api/v1/mobile/zones/{zone_id}/schedule",
     "POST /api/v1/auth/dev-token",
     "POST /api/v1/auth/join-store",
     "POST /api/v1/auth/logout",
@@ -126,7 +142,7 @@ def test_wire_snapshots_cover_every_api_v1_route():
     assert not removed, "사라진 엔드포인트: " + ", ".join(removed) + " — 스냅샷과 이 목록을 함께 지워라."
 
 
-def test_wire_route_count_is_78():
+def test_wire_route_count_is_83():
     # 목록 갱신을 잊고 개수만 바뀌는 경우를 위한 이중 확인.
     # 2026-08-03 60 → 59: `GET /devices/reports` 를 걷었다(소비자 0, 백로그 I).
     # 2026-08-04 59 → 60: `GET /devices/protocols` 를 냈다. 대시보드가 프록시 route 까지
@@ -162,7 +178,13 @@ def test_wire_route_count_is_78():
     # 2026-08-24 79 → 78: 되돌리기(`POST /mobile/schedule-changes/{group_id}/revert`)를
     #   걷었다. 사장님이 값을 바꾸는 길에서 *"무르기"* 를 빼고, 이력 표는 확장의 기준값 ·
     #   쿨다운의 마지막 조정 시각 · 운영자 추적 셋으로 남긴다.
-    assert len(_actual_routes()) == 78
+    # 2026-09-15 81 → 82: 통계 탭 실측 시계열(`GET /mobile/zones/{zone_id}/readings`)을 냈다.
+    #   앱이 그 그래프를 목 데이터로 지어내던 자리이고, 온도와 습도가 **한 창구**다
+    #   (§C-뒤 C5). 78 과 81 사이는 이 주석에 기록이 없다 — 위 docstring 의 NOTE 가 진다.
+    # 2026-09-15 82 → 83: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
+    #   냈다. 실측과 **창구를 가른 것**은 넓은 창에서 계단을 아예 안 그리기 때문이고, 한
+    #   창구로 합치면 눈금 파라미터가 두 축에 다른 뜻으로 걸린다(§C-뒤 C6).
+    assert len(_actual_routes()) == 83
 
 
 def test_no_orphan_or_missing_snapshot_files():

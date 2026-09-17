@@ -40,7 +40,7 @@ Content-Type: application/json
 - sensor node 1개
 - IR node 1개
 - fresh `sensor_readings`
-- hot/cold/pause `comfort_feedback`
+- `STEP_DOWN`/`STEP_UP` `comfort_feedback`
 - ACKED `device_commands` IR_SEND event
 - savings estimate용 `control_decisions`
 

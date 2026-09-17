@@ -362,8 +362,8 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - Home 센서는 온도와 습도만 고정 반환한다.
 - `summary` 묶음은 쓰지 않고, 역할이 명확한 `comfort`, `control` object로 나눈다.
 - `comfort.status`는 최신 실내 온도와 active control policy의 목표 온도 범위로 계산한다.
-- `automation.status`는 `running`, `paused`, `inactive`, `unknown`만 사용한다.
-- `paused`는 `pause` 요청이 Home 상태에 반영됐다는 뜻이며, 실제 제어 엔진이 영구 정지했다는 뜻으로 과장하지 않는다.
+- `automation.status`는 `running`, `inactive`만 사용한다. 매장 전체가 멈춘 상태를 뜻하는 값은 없다.
+- 자동제어를 멈춘 사실은 매장이 아니라 구역 단위이고, Home 응답이 아니라 `zone_operation_modes`가 진다. 구역마다 `AUTO`/`MANUAL` 지시가 쌓이고, 지금 어느 모드인지는 그 구역의 살아 있는 마지막 지시가 낸다. 복귀 예약은 미래 시각의 `AUTO` 지시 한 행이다.
 - `freshness.status`는 `fresh`, `delayed`, `stale`, `no_data`만 사용한다. `offline`은 앱 네트워크 상태라 API 응답값으로 쓰지 않는다.
 - `control.last_applied_at`은 최신 `device_commands.status = ACKED` 시각으로 잡는다.
 - 절감 추정은 실측처럼 표현하지 않고 `estimated_kwh`, `confidence`, `is_metered: false`를 함께 반환한다.
@@ -380,25 +380,25 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - `sensor_readings`
 - `control_policies`
 - `device_commands`
-- `comfort_feedback`
 
 ### `POST /api/v1/mobile/feedback`
 
-매장 사용자의 quick feedback을 저장하고, 온도 불만이 존을 달고 오면 그 존의 지금 도는 시간표 구간을 한 걸음 민다. MVP mobile quick action은 `hot`, `cold`, `pause` 세 가지만 받는다.
+매장 사용자의 quick feedback을 저장하고, 그 누름이 존을 달고 오면 누른 시각에 전환점을 세운 뒤 그 요일에서 그 시각 뒤에 오는 전환점을 전부 한 걸음 민다. mobile quick action은 `down`, `up` 두 가지만 받는다.
 
 해야 할 일:
 
 - access token에서 member와 store를 확인한다.
-- `type`을 검증한다. 허용값: `hot`, `cold`, `pause`.
-- API 입력값은 DB 저장 시 `TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION`으로 매핑한다.
+- `type`을 검증한다. 허용값: `down`, `up`.
+- API 입력값은 DB 저장 시 `STEP_DOWN`, `STEP_UP`으로 매핑한다. 옛 표기(`hot`, `cold`, `pause`)와 옛 저장값(`TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION`)을 받는 길은 없다. 모르는 값은 422다.
 - `zone_id`는 optional이다. 앱에 존 선택 화면이 아직 없으므로 안 보내는 것이 정상이고, 그때 `comfort_feedback.zone_id`는 NULL로 남는다. 보냈으면 그 존이 세션의 store 것인지 확인하고, 아니면 `ZONE_NOT_IN_STORE`로 거절하며 아무것도 저장하지 않는다.
 - `comfort_feedback` row에는 특정 에어컨, 센서값, 처리 상태를 직접 연결하지 않고 누가/어느 매장에서/어느 존에서/어떤 피드백을/언제 눌렀는지만 저장한다.
-- `hot`/`cold`는 불편 피드백으로 저장한다.
-- `pause`는 자동제어 중지 요청으로 저장한다. 이름과 달리 자동제어를 실제로 멈추지는 않는다(제어 경로가 `comfort_feedback`을 읽지 않는다). 자동/수동 전환은 `POST /api/v1/mobile/zones/{zone_id}/operation-mode`가 담당한다.
-- `hot`/`cold`가 `zone_id`와 함께 오면 같은 트랜잭션에서 시간표를 민다. 지금 도는 구간을 여는 전환점의 `setpoint_c`를 한 걸음 조정해 그 행을 고치고, 그 걸음을 `zone_schedule_changes`에 `cause=FEEDBACK`, `kind=UPDATED`로 한 묶음(`group_id`) 기록한다. 원장/시간표/이력 셋이 한 경계 안이라 일부만 남는 상태가 없다.
-- 지금이 꺼진 구간(앞선 전환점이 없거나 `setpoint_c`가 null)이면 밀 값이 없다. 접수는 그대로 성공하고 응답 `schedule.outcome = "OFF_RUN"`으로 그 사실을 내린다. 밀었으면 `"APPLIED"`와 함께 `setpoint_c`, 확장 손잡이인 `group_id`를 내린다. 시간표를 건드릴 경로가 아니면(`pause`이거나 `zone_id`가 없으면) `schedule`은 null이다.
-- 거절은 전부 저장 앞이다. 밀고 난 값이 안전 범위 밖이면 `ZONE_SCHEDULE_LIMIT_REACHED`로 409, 직전에 그 존의 시간표를 민 뒤로 아직 덜 기다렸으면 `ZONE_SCHEDULE_COOLDOWN`으로 429다. 두 경우 모두 `comfort_feedback`에도 `zone_schedules`에도 아무것도 남기지 않는다.
-- MVP에서는 세 타입 모두 즉시 AC command를 발행하지 않는다. 시간표를 미는 것과 명령을 쏘는 것은 다른 일이다.
+- `down`/`up`은 손님이 누른 조정 방향으로 저장한다. 값이 체감이 아니라 방향이라, 조정 방향을 읽는 쪽이 저장값에서 바로 읽는다.
+- 자동/수동 전환은 이 창구가 아니다. `POST /api/v1/mobile/zones/{zone_id}/operation-mode`가 담당하고, 제어 경로는 `comfort_feedback`을 읽지 않는다.
+- `zone_id`와 함께 오면 같은 트랜잭션에서 시간표를 민다. 누른 시각에 전환점을 세우고(그 좌표에 이미 있으면 그 행을 고친다), 같은 요일에서 그 시각 뒤에 오는 전환점의 `setpoint_c`를 전부 같은 폭으로 조정한다. 끄기(`setpoint_c`가 null)인 전환점은 건너뛴다 — 밀 값이 없고, 밀면 안 켜는 시간대에 온도가 선다. 이력은 `zone_schedule_changes`에 `cause=FEEDBACK`으로 한 묶음(`group_id`)이고, 새로 세운 좌표가 `kind=CREATED`, 민 좌표가 `kind=UPDATED`다. 원장/시간표/이력 셋이 한 경계 안이라 일부만 남는 상태가 없다.
+- 누른 시각이 꺼진 구간(앞선 전환점이 없거나 `setpoint_c`가 null)이면 전환점을 세우지 않는다. 이 판정이 제일 먼저다 — 안 하면 영업이 끝난 시각의 누름이 꺼져 있어야 할 시간에 전환점을 세워 그때 에어컨이 켜진다. 접수는 그대로 성공하고 응답 `schedule.outcome = "OFF_RUN"`으로 그 사실을 내린다.
+- 밀었으면 `"APPLIED"`와 함께 `setpoint_c`(누른 좌표의 조정 후 값), 확장 손잡이인 `group_id`, 이 조정이 효력을 잃는 시각인 `effective_until`, 그 사이에 냉방이 꺼지는 전환점이 끼었는지를 말하는 `interrupted_by_off_run`을 내린다. 좌표(요일·시각)는 싣지 않는다 — 그것을 읽는 곳은 이력 조회 API다. `zone_id`가 없으면 `schedule`은 null이다.
+- 거절은 전부 저장 앞이다. 민 전환점 가운데 하나라도 조정 후 값이 안전 범위 밖이면 통째로 `ZONE_SCHEDULE_LIMIT_REACHED`로 409이고, 어느 좌표가 막았는지를 `detail`에 싣는다. 직전에 그 존의 시간표를 민 뒤로 아직 덜 기다렸으면 `ZONE_SCHEDULE_COOLDOWN`으로 429다. 두 경우 모두 `comfort_feedback`에도 `zone_schedules`에도 아무것도 남기지 않는다.
+- 두 타입 모두 즉시 AC command를 발행하지 않는다. 시간표를 미는 것과 명령을 쏘는 것은 다른 일이다.
 - Recent events에 노출 가능한 user-facing event source가 되도록 저장한다.
 
 데이터 출처:
@@ -420,7 +420,7 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - `control_decisions`는 직접 노출하지 않는다.
 - raw ACK, command id, 내부 오류 상세, Slack delivery status는 노출하지 않는다.
 - 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`는 앱에 노출하지 않는다.
-- 더워요/추워요/자동제어 중지 요청은 "요청 접수"가 아니라 "요청 반영"으로 보여준다.
+- 1도 내리기/1도 올리기 요청은 "요청 접수"가 아니라 "요청 반영"으로 보여준다.
 - 자동제어 적용은 어떤 설정을 넣었는지, 몇 도로 설정했는지 보여준다. 예: `자동제어가 냉방 25도로 설정`.
 - cursor pagination 또는 limit 기반 pagination을 제공한다. MVP 기본은 `limit=20`, 최대 `50`.
 - `comfort_feedback`, `device_commands` projection 세부 규칙은 `docs/api/mobile-api-implementation-plan.md`의 Recent Events section을 따른다.

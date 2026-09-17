@@ -53,7 +53,7 @@ class RecentEventResult(BaseModel):
     """
 
     id: str  # "<원천 테이블>:<행 id>" — 두 원천을 섞으므로 행 id 만으로는 겹친다
-    event_type: str  # automation_applied · comfort_feedback_reflected · automation_pause_reflected
+    event_type: str  # automation_applied · comfort_feedback_reflected
     created_at: str  # UTC 오프셋이 붙은 ISO 8601. 정렬 기준이자 커서가 나르는 값
     location: Optional[str] = None  # 에어컨 설치 위치("1층 홀"). 쾌적도 피드백이면 언제나 없다
     action: str  # 한 줄 요약("자동제어가 난방 26도로 설정"). 셋 중 제일 짧다

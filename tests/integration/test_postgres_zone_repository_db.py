@@ -442,7 +442,7 @@ def _record_feedback(engine, zone_id: UUID | None) -> UUID:
             text(
                 """
                 insert into comfort_feedback (id, store_id, member_id, zone_id, feedback_type)
-                values (:id, :store_id, :member_id, :zone_id, 'TOO_HOT')
+                values (:id, :store_id, :member_id, :zone_id, 'STEP_DOWN')
                 """
             ),
             {

@@ -17,7 +17,6 @@ class FakeGetMobileHomeUsecase:
             "automation": {
                 "status": "running",
                 "label": "자동제어 중",
-                "pause_reflected_at": None,
             },
             "sensor_status": {
                 "temperature_c": 25.1,
@@ -89,7 +88,6 @@ def test_mobile_home_endpoint_returns_success_envelope():
             "automation": {
                 "status": "running",
                 "label": "자동제어 중",
-                "pause_reflected_at": None,
             },
             "sensor_status": {
                 "temperature_c": 25.1,
