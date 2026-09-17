@@ -17,8 +17,8 @@ from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.feedback.enums import FeedbackType
 
-from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
-    PostgresControlZoneQueries,
+from app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries import (
+    PostgresControlAirconQueries,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import (
     PostgresFeedbackQueries,
@@ -49,6 +49,8 @@ NODE_SPARE_ID = UUID("019702bb-0000-7000-8000-0000000000e2")  # 같은 에어컨
 NODE_QUIET_ID = UUID("019702bb-0000-7000-8000-0000000000e3")
 OTHER_NODE_ID = UUID("019702bb-0000-7000-8000-0000000000e4")
 POLICY_ID = UUID("019702bb-0000-7000-8000-0000000000f1")
+
+ZONE_ID = UUID("019702bb-0000-7000-8000-0000000000f2")  # 피드백 귀속 대상(본 매장)
 
 AIRCON_SENSED_NAME = "S43 홀"
 AIRCON_SENSED_LOCATION = "1층 홀 입구"
@@ -105,6 +107,17 @@ def _seed_base(engine) -> None:
                 """
             ),
             {"id": str(POLICY_ID), "store_id": str(STORE_ID)},
+        )
+        # 피드백이 매달릴 공간. FK(`fk_comfort_feedback_zone_id_zones`)가 실재하는 존만
+        # 받으므로, 왕복 테스트가 값을 넣으려면 이 행이 먼저 있어야 한다.
+        conn.execute(
+            text(
+                """
+                insert into zones (id, store_id, name, status)
+                values (:id, :store_id, 'S43 라운지', 'ACTIVE')
+                """
+            ),
+            {"id": str(ZONE_ID), "store_id": str(STORE_ID)},
         )
         for hub_id, store_id in ((HUB_ID, STORE_ID), (OTHER_HUB_ID, OTHER_STORE_ID)):
             # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
@@ -228,6 +241,11 @@ def _cleanup(engine) -> None:
             text("delete from aircons where store_id = any(cast(:ids as uuid[]))"),
             {"ids": store_ids},
         )
+        # 존은 그것을 가리키던 것들(피드백·에어컨)이 사라진 뒤에 지운다 — FK 방향이 그렇다.
+        conn.execute(
+            text("delete from zones where store_id = any(cast(:ids as uuid[]))"),
+            {"ids": store_ids},
+        )
         conn.execute(text("delete from members where id = :id"), {"id": str(MEMBER_ID)})
         conn.execute(
             text("delete from stores where id = any(cast(:ids as uuid[]))"),
@@ -341,9 +359,10 @@ def _insert_acked_commands_at_one_instant(engine, *, aircon_id: UUID, count: int
 
 
 def _record_feedback(
-    feedback_type: FeedbackType = FeedbackType.TOO_HOT,
+    feedback_type: FeedbackType = FeedbackType.STEP_DOWN,
     *,
     now: datetime | None = None,
+    zone_id: UUID | None = None,
 ) -> ComfortFeedback:
     """포트 입력 엔티티 — 생성 정본은 이 팩토리 하나다(식별자·어휘가 여기서 온다)."""
     return ComfortFeedback.record(
@@ -351,6 +370,7 @@ def _record_feedback(
         member_id=MEMBER_ID,
         feedback_type=feedback_type,
         now=now or datetime.now(timezone.utc),
+        zone_id=zone_id,
     )
 
 
@@ -362,7 +382,7 @@ def test_create_feedback_row_survives_session_close(engine):
     Session.close()의 암묵 rollback으로 INSERT가 사라지는데, 반환값은 그대로라
     호출부(POST /api/v1/mobile/feedback)는 201을 낸다. 되읽기만이 그 차이를 본다.
     """
-    recorded = _record_feedback()
+    recorded = _record_feedback(zone_id=ZONE_ID)
     write_engine = _make_engine()
     try:
         repo = PostgresFeedbackRepository(sessionmaker(write_engine))
@@ -373,14 +393,15 @@ def test_create_feedback_row_survives_session_close(engine):
     assert feedback.id == recorded.id  # 식별자는 엔티티가 들고 온다(어댑터가 안 만든다)
     assert feedback.store_id == STORE_ID
     assert feedback.member_id == MEMBER_ID
-    assert feedback.feedback_type == "TOO_HOT"
+    assert feedback.zone_id == ZONE_ID
+    assert feedback.feedback_type == "STEP_DOWN"
 
     with engine.connect() as conn:  # 시드용 엔진 — 쓰기 세션과 별개 커넥션 풀
         persisted = (
             conn.execute(
                 text(
                     """
-                    select store_id, member_id, feedback_type, created_at
+                    select store_id, member_id, zone_id, feedback_type, created_at
                     from comfort_feedback
                     where id = :id
                     """
@@ -394,8 +415,26 @@ def test_create_feedback_row_survives_session_close(engine):
     assert persisted is not None
     assert persisted["store_id"] == STORE_ID
     assert persisted["member_id"] == MEMBER_ID
-    assert persisted["feedback_type"] == "TOO_HOT"
+    assert persisted["zone_id"] == ZONE_ID
+    assert persisted["feedback_type"] == "STEP_DOWN"
     assert persisted["created_at"] == feedback.created_at
+
+
+def test_create_feedback_without_a_zone_stores_null(engine):
+    """존을 안 실은 피드백은 `zone_id` NULL 로 들어간다 — 그것이 오늘의 정상이다.
+
+    컬럼이 NOT NULL 로 바뀌면 여기가 `IntegrityError` 로 빨개진다. 그날 이후 존을 안 만든
+    매장에서는 피드백 접수 자체가 막히므로, 그 변경의 신호가 이 자리에 있어야 한다.
+    """
+    feedback = PostgresFeedbackRepository(sessionmaker(engine)).create(_record_feedback())
+
+    assert feedback.zone_id is None
+    with engine.connect() as conn:
+        persisted = conn.execute(
+            text("select zone_id from comfort_feedback where id = :id"),
+            {"id": str(feedback.id)},
+        ).scalar_one_or_none()
+    assert persisted is None
 
 
 def test_comfort_feedback_entity_rejects_unknown_type_before_the_db_sees_it():
@@ -444,12 +483,11 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
     """**엔티티가 들고 온 `created_at` 을 저장소가 쓰지 않는다**(clock 규약 §6).
 
     회귀 그물이다. `.values()` 에 `created_at=feedback.created_at` 을 한 줄 더하면 —
-    즉 "통일 누락"으로 보고 옮기면 — 여기가 빨개진다. 그 컬럼은 30분 중지 창 비교
-    (`latest_pause` 가 `>= now() - make_interval(…)`)와 `device_commands` 와의
+    즉 "통일 누락"으로 보고 옮기면 — 여기가 빨개진다. 그 컬럼은 `device_commands` 와의
     union_all 커서에 매여 있어 DB 시계여야 한다.
     """
     stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값
-    recorded = _record_feedback(FeedbackType.TOO_COLD, now=stale)
+    recorded = _record_feedback(FeedbackType.STEP_UP, now=stale)
 
     feedback = PostgresFeedbackRepository(sessionmaker(engine)).create(recorded)
 
@@ -479,7 +517,7 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
 #    바뀔 때 이 테스트가 조용히 따라가서, 어댑터가 *무엇을 받든* 초록이 된다.
 _DISPLAYABLE_STATUSES = ("ACKED",)
 _DISPLAYABLE_TYPES = ("IR_SEND",)
-_ALL_FEEDBACK_TYPES = ("TOO_HOT", "TOO_COLD", "PAUSE_AUTOMATION")
+_ALL_FEEDBACK_TYPES = ("STEP_DOWN", "STEP_UP")
 
 
 def _key(event) -> tuple:
@@ -522,7 +560,7 @@ def test_list_recent_event_sources_merges_both_origins_newest_first(engine):
         created_min_ago=30,
         acked_min_ago=20,
     )
-    feedback = repo.create(_record_feedback(FeedbackType.TOO_COLD))
+    feedback = repo.create(_record_feedback(FeedbackType.STEP_UP))
 
     events = _list_events(queries, STORE_ID)
 
@@ -532,7 +570,7 @@ def test_list_recent_event_sources_merges_both_origins_newest_first(engine):
         "device_commands",
     ]
     assert [e.source_id for e in events] == [str(feedback.id), str(later_ack), str(earlier_ack)]
-    assert events[0].feedback_type == "TOO_COLD"
+    assert events[0].feedback_type == "STEP_UP"
     assert events[1].payload == {"power": "OFF"}
     assert events[1].location == AIRCON_SENSED_LOCATION  # install_location 우선
     assert events[1].feedback_type is None
@@ -547,7 +585,7 @@ def test_list_recent_event_sources_excludes_other_store(engine):
             text(
                 """
                 insert into comfort_feedback (id, store_id, member_id, feedback_type)
-                values (:id, :store_id, :member_id, 'TOO_HOT')
+                values (:id, :store_id, :member_id, 'STEP_DOWN')
                 """
             ),
             {"id": str(uuid4()), "store_id": str(OTHER_STORE_ID), "member_id": str(MEMBER_ID)},
@@ -597,14 +635,14 @@ def test_list_recent_event_sources_narrows_feedback_by_the_given_types(engine):
     session_factory = sessionmaker(engine)
     repo = PostgresFeedbackRepository(session_factory)
     queries = PostgresFeedbackQueries(session_factory)
-    hot = repo.create(_record_feedback(FeedbackType.TOO_HOT))
-    cold = repo.create(_record_feedback(FeedbackType.TOO_COLD))
+    down = repo.create(_record_feedback(FeedbackType.STEP_DOWN))
+    up = repo.create(_record_feedback(FeedbackType.STEP_UP))
 
     both = _list_events(queries, STORE_ID)
-    assert {e.source_id for e in both} == {str(hot.id), str(cold.id)}
+    assert {e.source_id for e in both} == {str(down.id), str(up.id)}
 
-    only_cold = _list_events(queries, STORE_ID, feedback_types=("TOO_COLD",))
-    assert [e.source_id for e in only_cold] == [str(cold.id)]
+    only_up = _list_events(queries, STORE_ID, feedback_types=("STEP_UP",))
+    assert [e.source_id for e in only_up] == [str(up.id)]
 
     assert _list_events(queries, STORE_ID, feedback_types=()) == []
 
@@ -663,45 +701,45 @@ def test_recent_event_pages_do_not_overlap_when_timestamps_tie(engine):
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# PostgresControlZoneQueries.get_store_zone_temperatures
+# PostgresControlAirconQueries.get_store_aircon_temperatures
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def test_get_store_zone_temperatures_returns_latest_reading_per_aircon(engine):
+def test_get_store_aircon_temperatures_returns_latest_reading_per_aircon(engine):
     """리딩 있는 에어컨만, 최신 리딩 값으로 나온다.
 
     - AIRCON_QUIET: SENSOR_NODE는 페어링돼 있으나 리딩 0건 → 목록에서 빠진다.
     - AIRCON_SENSED: 30분 전 21.0과 1분 전 26.5 중 ORDER BY measured_at DESC로 26.5.
     - 타 매장 에어컨의 리딩은 a.store_id 조건으로 제외된다.
     """
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=21.0, minutes_ago=30)
     _insert_reading(engine, NODE_SENSED_ID, temperature=26.5, minutes_ago=1)
     _insert_reading(engine, OTHER_NODE_ID, temperature=99.9, minutes_ago=1)
 
-    zones = repo.get_store_zone_temperatures(str(STORE_ID))
+    aircons = repo.get_store_aircon_temperatures(str(STORE_ID))
 
-    assert [(z.aircon_name, z.temperature_c) for z in zones] == [(AIRCON_SENSED_NAME, 26.5)]
+    assert [(a.aircon_name, a.temperature_c) for a in aircons] == [(AIRCON_SENSED_NAME, 26.5)]
 
 
-def test_get_store_zone_temperatures_returns_one_row_per_aircon(engine):
+def test_get_store_aircon_temperatures_returns_one_row_per_aircon(engine):
     """같은 에어컨에 SENSOR_NODE가 둘이어도 DISTINCT ON (a.id)로 1건 — 최신 리딩 쪽."""
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=22.0, minutes_ago=10)
     _insert_reading(engine, NODE_SPARE_ID, temperature=27.5, minutes_ago=2)
 
-    zones = repo.get_store_zone_temperatures(str(STORE_ID))
+    aircons = repo.get_store_aircon_temperatures(str(STORE_ID))
 
-    assert [(z.aircon_name, z.temperature_c) for z in zones] == [(AIRCON_SENSED_NAME, 27.5)]
+    assert [(a.aircon_name, a.temperature_c) for a in aircons] == [(AIRCON_SENSED_NAME, 27.5)]
 
 
-def test_get_store_zone_temperatures_skips_inactive_aircons(engine):
-    """철거·교체된 에어컨은 리딩이 있어도 존으로 안 샌다.
+def test_get_store_aircon_temperatures_skips_inactive_aircons(engine):
+    """철거·교체된 에어컨은 리딩이 있어도 목록으로 안 샌다.
 
     NOTE 이 필터가 형제 조회 넷에는 있고 여기만 빠져 있었다(2026-08-03). 그물도 없어서
     지워도 전 스위트가 초록이었다 — 뮤테이션 M4 가 그것을 드러냈다.
     """
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=26.5, minutes_ago=1)
     with engine.begin() as conn:
         conn.execute(
@@ -709,14 +747,14 @@ def test_get_store_zone_temperatures_skips_inactive_aircons(engine):
             {"id": str(AIRCON_SENSED_ID)},
         )
 
-    assert repo.get_store_zone_temperatures(str(STORE_ID)) == []
+    assert repo.get_store_aircon_temperatures(str(STORE_ID)) == []
 
 
-def test_get_store_zone_temperatures_empty_without_readings(engine):
+def test_get_store_aircon_temperatures_empty_without_readings(engine):
     """리딩이 하나도 없으면 빈 목록 — 시드된 에어컨 3대만으로는 항목이 생기지 않는다."""
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
 
-    assert repo.get_store_zone_temperatures(str(STORE_ID)) == []
+    assert repo.get_store_aircon_temperatures(str(STORE_ID)) == []
 
 
 # ────────────────────────────────────────────────────────────────────────────

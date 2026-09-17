@@ -147,7 +147,7 @@ def upgrade() -> None:
 
     # ── ④ 허브의 상수 생성 컬럼 + 복합 FK ───────────────────────────────────
     # 허브에는 `node_type` 같은 종류 컬럼이 없다. 상수 생성 컬럼(PG12+)을 만들어 같은
-    # 모양의 복합 FK 를 걸면, 한 MAC 이 hubs·nodes 양쪽에 앉는 것까지 막힌다.
+    # 모양의 복합 FK 를 걸면, 한 MAC 이 hubs·nodes 양쪽에 저장되는 것까지 막힌다.
     # GENERATED ALWAYS 라 값이 DB 소유다 — 앱은 이 칸을 쓰지도 읽지도 않는다.
     op.add_column(
         "hubs",

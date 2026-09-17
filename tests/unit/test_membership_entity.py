@@ -1,7 +1,7 @@
 """domain/models/member — Membership 엔티티의 판정·전이 테스트.
 
 이 엔티티가 소유하는 것은 **한 행으로 판정되는 것**뿐이다. "매장에 owner 가 남는가"(여러 행)와
-"회원·매장이 연결 가능한가"(두 엔티티에 걸침)는 `membership_rules_service` 가 지며 여기서
+"회원·매장이 연결 가능한가"(두 엔티티에 걸침)는 `MembershipRulesService` 가 지며 여기서
 다루지 않는다.
 """
 

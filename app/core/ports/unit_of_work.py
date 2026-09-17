@@ -21,9 +21,9 @@
 
     with self.unit_of_work:
         self.hub_repository.update(
-            hub_id,
-            lambda h: h.release_from_store(now=now),   # 전이는 **콜백 안에서만** 일어난다
             store_id=store_id,
+            hub_id=hub_id,
+            mutate=lambda h: h.release_from_store(now=now),  # 전이는 **콜백 안에서만** 일어난다
         )
         count = self.node_repository.unpair_all(hub_id=hub_id)
     # 블록이 정상 종료하면 커밋, 예외가 나면 롤백

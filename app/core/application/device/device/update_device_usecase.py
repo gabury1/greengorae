@@ -8,8 +8,9 @@
 - 밟는 순서: 보낸 키를 추린다 → **대상을 잠그기 전에** 거절할 것을 거절한다 → 갈래를
   가른다(메모 수정 / 용도 전환) → 감사 → 화면 계약으로 조립.
 - 규칙을 맡기는 협력자: `Device.change`(메모 넷) · `Device.change_type`(허브 전환 거부) ·
-  `Node.change_type`(페어링 해제) · `DeviceRepository`(정본 U) · `NodeRepository`(정본 U) ·
-  `UnitOfWork`(전환의 트랜잭션 경계와 제약 미루기).
+  `Node.change_type`(페어링 해제) · `DeviceRegistrationService`(`serial_no` 충돌 판정) ·
+  `DeviceRepository`(정본 U) · `NodeRepository`(정본 U) · `UnitOfWork`(전환의 트랜잭션
+  경계와 제약 미루기).
 - **전환에서만 트랜잭션을 연다.** 메모 수정은 정본 U 호출 하나라 경계가 필요 없다.
 """
 
@@ -22,13 +23,16 @@ from pydantic import BaseModel, ConfigDict
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.common.partial_update import NOT_SENT
-from app.core.application.device.device.placement_conflict import placement_detail
+from app.core.application.device.device.placement_conflict import ensure_not_deployed
 from app.core.application.device.device_audit import emit_device_audit
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.values.mac_address import MacAddress
+from app.core.domain.services.device.device_registration_service import (
+    DeviceRegistrationService,
+)
 from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.node_repository import NodeRepository
@@ -65,12 +69,15 @@ class UpdateDeviceUsecase:
         node_repository: NodeRepository,
         device_queries: DeviceQueries,
         unit_of_work: UnitOfWork,
+        device_registration: DeviceRegistrationService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.device_repository = device_repository
         self.node_repository = node_repository
         self.device_queries = device_queries
         self.unit_of_work = unit_of_work
+        # `serial_no` 충돌 판정만 빌린다 — 등록 창구와 같은 코드·같은 안내를 내기 위해서다.
+        self.device_registration = device_registration
         self.clock = clock
 
     def execute(
@@ -165,15 +172,18 @@ class UpdateDeviceUsecase:
     # ------------------------------------------------------------------ #
 
     def _ensure_serial_no_free(self, *, mac: MacAddress, serial_no: Optional[str]) -> None:
-        """그 일련번호를 **다른 물건**이 쓰고 있으면 409 로 거절한다.
+        """대상이 있는지 먼저 보고, 충돌 판정은 `DeviceRegistrationService` 에 넘긴다.
 
-        비움(`None`)은 볼 것이 없다 — Postgres 의 UNIQUE 는 NULL 을 서로 다르게 보므로
-        미기재 행은 여럿 공존한다(정본 포트 `find_by` 의 단서).
-
-        **대상 존재를 먼저 확인한다.** 없는 MAC 에 이미 남이 쓰는 일련번호를 보내면 순서에
+        **존재 확인이 여기 남는 이유.** 없는 MAC 에 이미 남이 쓰는 일련번호를 보내면 순서에
         따라 404 와 409 가 갈리는데, 없는 것을 고치려는 요청의 첫 사실은 "그런 물건이 없다"
-        다. 그 한 번의 조회 값을 들고 다니지 않는 것은 아래 정본 U 가 어차피 다시 잠그고
-        읽기 때문이다 — 여기서 읽은 것으로 되쓰면 잠금 밖 값으로 UPDATE 하게 된다.
+        다. 그 순서는 채널 어휘를 아는 이 창구의 결정이지 제약 판정의 일부가 아니다 —
+        서비스로 올리면 존재 확인이 없는 등록 경로와 계약이 어긋난다.
+
+        그 한 번의 조회 값을 들고 다니지 않는 것은 아래 정본 U 가 어차피 다시 잠그고 읽기
+        때문이다 — 여기서 읽은 것으로 되쓰면 잠금 밖 값으로 UPDATE 하게 된다.
+
+        `exclude` 로 대상 자신을 넘긴다. 안 넘기면 오타 한 글자를 고칠 때마다 자기가 이미
+        쓰던 번호와 부딪혀 409 가 난다.
 
         NOTE **판정과 UPDATE 사이가 창이다.** 그 사이에 남이 같은 일련번호를 차지하면
         `uq_devices_serial_no` 가 번역 없이 터진다(등록 경로의 MAC 선검증과 같은 성질) —
@@ -183,12 +193,7 @@ class UpdateDeviceUsecase:
             return
         if self.device_repository.find(mac_address=mac) is None:
             raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
-        owner = self.device_repository.find_by(serial_no=serial_no)
-        if owner is not None and owner.mac_address != mac:
-            raise AppException(
-                DeviceErrorCode.DEVICE_SERIAL_NO_TAKEN,
-                detail=f"일련번호 '{serial_no}' 는 {owner.mac_address.value} 가 쓰고 있습니다",
-            )
+        self.device_registration.ensure_serial_no_free(serial_no, exclude=mac)
 
     def _convert(
         self,
@@ -231,12 +236,7 @@ class UpdateDeviceUsecase:
         if not current.can_change_type(device_type):
             raise AppException(DeviceErrorCode.DEVICE_TYPE_CHANGE_FORBIDDEN)
 
-        deployed = self.device_queries.find_device_placement(mac_address=mac)
-        if deployed is not None:
-            raise AppException(
-                DeviceErrorCode.DEVICE_DEPLOYED,
-                detail=placement_detail(deployed, action="용도 전환"),
-            )
+        ensure_not_deployed(self.device_queries, mac, action="용도 전환")
 
         node = self.node_repository.find_by(mac_address=mac.value)
         unpaired_from = (

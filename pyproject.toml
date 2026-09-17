@@ -130,19 +130,22 @@ forbidden_modules = ["sqlalchemy", "fastapi", "paho"]
 [[tool.importlinter.contracts]]
 name = "Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)"
 type = "independence"
-# outbound.persistence 패키지 하나로 묶으면 그 안 저장소 14개 사이 교차가
+# outbound.persistence 패키지 하나로 묶으면 그 안 어댑터 파일들 사이 교차가
 # 구조적으로 검출 불가하다(패키지 내부 임포트로 뭉개짐 → 0건으로 위장). 그래서
-# 저장소 "파일"(모듈)을 개별 노드로 나열한다 — 이래야 실제 교차(예: 회원 어댑터가
+# 어댑터 "파일"(모듈)을 개별 노드로 나열한다 — 이래야 실제 교차(예: 회원 어댑터가
 # 소속 어댑터를 직접 import)가 잡힌다. dev_seed·membership_helpers·row_converters·orm/*은
-# 저장소(포트 구현) 자체가 아니라 공유 헬퍼라 노드에서 뺐다(다수 저장소가 함께 쓰는 것이
+# 포트 구현 자체가 아니라 공유 헬퍼라 노드에서 뺐다(다수 저장소가 함께 쓰는 것이
 # 설계 의도).
-# 노드 수는 tests/unit/test_orm_conventions.py의 드리프트 래칫이 persistence/의
-# postgres_*_repository.py 파일 수와 항상 맞는지 검사한다.
+# 아래 목록은 정본 저장소만이 아니다 — 조회 구현(`*_queries`)과 스키마 점검
+# (`postgres_schema_readiness`)도 노드다. 개수를 여기 안 적는다: 정본은 아래 목록 자체이고,
+# tests/unit/test_orm_conventions.py의 드리프트 래칫이 이 목록을 persistence/의
+# `postgres_*.py` 파일 집합과 등식으로 맞댄다(`postgres_*_repository.py`가 아니다 — 그
+# 근거는 그 테스트 docstring).
 modules = [
     "app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository",
     "app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository",
     "app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository",
-    "app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries",
+    "app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries",
     "app.core.adapters.outbound.persistence.queries.postgres_device_command_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_device_queries",
@@ -152,6 +155,7 @@ modules = [
     "app.core.adapters.outbound.persistence.repositories.postgres_hub_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_insights_queries",
     "app.core.adapters.outbound.persistence.queries.postgres_member_queries",
+    "app.core.adapters.outbound.persistence.queries.postgres_reading_series_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_member_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_membership_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_membership_repository",
@@ -165,6 +169,14 @@ modules = [
     "app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_work_order_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_change_queries",
+    "app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
 ]
 # 조립기 경로는 설계상 정상 배선(라우터→dependencies→container→모든 어댑터) — 조립기가
 # 여러 저장소를 동시에 아는 것은 교차가 아니라 배선이므로 예외 처리한다.
@@ -173,7 +185,7 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_device_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository",
@@ -187,6 +199,13 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_store_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_reading_series_queries",
 ]
 
 [tool.ruff.format]

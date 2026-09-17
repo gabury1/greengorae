@@ -103,8 +103,8 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         "feedback_queries": container.get_recent_events_usecase.feedback_repository,
         # PostgresInsightsQueries
         "insights_queries": container.get_mobile_home_usecase.insights_queries,
-        # PostgresControlZoneQueries
-        "control_zone_queries": container.get_control_status_usecase.zone_queries,
+        # PostgresControlAirconQueries
+        "control_aircon_queries": container.get_control_status_usecase.aircon_queries,
     }
     for name, impl in query_impls.items():
         assert impl.session_factory is session_factory, (

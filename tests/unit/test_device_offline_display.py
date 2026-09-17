@@ -237,7 +237,7 @@ def test_online_hub_without_last_seen_falls_back_to_created_at():
 # 아래는 그 반대편이다: 엔티티를 쓰기로 되돌리는 읽기는 저장값 그대로여야 한다.
 # U 슬롯은 통짜 UPDATE 라 복원이 한 필드라도 강하하면 그 값이 DB 에 굳는다 —
 # 굳은 `OFFLINE` 은 `uq_nodes_active_aircon_type`(술어 `status in
-# ('ONLINE','PROVISIONING')`)에서 빠져 같은 슬롯에 노드 둘이 앉는다.
+# ('ONLINE','PROVISIONING')`)에서 빠져 같은 슬롯에 노드 둘이 저장된다.
 # 두 갈래가 **같은 행·같은 경과 시간**에서 갈리는 것이 이 테스트의 전부다.
 
 

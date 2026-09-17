@@ -179,7 +179,7 @@ class NodeRepository(Protocol):
 
         **슬롯 타입은 노드 자신이 정한다.** 요청이 준 `node_type` 으로 슬롯을 비우면 그
         값이 노드의 실제 타입과 같다는 것을 앞선 검증
-        (`pairing_service.check_node` → NODE_TYPE_MISMATCH)에 기대게 된다. 여기서는 잠근
+        (`PairingService.check_node` → NODE_TYPE_MISMATCH)에 기대게 된다. 여기서는 잠근
         노드 행의 `node_type` 을 그대로 쓰므로 그 보장이 필요 없다.
 
         **왜 이 원자는 `UnitOfWork` 로 안 접히나.** 접으려면 위 (1)
@@ -347,17 +347,21 @@ class NodeRepository(Protocol):
         `find_all(store_id=s, hub=x)` 오타가 **조용히 매장 전체를 반환**한다 — 경계 걸린
         조회에서 그건 사고다. 명시 인자면 같은 오타가 TypeError 로 즉사한다.
 
-        **연 필터마다 근거(= 이미 그 축으로 거르는 조회 어댑터)**:
-          · `aircon_id` — `postgres_device_queries.py:143`(`nodes.c.aircon_id == aircon_id`)
-            · `:104`(`nodes.c.aircon_id.in_(aircon_ids)`)
-          · `hub_id`   — `postgres_device_queries.py:170`
+        **연 필터마다 근거(= 이미 그 축으로 거르는 조회 어댑터)**. 좌표를 줄 번호로 안 적는다 —
+        슬롯이 옮겨 저장될 때 산문만 낡고, 그 자리를 아무도 안 잰다. 슬롯 이름으로 적는다:
+          · `aircon_id` — `PostgresDeviceQueries.find_aircon_with_nodes`
+            (`nodes.c.aircon_id == aircon_id`) · `.find_aircons_with_nodes`
+            (`nodes.c.aircon_id.in_(aircon_ids)`)
+          · `hub_id`   — `PostgresDeviceQueries.find_hub_with_nodes`
             (`select(nodes).where(nodes.c.hub_id == hub_id)`)
-          · `node_type` — `postgres_control_zone_queries.py:44` ·
-            `postgres_store_queries.py:487,620` · `postgres_telemetry_repository.py:243` ·
-            `postgres_device_command_queries.py` (전부 `nodes.c.node_type == '…'`)
+          · `node_type` — `PostgresControlAirconQueries.get_store_aircon_temperatures` ·
+            `PostgresStoreQueries.get_store_status_snapshot`·`.list_store_aircon_snapshots` ·
+            `PostgresTelemetryRepository.find_sensor_readings` ·
+            `PostgresDeviceCommandQueries.get_manual_control_target`
+            (전부 `nodes.c.node_type == '…'`)
 
-        **`None` arm 이 있는 것은 `aircon_id` 뿐이다.** 그 컬럼만 nullable 이고
-        (`orm/device.py:101`), `hub_id`(`:102`)·`node_type`(`:105`)은 NOT NULL 이라
+        **`None` arm 이 있는 것은 `aircon_id` 뿐이다.** `NodeRow` 에서 그 컬럼만 nullable 이고
+        (`Mapped[Optional[uuid.UUID]]`, `default=None`), `hub_id`·`node_type` 은 NOT NULL 이라
         `IS NULL` arm 이 **어떤 행에도 안 맞는다** — 항상 빈 목록인 arm 은 점유자 0인
         슬롯과 같은 함정이라 타입에서 뺀다.
 
@@ -395,7 +399,7 @@ class NodeRepository(Protocol):
         하나뿐이었고 그것이 성립하지 않는다: 행→엔티티 변환이 표시용 `effective_status` 를
         `status` 자리에 구우면 통짜 UPDATE 가 그 표시값을 DB 에 굳혀
         `uq_nodes_active_aircon_type`(술어 `status in ('ONLINE','PROVISIONING')`)에서 빠져
-        같은 슬롯에 노드 둘이 앉는다 — 그런데 정본 복원(`to_node`)과 표시
+        같은 슬롯에 노드 둘이 저장된다 — 그런데 정본 복원(`to_node`)과 표시
         (`to_displayed_node`)가 갈려 있어 2단계가 저장값 그대로다. 남은 것은 단일 행
         read-modify-write 뿐이고 그건 U 의 정의다. 경쟁이 없는데 원자로 두면 "이건 왜
         원자지"라는 질문이 영원히 남는다.

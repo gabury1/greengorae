@@ -1,7 +1,7 @@
-"""ports · View — 매장 단위 조회 투영 모음(설정·현황 스냅샷·존 스냅샷·최근 이벤트).
+"""ports · View — 매장 단위 조회 투영 모음(설정·현황 스냅샷·에어컨 스냅샷·최근 이벤트).
 
 매장 리포지토리 포트가 돌려주는 조회 결과의 형태를 규정한다. 매장 설정, 정책·최신
-센서·절감 지표를 조인한 현황 한 줄, 에어컨(zone)별 최신 센서, 피드백·명령을 한 형태로
+센서·절감 지표를 조인한 현황 한 줄, 에어컨별 최신 센서, 피드백·명령을 한 형태로
 합친 최근 이벤트 원천이 여기 산다. 조인 결과를 담기만 하고 도메인 불변식은 강제하지
 않는다(validator 0).
 
@@ -88,16 +88,20 @@ class StoreStatusSnapshotView(BaseModel):
     latest_temperature_c: Optional[float] = None
     latest_humidity_percent: Optional[float] = None
     latest_sensor_seen_at: Optional[datetime] = None
-    pause_reflected_at: Optional[datetime] = None
     last_applied_at: Optional[datetime] = None
     ac_count: int = 0
 
 
-class StoreZoneSnapshotView(BaseModel):
-    """TG-193: 에어컨(zone)별 최신 센서 스냅샷. 리딩 없는 에어컨은 latest_* None."""
+class StoreAirconSnapshotView(BaseModel):
+    """TG-193: 에어컨별 최신 센서 스냅샷. 리딩 없는 에어컨은 latest_* None."""
 
     aircon_id: str
     aircon_name: str
+    # 그 에어컨이 걸린 구역. 배정 전에도 에어컨은 존재하므로(`aircons.zone_id` 는 nullable)
+    # 미배정이면 None 이다 — 결측이 아니라 "아직 어느 구역에도 안 걸렸다"는 값이다.
+    # 이 투영이 구역을 싣는 것은 구역 대표 온도(`ListZonesUsecase`)가 에어컨 리딩을
+    # 구역으로 묶기 때문이고, 그래서 구역마다 따로 묻는 조회가 생기지 않는다.
+    zone_id: Optional[str] = None
     latest_temperature_c: Optional[float] = None
     latest_humidity_percent: Optional[float] = None
     latest_sensor_seen_at: Optional[datetime] = None

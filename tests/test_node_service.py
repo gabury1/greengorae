@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.services.device.node_service import NodeService
+from app.core.domain.services.device.pairing_service import PairingService
 from tests.conftest import make_aircon, make_hub, make_node
 
 
@@ -103,6 +105,114 @@ class TestNodeServiceValidateForPairing:
         with pytest.raises(AppException) as exc_info:
             node_service.validate_for_pairing(node.id, aircon_b.id, "SENSOR_NODE")
         assert exc_info.value.error_code == DeviceErrorCode.NODE_ALREADY_PAIRED
+
+
+# `validate_for_pairing` 이 밟는 조회↔판정의 대본. **순서가 계약이다** — 이 목록이
+# 그 메서드 주석("노드 존재/타입 확인 뒤라야 hub 조회가 안전하다")의 기계 판독 가능한
+# 사본이다:
+#   0 노드 조회
+#   1 존재·타입 판정 — 여기서 걸러야 아래 `node.hub_id` 가 성립한다
+#   2 에어컨 조회(전역) — 매장을 여기서 알아낸다
+#   3 그 매장으로 허브 조회 — 경계를 친다
+#   4 배치 판정 — 조회 결과 셋을 함께 본다
+_VALIDATE_FOR_PAIRING_SCRIPT = [
+    "node_repository.find",
+    "check_node",
+    "aircon_repository.find",
+    "hub_repository.find",
+    "check_placement",
+]
+
+
+class _RecordingRepository:
+    """저장소 호출을 공유 목록에 적고 그대로 흘려보낸다 — 조회 자체는 진짜 fake 가 한다."""
+
+    def __init__(self, inner, name: str, trail: list[str]):
+        self._inner = inner
+        self._name = name
+        self._trail = trail
+
+    def __getattr__(self, slot: str):
+        attr = getattr(self._inner, slot)
+
+        def _call(*args, **kwargs):
+            self._trail.append(f"{self._name}.{slot}")
+            return attr(*args, **kwargs)
+
+        return _call
+
+
+class _RecordingPairingService(PairingService):
+    """판정 호출을 **저장소와 같은 목록**에 적는다 — 한 줄이라야 인터리브가 보인다."""
+
+    def __init__(self, trail: list[str]):
+        self._trail = trail
+
+    def check_node(self, node, expected_type: str) -> None:
+        self._trail.append("check_node")
+        super().check_node(node, expected_type)
+
+    def check_placement(self, node, aircon, hub, aircon_id) -> None:
+        self._trail.append("check_placement")
+        super().check_placement(node, aircon, hub, aircon_id)
+
+
+def _recording_node_service(fake_node_repo, fake_repo, fake_hub_repo) -> tuple[NodeService, list[str]]:
+    trail: list[str] = []
+    service = NodeService(
+        node_repository=_RecordingRepository(fake_node_repo, "node_repository", trail),
+        aircon_repository=_RecordingRepository(fake_repo, "aircon_repository", trail),
+        hub_repository=_RecordingRepository(fake_hub_repo, "hub_repository", trail),
+        pairing_service=_RecordingPairingService(trail),
+    )
+    return service, trail
+
+
+class TestValidateForPairingInterleavesLookupsAndChecks:
+    """조회와 판정이 **번갈아** 일어나는 순서가 계약이다.
+
+    `NodeService` 가 `PairingService` 를 생성자로 받으면서 판정이 모듈 함수 호출에서
+    협력자 호출로 바뀌었다. 그 참에 조회를 앞으로 몰면(먼저 다 읽고 나중에 다 판정)
+    **없는 노드에서 `node.hub_id` 가 AttributeError 로 터진다** — 요청자는
+    NODE_NOT_FOUND 대신 500 을 받고, 에러코드로 원인을 가르던 계약이 사라진다.
+    아래 두 단언이 그 자리를 못박는다.
+    """
+
+    def test_the_trail_alternates_lookup_and_judgement(
+        self, fake_repo, fake_hub_repo, fake_node_repo, fake_store_queries
+    ):
+        """통과하는 요청이 대본 그대로 다섯 걸음을 밟는다."""
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        node = make_node(hub.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        fake_repo.nodes[node.id] = node
+        service, trail = _recording_node_service(fake_node_repo, fake_repo, fake_hub_repo)
+
+        service.validate_for_pairing(node.id, aircon.id, "SENSOR_NODE")
+
+        assert trail == _VALIDATE_FOR_PAIRING_SCRIPT
+
+    def test_a_missing_node_is_judged_before_the_next_lookup(
+        self, fake_repo, fake_hub_repo, fake_node_repo, fake_store_queries
+    ):
+        """없는 노드는 **다음 조회 전에** 걸린다 — 조회를 앞으로 몰면 여기서 500 이 된다."""
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        service, trail = _recording_node_service(fake_node_repo, fake_repo, fake_hub_repo)
+
+        with pytest.raises(AppException) as exc_info:
+            service.validate_for_pairing(uuid4(), aircon.id, "SENSOR_NODE")
+
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
+        assert trail == ["node_repository.find", "check_node"], (
+            "노드 판정 뒤에도 조회가 더 있었다 — 그 자리가 AttributeError 로 터지는 경로다"
+        )
 
 
 class TestPairRejudgesAtWriteTime:

@@ -1,6 +1,6 @@
 """대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*).
 
-목적: 관리자 콘솔이 쓰는 회원·매장·에어컨·허브·노드·설치작업·스케줄·제어 상태
+목적: 관리자 콘솔이 쓰는 회원·매장·존·에어컨·허브·노드·설치작업·스케줄·제어 상태
 API 를 받아 해당 유스케이스 호출로 번역한다.
 핵심 책임: 라우팅·요청 파싱·경로 파라미터 형식 검증만 담당한다. 유스케이스가
 낸 Result 를 응답 모양으로 선언해 통과시키며, 업무 판정은 하나도 지지 않는다.
@@ -52,8 +52,15 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
+    get_assign_aircon_to_zone_usecase,
+    get_create_zone_usecase,
+    get_delete_zone_usecase,
+    get_detach_aircon_from_zone_usecase,
+    get_list_zone_schedule_changes_usecase,
+    get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
+    get_save_zone_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
@@ -61,7 +68,10 @@ from app.common.dependencies import (
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
+    get_update_zone_usecase,
     get_work_order_detail_usecase,
+    get_zone_detail_usecase,
+    get_zone_schedule_usecase,
 )
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
@@ -82,12 +92,20 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     AssignHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
+    CreateZoneRequest,
+    SaveZoneScheduleRequest,
     UpdateAirconRequest,
     UpdateDashboardMembershipRequest,
     UpdateDashboardMemberRequest,
+    UpdateZoneRequest,
 )
+from app.core.adapters.inbound.zone_schedule_ops import build_zone_schedule_ops
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+from app.core.application.insights.list_zone_schedule_changes_usecase import (
+    ListZoneScheduleChangesUsecase,
+    ZoneScheduleChangesPageResult,
+)
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.application.store.store.create_store_usecase import StoreCreatedResult
@@ -144,6 +162,15 @@ from app.core.application import (
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
+    AssignAirconToZoneUsecase,
+    CreateZoneUsecase,
+    DeleteZoneUsecase,
+    DetachAirconFromZoneUsecase,
+    GetZoneDetailUsecase,
+    GetZoneScheduleUsecase,
+    ListZonesUsecase,
+    SaveZoneScheduleUsecase,
+    UpdateZoneUsecase,
 )
 from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
@@ -159,6 +186,7 @@ from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryRe
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -551,6 +579,170 @@ def unpair_node(
 ):
     usecase.execute(admin=admin, node_id=node_id, aircon_id=aircon_id)
     return success()
+
+
+# --- 존 관리 ---
+#
+# 앞 다섯은 `/stores/{store_id}/aircons` 와 동형이다. 뒤 둘이 닮은 것은 노드 페어링 둘 중
+# `unpair_node` 쪽뿐이다 — 뒤 둘도 그것처럼 **한 대씩** 다루고 본문 없이 경로 인자만 받는다.
+# 반대편 `pair_nodes` 는 본문(`PairNodesRequest.nodes`)으로 목록을 한 번에 받아 모양이 다르다.
+#
+# 에어컨 갈래와 갈리는 자리 둘: **부재 판정을 라우터가 지지 않는다** — 존 유즈케이스는 없는
+# 존을 스스로 404 로 접는다(근거는 `application/zone/get_zone_detail_usecase.py` 모듈
+# docstring). 그리고 삭제 응답이 빈 봉투다 — `delete_aircon` 은 `{"unpaired_nodes": n}` 을
+# 싣는데 존 D 슬롯은 그 수를 안 돌려준다(`ZoneRepository.delete` docstring).
+
+
+@dashboard_router.get("/stores/{store_id}/zones")
+def list_zones(
+    store_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListZonesUsecase = Depends(get_list_zones_usecase),
+):
+    return success(usecase.execute(store_id))
+
+
+@dashboard_router.post("/stores/{store_id}/zones")
+def create_zone(
+    store_id: UUID,
+    req: CreateZoneRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: CreateZoneUsecase = Depends(get_create_zone_usecase),
+):
+    return success(usecase.execute(admin=admin, store_id=store_id, name=req.name))
+
+
+@dashboard_router.get("/stores/{store_id}/zones/{zone_id}")
+def get_zone_detail(
+    store_id: UUID,
+    zone_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetZoneDetailUsecase = Depends(get_zone_detail_usecase),
+):
+    return success(usecase.execute(store_id, zone_id))
+
+
+@dashboard_router.patch("/stores/{store_id}/zones/{zone_id}")
+def update_zone(
+    store_id: UUID,
+    zone_id: UUID,
+    req: UpdateZoneRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UpdateZoneUsecase = Depends(get_update_zone_usecase),
+):
+    # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이
+    # 그대로 남아 "안 보냄" 이 된다.
+    return success(
+        usecase.execute(
+            admin=admin,
+            store_id=store_id,
+            zone_id=zone_id,
+            **req.model_dump(exclude_unset=True),
+        )
+    )
+
+
+@dashboard_router.delete("/stores/{store_id}/zones/{zone_id}")
+def delete_zone(
+    store_id: UUID,
+    zone_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: DeleteZoneUsecase = Depends(get_delete_zone_usecase),
+):
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id)
+    return success()
+
+
+# 배정은 **한 대씩** 다룬다 — 존↔에어컨이 1:N 이라 붙이고 떼는 것이 각각 UPDATE 한
+# 문장이다. 그래서 본문이 없고 경로 인자만 있다(요청 DTO 자체가 없다).
+@dashboard_router.put("/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}")
+def assign_zone_aircon(
+    store_id: UUID,
+    zone_id: UUID,
+    aircon_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: AssignAirconToZoneUsecase = Depends(get_assign_aircon_to_zone_usecase),
+):
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
+    return success()
+
+
+@dashboard_router.delete("/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}")
+def detach_zone_aircon(
+    store_id: UUID,
+    zone_id: UUID,
+    aircon_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: DetachAirconFromZoneUsecase = Depends(get_detach_aircon_from_zone_usecase),
+):
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
+    return success()
+
+
+# 시간표는 **존 자원 아래 한 자리**다(`…/zones/{zone_id}/schedule`). 전용 라우터 파일을
+# 만들지 않는다 — 이 레포는 라우터를 client-surface(dashboard/mobile/device) 단위로만
+# 가른다. 저장이 `PATCH` 인 것은 본문이 **편집 목록**이라서다(D6 정정): 보낸 편집만 저장되고 안
+# 보낸 좌표는 그대로 남는다. 같은 시간표를 여기서는 운영자가, 모바일에서는 사장님이 같은
+# `SaveZoneScheduleUsecase` 로 고치고, 이력의 까닭(`OPERATOR`·`OWNER`)으로 갈린다.
+
+
+@dashboard_router.get("/stores/{store_id}/zones/{zone_id}/schedule")
+def get_zone_schedule(
+    store_id: UUID,
+    zone_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetZoneScheduleUsecase = Depends(get_zone_schedule_usecase),
+):
+    return success(usecase.execute(store_id=store_id, zone_id=zone_id))
+
+
+@dashboard_router.patch("/stores/{store_id}/zones/{zone_id}/schedule")
+def save_zone_schedule(
+    store_id: UUID,
+    zone_id: UUID,
+    req: SaveZoneScheduleRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: SaveZoneScheduleUsecase = Depends(get_save_zone_schedule_usecase),
+):
+    # DTO 를 dict 로 되풀지 않는다 — 타입만 사라지고 결합은 그대로다(Usecase §2).
+    # 좌표의 존 축은 경로가 정하므로 `zone_id` 는 넘기는 입력에 없다.
+    # 모양 규칙 거절을 응답으로 옮기는 일은 `build_zone_schedule_ops` 가 진다.
+    ops = build_zone_schedule_ops(req.ops)
+
+    return success(
+        usecase.execute(
+            actor_member_id=UUID(admin.member_id),
+            cause=ScheduleChangeCause.OPERATOR,
+            store_id=store_id,
+            zone_id=zone_id,
+            ops=ops,
+        )
+    )
+
+
+# 추적 창구는 **존 아래가 아니라 매장 아래**다(`…/stores/{store_id}/schedule-changes`).
+# 존이 지워진 이력도 목록에 떠야 하는데(귀속이 풀려 `zone_id` 가 비어 있다) 존 아래 두면
+# 그 행들이 경로로 닿을 수 없는 자리가 된다 — 이력을 남긴 이유가 *"지워진 뒤에도 무엇이
+# 있었는지 안다"* 이므로 그러면 표가 자기 목적을 잃는다.
+#
+# **쿼리 파라미터를 요청 DTO 로 묶지 않는다** — 이 레포의 커서 목록 창구들
+# (`…/readings` · `…/commands` · `…/work-orders`)이 전부 `Query()` 를 그대로 든다.
+# 여기서만 DTO 를 두면 같은 모양의 창구가 두 철자로 갈린다.
+
+
+@dashboard_router.get(
+    "/stores/{store_id}/schedule-changes",
+    response_model=SuccessResponse[ZoneScheduleChangesPageResult],
+)
+def list_zone_schedule_changes(
+    store_id: UUID,
+    # 페이지 크기 방어: 형제 목록 창구와 같은 상한이다.
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: Optional[str] = None,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListZoneScheduleChangesUsecase = Depends(get_list_zone_schedule_changes_usecase),
+):
+    return success(usecase.execute(store_id=store_id, limit=limit, cursor=cursor))
 
 
 # --- 허브 관리 ---

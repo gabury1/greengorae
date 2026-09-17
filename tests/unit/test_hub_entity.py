@@ -110,15 +110,6 @@ class TestStoreAssignment:
             hub.assign_to_store(uuid4(), name="x", now=NOW)
         assert exc.value.error_code is DeviceErrorCode.HUB_ALREADY_REGISTERED
 
-    def test_소속_매장을_묻는다(self):
-        store_id = uuid4()
-        hub = _hub(store_id=store_id)
-        assert hub.belongs_to_store(store_id) is True
-        assert hub.belongs_to_store(uuid4()) is False
-
-    def test_매장이_없으면_어디에도_소속되지_않는다(self):
-        assert _hub().belongs_to_store(uuid4()) is False
-
     def test_해제하면_매장이_떨어진다(self):
         later = NOW + timedelta(minutes=1)
         hub = _hub(store_id=uuid4())

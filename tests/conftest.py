@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from typing import Callable, Optional
 from uuid import UUID, uuid4
@@ -17,11 +17,20 @@ from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
+from app.core.ports.repositories.zone_repository import ZoneRepository
+from app.core.ports.repositories.zone_schedule_change_repository import FEEDBACK_CAUSES
+from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
+from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.domain.models.zone.zone import Zone
+from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
+from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.node_service import NodeService
+from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 
@@ -484,6 +493,268 @@ class FakeDeviceLedgerRepository(DeviceRepository):
 
 
 # ---------------------------------------------------------------------------
+# FakeZoneRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeZoneRepository(ZoneRepository):
+    """존(`zones`) 정본 포트의 대역.
+
+    NOTE **`Protocol` 은 명시 상속해도 미구현 슬롯을 abstract 로 안 잡는다**(실측). 포트에
+    슬롯이 늘면 이 클래스는 **조용히 통과**하고, 그것을 실제로 부르는 테스트가 나올 때
+    `AttributeError` 로 늦게 터진다. 그래서 다섯 슬롯을 **손으로 다 세운다** — 도메인 서비스
+    (`ZoneService`)가 쓰는 것은 `create`·`find_all` 둘뿐이지만, 쓰는 것만 세우면 그 사실이
+    이 파일 어디에도 안 남는다(나머지 셋은 창구가 직접 부른다). 슬롯이 다 서 있는지는
+    `isinstance(…, ZoneRepository)` 로 잰다
+    (`tests/unit/test_zone_repository_contract.py`).
+
+    **부재를 예외가 아니라 값으로 말한다** — 실 어댑터와 같다. 그것이 한시적이라서가 아니라
+    부재를 어휘로 옮기는 자리가 한 층 위(창구)라서다(포트 docstring). 그 선택이 뒤집혀
+    실물이 예외로 접히는 날, 이 대역도 같은 판에서 함께 접혀야 한다.
+
+    상태는 `zone_id → Zone` 하나뿐이다. **배정을 따로 안 든다** — 실물이 `aircons.zone_id`
+    하나로 배정을 표현하므로 이 대역도 에어컨 dict 를 **공유해서 읽고 쓴다**
+    (`FakeDeviceRepository.aircons` 와 같은 객체다. `FakeHubRepository`·`FakeNodeRepository`
+    가 같은 모양이다). 두 벌로 들면 배정이 한쪽만 움직여 테스트가 실물과 다른 세상을 본다 —
+    붙이고 떼는 것은 `AirconRepository.update` 를 타므로 그쪽이 정본이고, 여기서 그 dict 를
+    읽는 것은 `delete` 의 배정 해제 하나다.
+    """
+
+    def __init__(self, aircons: Optional[dict[UUID, Aircon]] = None):
+        self.zones: dict[UUID, Zone] = {}
+        # 에어컨 대역과 **공유하는** dict. 안 주면 빈 것으로 서므로 존만 쓰는 테스트는
+        # 그대로 돌고, 배정을 보는 테스트는 `FakeDeviceRepository.aircons` 를 꽂는다.
+        self.aircons: dict[UUID, Aircon] = {} if aircons is None else aircons
+
+    # -- C --
+
+    def create(self, zone: Zone) -> Zone:
+        self.zones[zone.id] = zone
+        return zone
+
+    # -- R --
+
+    def find(self, *, store_id: UUID, zone_id: UUID, for_update: bool = False) -> Optional[Zone]:
+        # `for_update` 는 dict 대역에 잠글 것이 없어 무시한다 — 받는 것 자체가 계약이다.
+        zone = self.zones.get(zone_id)
+        if zone is None or zone.store_id != store_id:
+            return None
+        return zone
+
+    def find_all(self, *, store_id: UUID) -> list[Zone]:
+        # 실물과 같은 정렬(생성순). 접힌 존도 포함한다.
+        return sorted(
+            (zone for zone in self.zones.values() if zone.store_id == store_id),
+            key=lambda zone: zone.created_at,
+        )
+
+    # -- U --
+
+    def update(self, *, store_id: UUID, zone_id: UUID, mutate: Callable[[Zone], None]) -> Optional[Zone]:
+        zone = self.find(store_id=store_id, zone_id=zone_id)
+        if zone is None:
+            return None
+        # 사본에 콜백을 먹이고 성공했을 때만 저장한다 — 콜백이 예외를 내면 실 어댑터는
+        # 트랜잭션이 롤백돼 저장소가 안 더러워진다.
+        draft = zone.model_copy(deep=True)
+        mutate(draft)
+        self.zones[zone_id] = draft
+        return draft
+
+    # -- D --
+
+    def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
+        if self.find(store_id=store_id, zone_id=zone_id) is None:
+            return False
+        # 실물과 같은 순서 — 배정을 먼저 풀고 행을 지운다(FK 의존 순서). 엔티티 메서드를
+        # 실제로 먹인다: 대입을 손으로 흉내내면 그 전이가 사라져도 여기가 안 빨개진다.
+        for aircon_id, aircon in list(self.aircons.items()):
+            if aircon.zone_id == zone_id:
+                released = aircon.model_copy(deep=True)
+                released.leave_zone()
+                self.aircons[aircon_id] = released
+        del self.zones[zone_id]
+        return True
+
+
+# ---------------------------------------------------------------------------
+# FakeZoneScheduleChangeRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeZoneScheduleChangeRepository:
+    """시간표 변경 이력 포트의 대역 — 남기기 · 묶음 조회 · 마지막 묶음 · 쿨다운 시각 넷.
+
+    실물처럼 **저장된 차례**로 마지막 묶음을 고른다. 시각으로 고르지 않는 것은 이 대역이
+    같은 `now` 로 여러 묶음을 받아도 차례가 정해져야 확장의 409 를 잴 수 있어서다.
+
+    소비자가 둘이 되어(확장 창구와 시간표 저장 창구) 이 파일로 올라왔다 —
+    한 파일에 두면 다른 파일이 자기 대역을 또 세우고, 그때 *"마지막 묶음"* 규약이 두 벌이
+    된다.
+    """
+
+    def __init__(self, changes: list[ZoneScheduleChange] | None = None):
+        self.changes: list[ZoneScheduleChange] = list(changes or [])
+
+    @staticmethod
+    def _sort_key(change: ZoneScheduleChange) -> tuple[int, time]:
+        """정렬 좌표 — 좌표 두 벌 중 **있는 쪽**을 센다.
+
+        NOTE 실물이 `coalesce(after_*, before_*)` 로 같은 규약을 쓴다
+        (`postgres_zone_schedule_change_repository._coordinate_weekday`). 한쪽만 보면
+        생성(before 없음)·삭제(after 없음) 갈래가 NULL 로 몰려 묶음 안의 차례가 좌표 순이
+        아니게 된다. 엔티티 검증기가 둘 다 비는 행을 막으므로 여기서 `None` 은 안 나온다.
+        """
+        coordinate = change.after_coordinate or change.before_coordinate
+        assert coordinate is not None  # 엔티티 검증기가 보장한다
+        return coordinate
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.changes.extend(changes)
+        return list(changes)
+
+    def find_by_group(self, *, store_id: UUID, group_id: UUID) -> list[ZoneScheduleChange]:
+        found = [
+            change for change in self.changes if change.group_id == group_id and change.store_id == store_id
+        ]
+        return sorted(found, key=self._sort_key)
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        owned = [change for change in self.changes if change.zone_id == zone_id]
+        if not owned:
+            return []
+        latest_group_id = owned[-1].group_id
+        found = [change for change in owned if change.group_id == latest_group_id]
+        return sorted(found, key=self._sort_key)
+
+    def find_last_feedback_adjusted_at(self, *, zone_id: UUID) -> datetime | None:
+        """마지막 묶음에서 거르지 **않는다** — 실물처럼 이력 전체에서 어휘로 고른다.
+
+        마지막 묶음이 운영자 것이면 그 앞의 피드백이 그 목록에 없다. 대역이 거기서 답하면
+        쿨다운이 대역에서만 풀린다.
+        """
+        return max(
+            (
+                change.created_at
+                for change in self.changes
+                if change.zone_id == zone_id and change.cause in FEEDBACK_CAUSES
+            ),
+            default=None,
+        )
+
+
+# ---------------------------------------------------------------------------
+# FakeZoneScheduleRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeZoneScheduleRepository(ZoneScheduleRepository):
+    """시간표 포트의 대역 — 행 단위 C/U/D. 경계 판정을 **존 대역에 물어서** 본다.
+
+    실물은 `zone_schedules` 에 `store_id` 가 없어(D3) 매장 경계를 `zones` 조인으로 건다.
+    여기서 그 조인을 대신하는 것이 `zones` 대역 조회다 — 두 벌로 들면 남의 매장 존에
+    저장하는 경로가 대역에서만 초록이 된다.
+
+    **부재는 값, 좌표 충돌은 `ValueError`** 다(포트 docstring). 존이 없거나 남의 매장 것이면
+    `create` 가 `None`·`delete` 가 `False`·`update` 가 `None` 이고, 이미 찬 좌표에 세우거나
+    그리로 옮기면 `ValueError` 다. 그 둘을 뭉개면 창구의 404/400 갈림이 대역 밑에서만
+    성립하는 판정이 된다.
+
+    **행을 제자리에서 안 고친다.** `update` 는 사본에 콜백을 먹여 그것으로 원소를 갈아
+    끼운다 — 실물이 잠근 행을 복원해 통짜로 되쓰는 것과 같은 모양이고, 되감기 대역
+    (`test_zone_schedule_usecases.RecordingUnitOfWork`)이 뜬 스냅숏이 손에 쥔 옛 엔티티를
+    그대로 지켜 준다.
+
+    소비자가 둘이 되어(시간표 저장 창구와 **존 생성 창구**) 이 파일로 올라왔다 — 존을 열면
+    이레의 `00:00` 전환점이 함께 서므로 존 창구 테스트도 이 대역을 쓴다.
+    """
+
+    def __init__(self, zones: FakeZoneRepository):
+        self.zones = zones
+        self.schedules: dict[UUID, list[ZoneSchedule]] = {}
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return []
+        rows = self.schedules.get(zone_id, [])
+        return [row.model_copy() for row in self._sorted(rows)]
+
+    def create(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        schedule: ZoneSchedule,
+        mutate=None,
+    ) -> Optional[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return None
+        rows = self.schedules.setdefault(zone_id, [])
+        if self._index_of(rows, schedule.iso_weekday, schedule.at) is not None:
+            raise ValueError(f"{schedule.iso_weekday}요일 {schedule.at} 에 전환점이 이미 있습니다")
+        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 시간표 편집은 안 넘긴다.
+        if mutate is not None:
+            mutate(schedule)
+        # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 행이 저장된다.
+        stored = schedule.model_copy(update={"zone_id": zone_id})
+        rows.append(stored)
+        return stored.model_copy()
+
+    def update(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+        mutate: Callable[[ZoneSchedule], None],
+    ) -> Optional[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return None
+        rows = self.schedules.setdefault(zone_id, [])
+        locked = self._index_of(rows, iso_weekday, at)
+        if locked is None:
+            return None
+        draft = rows[locked].model_copy()
+        # 콜백이 값 규칙을 어기면 여기서 터진다(`validate_assignment`) — 실물도 UPDATE 를
+        # 발행하기 전이라 남는 것이 없다.
+        mutate(draft)
+        moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
+        if moved and self._index_of(rows, draft.iso_weekday, draft.at) is not None:
+            raise ValueError(f"{draft.iso_weekday}요일 {draft.at} 에 전환점이 이미 있습니다")
+        rows[locked] = draft
+        return draft.model_copy()
+
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> Optional[ZoneSchedule]:
+        if not self._visible(store_id, zone_id):
+            return None
+        rows = self.schedules.get(zone_id, [])
+        found = self._index_of(rows, iso_weekday, at)
+        if found is None:
+            return None
+        removed = rows[found]
+        del rows[found]
+        # 지운 행을 되읽어 준다 — 실물의 `RETURNING` 자리다. 창구가 이력의 `before_c` 를
+        # 여기서만 얻으므로, 대역이 값을 안 내면 그 계약이 대역 밑에서 사라진다.
+        return removed.model_copy()
+
+    def _visible(self, store_id: UUID, zone_id: UUID) -> bool:
+        return self.zones.find(store_id=store_id, zone_id=zone_id) is not None
+
+    @staticmethod
+    def _index_of(rows: list[ZoneSchedule], iso_weekday: int, at: time) -> Optional[int]:
+        # 값이 같은 엔티티가 둘일 수 있으므로 `list.index` 가 아니라 좌표로 자리를 찾는다.
+        for position, row in enumerate(rows):
+            if (row.iso_weekday, row.at) == (iso_weekday, at):
+                return position
+        return None
+
+    @staticmethod
+    def _sorted(schedules: list[ZoneSchedule]) -> list[ZoneSchedule]:
+        return sorted(schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
+
+
+# ---------------------------------------------------------------------------
 # FakeUnitOfWork
 # ---------------------------------------------------------------------------
 
@@ -522,7 +793,7 @@ class FakeUnitOfWork:
 
 
 class FakeStoreQueries(StoreQueries):
-    """매장 **존재 판정** 전용 fake — 조회 포트 `StoreQueries` 의 `exists` 만 채운다.
+    """매장 존재 판정과 에어컨 스냅샷만 채우는 fake — 조회 포트 `StoreQueries` 의 두 자리다.
 
     2026-08-01 항목 7 전까지 이 자리는 `FakeStoreRepository(StoreRepository)` 였다.
     `store_exists` 가 정본에서 조회 갈래로 갔으므로 fake 도 따라간다 — 실물이 조회
@@ -535,9 +806,20 @@ class FakeStoreQueries(StoreQueries):
 
     def __init__(self):
         self.stores: set[UUID] = set()
+        # 에어컨별 최신 리딩. 심지 않으면 빈 목록이라 이 자리를 안 쓰는 테스트는 그대로다.
+        self.aircon_snapshots: list[StoreAirconSnapshotView] = []
+        # 스냅샷을 몇 번 물었나 — 한 화면을 그리는 데 이 문장이 둘이 되는 것을 재는 자리다.
+        self.snapshot_calls = 0
 
     def exists(self, store_id: UUID) -> bool:
         return store_id in self.stores
+
+    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
+        # 실물과 같은 계약이라 **문자열** 매장을 받는다(`StoreQueries` 시그니처). 이 대역은
+        # 매장 축으로 안 가르므로 심은 것을 그대로 낸다 — 한 테스트가 두 매장을 함께 재는
+        # 자리가 아직 없다.
+        self.snapshot_calls += 1
+        return list(self.aircon_snapshots)
 
 
 # ---------------------------------------------------------------------------
@@ -644,6 +926,16 @@ def fake_store_queries() -> FakeStoreQueries:
 
 
 @pytest.fixture
+def fake_zone_repo(fake_repo) -> FakeZoneRepository:
+    """Zone 정본 포트 fake — 배정을 보는 쪽이라 `fake_repo` 와 **같은 aircons dict 를 공유**한다.
+
+    실물의 배정도 `aircons.zone_id` 한 칸이라 두 대역이 그 한 칸을 함께 본다
+    (`fake_hub_repo`·`fake_node_repo` 와 같은 모양).
+    """
+    return FakeZoneRepository(fake_repo.aircons)
+
+
+@pytest.fixture
 def aircon_service(fake_repo, fake_store_queries) -> AirconService:
     return AirconService(
         aircon_repository=fake_repo,
@@ -660,6 +952,7 @@ def node_service(fake_repo, fake_hub_repo, fake_node_repo) -> NodeService:
         node_repository=fake_node_repo,
         aircon_repository=fake_repo,
         hub_repository=fake_hub_repo,
+        pairing_service=PairingService(),
     )
 
 
@@ -757,7 +1050,7 @@ def update_aircon_usecase(aircon_service):
 def pair_nodes_with_aircon_usecase(node_service):
     from app.core.application.device import PairNodesWithAirconUsecase
 
-    return PairNodesWithAirconUsecase(node_service)
+    return PairNodesWithAirconUsecase(node_service, PairingService())
 
 
 @pytest.fixture
@@ -835,7 +1128,7 @@ def set_protocol_usecase(fake_command_service, node_service):
     from app.core.application.device import SetProtocolUsecase
 
     # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetProtocolUsecase(fake_command_service, node_service)
+    return SetProtocolUsecase(fake_command_service, node_service, NodeConfigService())
 
 
 @pytest.fixture
@@ -843,21 +1136,21 @@ def set_interval_usecase(fake_command_service, node_service):
     from app.core.application.device import SetIntervalUsecase
 
     # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetIntervalUsecase(fake_command_service, node_service)
+    return SetIntervalUsecase(fake_command_service, node_service, NodeConfigService())
 
 
 @pytest.fixture
 def reset_node_usecase(fake_command_service):
     from app.core.application.device import ResetNodeUsecase
 
-    return ResetNodeUsecase(fake_command_service)
+    return ResetNodeUsecase(fake_command_service, NodeConfigService())
 
 
 @pytest.fixture
 def reset_hub_usecase(fake_command_service, hub_service):
     from app.core.application.device import ResetHubUsecase
 
-    return ResetHubUsecase(fake_command_service, hub_service)
+    return ResetHubUsecase(fake_command_service, hub_service, NodeConfigService())
 
 
 @pytest.fixture

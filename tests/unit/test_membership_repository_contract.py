@@ -11,6 +11,10 @@ Membership 에만 있는 항목은 `find_by` 의 `for_update` 다. CI 에 정적
 NOTE 이 파일은 "`for_update=True` 면 `FOR UPDATE` 가 나간다"까지만 잰다. **그 락이 무슨
 창을 닫는가는 여기 없다** — 0행을 매치한 `SELECT … FOR UPDATE` 는 아무것도 잠그지 않으므로
 (2026-08-06 실 DB 반증) 신규 삽입 경합은 이것으로 안 닫힌다. 근거는 포트 docstring 이다.
+
+저장 시점 게이트의 **자리**(락과 쓰기 사이)도 여기서 잰다 — `MembershipRulesService` 가
+포트를 안 드는 근거가 그 자리이기 때문이다. 그 서비스가 스스로 읽으면 읽기가 이 트랜잭션
+밖으로 나가는데, 문장 순서를 재지 않으면 그 이동이 조용히 통과한다.
 """
 
 from __future__ import annotations
@@ -26,12 +30,18 @@ from sqlalchemy.dialects import postgresql
 from app.core.adapters.outbound.persistence.repositories.postgres_membership_repository import (
     PostgresMembershipRepository,
 )
+from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.membership import Membership
 from app.core.ports.repositories.membership_repository import MembershipRepository
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 
 
 # ---------------------------------------------------------------------------
 # 발행 SQL 을 기록하는 대역
 # ---------------------------------------------------------------------------
+
+
+_NOW = datetime(2026, 8, 25, 12, 0, tzinfo=timezone.utc)
 
 
 def _membership_row() -> dict[str, Any]:
@@ -45,6 +55,10 @@ def _membership_row() -> dict[str, Any]:
         "created_at": now,
         "updated_at": now,
     }
+
+
+def _membership_entity() -> Membership:
+    return Membership.model_validate(_membership_row())
 
 
 class _Result:
@@ -97,7 +111,7 @@ def _sql(statement) -> str:
 
 def _find_by_statement(*, for_update: bool) -> str:
     session = _RecordingSession([[_membership_row()]])
-    repo = PostgresMembershipRepository(_SessionFactory(session))
+    repo = PostgresMembershipRepository(_SessionFactory(session), MembershipRulesService())
     repo.find_by(member_id=uuid4(), store_id=uuid4(), for_update=for_update)
     assert len(session.statements) == 1, (
         f"`find_by` 가 한 문장이 아니다 — 읽기 슬롯에 문장이 늘었다: {len(session.statements)}"
@@ -106,14 +120,14 @@ def _find_by_statement(*, for_update: bool) -> str:
 
 
 class TestForUpdateIsAReadModifierNotAKey:
-    """`for_update` 는 **읽는 방식**을 정하는 인자다 — 키 자리에 앉으면 안 된다."""
+    """`for_update` 는 **읽는 방식**을 정하는 인자다 — 키 자리에 들어가면 안 된다."""
 
     @pytest.mark.parametrize("owner", [MembershipRepository, PostgresMembershipRepository])
     def test_for_update_is_keyword_only_with_a_false_default(self, owner):
         """기본값이 `False` 라 호출부 계약이 안 바뀐다 — 그 성질을 여기서 고정한다.
 
         기본값을 지우면 모든 호출부가 값을 넘겨야 하고, 그 순간 이 인자는 사실상 키
-        자리에 앉는다(`tests/unit/test_orm_conventions.py` 의 `_FIND_BY_MODIFIERS` 완화도
+        자리에 들어간다(`tests/unit/test_orm_conventions.py` 의 `_FIND_BY_MODIFIERS` 완화도
         **기본값 있는 bool** 일 때만 적용된다).
         """
         param = inspect.signature(owner.find_by).parameters["for_update"]
@@ -179,3 +193,61 @@ class TestSlotsWithNoOccupantAreNotDeclared:
             f"`{slot}` 은 점유자가 0이다. 소속은 지우지 않고(보관이 전이다), "
             "식별자 조회·목록은 `MembershipQueries` 가 진다."
         )
+
+
+# ---------------------------------------------------------------------------
+# 저장 시점 게이트의 자리 — 락 안에서 판정한다
+# ---------------------------------------------------------------------------
+
+
+def _member_gate_row() -> dict[str, Any]:
+    return {"status": "active", "withdrawn_at": None}
+
+
+class TestTheSaveTimeGateJudgesInsideTheLock:
+    """판정의 재료는 **이 트랜잭션이 잠근 채 읽은 값**이다 — 그래서 서비스가 포트를 안 든다.
+
+    `MembershipRulesService` 가 포트를 들어 스스로 읽으면 그 읽기가 여기서 연 트랜잭션
+    밖으로 나가고, 잠근 값과 판정한 값이 갈린다. 재는 것은 발행 순서와 락 여부뿐이다 —
+    무슨 창이 닫히는가는 위 NOTE 대로 여기 없다.
+    """
+
+    def test_the_create_gate_locks_both_parent_rows_before_the_insert(self):
+        session = _RecordingSession(
+            [
+                [_member_gate_row()],
+                [{"status": "ACTIVE"}],
+                [],
+                [_membership_row()],
+            ]
+        )
+        repo = PostgresMembershipRepository(_SessionFactory(session), MembershipRulesService())
+
+        repo.create(_membership_entity())
+
+        kinds = [_sql(statement) for statement in session.statements]
+        assert len(kinds) == 4, f"게이트 둘 + INSERT + 되읽기 네 문장이 아니다: {kinds}"
+        assert "FOR UPDATE" in kinds[0].upper(), f"회원 행을 안 잠그고 판정한다:\n{kinds[0]}"
+        assert "FOR UPDATE" in kinds[1].upper(), f"매장 행을 안 잠그고 판정한다:\n{kinds[1]}"
+        assert kinds[2].upper().startswith("INSERT"), (
+            f"게이트가 INSERT 앞에 없다 — 판정이 쓰기 뒤로 밀렸다: {kinds[2]}"
+        )
+
+    def test_the_last_owner_count_sits_between_the_lock_and_the_update(self):
+        owner_row = _membership_row() | {"store_role": "owner"}
+        session = _RecordingSession([[owner_row], [], [owner_row | {"store_role": "staff"}]])
+        repo = PostgresMembershipRepository(_SessionFactory(session), MembershipRulesService())
+
+        repo.update(
+            member_id=owner_row["member_id"],
+            membership_id=owner_row["id"],
+            mutate=lambda membership: membership.change_role(StoreRole.STAFF, now=_NOW),
+        )
+
+        kinds = [_sql(statement) for statement in session.statements]
+        assert len(kinds) == 3, f"락 + 세기 + 통짜 UPDATE 세 문장이 아니다: {kinds}"
+        assert "FOR UPDATE" in kinds[0].upper(), f"대상 행을 안 잠그고 시작한다:\n{kinds[0]}"
+        assert kinds[1].upper().startswith("SELECT"), (
+            f"남은 owner 를 세는 문장이 락과 UPDATE 사이에 없다: {kinds[1]}"
+        )
+        assert kinds[2].upper().startswith("UPDATE"), f"판정 뒤가 통짜 UPDATE 가 아니다: {kinds[2]}"

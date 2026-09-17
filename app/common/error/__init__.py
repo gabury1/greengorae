@@ -24,6 +24,7 @@ from app.common.error.errorcode import (
     OpsErrorCode,
     StoreErrorCode,
     TelemetryErrorCode,
+    ZoneErrorCode,
 )
 
 # __all__: `from app.common.error import *` 시 노출 표면을 명시적으로 고정 —
@@ -41,4 +42,5 @@ __all__ = [
     "OpsErrorCode",
     "StoreErrorCode",
     "TelemetryErrorCode",
+    "ZoneErrorCode",
 ]

@@ -8,7 +8,9 @@
 - assign: 미할당 허브가 없으면 HUB_NOT_UNREGISTERED, 이미 선점됐으면 HUB_ALREADY_REGISTERED,
   매장이 없으면 STORE_NOT_FOUND. 통과하면 소속 배정과 이름 붙이기가 **한 콜백**이다.
 - unassign: 소속 해제와 하위 노드↔에어컨 매핑 해제가 **한 트랜잭션**이다. 잠그는 순서는
-  hubs → nodes 로 고정이다(`unassign` 본문의 데드락 주의 참조). 반환은 끊은 매핑 수.
+  hubs → nodes 로 고정이다(`unassign` 본문의 데드락 주의 참조). 반환은 끊은 매핑 수와
+  뗀 허브의 MAC(`HubUnassignment`) — 경계를 판정하며 읽은 값이라 부르는 쪽이 감사에
+  실으려고 같은 행을 다시 읽지 않아도 된다.
 - **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은 세션을 모른다
   (응용의 `hub_audit` 이 진다).
 - 조회 메서드들은 판정 없이 그대로 흘린다.
@@ -32,6 +34,7 @@ from uuid import UUID
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.models.device.hub import Hub
 from app.core.ports.contracts.composite import HubWithNodesView
+from app.core.ports.contracts.hub import HubUnassignment
 from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -93,10 +96,23 @@ class HubService:
         # 그때 이 줄도 함께 걷힌다.
         return hub.model_copy(update={"store_id": store_id, "name": name})
 
-    def unassign(self, hub_id: UUID, store_id: UUID, *, now: datetime) -> int:
-        # store_id까지 매칭해 조회 = 남의 매장 허브를 해제하지 못하게 하는 소유권 가드.
-        # (경계는 아래 U 의 락 술어에도 함께 걸린다 — 여기서 읽는 이유는 없는 허브를
-        #  HUB_NOT_FOUND 로 거절하기 위해서다. U 는 갱신된 허브를, `unpair_all` 은 rowcount 만
+    def unassign(self, hub_id: UUID, store_id: UUID, *, now: datetime) -> HubUnassignment:
+        """허브를 매장에서 떼고 하위 노드↔에어컨 매핑을 함께 끊는다.
+
+        **경계 판정이 여기 한 자리다.** 남의 매장 허브를 해제하지 못하게 막는 술어가 이
+        조회에 있고(아래 U 의 락 술어에도 같은 경계가 걸린다), 부르는 쪽은 자기 손으로
+        다시 치지 않는다 — 같은 404 규칙이 두 모양으로 적히면 한쪽만 고쳐질 때 남의 매장
+        허브가 해제된다.
+
+        반환에 MAC 을 실어 보내는 것은 그 한 자리를 성립시키는 대가다. 부르는 쪽이 감사에
+        MAC 을 실어야 하는데 해제 뒤에는 이 매장 술어로 못 찾으므로, 안 실어 보내면 그쪽이
+        해제 전에 같은 행을 한 번 더 읽게 된다.
+
+        Raises:
+            AppException: 허브가 없거나 남의 매장 것이면 HUB_NOT_FOUND.
+        """
+        # (여기서 읽는 이유는 둘이다 — 없는 허브를 HUB_NOT_FOUND 로 거절하는 것과, 아래
+        #  반환에 실을 MAC 을 확보하는 것. U 는 갱신된 허브를, `unpair_all` 은 rowcount 만
         #  돌려준다. 이 읽기는 `UnitOfWork` 블록 **밖**이다 — R 슬롯은 자기 세션을 따로
         #  열어 합류하지 않으므로 안에 둬도 같은 트랜잭션이 아니다.)
         hub = self.hub_repository.find(store_id=store_id, hub_id=hub_id)
@@ -120,7 +136,7 @@ class HubService:
                 mutate=lambda h: h.release_from_store(now=now),
             )
             count = self.node_repository.unpair_all(hub_id=hub_id)
-        return count  # 정리된 노드-에어컨 매핑 수
+        return HubUnassignment(hub_mac=hub.mac_address, unpaired_nodes=count)
 
     def get_detail(self, store_id: UUID, hub_id: UUID) -> HubWithNodesView | None:
         return self.device_queries.find_hub_with_nodes(store_id, hub_id)

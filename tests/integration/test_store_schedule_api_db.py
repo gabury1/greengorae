@@ -34,8 +34,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
-    PostgresControlZoneQueries,
+from app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries import (
+    PostgresControlAirconQueries,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
@@ -100,13 +100,12 @@ def _build_client(engine) -> TestClient:
         sessionmaker(engine),
         device_offline_threshold_seconds=90,
         hub_offline_threshold_seconds=90,
-        pause_automation_window_minutes=30,
     )
-    zone_repo = PostgresControlZoneQueries(sessionmaker(engine))
+    control_aircon_queries = PostgresControlAirconQueries(sessionmaker(engine))
 
     get_schedule_uc = GetStoreScheduleUsecase(store_queries)
     save_schedule_uc = SaveStoreScheduleUsecase(store_repo)
-    get_status_uc = GetControlStatusUsecase(zone_queries=zone_repo)
+    get_status_uc = GetControlStatusUsecase(aircon_queries=control_aircon_queries)
 
     app = FastAPI()
     register_error_handlers(app)
@@ -254,8 +253,10 @@ def test_v8_put_schedule_keeps_past_special_days(client):
 
     전에는 저장 시 `strip_past_special_days` 로 자동 제거했다. 2026-08-04 에 그 함수를
     걷었다 — 걷은 근거 셋(제어 영향·JSONB 비대·화면 노이즈)이 실측에서 전부 무너졌고
-    (`store_schedule_service` 모듈 docstring), 사용자가 명시해 보낸 것을 서버가 조용히
-    지우는 모양이었다.
+    (제어가 이 스케줄을 읽지 않았고, 프로덕션 3개 매장 전부 `special_days` 0건이라
+    비대도 화면 노이즈도 없었다), 사용자가 명시해 보낸 것을 서버가 조용히 지우는
+    모양이었다. 그 근거를 적어 두고 있던 매장 스케줄 판정 서비스는 2026-08-25 에
+    호출부 0 으로 함께 걷혔다.
     """
     with_past = {
         **_VALID_SCHEDULE,
@@ -292,10 +293,10 @@ def test_v9_get_schedule_store_not_found(client):
 
 
 def test_o6_get_control_status(client):
-    """O6: GET /control → phase + zones 반환. phase는 항상 'controlling' 고정."""
+    """O6: GET /control → phase + aircons 반환. phase는 항상 'controlling' 고정."""
     resp = client.get(f"{_BASE}/control")
     assert resp.status_code == 200
     data = resp.json()["data"]
     assert "phase" in data
-    assert "zones" in data
+    assert "aircons" in data
     assert data["phase"] == "controlling"

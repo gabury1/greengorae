@@ -318,6 +318,54 @@ class TestUnassignHubUsecase:
         assert fake_repo.nodes[node1.id].aircon_id is None
         assert fake_repo.nodes[node2.id].aircon_id is None
 
+    def test_unassign_hub_usecase_reads_the_hub_row_once(
+        self, unassign_hub_usecase, fake_repo, fake_hub_repo, fake_store_queries
+    ):
+        """허브 행을 **한 번만** 읽는다 — 감사에 실을 MAC 을 해제가 함께 돌려주기 때문이다.
+
+        유즈케이스가 자기 몫으로 한 번 더 읽으면 매장 경계도 거기서 손으로 다시 치게 되고,
+        그 두 번째 판정이 서비스와 갈리는 순간 남의 매장 허브가 해제된다. 읽기 횟수가 곧
+        그 자리가 하나인지를 말한다.
+        """
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        fake_repo._hub_mac_index[hub.mac_address] = hub.id
+
+        reads = []
+        stored_find = fake_hub_repo.find
+
+        def counting_find(**kwargs):
+            reads.append(kwargs["hub_id"])
+            return stored_find(**kwargs)
+
+        fake_hub_repo.find = counting_find
+
+        unassign_hub_usecase.execute(DEVICE_ADMIN, hub.id, store_id)
+
+        assert reads == [hub.id], f"허브 행을 {len(reads)}번 읽었다 — 같은 행을 두 번 읽고 있다"
+
+    def test_unassign_hub_usecase_refuses_a_hub_of_another_store(
+        self, unassign_hub_usecase, fake_repo, fake_store_queries
+    ):
+        """남의 매장 허브는 여전히 HUB_NOT_FOUND 다 — 경계 판정이 서비스 한 자리로 간 뒤에도.
+
+        이 단언이 무너지면 남의 매장 허브가 실제로 해제된다. 판정 자리를 옮기는 변경이
+        조용히 통과하지 않게 유즈케이스 높이에서도 잰다.
+        """
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        fake_repo._hub_mac_index[hub.mac_address] = hub.id
+
+        with pytest.raises(AppException) as exc_info:
+            unassign_hub_usecase.execute(DEVICE_ADMIN, hub.id, uuid4())
+
+        assert exc_info.value.error_code == DeviceErrorCode.HUB_NOT_FOUND
+        assert fake_repo.hubs[hub.id].store_id == store_id, "거절했는데 소속이 풀렸다"
+
 
 class TestListUnassignedNodesUsecase:
     def test_list_unassigned_nodes_usecase(

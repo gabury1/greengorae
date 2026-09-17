@@ -111,10 +111,16 @@ class AirconRow(Base):
         UniqueConstraint("store_id", "name", name="uq_aircons_store_id_name"),
         CheckConstraint("rated_kw is null or rated_kw > 0", name="ck_aircons_rated_kw"),
         CheckConstraint("status IN ('ACTIVE', 'INACTIVE', 'MAINTENANCE')", name="ck_aircons_status"),
+        # 존 하나를 소속 에어컨으로 펼치는 경로가 탄다(존 1 → 에어컨 N → IR 노드 N).
+        Index("ix_aircons_zone", "zone_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id"))
+    # zone_id: 배정 전에도 에어컨은 존재한다(존은 나중에 열린다) — nullable.
+    # 방향이 반대인 자리다: 존이 에어컨 목록을 품지 않고 에어컨이 자기 존을 가리킨다.
+    # 한 에어컨은 두 존에 걸치지 않으므로 관계 테이블이 아니라 컬럼 하나다(20260814_0001).
+    zone_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("zones.id"), default=None)
     name: Mapped[str] = mapped_column(Text)
     brand: Mapped[str] = mapped_column(Text)
     protocol: Mapped[str] = mapped_column(Text)

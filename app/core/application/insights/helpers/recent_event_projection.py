@@ -49,23 +49,17 @@ class _FeedbackPhrase:
 
 
 FEEDBACK_PROJECTIONS = {
-    "TOO_HOT": _FeedbackPhrase(
+    "STEP_DOWN": _FeedbackPhrase(
         "comfort_feedback_reflected",
-        "더워요 요청 반영",
-        "더워요 요청이 반영됐습니다",
-        "더워요 요청이 시스템에 반영됐습니다.",
+        "1도 내리기 요청 반영",
+        "1도 내리기 요청이 반영됐습니다",
+        "1도 내리기 요청이 시스템에 반영됐습니다.",
     ),
-    "TOO_COLD": _FeedbackPhrase(
+    "STEP_UP": _FeedbackPhrase(
         "comfort_feedback_reflected",
-        "추워요 요청 반영",
-        "추워요 요청이 반영됐습니다",
-        "추워요 요청이 시스템에 반영됐습니다.",
-    ),
-    "PAUSE_AUTOMATION": _FeedbackPhrase(
-        "automation_pause_reflected",
-        "자동제어 중지 요청 반영",
-        "자동제어 중지 요청이 반영됐습니다",
-        "자동제어 중지 요청이 시스템에 반영됐습니다.",
+        "1도 올리기 요청 반영",
+        "1도 올리기 요청이 반영됐습니다",
+        "1도 올리기 요청이 시스템에 반영됐습니다.",
     ),
 }
 

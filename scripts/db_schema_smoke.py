@@ -15,6 +15,7 @@ EXPECTED_TABLES = {
     "members",
     "stores",
     "aircons",
+    "zones",
     "devices",
     "hubs",
     "nodes",
@@ -33,6 +34,18 @@ EXPECTED_RUNTIME_TABLES = {
 
 EXPECTED_INDEXES = {
     "nodes": {"uq_nodes_active_aircon_type"},
+    "zones": {
+        # 매장 안에서 존 이름은 하나 — `lower(name)` 부분 UNIQUE(ACTIVE 만). 이게 없으면
+        # 같은 이름 존이 둘 생기고 사람이 어느 쪽을 제어했는지 못 가른다.
+        "uq_zones_store_id_name",
+        "ix_zones_store_id",
+    },
+    # 존 하나를 소속 에어컨으로 펼치는 경로. FK 인덱스는 Postgres 가 자동 생성하지 않는다.
+    "aircons": {"ix_aircons_zone"},
+    # "이 존에 최근 뭐가 왔나" 를 위한 `(zone_id, created_at DESC)`. 그 질의는 아직 없고,
+    # 여기서 재는 것은 인덱스가 실제로 붙었느냐다 — 서는 날 정렬 방향이 같아야 별도 정렬
+    # 없이 앞머리만 읽고 끝난다.
+    "comfort_feedback": {"ix_comfort_feedback_zone_created"},
     "devices": {
         # 지금 값이 없는 칸이지만 UNIQUE 는 건다 — 대장의 시리얼은 물건마다 하나다.
         "uq_devices_serial_no",
@@ -89,6 +102,20 @@ EXPECTED_NULLABILITY = {
     # 상수 생성 컬럼(`'HUB'`). NOT NULL 이 풀리면 복합 FK 가 NULL 행을 통과시켜
     # "한 MAC 이 hubs·nodes 양쪽에 앉는 것"을 막던 장치가 조용히 열린다.
     ("hubs", "device_kind"): False,
+    # 존은 여섯 칸을 전부 못박는다. `name`·`status` 가 NULL 이 되면 부분 UNIQUE 의
+    # `lower(name)` 과 CHECK 의 `status IN (...)` 이 둘 다 조용히 통과한다(NULL 은
+    # 어느 술어도 참으로 만들지 않는다) — 이름 없는 존·어휘 밖 존이 앉는다.
+    ("zones", "id"): False,
+    ("zones", "store_id"): False,
+    ("zones", "name"): False,
+    ("zones", "status"): False,
+    ("zones", "created_at"): False,
+    ("zones", "updated_at"): False,
+    # 미배정이 NULL 이다 — NOT NULL 이 되면 존을 안 만든 매장은 에어컨 등록 자체가 막힌다.
+    ("aircons", "zone_id"): True,
+    # 같은 이유의 피드백 쪽 얼굴이다. 옛 25건에 존이 없고(백필할 재료가 없다), NOT NULL 이
+    # 되면 존을 안 만든 매장에서는 피드백 접수 자체가 막힌다.
+    ("comfort_feedback", "zone_id"): True,
     ("nodes", "name"): True,
     ("store_invitations", "created_by_member_id"): True,
     ("members", "withdrawn_at"): True,
@@ -104,6 +131,15 @@ ALLOWED_NON_NO_ACTION_FKS = {
     "fk_work_order_devices_hub_id_hubs",
     "fk_work_order_devices_node_id_nodes",
     "fk_work_order_devices_work_order_id",
+    # 이력이 매장을 가리키는 FK(20260821_0003). 매장이 이 표의 소유자라, 매장이 사라진
+    # 이력은 어느 매장 것인지 말할 수 없는 행이 된다 — 남겨 둘 값이 아니다. 같은 표의
+    # 존·회원 FK 는 NO ACTION 이라 여기 없다(존 삭제는 슬롯이 귀속을 먼저 푼다).
+    "fk_zone_schedule_changes_store_id_stores",
+    # 시간표가 존을 가리키는 FK(20260821_0001). 존이 사라지면 그 시간표는 가리킬 대상이
+    # 없어 남겨 둘 값이 아니다 — 형제 표들과 갈리는 자리다. 이력·모드는 "그때 이랬다"를
+    # 지는 표라 존 삭제 슬롯이 손으로 정리하지만(귀속 해제 · 행 삭제), 시간표는 존의
+    # 현재 설정이라 존과 생명주기가 같다. 그래서 여기만 CASCADE 다.
+    "fk_zone_schedules_zone_id_zones",
 }
 
 EXPECTED_EXACT_COLUMNS = {
@@ -111,6 +147,9 @@ EXPECTED_EXACT_COLUMNS = {
         "id",
         "store_id",
         "member_id",
+        # 손님 반응의 공간 귀속(20260814_0002). 매장 축과 **함께** 산다 — `store_id` 를
+        # 대체하지 않는다(존이 지워져도 매장 귀속은 남아야 한다).
+        "zone_id",
         "feedback_type",
         "created_at",
     },

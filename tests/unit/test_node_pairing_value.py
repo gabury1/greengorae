@@ -2,7 +2,7 @@
 
 전에는 `list[dict]` 였다 — 라우터가 타입 있는 DTO(`PairNodeItem`)를 받아 놓고
 `{"node_type": …, "node_id": …}` 로 **되풀어서** 유즈케이스에 넘겼고, 그 dict 가 도메인
-서비스(`pairing_service.validate_batch`)까지 그대로 갔다. 세 층이 같은 dict 를 공유하면
+서비스(`PairingService.validate_batch`)까지 그대로 갔다. 세 층이 같은 dict 를 공유하면
 키 하나가 바뀔 때 어디가 깨지는지 아무도 모른다.
 
 규약이 금지한 모양이다 — Usecase §2 *"전송 타입을 dict 로 바꿔 넘기는 것도 같은 위반이다.

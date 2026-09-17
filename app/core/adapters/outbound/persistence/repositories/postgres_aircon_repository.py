@@ -90,6 +90,11 @@ class PostgresAirconRepository(AirconRepository):
                             # 규약 정본: app/common/clock.py §5-1
                             id=aircon.id,
                             store_id=aircon.store_id,
+                            # 신규 에어컨은 미배정(None)으로 태어난다 — 존 배정은 별도
+                            # 슬롯의 관심사다. 그래도 여기 적는다: C 슬롯은 컬럼을 전부
+                            # 이름으로 부르는 것이 계약이고(래칫), 빼면 "DB 가 정하는 칸"
+                            # 이라는 선언이 되어 버린다.
+                            zone_id=aircon.zone_id,
                             name=aircon.name,
                             brand=aircon.brand,
                             protocol=aircon.protocol,
@@ -149,9 +154,10 @@ class PostgresAirconRepository(AirconRepository):
                 #     발행되지 않고 write_tx가 커밋 없이 끝나 롤백된다.
                 mutate(entity)
 
-                # (4) 통짜 UPDATE. aircons 컬럼 11개가 엔티티 필드 11개와 정확히 맞아
+                # (4) 통짜 UPDATE. aircons 컬럼 집합이 엔티티 필드 집합과 정확히 맞아
                 #     떨어져서(엔티티에 없는 컬럼 0) 안전하다. Hub/Node는 아직 이 조건을
-                #     확인하지 않았다.
+                #     확인하지 않았다. 개수는 여기 안 적는다 — 컬럼이 늘 때 산문만 낡는다
+                #     (2026-08-14 `zone_id` 가 늘면서 "11개" 가 거짓이 됐다).
                 #     **드리프트 실패는 한 방향으로만 난다.** `.values()` 에서 빠진 컬럼은
                 #     UPDATE 가 아예 건드리지 않으므로 저장값이 그대로 남는다("한 컬럼만
                 #     빠져도 그 컬럼이 지워진다"가 아니다). 위험한 쪽은 반대다 —
@@ -168,6 +174,11 @@ class PostgresAirconRepository(AirconRepository):
                         .where(aircons.c.id == aircon_id, aircons.c.store_id == store_id)
                         .values(
                             store_id=entity.store_id,
+                            # **존 배정이 지나는 칸이다.** `Aircon.enter_zone`/`leave_zone`
+                            # 을 먹인 `mutate` 가 이 값을 바꾸고, 그 밖의 콜백에서는
+                            # (2)의 복원이 읽어 온 값이 그대로 되쓰인다. 빼면 배정이
+                            # 조용히 유실된다(위 드리프트 문단의 "위험한 쪽").
+                            zone_id=entity.zone_id,
                             name=entity.name,
                             brand=entity.brand,
                             protocol=entity.protocol,

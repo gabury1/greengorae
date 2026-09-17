@@ -14,8 +14,9 @@
 - 일곱 모델을 한 파일에 둔다 — 한 합성 트리(StoreSchedule → OperatingSchedule/
   TemperatureSchedule → OperatingHourGroup/SpecialDay/PeakPeriod)라, 쪼개면 "부모가
   자식들 사이 겹침을 검사"하는 구조가 흩어진다.
-- 이 파일은 포트도 어댑터도 모른다. 값을 조합해 "지금 시점의 목표온도"를 내는 도메인
-  서비스와, 로드·저장하는 아웃바운드 어댑터가 바깥에서 이쪽을 import 한다.
+- 이 파일은 포트도 어댑터도 모른다. 로드·저장하는 아웃바운드 어댑터와 조회·저장 창구
+  둘(`GetStoreScheduleUsecase`·`SaveStoreScheduleUsecase`)이 바깥에서 이쪽을 import 한다.
+  값을 조합해 "지금 시점의 목표온도"를 내던 도메인 서비스는 2026-08-25 에 걷혔다.
 """
 
 from collections import Counter, defaultdict
@@ -48,13 +49,12 @@ def _parse_iso_date(s: str) -> date_type:
         raise ValueError(f"날짜 포맷 오류: {s!r} (YYYY-MM-DD 이어야 함)") from exc
     # fromisoformat은 구분자 없는 기본표기('20260705')도 받는다. 소비처는 이 문자열을
     # date.isoformat() 결과와 == 로 맞추므로 확장표기만 허용해야 비교가 성립한다.
-    # 소비처: store_schedule_service 의 _occupied_from_schedule · compute_setpoint_until
-    # 둘 다 date.isoformat() 결과와 == 로 맞춘다.
+    # 이 문자열을 `date.isoformat()` 결과와 `==` 로 맞추던 판정 둘(영업 중인가 · 만료 시각
+    # 계산)은 2026-08-25 에 그 도메인 서비스와 함께 걷혔다 — 호출부가 0이었다.
     #
-    # NOTE **소비처가 0이 되어도 이 검증을 완화하지 마라.** 위 둘은 지금 프로덕션 호출자가
-    # 없는데(도메인 서비스 배럴에서만 노출된다), 그 사실이 "소비처 사라졌으니 완화해도
-    # 된다"는 오판을 부른다. compute_setpoint_until 이 렌즈 J 「증상 A」의 도달 가능한
-    # 500 을 만든 함수다 — 느슨한 표기가 들어오면 그 500 이 되살아난다.
+    # NOTE **소비처가 0이라고 이 검증을 완화하지 마라.** 걷힌 둘 중 만료 시각 계산이 렌즈 J
+    # 「증상 A」의 도달 가능한 500 을 만든 함수다. 스케줄 판정은 제어부와 함께 다시 세우기로
+    # 했고, 그때 느슨한 표기가 이미 저장돼 있으면 그 500 이 되살아난 채로 돌아온다.
     if parsed.isoformat() != s:
         raise ValueError(f"날짜 포맷 오류: {s!r} (YYYY-MM-DD 이어야 함)")
     return parsed
@@ -203,8 +203,3 @@ class OperatingSchedule(BaseModel):
 class StoreSchedule(BaseModel):
     operating: OperatingSchedule = Field(default_factory=OperatingSchedule)
     temperature: TemperatureSchedule = Field(default_factory=TemperatureSchedule)
-
-
-class ScheduleState(BaseModel):
-    occupied: bool
-    setpoint: float | None  # occupied=False면 None도 허용(호출처가 무시)

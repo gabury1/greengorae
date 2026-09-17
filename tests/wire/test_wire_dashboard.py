@@ -1,4 +1,4 @@
-"""dashboard_router 49개 엔드포인트의 wire 스냅샷.
+"""dashboard_router 52개 엔드포인트의 wire 스냅샷.
 
 이 라우터는 응답을 만드는 **경로가 두 가지로 갈려 있다**:
 
@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from uuid import UUID
 
@@ -61,8 +61,14 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
+    get_assign_aircon_to_zone_usecase,
+    get_create_zone_usecase,
+    get_delete_zone_usecase,
+    get_detach_aircon_from_zone_usecase,
+    get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
+    get_save_zone_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
@@ -70,10 +76,20 @@ from app.common.dependencies import (
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
+    get_update_zone_usecase,
     get_work_order_detail_usecase,
+    get_zone_detail_usecase,
+    get_list_zone_schedule_changes_usecase,
+    get_zone_schedule_usecase,
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
+from app.core.application.insights.list_zone_schedule_changes_usecase import (
+    ZoneScheduleChangeResult,
+    ZoneScheduleChangesPageResult,
+)
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
@@ -96,6 +112,7 @@ from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodes
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
 from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
+from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.application.device.result.sensor_reading_log_result import (
     SensorReadingLogResult,
@@ -129,6 +146,18 @@ from app.core.application.store.store.create_store_usecase import (
     OwnerInvitationResult,
     StoreCreatedResult,
 )
+from app.core.application.zone.zone.list_zones_usecase import (
+    ZoneListItemResult,
+    ZoneListResult,
+    ZoneModeBadgeResult,
+)
+from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
+from app.core.application.zone.result.zone_schedule_result import (
+    ZoneScheduleEntryResult,
+    ZoneScheduleResult,
+)
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
     AIRCON_ID,
@@ -150,6 +179,8 @@ from tests.wire.conftest import (
     STORE_UUID,
     WORK_ORDER_ID,
     WORK_ORDER_UUID,
+    ZONE_ID,
+    ZONE_UUID,
     assert_wire,
     astub,
     stub,
@@ -799,6 +830,225 @@ def test_wire_dashboard_unpair_node(wire_app, client):
 
 
 # ---------------------------------------------------------------------------
+# zone (success() 경로 — response_model 선언 자체가 없다)
+#
+# 유즈케이스가 없는 존을 스스로 404 로 접으므로 부재 갈래에 라우터 분기가 없다 —
+# 여기서 박제하는 것은 성공 응답의 바이트뿐이다.
+# ---------------------------------------------------------------------------
+
+ZONE = Zone(
+    id=ZONE_UUID,
+    store_id=STORE_UUID,
+    name="라운지",
+    status="ACTIVE",
+    created_at=DT,
+    updated_at=DT2,
+)
+
+
+def test_wire_dashboard_list_zones(wire_app, client):
+    # 목록 한 줄만 모드 배지를 든다 — 상세(`dashboard_get_zone_detail`)는 그 포트를 안 읽어
+    # 모양이 갈린다. 이 스냅샷의 계약은 `operation_mode` 가 배열 원소마다 붙는 것과
+    # `until` 이 필드 생략이 아니라 시각으로 나가는 것이다.
+    #
+    # 유즈케이스가 채운 셋 — 존 대표 온도 · 지금 설정값 · 다음 전환 시각 — 을 **일부러
+    # 먹인다.** 전부 점주 앱 갈래에만 실리기로 한 값이라, 여기 들어와도 응답 바이트가 안
+    # 바뀌어야 한다.
+    stub(
+        wire_app,
+        get_list_zones_usecase,
+        ZoneListResult(
+            items=[
+                ZoneListItemResult(
+                    zone=ZoneResult.of(ZONE),
+                    aircons=[AirconDetailResult.of(AIRCON)],
+                    operation_mode=ZoneModeBadgeResult(mode=OperationMode.MANUAL, effective_at=DT, until=DT2),
+                    temperature_c=24.5,
+                    setpoint_c=26,
+                    next_switch_at=time(22, 0),
+                )
+            ]
+        ),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones")
+
+    assert_wire("dashboard_list_zones", response)
+    assert "temperature_c" not in response.text
+    assert "setpoint_c" not in response.text
+    assert "next_switch_at" not in response.text
+
+
+def test_wire_dashboard_create_zone(wire_app, client):
+    stub(wire_app, get_create_zone_usecase, ZoneResult.of(ZONE))
+
+    response = client.post(f"{BASE}/stores/{STORE_ID}/zones", json={"name": "라운지"})
+
+    assert_wire("dashboard_create_zone", response)
+
+
+def test_wire_dashboard_get_zone_detail(wire_app, client):
+    # 배정 0대인 존 — 빈 목록이 `null` 이 아니라 `[]` 로 나가는지가 이 스냅샷의 핵심이다.
+    stub(wire_app, get_zone_detail_usecase, ZoneDetailResult(zone=ZoneResult.of(ZONE)))
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}")
+
+    assert_wire("dashboard_get_zone_detail", response)
+
+
+def test_wire_dashboard_update_zone(wire_app, client):
+    stub(wire_app, get_update_zone_usecase, ZoneResult.of(ZONE))
+
+    response = client.patch(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}", json={"name": "라운지"})
+
+    assert_wire("dashboard_update_zone", response)
+
+
+def test_wire_dashboard_delete_zone(wire_app, client):
+    stub(wire_app, get_delete_zone_usecase, None)
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}")
+
+    assert_wire("dashboard_delete_zone", response)
+
+
+# 배정·해제는 **한 대씩**이고 둘 다 `success()` 만 낸다 — 봉투의 `data` 가 `null` 이라는
+# 것이 이 두 스냅샷의 계약이다(페어링 창구와 같은 모양). 유즈케이스가 갈렸으므로 대역도
+# 둘이고, 각 클래스의 진입점이 `execute` 하나뿐이라 `StubUsecase` 로 충분하다.
+
+
+def test_wire_dashboard_assign_zone_aircon(wire_app, client):
+    stub(wire_app, get_assign_aircon_to_zone_usecase, None)
+
+    response = client.put(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons/{AIRCON_ID}")
+
+    assert_wire("dashboard_assign_zone_aircon", response)
+
+
+def test_wire_dashboard_detach_zone_aircon(wire_app, client):
+    stub(wire_app, get_detach_aircon_from_zone_usecase, None)
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons/{AIRCON_ID}")
+
+    assert_wire("dashboard_detach_zone_aircon", response)
+
+
+# 시간표는 조회·저장이 **같은 봉투**를 낸다 — 저장 응답이 저장된 것을 그대로 되비춘다.
+# 두 스냅샷의 계약은 `at` 이 `"07:00:00"` 문자열로 나가는 것과 끄기 전환점의 `setpoint_c`
+# 가 필드 생략이 아니라 `null` 이라는 것이다.
+#
+# NOTE **저장은 `PATCH` + `{"ops": [...]}` 다**(2026-08-24). 통짜 교체(`PUT` + `entries`)가
+# 아니라 전환점 하나씩 세우고 고치고 지운다 — 그런데도 **응답 봉투는 안 바뀐다**: 한 점을
+# 지우면 앞 구간이 늘어나므로 편집만 되비추면 화면이 이웃 구간의 뜻을 다시 계산해야 한다.
+# 그래서 저장 응답은 여전히 그 존의 전환점 전량이고, 두 스냅샷이 같은 모양인 것이 정상이다.
+
+ZONE_SCHEDULE = ZoneScheduleResult(
+    zone_id=ZONE_UUID,
+    entries=[
+        # 메모는 점주 앱이 적지만 시간표를 내는 유즈케이스가 하나라 이 갈래에도 실린다.
+        ZoneScheduleEntryResult(
+            iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+        ),
+        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
+    ],
+)
+
+
+def test_wire_dashboard_get_zone_schedule(wire_app, client):
+    stub(wire_app, get_zone_schedule_usecase, ZONE_SCHEDULE)
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule")
+
+    assert_wire("dashboard_get_zone_schedule", response)
+
+
+def test_wire_dashboard_save_zone_schedule(wire_app, client):
+    """편집 셋(세우기·옮기기·지우기)이 한 요청으로 간다 — 그래도 응답은 시간표 전량이다."""
+    stub(wire_app, get_save_zone_schedule_usecase, ZONE_SCHEDULE)
+
+    response = client.patch(
+        f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
+                # 시각을 옮기면서 값도 바꾸는 편집 — 지우고 다시 세우지 않는다.
+                {"op": "UPDATE", "iso_weekday": 1, "at": "16:00", "to_at": "15:50", "setpoint_c": 24},
+                {"op": "DELETE", "iso_weekday": 1, "at": "20:00"},
+            ]
+        },
+    )
+
+    assert_wire("dashboard_save_zone_schedule", response)
+
+
+# 추적 목록의 계약은 **좌표 네 칸이 다 나가는 것**이다(2026-08-24). 한쪽이 통째로 `null` 인
+# 것이 생성(`before_*` 없음)·삭제(`after_*` 없음)이고 둘 다 있고 다른 것이 이동(`MOVED`)이라,
+# 화면은 그 넷을 보고서야 *"어디서 어디로"* 를 그린다. 아래 세 줄이 그 갈래 셋을 든다.
+
+ZONE_SCHEDULE_CHANGES = ZoneScheduleChangesPageResult(
+    items=[
+        # 값만 바뀐 줄 — 좌표 두 벌이 같다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000061"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000051"),
+            zone_id=ZONE_UUID,
+            zone_name="1층 홀",
+            before_iso_weekday=1,
+            before_at=time(7, 0),
+            after_iso_weekday=1,
+            after_at=time(7, 0),
+            kind=ScheduleChangeKind.UPDATED,
+            before_c=23,
+            after_c=24,
+            cause=ScheduleChangeCause.FEEDBACK,
+            actor_member_id=MEMBER_UUID,
+            actor_name="김사장",
+            created_at=DT,
+        ),
+        # 옮겨진 줄 — 좌표 두 벌이 다르고 값도 함께 바뀌었다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000063"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000051"),
+            zone_id=ZONE_UUID,
+            zone_name="1층 홀",
+            before_iso_weekday=1,
+            before_at=time(16, 0),
+            after_iso_weekday=1,
+            after_at=time(15, 50),
+            kind=ScheduleChangeKind.MOVED,
+            before_c=23,
+            after_c=24,
+            cause=ScheduleChangeCause.OPERATOR,
+            actor_member_id=MEMBER_UUID,
+            actor_name="김사장",
+            created_at=DT,
+        ),
+        # 존이 지워진 이력 — 이름 둘이 비어도 목록에서 안 빠진다. 지워진 전환점이라
+        # `after_*` 가 통째로 비고, 그 빈 칸이 곧 `DELETED` 다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000062"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000052"),
+            before_iso_weekday=6,
+            before_at=time(10, 0),
+            kind=ScheduleChangeKind.DELETED,
+            before_c=23,
+            cause=ScheduleChangeCause.OPERATOR,
+            created_at=DT2,
+        ),
+    ],
+    next_cursor="eyJjcmVhdGVkX2F0IjogIjIwMjYtMDctMDJUMDM6MDQ6MDUrMDA6MDAifQ==",
+)
+
+
+def test_wire_dashboard_list_zone_schedule_changes(wire_app, client):
+    stub(wire_app, get_list_zone_schedule_changes_usecase, ZONE_SCHEDULE_CHANGES)
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/schedule-changes")
+
+    assert_wire("dashboard_list_zone_schedule_changes", response)
+
+
+# ---------------------------------------------------------------------------
 # invitations
 # ---------------------------------------------------------------------------
 
@@ -1101,9 +1351,9 @@ def test_wire_dashboard_get_control_status(wire_app, client):
         get_get_control_status_usecase,
         ControlStatusResult(
             phase="controlling",
-            zones=[
+            aircons=[
                 {"name": "1층 홀", "temp": 25.5, "stale": False, "measured_at": DT.isoformat()},
-                # 묵은 존도 나간다 — 사라지면 화면이 "에어컨이 없다"로 읽는다.
+                # 묵은 에어컨도 나간다 — 사라지면 화면이 "에어컨이 없다"로 읽는다.
                 {"name": "주방", "temp": 30.0, "stale": True, "measured_at": DT.isoformat()},
             ],
         ),

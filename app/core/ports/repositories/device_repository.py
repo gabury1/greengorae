@@ -54,7 +54,7 @@ RefreshToken·WorkOrder)에 하나 더 얹힌다: 죽은 `store_id` 를 "계약 
   · `find(mac_address=)`  — PK(`pk_devices`). 대장의 정본 식별자다.
   · `find_by(serial_no=)` — `uq_devices_serial_no`(조건 없는 전면 유니크).
 
-허브·노드에서는 PK 가 uuid 라 MAC 이 `find_by` 자리에 앉지만, 여기서는 MAC 이 곧 PK 라
+허브·노드에서는 PK 가 uuid 라 MAC 이 `find_by` 자리에 들어가지만, 여기서는 MAC 이 곧 PK 라
 그 자리가 `find` 다. 두 슬롯이 같은 키를 지면 한쪽은 이름만 다른 사본이 된다.
 근거를 확인했다는 서명은 `tests/unit/test_orm_conventions.py` 의
 `_EXPECTED_FIND_BY_DEFS/CALLS` 재고 수로 남는다.
@@ -70,7 +70,7 @@ Postgres 의 UNIQUE 는 NULL 을 서로 다르게 보므로 미기재 행이 여
 허브·노드 포트의 원자 `announce`(MAC 자연키 get-or-create)가 여기 없는 것은 누락이
 아니라 이 판의 요점이다. **물건은 사람이 등록하고, `announce` 는 그 등록을 확인만
 한다**(설계 결정 3.1·3.2). 여기에 upsert 를 열면 등록 안 된 MAC 이 전원만 꽂으면
-대장에 앉게 되어 게이트가 무의미해진다.
+대장에 실리게 되어 게이트가 무의미해진다.
 """
 
 from typing import Callable, Optional, Protocol, runtime_checkable

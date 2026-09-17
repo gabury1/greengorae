@@ -94,7 +94,6 @@ def build_queries(row: dict[str, Any] | None):
             session_factory,
             device_offline_threshold_seconds=90,
             hub_offline_threshold_seconds=90,
-            pause_automation_window_minutes=30,
         ),
         session_factory,
     )

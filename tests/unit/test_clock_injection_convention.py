@@ -178,6 +178,30 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "app/core/adapters/outbound/persistence/repositories/postgres_aircon_repository.py"
         "::PostgresAirconRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
+        # NOTE **타임스탬프를 안 쓴다.** 검출기가 `update aircons` 를 보고 잡은 자리다.
+        # 없던 `zone_id` 칸이 생겨 채워진 것이지 그 에어컨이 바뀐 것이 아니라 `updated_at`
+        # 을 일부러 안 건드린다 — 움직이면 "언제 바뀐 에어컨인가"가 흐려진다
+        # (`20260804_0001` 이 `members` 에서 같은 근거로 같은 선택을 했다).
+        "migrations/versions/20260814_0001_add_zones.py": "비-Python",
+        # NOTE **타임스탬프를 안 쓴다.** 검출기가 `update(aircons)` 를 보고 잡은 자리다 —
+        # 존 삭제가 배정을 풀면서 `zone_id` 만 쓰고 `updated_at` 은 일부러 안 건드린다.
+        # 근거는 그 슬롯 주석에 있고 요지는 규약 §4 (c)다: 이 경로에는 앱 시계를 내려보낼
+        # 인자가 없어 `func.now()` 밖에 못 쓰는데, 같은 컬럼을
+        # `PostgresAirconRepository.update` 가 엔티티 값(앱 시계)으로 쓰므로 찍는 순간
+        # **한 컬럼이 두 시계로 갈린다**. 바로 위 마이그레이션이 같은 칸을 채우면서 같은
+        # 선택을 했다.
+        # 범주가 `dead` 가 아닌 이유: 창구가 그 슬롯을 직접 부른다(`DeleteZoneUsecase`).
+        # `dead` 로 적으면 `test_dead_timestamp_writers_are_still_dead` 가 그 호출을 보고
+        # 빨개진다.
+        #
+        # NOTE **존 배정은 이제 이 목록에 자리가 없다.** 전량 교체 슬롯
+        # (`PostgresZoneRepository.replace_aircons`, 2026-08-17 철거)이 여기 한 줄을 갖고
+        # 있었는데, 배정이 `PostgresAirconRepository.update`(바로 위 "운영" 줄)로 옮겨졌다 —
+        # 새 쓰기 경로가 생긴 것이 아니라 이미 등록된 경로를 타게 된 것이다. 그 통짜 UPDATE
+        # 는 `updated_at` 에 엔티티 값을 쓰고, 배정 전이(`Aircon.enter_zone`/`leave_zone`)가
+        # 그 값을 안 움직이므로 읽은 값이 그대로 되쓰인다 — 시계가 갈리지 않는다.
+        "app/core/adapters/outbound/persistence/repositories/postgres_zone_repository.py"
+        "::PostgresZoneRepository.delete": "운영",
     },
     # 2026-08-01 #5(RefreshToken) 전환이 들여왔다.
     # 여기 들어온 이유는 위 두 테이블과 같다 — 규약 §4 (c)("같은 컬럼을 다른 쓰기

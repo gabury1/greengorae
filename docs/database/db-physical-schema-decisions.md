@@ -284,12 +284,12 @@ Table constraints 후보:
 | `id` | `uuid` | no | 없음 | PK | app UUID v7 | 확정 |
 | `store_id` | `uuid` | no | 없음 | FK `stores.id` | 매장 요청 | 확정 |
 | `member_id` | `uuid` | no | 없음 | FK `members.id` | 누가 눌렀는지 | 확정 |
-| `feedback_type` | `text` | no | 없음 | check `TOO_HOT/TOO_COLD/PAUSE_AUTOMATION` | 요청 타입 | 확정 |
+| `feedback_type` | `text` | no | 없음 | check `STEP_DOWN/STEP_UP` | 요청 타입 | 확정 |
 | `created_at` | `timestamptz` | no | `now()` | - | 누른 시각 | 확정 |
 
 Why:
 
-- 사용자가 정한 대로 체감/중지 요청만 저장한다.
+- 사용자가 누른 조정 방향만 저장한다. 값이 체감이 아니라 방향이다.
 - 에어컨 id, status, 처리 결과, 온도 조작값은 넣지 않는다.
 
 ### dashboard_ac_control_requests

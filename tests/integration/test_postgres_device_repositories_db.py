@@ -524,7 +524,7 @@ def test_update_restores_the_locked_row_verbatim(engine):
     읽기 전용이라면 관용(표시 판정·깨진 값 → 기본값)이지만 U 밑에서는 쓰기 파괴다.
     설계문서 §H 가 Hub/Node 의 U 를 오늘까지 막아둔 이유가 정확히 이것이다 —
     `_node()`/`_hub()` 가 표시용 `effective_status` 를 status 자리에 굽고, 그게 굳으면
-    `uq_nodes_active_aircon_type` 부분 유니크가 무력해져 한 슬롯에 노드 둘이 앉는다.
+    `uq_nodes_active_aircon_type` 부분 유니크가 무력해져 한 슬롯에 노드 둘이 저장된다.
     Aircon 이 나머지 9개의 템플릿이므로 이 자리를 재는 테스트가 없으면 복사본이 그 사고를
     그대로 재현한다.
 
@@ -1471,9 +1471,10 @@ def test_unassign_returns_only_the_nodes_it_actually_unpaired(engine):
     _pair_nodes_to_a_new_aircon(engine, aircon_repo)
     assert len(_paired_node_ids(engine)) == 2
 
-    unpaired = _unassigning_hub_service(engine).unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
+    unassigned = _unassigning_hub_service(engine).unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
 
-    assert unpaired == 2, "허브의 전체 노드 수(3)가 아니라 실제로 푼 수(2)여야 한다"
+    assert unassigned.unpaired_nodes == 2, "허브의 전체 노드 수(3)가 아니라 실제로 푼 수(2)여야 한다"
+    assert unassigned.hub_mac == _stored_hub_row(engine, HUB_ID)["mac_address"]
     assert _paired_node_ids(engine) == set()
     # 같은 트랜잭션에서 허브도 미등록 풀로 돌아갔다.
     assert _stored_hub_row(engine, HUB_ID)["store_id"] is None
@@ -1616,7 +1617,7 @@ def test_node_update_restores_the_locked_row_verbatim(engine):
     노드는 이 함정이 가장 비싼 자리다. 어댑터의 행→엔티티 변환이 표시용
     `effective_status` 를 `status` 자리에 구우면 U 의 통짜 UPDATE 가 그 표시값을 DB 에
     굳히고, 굳은 `OFFLINE` 은 `uq_nodes_active_aircon_type`(술어 `status in
-    ('ONLINE','PROVISIONING')`)에서 **빠져** 같은 슬롯에 노드 둘이 앉는다. 설계문서 §H 가
+    ('ONLINE','PROVISIONING')`)에서 **빠져** 같은 슬롯에 노드 둘이 저장된다. 설계문서 §H 가
     Node 의 U 를 오늘까지 막아둔 이유가 그것이고, P1-c 가 복원(`to_node`)과 표시
     (`to_displayed_node`)를 가르면서 풀렸다.
 
@@ -1854,7 +1855,7 @@ def test_claim_slot_evicts_the_previous_occupant(engine):
 
     갈려 있으면 그 사이에 낀 요청이 같은 슬롯을 채워 `uq_nodes_active_aircon_type` 이
     걸린다(구 어댑터 주석이 인정한 TOCTOU). 재는 것은 결과다: 선점자는 풀리고 새 노드가
-    앉는다. 슬롯 타입은 요청이 아니라 **잠근 노드 자신**이 정한다.
+    저장된다. 슬롯 타입은 요청이 아니라 **잠근 노드 자신**이 정한다.
     """
     repo = _node_repo(engine)
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))
@@ -1996,7 +1997,7 @@ def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
     assert hub_repo.find(store_id=STORE_ID, hub_id=HUB_ID) is not None
     # ② 해제가 먼저 커밋된다. 아직 안 물린 노드라 해제 수에 안 들어간다.
     unassign = _unassigning_hub_service(engine).unassign
-    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 0
+    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)).unpaired_nodes == 0
 
     # ③ 뒤늦은 페어링 쓰기.
     with pytest.raises(AppException) as exc:
@@ -2021,7 +2022,7 @@ def test_claim_slot_that_wins_the_race_is_seen_by_the_following_unassign(engine)
     node_repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     unassign = _unassigning_hub_service(engine).unassign
-    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 1
+    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)).unpaired_nodes == 1
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
 
 

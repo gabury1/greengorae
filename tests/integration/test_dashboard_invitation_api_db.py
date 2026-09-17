@@ -71,6 +71,7 @@ from app.core.application.membership.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardSession
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 
 from tests.integration.conftest import make_integration_engine
 
@@ -157,8 +158,8 @@ def _wiring():
         PostgresStoreInvitationRepository(session_factory),
         PostgresStoreRepository(session_factory),
         PostgresStoreQueries(session_factory),
-        PostgresMemberRepository(session_factory),
-        PostgresMembershipRepository(session_factory),
+        PostgresMemberRepository(session_factory, MembershipRulesService()),
+        PostgresMembershipRepository(session_factory, MembershipRulesService()),
         SqlAlchemyUnitOfWork(session_factory),
     )
 
@@ -1134,8 +1135,8 @@ def _wiring_on(eng):
         PostgresStoreInvitationRepository(session_factory),
         PostgresStoreRepository(session_factory),
         PostgresStoreQueries(session_factory),
-        PostgresMemberRepository(session_factory),
-        PostgresMembershipRepository(session_factory),
+        PostgresMemberRepository(session_factory, MembershipRulesService()),
+        PostgresMembershipRepository(session_factory, MembershipRulesService()),
         SqlAlchemyUnitOfWork(session_factory),
     )
 

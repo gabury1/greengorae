@@ -176,7 +176,7 @@ NOTE (b) 는 통과가 아니다. `aircons.created_at` 을 정렬 키로 읽는 
   · `postgres_device_queries.PostgresDeviceQueries.find_aircons_with_nodes` —
     `order_by(aircons.c.created_at)` **단독 키**. 전환 경계에서 skew 안에 생성된 두
     행의 순서가 뒤집힐 수 있다. 목록 표시 순서라 감수했다.
-  · `postgres_store_queries.PostgresStoreQueries.list_store_zone_snapshots` —
+  · `postgres_store_queries.PostgresStoreQueries.list_store_aircon_snapshots` —
     `order_by(name asc, created_at asc, id asc)`.
     `uq_aircons_store_id_name` 때문에 2번째 키까지 갈 일이 없다.
 
@@ -240,7 +240,7 @@ UPDATE 에서도 **복원한 저장값 그대로** 되쓰인다.
 
 | 컬럼 | 쓰는 곳 | 읽는 소비자 | 어긴 기준 |
 |---|---|---|---|
-| `comfort_feedback.created_at` | `postgres_feedback_repository.create` (안 넣는다 → `server_default`) | `postgres_store_queries` 의 `latest_pause` 가 `created_at >= now() - make_interval(…)` · `postgres_feedback_queries` 가 `device_commands` 와 `union_all` 후 `order_by(created_at desc).limit(500)` + 커서 | (a)(b) |
+| `comfort_feedback.created_at` | `postgres_feedback_repository.create` (안 넣는다 → `server_default`) | `postgres_feedback_queries` 가 `device_commands` 와 `union_all` 후 `order_by(created_at desc).limit(500)` + 커서 | (b) |
 | `store_invitations.created_at` | `postgres_store_invitation_repository.create` (**일부러** 안 넣는다 — `StoreInvitation.issue()` 가 앱 시계 값을 채워 오는데도 `.values()` 로 안 옮긴다) · 정본 U 는 복원한 저장값을 그대로 되쓴다 | 30초 쿨다운이 `created_at > now() - 30s` | (a) |
 | `memberships.created_at` / `updated_at` | `postgres_membership_repository.create` 가 안 넣는다 → `server_default` · 정본 U 의 통짜 UPDATE 가 `updated_at=func.now()` | `membership_helpers.fetch_memberships` 의 `order_by(status asc, created_at desc, id desc)` · wire `DashboardMembershipResponse` | (b)(c) |
 | `work_orders.created_at` / `updated_at` | `postgres_work_order_repository.schedule` (안 넣는다) | `postgres_work_order_queries` 의 `order_by(scheduled_date asc, created_at asc)` | (b) |
@@ -277,7 +277,7 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 
 | 컬럼 | 읽는 소비자 | 판정 |
 |---|---|---|
-| `aircons.created_at` / `updated_at` | `postgres_device_queries.find_aircons_with_nodes` 단독 정렬 키 · `postgres_store_queries.list_store_zone_snapshots` 3단 정렬(2번째 키) | (a) 통과 · (b) **정렬 단독**으로 감수 — 🔶 은수 판단 대기(§5-1) · (c) 는 **운영 범주 안에서만** 통과하고 dev 전용 쓰기가 DB 시계다(§5-1) |
+| `aircons.created_at` / `updated_at` | `postgres_device_queries.find_aircons_with_nodes` 단독 정렬 키 · `postgres_store_queries.list_store_aircon_snapshots` 3단 정렬(2번째 키) | (a) 통과 · (b) **정렬 단독**으로 감수 — 🔶 은수 판단 대기(§5-1) · (c) 는 **운영 범주 안에서만** 통과하고 dev 전용 쓰기가 DB 시계다(§5-1) |
 | `members.created_at` / `updated_at` | wire `dto/dashboard_response.DashboardMemberResponse` → 스냅샷 `dashboard_get_user.json`·`dashboard_list_users.json` · 정렬 `postgres_member_queries.list_members` `created_at.desc(), id.desc()` + `limit` | (a)(b) 통과 · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 DB 시계로 찍는다(§5-2) |
 | `refresh_tokens.created_at` / `revoked_at` | **읽는 코드를 찾지 못했다.** `revoked_at` 은 값이 아니라 **존재만** 소비된다 — `RefreshToken.is_revoked()`(→ `logout_usecase`·`refresh_token_usecase`)와 부분 유니크 `uq_refresh_tokens_active_member` 의 `WHERE revoked_at is null`. `created_at` 은 wire 에도 정렬에도 안 실린다 | (a)(b)(c) 통과. (c) 가 서는 근거는 **`revoked_at` 을 SQL 로 찍는 자리가 없다**는 것이다 — 폐기가 엔티티 전이(`RefreshToken.revoke` / `.revoke_for_rotation`)로 올라가 정본 U 슬롯을 탄다. 쓰기 목록은 래칫 `_TIMESTAMP_WRITERS["refresh_tokens"]` |
 | `control_policies.updated_at` | **읽는 소비자를 찾지 못했다** — 아래 문단이 세는 명령과 근거다 | (a)(b) 통과(소비자 0) · (c) 는 **운영 범주 안에서도 안 통과** — 아래 문단 |
@@ -292,7 +292,8 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 
   (b) **정렬 키·커서·시간창 비교 어디에도 안 쓰인다.** 위 명령이 뱉는 줄에서
       `control_policies` 를 읽는 조회는 `postgres_store_queries` 안에 모여 있고
-      (`get_settings` 의 온도범위 조인 · `get_store_detail` 의 상세 조립 · 존 스냅샷),
+      (`get_settings` 의 온도범위 조인 · `get_store_detail` 의 상세 조립 ·
+      `get_store_status_snapshot` 의 현황 집계),
       그 `select()` 는 `updated_at` 을 **뽑지 않는다**. 정렬은
       `sensor_readings.measured_at` 등 다른 테이블 컬럼으로 한다. wire DTO 에도 없다 —
       `hubs`/`nodes` 가 (c) 로 막힌 이유(DTO 없이 wire 직행)가 여기엔 없다.
@@ -314,13 +315,35 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 `clock=lambda: NOW` 를 생성자에 넘긴다(`tests/unit/test_auth_usecases.py` ·
 `test_mobile_home.py` 가 이미 그렇게 한다). `utc_now` 를 monkeypatch 하지 마라 —
 기본값은 import 시점에 바인딩되므로 이미 만들어진 usecase 에는 안 먹는다.
+
+## 8. KST 로 접기 — `to_kst`
+
+앱 시계는 UTC 지만(§1), 매장 벽시계·시간표 좌표(요일·시각)는 KST 다. 그 변환을
+여는 자리가 여기 하나다 — **`ZoneInfo` 를 import 하는 파일은 이 모듈 하나뿐이고
+그 수를 늘리지 않는다.** 소비자가 늘 때마다(2026-08 기준 `create_feedback_usecase`
+하나) 각자 `ZoneInfo("Asia/Seoul")` 를 새로 열지 않고 `to_kst` 를 부른다 — 상수가
+두 벌이 되면 그중 하나가 바뀔 때 다른 하나가 안 따라온다.
+
+🔧 **정정 (2026-08-24)**: 처음에는 매장 스케줄 판정을 지던 도메인 서비스가 `ZoneInfo`
+의 유일한 소유자였고(그 파일은 2026-08-25 에 호출부 0 으로 걷혔다), 그 규약이 세 형제
+파일(`zone_schedule_service`·`zone_mode_service`·`create_feedback_usecase`)의 docstring
+에 "그 수를 늘리지 않는다"로 박혀 있었다.
+그런데 `create_feedback_usecase._now_coordinate` 가 실제로는 그 규약을 지키다가
+**변환 자체를 안 하는 결함**으로 이어졌다(피드백이 UTC 요일·시각으로 시간표를
+찾음 — 존이 배포되기 전이라 오늘은 도달 불가, 은수 판단으로 여기서 닫는다). 두
+번째 소비자가 실제로 생긴 지금, 유일 소유자를 도메인 서비스 하나가 아니라 **이
+크로스커팅 모듈**로 옮겼다 — 여기가 이미 앱 시계의 단일 진입점이라, "시각을
+얻는 자리"와 "그것을 앱 운영 시간대로 읽는 자리"가 한 파일에 사는 것이 자연스럽다.
 """
 
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 # `Clock = Callable[[], datetime]` 별칭을 여기 두지 않는다. 이미 여러 usecase 가 그
 # 타입을 손으로 적고 있어, 별칭을 세우면 점유자 없는 이름이 하나 늘 뿐이고 통일하려면
 # 그 파일들을 모두 함께 고쳐야 한다.
+
+KST = ZoneInfo("Asia/Seoul")
 
 
 def utc_now() -> datetime:
@@ -330,3 +353,21 @@ def utc_now() -> datetime:
         tzinfo 가 UTC 로 붙은 aware datetime. naive 값은 돌려주지 않는다.
     """
     return datetime.now(UTC)
+
+
+def to_kst(now: datetime) -> datetime:
+    """UTC(또는 다른 tz) 시각을 매장 벽시계(KST, `Asia/Seoul`)로 접는다.
+
+    **naive datetime은 받지 않는다** — 어느 시간대의 시각인지 모호해 KST 로 접는
+    기준이 불명확해진다(어느 오프셋을 더할지 추정할 수밖에 없다). 조기 실패시킨다.
+
+    Args:
+        now: tz-aware datetime. 보통 `utc_now()` 의 결과.
+    Returns:
+        같은 순간을 가리키는 KST(`UTC+9`) datetime.
+    Raises:
+        ValueError: `now` 가 naive 면(`tzinfo` 가 `None`).
+    """
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware (naive datetime 금지)")
+    return now.astimezone(KST)

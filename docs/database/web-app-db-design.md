@@ -556,7 +556,7 @@ Constraints:
 
 ### comfort_feedback
 
-앱에서 사용자가 누른 "너무 더워요", "너무 추워요", "자동제어 중지" 요청 로그다.
+앱에서 사용자가 누른 "1도 내리기", "1도 올리기" 요청 로그다.
 
 특정 에어컨이나 센서값에 묶지 않는다. 누가 언제 어떤 요청을 눌렀는지만 남긴다.
 
@@ -564,7 +564,7 @@ Design rationale:
 
 - 이 기능은 앱 리모컨이 아니라 매장 사용자 요청 로그다.
 - 특정 에어컨, 센서 측정값, 처리 상태를 연결하면 quick action보다 DB 모델이 먼저 복잡해진다.
-- 자동제어 중지는 온도 직접 제어가 아니라 사용자의 개입 요청으로 기록한다.
+- 자동/수동 전환은 이 표가 아니라 `zone_operation_modes`가 진다. 조작 주체를 바꾸는 일은 온도 조작이 아니다.
 - 자동제어가 피드백을 참고하더라도 판단 근거는 `control_decisions.reasoning`에 남기고, 실제 명령은 `device_commands`에 남긴다.
 
 | Column | Type | Required | Notes |
@@ -572,12 +572,12 @@ Design rationale:
 | `id` | UUID v7 | Yes | Primary key |
 | `store_id` | UUID v7 | Yes | FK to `stores.id` |
 | `member_id` | UUID v7 | Yes | FK to `members.id`. 피드백 작성자 |
-| `feedback_type` | Text | Yes | `TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION` |
+| `feedback_type` | Text | Yes | `STEP_DOWN`, `STEP_UP` |
 | `created_at` | Timestamptz | Yes | 생성 시각 |
 
 Constraints:
 
-- `feedback_type`은 `TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION` 중 하나다.
+- `feedback_type`은 `STEP_DOWN`, `STEP_UP` 중 하나다. 옛 값(`TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION`)을 받는 길은 없다.
 - `store_id`는 피드백 작성 시점에 사용자가 접근 가능한 active membership의 매장이어야 한다.
 
 ## Authorization Model
@@ -606,7 +606,7 @@ MVP에서는 별도 `control_events` 테이블 없이 recent events API를 시�
 | --- | --- | --- |
 | `control_decisions` | 자동제어 판단 생성 | 앱에 직접 노출하지 않음. 자동제어 판단은 내부 판단 로그로 유지 |
 | `device_commands` | 명령 ACK | 운영자/자동제어 명령 적용 결과. 어떤 설정을 몇 도로 넣었는지 보여줌. 앱에는 raw ACK나 command id를 노출하지 않음 |
-| `comfort_feedback` | 너무 더워요/너무 추워요/자동제어 중지 요청 | `comfort_feedback_reflected`, `automation_pause_reflected` |
+| `comfort_feedback` | 1도 내리기/1도 올리기 요청 | `comfort_feedback_reflected` |
 
 `comfort_feedback`은 앱 quick action의 원천 테이블이다. Recent Events 응답에서는 이 테이블을 그대로 노출하지 않고 user-facing event로 변환한다.
 
@@ -667,7 +667,7 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 - `device_commands`는 내부 디버깅/ACK 확인의 원천이고, recent events에서는 사용자에게 의미 있는 문장으로 변환한다.
 - 내부 MQTT command 상태인 `PENDING`, `SENT`, `EXPIRED`는 앱에 그대로 노출하지 않는다.
 - `control_decisions.reasoning`은 내부 판단 근거로 보관하고, recent events에 직접 노출하지 않는다.
-- 더워요/추워요/자동제어 중지 요청은 "요청 반영" 상태로 보여준다.
+- 1도 내리기/1도 올리기 요청은 "요청 반영" 상태로 보여준다.
 - 자동제어 적용 이벤트는 `device_commands.payload.temp` 등 사용자-facing payload 값을 이용해 어떤 설정을 몇 도로 넣었는지 보여준다.
 - 같은 사용자 행동이 여러 원천 row를 만들면 하나만 recent event로 노출할지 결정한다.
 
@@ -699,7 +699,7 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 - 실내 온습도 현재값/히스토리의 서버 저장 기준
 - 자동 제어 정책의 목표 온도 범위와 모드
 - 수동 에어컨 제어 명령과 ACK 상태 추적 기준
-- "너무 더워요/너무 추워요/자동제어 중지" 요청 저장 기준
+- "1도 내리기/1도 올리기" 요청 저장 기준
 
 `../web-dashboard` 문서 기준으로 다음 요구는 현재 설계가 일부 담는다.
 

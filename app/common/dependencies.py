@@ -73,6 +73,20 @@ from app.core.application import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
+    AssignAirconToZoneUsecase,
+    CreateZoneUsecase,
+    DeleteZoneUsecase,
+    DetachAirconFromZoneUsecase,
+    ExpandFeedbackUsecase,
+    GetZoneDetailUsecase,
+    GetZoneReadingsUsecase,
+    GetZoneScheduleUsecase,
+    GetZoneSetpointHistoryUsecase,
+    ListZoneScheduleChangesUsecase,
+    ListZonesUsecase,
+    SaveZoneScheduleUsecase,
+    SetZoneOperationModeUsecase,
+    UpdateZoneUsecase,
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
@@ -193,6 +207,18 @@ def get_update_mobile_business_hours_usecase(request: Request) -> UpdateStoreBus
 
 def get_update_mobile_temperature_range_usecase(request: Request) -> UpdateStoreTemperatureRangeUsecase:
     return get_container(request).update_mobile_temperature_range_usecase
+
+
+def get_mobile_list_zones_usecase(request: Request) -> ListZonesUsecase:
+    """점주 앱 존 목록 유즈케이스 — 대시보드(`get_list_zones_usecase`)와 **같은 인스턴스**다.
+
+    NOTE 컨테이너에 모바일용 필드를 따로 두지 않는다. 이 조회는 두 채널에서 차이가 0이라
+    (`ListZonesUsecase.execute` 가 세션을 아예 모른다) 같은 것을 두 번 조립할 이유가 없다.
+    그런데도 provider 를 가르는 것은 이 레포가 **라우터 표면마다 하나씩** 두기 때문이다 —
+    실측으로도 두 라우터가 함께 무는 팩토리가 하나도 없다. 하나를 나눠 물면 테스트에서 한
+    채널을 대역으로 갈아 끼울 때 다른 채널까지 함께 갈린다.
+    """
+    return get_container(request).list_zones_usecase
 
 
 def get_dashboard_list_stores_usecase(request: Request) -> ListStoresUsecase:
@@ -359,6 +385,76 @@ def get_pair_nodes_with_aircon_usecase(request: Request) -> PairNodesWithAirconU
 
 def get_unpair_node_from_aircon_usecase(request: Request) -> UnpairNodeFromAirconUsecase:
     return get_container(request).unpair_node_from_aircon_usecase
+
+
+def get_create_zone_usecase(request: Request) -> CreateZoneUsecase:
+    return get_container(request).create_zone_usecase
+
+
+def get_list_zones_usecase(request: Request) -> ListZonesUsecase:
+    return get_container(request).list_zones_usecase
+
+
+def get_zone_detail_usecase(request: Request) -> GetZoneDetailUsecase:
+    return get_container(request).get_zone_detail_usecase
+
+
+def get_update_zone_usecase(request: Request) -> UpdateZoneUsecase:
+    return get_container(request).update_zone_usecase
+
+
+def get_delete_zone_usecase(request: Request) -> DeleteZoneUsecase:
+    return get_container(request).delete_zone_usecase
+
+
+def get_assign_aircon_to_zone_usecase(request: Request) -> AssignAirconToZoneUsecase:
+    return get_container(request).assign_aircon_to_zone_usecase
+
+
+def get_detach_aircon_from_zone_usecase(request: Request) -> DetachAirconFromZoneUsecase:
+    return get_container(request).detach_aircon_from_zone_usecase
+
+
+def get_zone_schedule_usecase(request: Request) -> GetZoneScheduleUsecase:
+    return get_container(request).get_zone_schedule_usecase
+
+
+def get_zone_readings_usecase(request: Request) -> GetZoneReadingsUsecase:
+    return get_container(request).get_zone_readings_usecase
+
+
+def get_zone_setpoint_history_usecase(request: Request) -> GetZoneSetpointHistoryUsecase:
+    return get_container(request).get_zone_setpoint_history_usecase
+
+
+def get_save_zone_schedule_usecase(request: Request) -> SaveZoneScheduleUsecase:
+    return get_container(request).save_zone_schedule_usecase
+
+
+def get_expand_feedback_usecase(request: Request) -> ExpandFeedbackUsecase:
+    return get_container(request).expand_feedback_usecase
+
+
+def get_list_zone_schedule_changes_usecase(request: Request) -> ListZoneScheduleChangesUsecase:
+    """시간표 변경 추적 목록 유즈케이스.
+
+    NOTE **이력 포트 둘(`ZoneScheduleChangeRepository` · `ZoneScheduleChangeQueries`)에는
+    provider 가 없다.** 그 둘을 쓰는 자리가 유즈케이스 안이고(피드백 반영 · 확장 ·
+    시간표 저장 · 이 목록), 라우터가 포트를 직접 받는 창구가 하나도 없기
+    때문이다 — 점유자 없는 표면을 미리 열지 않는다(형제
+    `get_set_zone_operation_mode_usecase` 와 같은 자리).
+    """
+    return get_container(request).list_zone_schedule_changes_usecase
+
+
+def get_set_zone_operation_mode_usecase(request: Request) -> SetZoneOperationModeUsecase:
+    """존 운영 모드 전환 유즈케이스.
+
+    NOTE **모드 포트 둘(`ZoneOperationModeRepository` · `ZoneModeQueries`)에는 provider 가
+    없다.** 그 둘을 쓰는 자리가 유즈케이스 안이고(모드 전환 · 존 목록 배지), 라우터가
+    포트를 직접 받는 창구가 하나도 없기 때문이다 — 점유자 없는 표면을 미리 열지 않는다.
+    """
+    return get_container(request).set_zone_operation_mode_usecase
 
 
 def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:

@@ -10,7 +10,7 @@
 (입력 계약만 정의, 조율은 상위 레이어 몫).
 """
 
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
@@ -33,6 +33,7 @@ from app.core.domain.models.member.enums.membership_status import MembershipStat
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Email
 from app.core.domain.models.store.values.schedule import StoreSchedule
+from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 
 
 class CreateStoreRequest(BaseModel):
@@ -449,3 +450,137 @@ class TransferStoreOwnerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     member_id: UUID
+
+
+# --- 존(매장 안의 한 공간) ---
+#
+# 길이 상한의 정본이 여기다 — 에어컨과 갈리는 자리라 근거를 적는다. `Zone` 엔티티에는
+# `LENGTH_LIMITS` 가 없고(값 규칙을 걸면 그 거절을 말할 자리가 엔티티 안에 필요해진다),
+# 저장 컬럼도 `text` 라 DB 도 안 막는다. 그래서 지금 이 상한을 지는 것은 채널뿐이다
+# (`Zone.rename` docstring 이 그 사실을 적어 뒀다). 100 인 근거는 에어컨 이름과 같은 값을
+# 쓴 것이다 — 같은 화면에서 사람이 치는 같은 종류의 이름이라 다르게 둘 이유가 없다.
+# 엔티티가 이 규칙을 가져가는 날 이 상수는 그쪽을 가리키게 바뀐다.
+_ZONE_NAME_MAX_LENGTH = 100
+
+
+def _clean_zone_name(v: Any) -> Any:
+    """존 이름을 다듬고 비어 있으면 거절한다 — 생성·수정이 **같은 자리**를 쓴다.
+
+    한쪽만 다듬으면 같은 이름이 만드는 경로에 따라 다른 글자로 저장돼 중복 판정이 갈린다
+    (`Zone.provision`·`Zone.rename` 이 엔티티 쪽에서 같은 이유로 같은 규칙을 쓴다 — 다만
+    저쪽은 공유 헬퍼가 아니라 각자 `name.strip()` 을 인라인으로 든다).
+    제어 문자를 막는 것은 이름이 409 detail 과 감사 로그에 그대로 실려 나가기 때문이다.
+    """
+    if not isinstance(v, str):
+        return v
+    v = v.strip()
+    if v == "":
+        raise ValueError("name은 공백일 수 없습니다.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
+        raise ValueError("name에 제어 문자를 사용할 수 없습니다.")
+    return v
+
+
+class CreateZoneRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=_ZONE_NAME_MAX_LENGTH)
+
+    _normalize_name = field_validator("name", mode="before")(_clean_zone_name)
+
+
+class UpdateZoneRequest(BaseModel):
+    """존 부분 수정 — 고칠 수 있는 것은 이름과 상태 둘이다.
+
+    둘 다 비울 수 없다. 라우터가 `model_dump(exclude_unset=True)` 로 넘기므로 **안 보낸 키는
+    아예 사라지고**, 유즈케이스의 `NOT_SENT` 기본값이 그대로 남아 "안 보냄" 이 된다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, max_length=_ZONE_NAME_MAX_LENGTH)
+    # 어휘를 그대로 받는다 — 문자열로 받으면 목록 밖 값이 유즈케이스까지 내려간다.
+    status: Optional[ZoneStatus] = None
+
+    _normalize_name = field_validator("name", mode="before")(_clean_zone_name)
+
+    @model_validator(mode="after")
+    def _validate_partial(self) -> "UpdateZoneRequest":
+        if not self.model_fields_set:
+            raise ValueError("수정할 필드가 최소 하나 있어야 합니다.")
+        for field in ("name", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field}은(는) 비울 수 없습니다.")
+        return self
+
+
+# --- 존 시간표(전환점) ---
+#
+# **모양만 본다.** 요일 1~7 · 설정 온도 안전 범위는 여기서 재지 않는다 — 그 규칙의 정본은
+# `ZoneSchedule` 엔티티다(D4). 값을 넣는 채널이 넷이라(운영자 창구 · 점주 창구 · 이관 ·
+# 피드백) 상한을 채널에 두면 규칙이 채널 수만큼 갈리고, 그때 *"여기선 되는데 저장이 거부"* 가
+# 원인 없는 실패로 보인다. 존 이름 상한(`_ZONE_NAME_MAX_LENGTH`)이 반대편 사례인데, 그쪽은
+# 엔티티도 저장 컬럼도 그 규칙을 안 지고 있어 채널이 유일한 가드다.
+#
+# 그래서 범위 밖 값의 답이 갈린다 — 모양 위반(타입·필드)은 여기서 422, 값 규칙 위반은
+# 유즈케이스가 엔티티의 거절을 옮겨 400(`ZONE_SCHEDULE_INVALID`)이다.
+
+# 한 번에 받을 편집 수의 상한 — 무제한 배열로 인한 페이로드 폭주만 막는 값이다(업무
+# 규칙이 아니다). 요일 7 × 하루 144(편집 화면의 시각 스텝이 10분이라 하루가 144칸이다)가
+# 이론상 최대이고, 실제는 존당 한 자릿수다(본죽 실측 6행).
+_ZONE_SCHEDULE_MAX_OPS = 1008
+
+
+class ZoneScheduleOpRequest(BaseModel):
+    """편집 하나 — *"이 좌표를 세워라 · 고쳐라 · 지워라"*.
+
+    `setpoint_c` 를 **생략하면 끄기**다(`null` 도 같다). 저장 모델이 별도 플래그를 두지
+    않으므로 여기서도 두 모양을 가르지 않는다 — 그래서 `UPDATE` 는 *"안 바꿈"* 을 표현하지
+    못하고, 바꾼 뒤의 상태를 통째로 싣는다. `memo` 도 같은 자리다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["CREATE", "UPDATE", "DELETE"] = Field(
+        description="편집 종류. 시각을 옮기는 편집도 UPDATE 다(지우고 다시 세우지 않는다)."
+    )
+    iso_weekday: int = Field(description="1=월 … 7=일. 편집이 가리키는 지금 좌표의 요일.")
+    at: time = Field(description="편집이 가리키는 지금 좌표의 시각(HH:MM 또는 HH:MM:SS).")
+    to_iso_weekday: Optional[int] = Field(default=None, description="UPDATE 가 옮길 요일. 생략하면 제자리.")
+    to_at: Optional[time] = Field(default=None, description="UPDATE 가 옮길 시각. 생략하면 제자리.")
+    setpoint_c: Optional[int] = Field(
+        default=None,
+        description="CREATE·UPDATE 가 저장할 설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다.",
+    )
+    # 길이 상한을 여기서 안 건다 — 그 규칙의 주인은 `ZoneSchedule` 하나다(모바일 갈래와
+    # 같은 자리). 이 칸은 점주 앱이 적는 것이지만 시간표를 저장하는 유즈케이스가 하나라
+    # 운영자 창구도 같은 칸을 받는다.
+    memo: Optional[str] = Field(
+        default=None,
+        description=(
+            "CREATE·UPDATE 가 저장할 메모 — 그 전환점에 이 온도를 고른 까닭. "
+            "생략하거나 null 이면 안 적은 것이고, UPDATE 에서는 적혀 있던 메모를 지운다."
+        ),
+    )
+
+
+class SaveZoneScheduleRequest(BaseModel):
+    """존 시간표 편집 요청 — **편집 목록**이다(D6 정정, 2026-08-24).
+
+    통짜 교체가 아니다. 보낸 편집만 적용되고 안 보낸 좌표는 그대로 남는다 — 화면이 시간표
+    전체를 다시 보낼 필요가 없고, 서버도 *"무엇이 지워졌나"* 를 대조로 추론하지 않는다.
+
+    **순서가 뜻을 가진다.** 좌표를 서로 넘겨주는 편집(`07:00`을 `06:50`으로 옮기고 그 자리에
+    새 전환점)은 보낸 차례대로 적용돼야 성립한다. 서버는 재배열하지 않는다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    ops: list[ZoneScheduleOpRequest] = Field(
+        default_factory=list,
+        max_length=_ZONE_SCHEDULE_MAX_OPS,
+        description=(
+            f"적용할 편집들, 보낸 순서대로. 최대 {_ZONE_SCHEDULE_MAX_OPS}개다. "
+            "생략하거나 빈 목록이면 아무것도 하지 않는다."
+        ),
+    )
