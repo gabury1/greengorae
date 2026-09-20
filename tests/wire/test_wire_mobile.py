@@ -88,6 +88,8 @@ from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
+from app.core.domain.models.zone.values.rule_judgement import RuleJudgement
+from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgementState
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
 
@@ -416,6 +418,79 @@ def test_wire_mobile_list_zones(wire_app, client):
     assert "protocol" not in response.text
     # 매장 경계는 세션이 진다 — 경로에 매장이 없고, 라우터가 세션의 매장을 접어 넘긴다.
     assert usecase.calls[0][1]["store_id"] == STORE_UUID
+
+
+def test_wire_mobile_list_zones_with_a_rule(wire_app, client):
+    """`rule`·`rule_status` 가 `null` 이 아니라 실제 값으로 나가는 자리 — 기존 스냅샷은
+    전부 `"rule":null,"rule_status":null` 이라, 앱이 실제로 파싱할 `rule_status:
+    {state, rule_id, setpoint_c}` 객체의 와이어 모양이 한 번도 안 잡혀 있었다. 기존
+    스냅샷은 덮지 않고 케이스를 하나 더한다(`mobile_get_zone_schedule_with_a_rule` 과
+    같은 방식)."""
+    stub(
+        wire_app,
+        get_mobile_list_zones_usecase,
+        ZoneListResult(
+            items=[
+                ZoneListItemResult(
+                    zone=ZoneResult(
+                        id=ZONE_UUID,
+                        store_id=STORE_UUID,
+                        name="주방",
+                        status=ZoneStatus.ACTIVE,
+                        created_at=DT,
+                        updated_at=DT2,
+                    ),
+                    aircons=[
+                        AirconDetailResult(
+                            id=AIRCON_UUID,
+                            store_id=STORE_UUID,
+                            name="주방 에어컨",
+                            brand="WINIA",
+                            protocol="TCL112AC",
+                            rated_kw=Decimal("2.5"),
+                            install_location="주방",
+                            status=AirconStatus.ACTIVE,
+                            created_at=DT,
+                            updated_at=DT2,
+                        )
+                    ],
+                    operation_mode=ZoneModeBadgeResult(
+                        mode=OperationMode.AUTO, effective_at=None, until=None
+                    ),
+                    temperature_c=25.5,
+                    setpoint_c=None,
+                    next_switch_at=time(9, 0),
+                    schedule_kind=ScheduleKind.RULE,
+                    rule=ZoneScheduleRule(
+                        rules=[
+                            RuleCondition(
+                                id="high-temp",
+                                comparison=RuleComparison.AT_LEAST,
+                                threshold_c=25,
+                                action=RuleAction.SETPOINT,
+                                setpoint_c=23,
+                            ),
+                            RuleCondition(
+                                id="low-temp",
+                                comparison=RuleComparison.AT_MOST,
+                                threshold_c=22,
+                                action=RuleAction.SETPOINT,
+                                setpoint_c=26,
+                            ),
+                        ]
+                    ),
+                    rule_status=RuleJudgement(
+                        state=RuleJudgementState.FIRED, rule_id="high-temp", setpoint_c=23
+                    ),
+                )
+            ],
+            unassigned_aircon_count=0,
+        ),
+    )
+
+    response = client.get("/api/v1/mobile/zones")
+
+    assert_wire("mobile_list_zones_with_rule", response)
 
 
 # 모드 전환은 존 자원 아래 한 자리다. 이 스냅샷의 계약은 `mode` 가 어휘 글자꼴 그대로
