@@ -115,19 +115,16 @@ class ZoneSchedule(BaseModel):
 
     @property
     def kind(self) -> ScheduleKind:
-        """이 전환점이 무슨 종류인지 — **필드가 아니라 `setpoint_c` 에서 계산한다**
-        (판단 근거는 `ScheduleKind` docstring — 이번 판엔 두 값뿐이라 계산으로 완전히
-        정해진다).
+        """이 전환점이 무슨 종류인지 — **필드가 아니라 `setpoint_c` 에서 계산한다.**
 
-        독립 필드로 두지 않는 이유는 `validate_assignment` 와 부딪힌다: 이 모델은 대입마다
-        다시 검증하는데(위 `model_config`), `kind`·`setpoint_c` 를 각각 딴 필드로 두고 둘의
-        짝을 `model_validator` 로 재면 `SaveZoneScheduleUsecase.move_and_set` 처럼 필드를
-        하나씩 순서대로 대입하는 호출부가 "둘 다 옳아지기 전" 중간 상태에서 거절당한다.
-        게다가 그 거절은 조용히 실패하지 않는다 — pydantic 은 대입을 **먼저 저장하고 나서**
-        모델 검증자를 돌려서, 거절돼도 방금 대입한 값은 인스턴스에 남는다(2026-09-20 실측:
-        `setpoint_c` 만 `None` 으로 대입해도 `kind` 를 못 맞춰 거절되는데, 거절된 뒤에도
-        `setpoint_c` 는 `None` 인 채로 남아 오히려 그 순간 `SETPOINT` 인데 `setpoint_c`
-        가 없는 상태가 된다 — 막으려던 바로 그 불변식이 검증기 자체 때문에 깨진다).
-        계산값으로 두면 그 창이 아예 생기지 않는다 — 대입 하나가 곧 유일한 진실이다.
+        독립 필드로 두지 않는 이유는 이 모델이 이미 진 성질과 부딪히기 때문이다 — 위
+        `zone_id` 필드 옆 주석대로, `validate_assignment` 를 켠 모델에서
+        `model_validator(mode="after")` 는 대입을 **먼저 저장하고 나서** 돌아, 거절해도
+        방금 대입한 값이 인스턴스에 남는다. `kind`·`setpoint_c` 를 각각 딴 필드로 두고 둘의
+        짝을 그 검증자로 재면, `SaveZoneScheduleUsecase.move_and_set` 처럼 필드를 하나씩
+        순서대로 대입하는 호출부가 "둘 다 옳아지기 전" 중간 상태에서 거절당하고, 그 거절
+        뒤에도 어긋난 값은 그대로 남는다 — 막으려던 바로 그 불변식이 검증기 자체 때문에
+        깨진다. 이번 판(S1)에서 계산 속성을 고른 것은 그래서다 — 계산값에는 대입이라는
+        통로 자체가 없어 그 창이 안 생긴다.
         """
         return ScheduleKind.OFF if self.setpoint_c is None else ScheduleKind.SETPOINT

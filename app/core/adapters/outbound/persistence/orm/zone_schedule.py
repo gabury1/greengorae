@@ -16,7 +16,7 @@
   `SETPOINT`·`OFF` 두 값뿐이고 어느 쪽이든 `setpoint_c` 의 널 여부에서 계산으로 나오는
   값이라(도메인 `ZoneSchedule.kind`), `ck_zone_schedules_kind_value` 가 둘의 짝을 강제한다.
   다음 판(S3)에서 `RULE`(그 값도 `setpoint_c IS NULL`)이 서면 계산만으로 못 가르는
-  유일한 축이 된다 — 스키마를 먼저 세워 두는 것이 이 칼럼의 존재 이유다. 마이그레이션
+  축이 된다 — 스키마를 먼저 세워 두는 것이 이 칼럼의 존재 이유다. 마이그레이션
   정본은 `20260920_0001`.
 - **`memo` 는 전환점에 붙는 메모다**(nullable). 저장 단위가 전환점이라 붙을 자리가 여기다 —
   사장님이 온도 바꾸기 시트에서 적고, 그 값을 실어 나르는 것은 이미 있던 시간표 조회·저장
@@ -125,7 +125,7 @@ class ZoneScheduleRow(Base):
     setpoint_c: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
     # `setpoint_c` 만으로 못 가르는 것을 명시로 적는 칸 — 이번 판엔 그 값에서 계산해도
     # 항상 같은 답이 나오지만(도메인 `ZoneSchedule.kind` 가 계산한다), 다음 판(S3)에서
-    # `RULE` 이 서면 계산으로 못 구하는 유일한 축이 된다. `Text` 인 이유는 이 레포의
+    # `RULE` 이 서면 계산으로 못 구하는 축이 된다. `Text` 인 이유는 이 레포의
     # 문자열 컬럼이 전부 `Text` 라서다(`varchar(n)` 이 한 자리도 없다).
     kind: Mapped[str] = mapped_column(Text)
     # 사장님이 *"왜 이 온도인가"* 를 적는 칸. NULL 이 **안 적었다**이고 빈 문자열과 갈린다 —

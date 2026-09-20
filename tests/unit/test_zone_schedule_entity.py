@@ -111,8 +111,8 @@ class TestOff:
 
 
 class TestKind:
-    """`kind` 는 독립 필드가 아니라 `setpoint_c` 에서 계산된 값이다(모듈 docstring 참고
-    — `ScheduleKind` 가 그 판단 근거를 든다). 그래서 "어긋난 조합" 자체가 생성 통로가 없다."""
+    """`kind` 는 독립 필드가 아니라 `setpoint_c` 에서 계산된 값이다(판단 근거는
+    `ZoneSchedule.kind` property docstring). 그래서 "어긋난 조합" 자체가 생성 통로가 없다."""
 
     def test_설정_온도가_있으면_SETPOINT(self):
         assert _schedule(setpoint_c=23).kind is ScheduleKind.SETPOINT

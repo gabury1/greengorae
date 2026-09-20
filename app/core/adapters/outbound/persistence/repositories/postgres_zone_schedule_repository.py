@@ -138,10 +138,19 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         메타이고, 업무 판정이 읽는 값이 아니다(전환점의 뜻은 좌표와 `setpoint_c`·`memo` 가
         전부다).
 
-        `row["kind"]` 도 안 읽는다 — 엔티티의 `kind` 는 `setpoint_c` 에서 계산되는 값이라
-        (`ZoneSchedule.kind`), 저장된 칼럼값을 다시 실어 나르면 두 자리가 같은 것을
-        중복으로 옮기는 셈이다. 그 칼럼이 실제로 `setpoint_c` 와 어긋난 행은
-        `ck_zone_schedules_kind_value` 가 애초에 막아 저장되지 못한다.
+        `row["kind"]` 를 읽지 않는다 — 읽어도 **실을 데가 없다**. 엔티티의 `kind` 는
+        `setpoint_c` 에서 계산하는 property 라(`ZoneSchedule.kind`) 세터가 없고, 생성자
+        키워드로 넘길 통로 자체가 없다. 중복이라서 안 읽는 것이 아니라 구조상 못 읽는다.
+
+        이번 판(S1)처럼 어휘가 `SETPOINT`·`OFF` 두 값뿐이고 그 값이 `setpoint_c` 의 널
+        여부와 완전히 같은 말인 동안은 이렇게 계산으로 복원해도 안전하다 — 그 둘이
+        어긋난 행은 `ck_zone_schedules_kind_value` 가 애초에 막아 저장되지 못한다.
+
+        NOTE **S3 전환 의무.** `RULE`(그 값도 `setpoint_c IS NULL`)이 서는 날 이 가정이
+        깨진다 — `RULE` 행을 계산이 조용히 `OFF` 로 잘못 복원하고, 그 값을 실은 발사기가
+        규칙 구간에 끄기를 쏜다. `kind` 가 그때 독립 필드로 승격하면(`ScheduleKind` 모듈
+        docstring) 이 메서드도 `row["kind"]` 를 읽어 생성자에 실어야 한다 — ORM·enum·
+        마이그레이션 세 파일에 이미 남긴 S3 전환 의무의 짝이 이 자리다.
         """
         return ZoneSchedule(
             zone_id=row["zone_id"],
