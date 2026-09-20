@@ -106,13 +106,24 @@ class ScheduleAdjustResult(BaseModel):
     # 닫는가라는 요약이라, 위 `zone_id` 줄의 "좌표는 안 싣는다" 와 부딪히지 않는다.
     effective_until: Optional[time] = None
     # 누른 시각과 `effective_until` 사이에 **냉방이 꺼지는**(`kind=OFF`) 전환점이 끼어
-    # 있는가. 규칙 전환점(`kind=RULE`)은 여기 안 든다 — 규칙 구간에는 규칙만 말하므로
-    # (동작 원칙 1) 애초에 밀리지 않고, 꺼진 것도 아니라서 이 신호를 켜면 화면이 없는
-    # 정전을 말한다. 끼어 있으면 조정이 닿는 시간이 한 덩어리가 아니라 토막이라, 화면이
-    # 끝 시각을 말하면 꺼진 토막까지 켜는 것으로 읽힌다(본죽 평일 14:30 끄기·16:00 켜기가
-    # 그 모양이다). `OFF_RUN`·`RULE_RUN` 이면 민 구간 자체가 없어 거짓이다.
+    # 있는가. 규칙 전환점(`kind=RULE`)은 여기 안 든다 — 꺼진 것이 아니라서 이 신호를 켜면
+    # 화면이 없는 정전을 말한다(그 자리는 `stopped_by_rule` 이 진다). 끼어 있으면 조정이
+    # 닿는 시간이 한 덩어리가 아니라 토막이라, 화면이 끝 시각을 말하면 꺼진 토막까지 켜는
+    # 것으로 읽힌다(본죽 평일 14:30 끄기·16:00 켜기가 그 모양이다). `OFF_RUN`·`RULE_RUN`
+    # 이면 민 구간 자체가 없어 거짓이다.
     # 서버는 여기까지만 낸다 — 이 둘로 어떤 문장을 고를지는 화면이 정한다.
     interrupted_by_off_run: bool = False
+    # 뒤쪽 전환점을 밀다가 **규칙 전환점**(`kind=RULE`)을 만나 거기서 멈췄는가(정본 문서
+    # §2 #4). 규칙 구간에는 규칙만 말하므로(동작 원칙 1) 민 구간이 규칙 전환점을 넘지
+    # 않고 거기서 끝난다 — `True` 면 `effective_until` 이 그 규칙 전환점의 시각이다.
+    #
+    # `interrupted_by_off_run` 과 뜻이 다른 별개 칸이다: 저것은 민 구간 **안에** 낀 꺼진
+    # 토막을 말하고(끊겼다가 다시 이어진다), 이것은 민 구간이 **거기서 끝났다는 경계**
+    # 자체를 말한다(다시 안 이어진다) — 규칙 구간은 꺼진 것이 아니므로 한 칸에 같이
+    # 실으면 화면이 없는 정전을 말하거나(꺼짐 칸에 얹으면), 조정이 안 끊긴 것처럼
+    # 보인다(안 실으면 — 이 판의 검수가 실측한 결함이 그 모양이었다). `OFF_RUN`·
+    # `RULE_RUN` 이면 민 구간 자체가 없어 거짓이다.
+    stopped_by_rule: bool = False
 
 
 class FeedbackReceiptResult(BaseModel):
@@ -153,12 +164,21 @@ class _AdjustPlan(BaseModel):
     # 같은 요일에서 누른 시각 뒤에 오는 전환점들, 시각 오름차순. **설정 온도 전환점만
     # 든다** — 끄기·규칙(S4)은 둘 다 빠져 있다. 밀 값이 없거나(끄기), 사람이 밀 수 있는
     # 값이 아니다(규칙, 동작 원칙 1). 좌표만 쓴다(값은 락 안에서 다시 본다).
+    #
+    # ⚠️ **규칙 전환점을 만나면 그 앞까지만 든다.** 끄기는 건너뛰고 계속 찾지만(밀 값이
+    # 없는 토막일 뿐 조정이 끝나는 경계가 아니다), 규칙은 다르다 — 규칙 구간에는 규칙만
+    # 말하므로(동작 원칙 1) 그 뒤 전환점은 이 누름이 닿을 수 없는 영역이다. 옛 구현은
+    # `kind is SETPOINT` 로만 걸러 규칙 전환점을 건너뛰고 그 뒤의 설정 온도까지 밀었다 —
+    # 규칙 구간을 조정한 적이 없다는 접수증(§2 #4)이 실제로는 그 구간을 덮어쓰고 있었다.
     later: list[ZoneSchedule] = []
-    # 아래 둘은 건드릴 좌표가 아니라 그 조정이 어디까지 닿는가이고, 접수증이 그대로
-    # 싣는다(`ScheduleAdjustResult` 의 같은 이름 두 필드). 여기 함께 실리는 것은 재료가 같아서다
-    # — 끄기까지 든 "그 시각 뒤 전환점 전부" 를 `_plan_adjust` 가 한 번 읽어 셋을 다 낸다.
+    # 아래 셋은 건드릴 좌표가 아니라 그 조정이 어디까지 닿는가이고, 접수증이 그대로
+    # 싣는다(`ScheduleAdjustResult` 의 같은 이름 세 필드). 여기 함께 실리는 것은 재료가 같아서다
+    # — 끄기·규칙까지 든 "그 시각 뒤 전환점 전부" 를 `_plan_adjust` 가 한 번 읽어 넷을 다 낸다.
     effective_until: Optional[time] = None
     interrupted_by_off_run: bool = False
+    # 규칙 전환점을 만나 거기서 멈췄는가. `True` 면 `effective_until` 이 그 규칙 전환점의
+    # 시각이다(`ScheduleAdjustResult.stopped_by_rule` 과 같은 뜻).
+    stopped_by_rule: bool = False
 
 
 class CreateFeedbackUsecase:
@@ -326,13 +346,25 @@ class CreateFeedbackUsecase:
         remaining = self.zone_schedule_service.switches_after(
             store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
         )
-        # 설정 온도 전환점만 민다 — 끄기도 규칙도 뺀다(둘 다 `setpoint_c is None`). 규칙
-        # 구간에는 규칙만 말하므로(동작 원칙 1) 피드백이 규칙 전환점의 값을 밀 수 없다.
-        later = [switch for switch in remaining if switch.kind is ScheduleKind.SETPOINT]
+        # 규칙 전환점을 만나면 **거기서 멈춘다**(정본 문서 §2 #4) — 규칙 구간에는 규칙만
+        # 말하므로(동작 원칙 1) 그 뒤는 이 누름이 손댈 수 없는 영역이다. `remaining` 은
+        # 시각 오름차순이므로 첫 규칙 전환점이 곧 그 경계다.
+        rule_switch = next((switch for switch in remaining if switch.kind is ScheduleKind.RULE), None)
+        # 규칙 경계 **앞**만 후보로 둔다. 끄기는 여기서도 안 거른다 — 끄기는 밀 값이 없는
+        # 토막일 뿐 조정이 끝나는 경계가 아니라서, 그 뒤에도 계속 설정 온도를 찾는다(옛
+        # 동작 그대로).
+        pushable = [switch for switch in remaining if rule_switch is None or switch.at < rule_switch.at]
+        # 설정 온도 전환점만 민다 — 끄기는 뺀다(밀 값이 없다).
+        later = [switch for switch in pushable if switch.kind is ScheduleKind.SETPOINT]
         # 조정이 닿는 끝은 마지막으로 미는 전환점 다음이다. 밀 것이 하나도 없으면 누른
         # 시각 자체가 마지막이고, 그 뒤가 아예 없으면 조정은 그 요일 끝까지 간다(`None`).
         last_at = later[-1].at if later else at
-        beyond = [switch for switch in remaining if switch.at > last_at]
+        if rule_switch is not None:
+            # 규칙 전환점 자체가 끝이다 — 그 뒤에 설정 온도가 더 있어도 안 본다.
+            effective_until = rule_switch.at
+        else:
+            beyond = [switch for switch in remaining if switch.at > last_at]
+            effective_until = beyond[0].at if beyond else None
         return _AdjustPlan(
             store_id=store_id,
             zone_id=zone_id,
@@ -342,14 +374,14 @@ class CreateFeedbackUsecase:
             # 막는다. `run_of` 가 같은 시각을 포함하므로 그 답이 곧 이 판정이다.
             pressed=run if run.at == at else None,
             later=later,
-            effective_until=beyond[0].at if beyond else None,
-            # **꺼짐 전환점만** 센다 — 규칙 전환점(S4)은 안 든다. 규칙 구간은 꺼진 게
-            # 아니라서(위 `later` 필터가 이미 규칙을 밀지 않는 것과 같은 이유) 여기서
-            # 섞으면 `interrupted_by_off_run` 이 없는 정전을 화면에 알린다. 끝에 선 끄기는
-            # 조정을 닫는 것이지 토막 내는 것이 아니라, 그 앞의 것만 센다.
+            effective_until=effective_until,
+            # **꺼짐 전환점만** 센다 — 규칙 전환점(S4)은 안 든다(그 자리는 `stopped_by_rule`
+            # 이 진다). 규칙 경계 앞(`pushable`)만 보는 것은 그 뒤의 꺼짐은 애초에 이
+            # 조정과 무관해서다.
             interrupted_by_off_run=any(
-                switch.kind is ScheduleKind.OFF and switch.at < last_at for switch in remaining
+                switch.kind is ScheduleKind.OFF and switch.at < last_at for switch in pushable
             ),
+            stopped_by_rule=rule_switch is not None,
         )
 
     def _apply_adjust(
@@ -572,4 +604,5 @@ class CreateFeedbackUsecase:
             group_id=group_id,
             effective_until=plan.effective_until,
             interrupted_by_off_run=plan.interrupted_by_off_run,
+            stopped_by_rule=plan.stopped_by_rule,
         )

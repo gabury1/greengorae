@@ -982,6 +982,7 @@ def test_규칙_구간에서_누르면_RULE_RUN이고_시간표를_안_건드린
     assert result.schedule.group_id is None
     assert result.schedule.effective_until is None
     assert result.schedule.interrupted_by_off_run is False
+    assert result.schedule.stopped_by_rule is False
     # 접수는 그대로 간다 — OFF_RUN 과 같은 원칙이다.
     assert repository.recorded.zone_id == ZONE_ID
     # 규칙 값은 건드리지 않는다 — 시간표에도 이력에도 아무 행이 안 남는다.
@@ -989,16 +990,23 @@ def test_규칙_구간에서_누르면_RULE_RUN이고_시간표를_안_건드린
     assert changes.recorded == []
 
 
-def test_규칙_전환점을_만나면_민_구간이_거기서_끊기고_interrupted_by_off_run은_거짓이다():
-    """규칙 구간에는 규칙만 말한다(동작 원칙 1) — 피드백이 규칙 전환점을 밀지 않는다.
+def test_규칙_전환점을_만나면_민_구간이_거기서_끊기고_stopped_by_rule이_참이다():
+    """정본 문서 §2 #4 — 뒤쪽 전환점을 밀다가 규칙 전환점을 만나면 거기서 멈춘다.
 
-    16:00 이 규칙이면 그 앞(07:00~16:00)만 밀리고, `interrupted_by_off_run` 은 **꺼짐**
-    전용 신호다 — 규칙으로 멈춘 것을 꺼짐으로 잘못 알리면 화면이 없는 정전을 말한다.
+    07:00 SETPOINT · 12:00 누름(`PRESS_AT`) · 14:30 RULE · 16:00 SETPOINT · 20:00 OFF.
+    옛 구현은 `later` 를 `kind is SETPOINT` 로만 걸러 14:30 규칙 전환점을 건너뛰고 그 뒤의
+    16:00 까지 밀었다 — **규칙 구간을 실제로 덮어쓰면서도** 접수증은 "20시까지 안 끊기고
+    간다"(`effective_until=20:00`, `interrupted_by_off_run=False`)고 말했다. 규칙 전환점을
+    `last_at`(16:00) **뒤**에 두는 배치(옛 회귀 테스트)로는 이 결함이 안 갈린다 — 그 배치는
+    고친 코드와 안 고친 코드가 우연히 같은 답(16:00)을 내기 때문이다. 이 배치는 규칙을
+    `last_at` **앞**(14:30 < 16:00)에 두어, 밀 것이 남아 있는데도 멈추는지를 실제로 잰다.
     """
     schedules = FakeZoneScheduleRepository(
         [
             ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
-            _rule_switch(time(16, 0), SAMPLE_RULE),
+            _rule_switch(time(14, 30), SAMPLE_RULE),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
         ]
     )
 
@@ -1007,8 +1015,26 @@ def test_규칙_전환점을_만나면_민_구간이_거기서_끊기고_interru
     )
 
     assert result.schedule.outcome == "APPLIED"
-    assert result.schedule.effective_until == time(16, 0)
-    assert result.schedule.interrupted_by_off_run is False
+    assert result.schedule.effective_until == time(14, 30), "16:00·20:00 까지 밀면 규칙 구간을 덮어쓴 것이다"
+    assert result.schedule.interrupted_by_off_run is False, "규칙에서 멈춘 것은 꺼짐이 아니다"
+    assert result.schedule.stopped_by_rule is True
+    # 14:30 규칙과 그 뒤(16:00·20:00)는 손대지 않는다 — 누른 좌표 하나만 새로 선다.
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
+    assert moved[(TODAY, time(16, 0))] == 23, "규칙 뒤의 16:00 설정 온도는 밀리면 안 된다"
+
+
+def test_규칙_전환점이_없으면_stopped_by_rule은_거짓이다():
+    """꺼짐만 끼는 옛 경로는 `stopped_by_rule` 이 안 켜진다 — 새 칸이 기존 동작을 안 건드린다."""
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.effective_until == time(20, 0)
+    assert result.schedule.interrupted_by_off_run is True
+    assert result.schedule.stopped_by_rule is False
 
 
 def test_규칙_구간_피드백은_앱_문구와_같은_뜻의_outcome을_낸다():

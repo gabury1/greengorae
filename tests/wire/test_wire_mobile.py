@@ -173,7 +173,8 @@ def test_wire_mobile_home(wire_app, client):
 
 def test_wire_mobile_feedback(wire_app, client):
     # 조정까지 간 누름을 싣는다 — 이 엔드포인트의 계약은 `schedule` 봉투가 지고, 그 안의
-    # 두 요약(`effective_until`·`interrupted_by_off_run`)으로 화면이 문장을 고른다.
+    # 세 요약(`effective_until`·`interrupted_by_off_run`·`stopped_by_rule`)으로 화면이
+    # 문장을 고른다.
     stub(
         wire_app,
         get_create_feedback_usecase,
@@ -187,6 +188,7 @@ def test_wire_mobile_feedback(wire_app, client):
                 group_id=ZONE_UUID,
                 effective_until=time(20, 0),
                 interrupted_by_off_run=True,
+                stopped_by_rule=False,
             ),
         ),
     )
@@ -196,6 +198,29 @@ def test_wire_mobile_feedback(wire_app, client):
     # NOTE 유즈케이스 Result 가 그대로 나간다 — `success()` 가 JSONResponse 를 직접 돌려주므로
     # 라우터의 `response_model` 은 명세용이지 필터가 아니다. 좁히는 책임은 Result 에 있다.
     assert_wire("mobile_feedback", response)
+
+
+def test_wire_mobile_feedback_rule_run(wire_app, client):
+    """`outcome:"RULE_RUN"` 의 와이어 모양 — 기존 스냅샷(`mobile_feedback`)은 `APPLIED`
+    뿐이라, 규칙 구간에서 누른 접수증(문서 §2 #4)이 실제로 어떤 바이트로 나가는지가 한 번도
+    안 잡혀 있었다. 기존 스냅샷은 덮지 않고 케이스를 하나 더한다(`mobile_get_zone_schedule_
+    with_a_rule` 과 같은 방식)."""
+    stub(
+        wire_app,
+        get_create_feedback_usecase,
+        FeedbackReceiptResult(
+            feedback_id=str(AIRCON_UUID),
+            created_at=DT.isoformat(),
+            schedule=ScheduleAdjustResult(
+                outcome="RULE_RUN",
+                zone_id=ZONE_UUID,
+            ),
+        ),
+    )
+
+    response = client.post("/api/v1/mobile/feedback", json={"type": "up"})
+
+    assert_wire("mobile_feedback_rule_run", response)
 
 
 class _FakeRecentEventSources:
