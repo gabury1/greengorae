@@ -38,9 +38,9 @@ Create Date: 2026-09-20
 `kind` 가 없어 NOT NULL 이 막는데, 이 마이그레이션 하나가 한 트랜잭션(alembic 기본)이라
 그 창이 없다.
 
-**downgrade 는 안전하게 되돌린다.** `20260915_0002`(memo)나 `20260916_0001`(자정 백필)과
-달리 이 칸은 **다른 칸의 사본이 아니라 계산값**이다 — 지워도 잃는 정보가 없다. CHECK 를
-먼저 떨어뜨리고 칼럼을 지운다.
+NOTE **downgrade 는 안전하게 되돌린다.** `20260915_0002`(memo)나 `20260916_0001`(자정
+백필)과 달리 이 칸은 **다른 칸의 사본이 아니라 계산값**이다 — 지워도 잃는 정보가 없다.
+CHECK 를 먼저 떨어뜨리고 칼럼을 지운다.
 """
 
 from typing import Sequence, Union
@@ -76,9 +76,9 @@ OFF = "OFF"
 # (`tests/integration/test_zone_schedules_migration_db.py` 의 CHECK 왕복 테스트가 그 제약이
 # 실제로 서 있는지를 잰다).
 BACKFILL_SQL = f"""
-    UPDATE zone_schedules
-       SET kind = CASE WHEN setpoint_c IS NULL THEN '{OFF}' ELSE '{SETPOINT}' END
-     WHERE kind IS NULL
+    UPDATE {_TABLE}
+       SET {_COLUMN} = CASE WHEN setpoint_c IS NULL THEN '{OFF}' ELSE '{SETPOINT}' END
+     WHERE {_COLUMN} IS NULL
 """
 
 
@@ -89,12 +89,13 @@ def upgrade() -> None:
     op.create_check_constraint(
         _MEMBERSHIP_CONSTRAINT,
         _TABLE,
-        f"kind IN ('{SETPOINT}', '{OFF}')",
+        f"{_COLUMN} IN ('{SETPOINT}', '{OFF}')",
     )
     op.create_check_constraint(
         _CONSTRAINT,
         _TABLE,
-        f"(kind = '{SETPOINT}' AND setpoint_c IS NOT NULL) OR (kind = '{OFF}' AND setpoint_c IS NULL)",
+        f"({_COLUMN} = '{SETPOINT}' AND setpoint_c IS NOT NULL)"
+        f" OR ({_COLUMN} = '{OFF}' AND setpoint_c IS NULL)",
     )
 
 
