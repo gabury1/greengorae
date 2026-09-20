@@ -11,7 +11,10 @@
 없는 것이 누락이 아니라 결정이다. 근거는 둘이다: 이 전환점을 가리키는 FK 가 없고(이력은
 좌표를 FK 가 아니라 값으로 복사한다), 좌표 자체가 그 존 안에서 유일해 채번이 더할 것이 없다.
 
-**`setpoint_c is None` 이 곧 "끄기" 다** — 별도 플래그를 두지 않는다.
+**전환점은 세 종류다**(`kind`) — `SETPOINT`(그 온도로 켠다) · `OFF`(끈다) · `RULE`(조건이
+맡는다, S3). 셋은 같은 급(동위)이고 한 시각에는 하나만 존재한다. `setpoint_c`·`rule` 은
+그 종류에 따라 완전 배타적이다: `SETPOINT` 면 `setpoint_c` 만, `RULE` 이면 `rule` 만, `OFF`
+는 둘 다 없다.
 
 **요일 경계가 데이터로 서 있다**(2026-09-16 은수 결정). 존 하나는 7요일 각각에 `00:00`
 전환점을 반드시 하나씩 갖는다 — 존을 열 때 함께 서고(`CreateZoneUsecase`), 지우는 편집은
@@ -29,11 +32,35 @@
 **이 타입은 `AppException` 을 던지지 않는다** — `Zone` 과 같은 자리·같은 근거다. 값 규칙은
 `ValueError` 로 세우고, 그것을 채널 어휘로 옮기는 것은 유즈케이스 몫이다.
 
-- 불변식 넷을 필드가 진다: `iso_weekday` 가 1~7 일 것 · `at` 이 `datetime.time` 일 것 ·
+- 불변식을 필드가 진다: `iso_weekday` 가 1~7 일 것 · `at` 이 `datetime.time` 일 것 ·
   `setpoint_c` 가 `None` 이거나 안전 범위 안일 것 · `memo` 가 `None` 이거나 상한 안일 것.
+  `kind`·`setpoint_c`·`rule` 세 칸의 **관계**는 모델 검증자(아래 `validate_kind_shape`)가 진다.
 - **값 상수(범위 둘 · 메모 길이)를 이 파일이 소유한다** — 판정과 같은 자리에 있어야 둘이 안 갈린다
   (`TemperatureRange` 가 같은 이유로 같은 모양이다). 값을 넣는 채널이 넷이라(운영자 창구 ·
   점주 창구 · 이관 · 피드백) 상한을 DTO 에 두면 규칙이 채널 수만큼 갈린다.
+
+## `kind` — 계산 속성에서 독립 필드로(S3 전환)
+
+S1 은 `kind` 를 계산 속성으로 뒀다 — 그때 어휘가 `SETPOINT`·`OFF` 둘뿐이라 `setpoint_c` 의
+널 여부 하나로 완전히 가려졌다. `RULE` 이 서면 그 계산이 깨진다 — `RULE` 도 `setpoint_c`
+가 `None` 이라 `OFF` 와 구분이 안 된다. 그래서 `kind` 가 이제 **독립 필드**다.
+
+**이 모델이 `frozen=True` 인 이유가 바로 이 승격이다.** `validate_assignment` 를 켠 모델에서
+`model_validator(mode="after")` 는 대입을 **먼저 저장하고** 나서 돌아, 거절해도 방금 대입한
+값이 인스턴스에 남는다 — `kind`·`setpoint_c`·`rule` 을 각각 딴 필드로 두고 셋의 짝을 그
+검증자로 재면, 필드를 하나씩 순서대로 대입하는 호출부(`SaveZoneScheduleUsecase.move_and_set`
+류)가 "셋 다 옳아지기 전" 중간 상태에서 거절당하고, 그 거절 뒤에도 어긋난 값은 그대로
+남는다 — 막으려던 바로 그 불변식이 검증기 자체 때문에 깨진다.
+
+`frozen=True` 는 그 통로 자체를 없앤다. 대입이 아예 안 되므로 **바뀐 값은 늘 새 인스턴스로
+갈아 끼운다** — 생성자(또는 `of_value` 팩토리)가 한 번에 검증을 통과하거나, 통과 못 하면
+그 인스턴스 자체가 존재하지 않는다(예외가 나가고 아무 것도 안 남는다). 필드를 하나씩
+순서대로 대입하던 호출부들(`SaveZoneScheduleUsecase.move_and_set` ·
+`CreateFeedbackUsecase._apply_adjust` 의 `press`·`follow` · `ExpandFeedbackUsecase._apply_expand`
+의 `expand`)이 전부 이 방식으로 바뀌었다 — 콜백이 `schedule.setpoint_c = ...` 대신 새
+`ZoneSchedule` 을 만들어 반환하고, 저장소·도메인서비스의 `mutate` 콜백 계약도 "제자리에서
+고친다" 에서 "새 인스턴스로 갈아 끼운다"(`Callable[[ZoneSchedule], ZoneSchedule]`)로 함께
+바뀌었다.
 """
 
 from __future__ import annotations
@@ -41,9 +68,10 @@ from __future__ import annotations
 from datetime import time
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 
 # 사장님이 고를 수 있는 설정 온도의 아래·위. `control_policies` 의 안전 한계
 # (`MIN/MAX_SAFE_TARGET_TEMP_C` = 16~30)와는 다른 값이고 합치지 않는다 — 저쪽은 자동제어가
@@ -78,26 +106,24 @@ class ZoneSchedule(BaseModel):
     서비스가 아니라 저장소가 존 락 안에서 진다(`ZoneScheduleRepository` 모듈 docstring).
     """
 
-    # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
-    # `setpoint_c` 는 기본값이 있고(끄기), 피드백이 그 값을 대입으로 ±1℃ 씩 밀 자리다 —
-    # 끄면 그 대입이 범위 밖 값을 그대로 저장한 채 저장으로 나간다.
-    model_config = ConfigDict(validate_default=True, validate_assignment=True)
+    # `frozen=True` — 모듈 docstring의 "kind — 계산 속성에서 독립 필드로" 절이 근거다.
+    # 대입 통로를 아예 없애 "검증을 마친 새 인스턴스로 갈아 끼우는" 방식을 강제한다.
+    model_config = ConfigDict(validate_default=True, frozen=True)
 
-    # **범위를 필드 제약으로 건다 — 여기서는 `model_validator` 가 아니다.**
-    # `validate_assignment` 를 켠 모델에서 `model_validator(mode="after")` 는 대입을 **먼저
-    # 저장하고** 나서 돌아, 거절해도 범위 밖 값이 인스턴스에 남는다(예외를 삼킨 호출부가 그
-    # 값을 그대로 저장으로 내보낸다). 필드 제약은 저장하기 전에 거절해서 그 창이 없다.
-    #
-    # NOTE `Device.MAX_LENGTHS` 가 "필드 제약을 걸지 마라" 고 적은 것과 어긋나지 않는다 —
-    # 그쪽 근거는 상한 밖 옛 행이 복원 경로에서 통째로 터진다는 것인데, 이 둘은 저장 CHECK
-    # (`ck_zone_schedules_weekday` · `ck_zone_schedules_temp` · `ck_zone_schedules_memo_length`)가
-    # 같은 범위를 들고 있어 제약을 어긴 행이 애초에 저장되지 못한다.
     zone_id: UUID
     iso_weekday: int = Field(ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)  # 1=월 … 7=일
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로 들어간다
 
+    # 전환점 종류 — `SETPOINT`·`OFF`·`RULE`. 기본값 `OFF` 는 `setpoint_c`·`rule` 의 기본값
+    # (둘 다 `None`)과 함께 아무것도 안 넘겨도 일관된 "끄기" 전환점이 서게 한다.
+    kind: ScheduleKind = ScheduleKind.OFF
+
     # None 은 끄기라 범위를 재지 않는다 — 재면 "끄기" 를 표현할 값이 사라진다.
+    # `kind=SETPOINT` 일 때만 값이 있다 — 관계는 `validate_kind_shape` 가 잰다.
     setpoint_c: int | None = Field(default=None, ge=MIN_SETPOINT_C, le=MAX_SETPOINT_C)
+
+    # `kind=RULE` 일 때만 값이 있다 — `setpoint_c` 와 완전 배타적이다(모듈 docstring).
+    rule: ZoneScheduleRule | None = Field(default=None)
 
     # **메모가 좌표에 붙는다** — 사장님이 온도 바꾸기 시트에서 *"왜 이 온도인가"* 를 적는
     # 칸이고, 저장 단위가 전환점이라 붙을 자리가 여기밖에 없다. 존에 붙이면 *"이 시각에는
@@ -106,25 +132,57 @@ class ZoneSchedule(BaseModel):
     # `None` 은 **안 적었다**다 — 빈 문자열과 갈리지만 그 둘을 여기서 접지 않는다. 접으면
     # *"지웠다"* 를 표현할 값이 사라지고(메모를 지우는 편집이 `null` 을 보낸다), 채널이
     # 보낸 것을 저장이 말없이 고치는 자리가 생긴다.
-    #
-    # 길이 상한을 **필드 제약으로 건다** — `setpoint_c` 범위와 같은 근거다(`validate_assignment`
-    # 가 켜져 있어 `model_validator` 로 재면 거절한 값이 인스턴스에 남는다). 상한 밖 옛 행이
-    # 복원에서 터지는 `Device.MAX_LENGTHS` 의 실패 모드도 여기엔 없다: 저장 CHECK 가 같은
-    # 상한을 들고 있어 그런 행이 애초에 저장되지 못한다.
     memo: str | None = Field(default=None, max_length=MAX_MEMO_LENGTH)
 
-    @property
-    def kind(self) -> ScheduleKind:
-        """이 전환점이 무슨 종류인지 — **필드가 아니라 `setpoint_c` 에서 계산한다.**
+    @model_validator(mode="after")
+    def validate_kind_shape(self) -> "ZoneSchedule":
+        """`kind`·`setpoint_c`·`rule` 이 짝이 맞는지 — 셋의 **관계**를 재는 마지막 방어선.
 
-        독립 필드로 두지 않는 이유는 이 모델이 이미 진 성질과 부딪히기 때문이다 — 위
-        `zone_id` 필드 옆 주석대로, `validate_assignment` 를 켠 모델에서
-        `model_validator(mode="after")` 는 대입을 **먼저 저장하고 나서** 돌아, 거절해도
-        방금 대입한 값이 인스턴스에 남는다. `kind`·`setpoint_c` 를 각각 딴 필드로 두고 둘의
-        짝을 그 검증자로 재면, `SaveZoneScheduleUsecase.move_and_set` 처럼 필드를 하나씩
-        순서대로 대입하는 호출부가 "둘 다 옳아지기 전" 중간 상태에서 거절당하고, 그 거절
-        뒤에도 어긋난 값은 그대로 남는다 — 막으려던 바로 그 불변식이 검증기 자체 때문에
-        깨진다. 이번 판(S1)에서 계산 속성을 고른 것은 그래서다 — 계산값에는 대입이라는
-        통로 자체가 없어 그 창이 안 생긴다.
+        `frozen=True` 라 구성 시점 한 번만 돈다(대입 재검증이 없다) — 모듈 docstring의
+        전환 배경 그대로다. 저장 CHECK(`ck_zone_schedules_kind_value`)가 DB 쪽 같은
+        자리를 지키므로, 이 검증자를 지나도 CHECK 가 어긋난 값을 막는 이중 방어가 있다.
         """
-        return ScheduleKind.OFF if self.setpoint_c is None else ScheduleKind.SETPOINT
+        if self.kind is ScheduleKind.SETPOINT:
+            if self.setpoint_c is None or self.rule is not None:
+                raise ValueError("kind=SETPOINT 이면 setpoint_c 가 있고 rule 은 없어야 합니다")
+        elif self.kind is ScheduleKind.OFF:
+            if self.setpoint_c is not None or self.rule is not None:
+                raise ValueError("kind=OFF 면 setpoint_c 와 rule 이 모두 없어야 합니다")
+        elif self.kind is ScheduleKind.RULE:
+            if self.setpoint_c is not None or self.rule is None:
+                raise ValueError("kind=RULE 이면 setpoint_c 는 없고 rule 은 있어야 합니다")
+        return self
+
+    @classmethod
+    def of_value(
+        cls,
+        *,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+        setpoint_c: int | None = None,
+        rule: ZoneScheduleRule | dict | None = None,
+        memo: str | None = None,
+    ) -> "ZoneSchedule":
+        """`setpoint_c`·`rule` 의 모양에서 `kind` 를 스스로 정해 세운다.
+
+        편집 창구(`SaveZoneScheduleUsecase._to_schedule`)는 값을 그대로 건넨다 — 종류를
+        고르는 판정을 채널마다 다시 하면 규칙이 두 벌이 된다(R10). `kind` 를 직접 골라야
+        하는 자리(저장소 행 복원 등, 이미 정본 `kind` 를 쥐고 있는 자리)는 일반 생성자를
+        쓴다.
+        """
+        if rule is not None:
+            kind = ScheduleKind.RULE
+        elif setpoint_c is not None:
+            kind = ScheduleKind.SETPOINT
+        else:
+            kind = ScheduleKind.OFF
+        return cls(
+            zone_id=zone_id,
+            iso_weekday=iso_weekday,
+            at=at,
+            kind=kind,
+            setpoint_c=setpoint_c,
+            rule=rule,
+            memo=memo,
+        )
