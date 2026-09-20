@@ -22,7 +22,8 @@
   `rule IS NULL`/`rule IS NOT NULL` 로 재는 CHECK 와 조회가 SQL 층에서 조용히 깨진다
   (선례: `stores.business_hours`, `orm/store.py`). 모양은
   `ck_zone_schedules_rule_shape` 가 잰다(jsonpath) — 정본은 도메인
-  `ZoneScheduleRule`·마이그레이션 `20260921_0001`.
+  `ZoneScheduleRule`·마이그레이션 `20260921_0001`(`RULE` 확장) ·
+  `20260921_0002`(`action` 멤버십 추가).
 - **`memo` 는 전환점에 붙는 메모다**(nullable). 저장 단위가 전환점이라 붙을 자리가 여기다 —
   사장님이 온도 바꾸기 시트에서 적고, 그 값을 실어 나르는 것은 이미 있던 시간표 조회·저장
   창구다(새 표도 새 창구도 서지 않는다). 마이그레이션 정본은 `20260915_0002`.
@@ -135,12 +136,19 @@ class ZoneScheduleRow(Base):
             f" OR (kind = '{ScheduleKind.RULE.value}' AND setpoint_c IS NULL AND rule IS NOT NULL)",
             name="ck_zone_schedules_kind_value",
         ),
-        # `rule` 의 모양 — 조건 1~2개, 비교·기준값·행동·값 칸이 규칙을 지키는지 jsonpath 로
-        # 잰다. NULL 은 통과다(`kind != RULE` 인 행). 실측(2026-09-20, 로컬 PostgreSQL 17)
-        # 으로 검증된 식을 그대로 쓴다 — 도메인이 몫인 셋(문서 §3): `threshold_c` 소수,
+        # `rule` 의 모양 — 조건 1~2개, 비교·행동 멤버십·기준값·행동·값 칸이 규칙을 지키는지
+        # jsonpath 로 잰다. NULL 은 통과다(`kind != RULE` 인 행). 실측(2026-09-20 최초,
+        # `action` 멤버십은 2026-09-21 추가 — 둘 다 로컬 PostgreSQL 17)으로 검증된 식을
+        # 그대로 쓴다 — 도메인만 잡는 것은 셋(문서 §3): `threshold_c` 소수,
         # 하한(AT_MOST) ≥ 상한(AT_LEAST) 역전, 조건 키 누락은 이 CHECK 가 못 잡는다.
         # 온도 상수(18·30)는 이 파일이 이미 든 `MIN/MAX_SETPOINT_C` 에서 조립한다 — 규칙
         # 조건의 `setpoint_c` 도 같은 사람이 고르는 값의 상식 범위라서다.
+        #
+        # `"AT_LEAST"`·`"AT_MOST"`·`"SETPOINT"`·`"OFF"` 를 `RuleComparison`·`RuleAction`
+        # enum 을 거치지 않고 리터럴 문자열로 박는다 — `_sql_values(enum_type)` 는 `IN
+        # (...)` 멤버십 목록만 조립하는데, 여기는 jsonpath 필터 식 안에서 `!=`/`==` 비교
+        # 항으로 쓰여 그 helper 가 조립하는 모양과 다르다. `kind` 멤버십 CHECK(위)가 짝인
+        # 이유는 그쪽은 평범한 `IN (...)` 이라 `_sql_values` 가 그대로 맞기 때문이다.
         CheckConstraint(
             "rule IS NULL OR ("
             "jsonb_typeof(rule) = 'object'"
@@ -148,6 +156,7 @@ class ZoneScheduleRow(Base):
             " AND jsonb_typeof(rule->'rules') = 'array'"
             " AND jsonb_array_length(rule->'rules') BETWEEN 1 AND 2"
             ' AND NOT rule @? \'$.rules[*] ? (@.comparison != "AT_LEAST" && @.comparison != "AT_MOST")\''
+            ' AND NOT rule @? \'$.rules[*] ? (@.action != "SETPOINT" && @.action != "OFF")\''
             " AND NOT rule @? '$.rules[*] ? (@.threshold_c.type() != \"number\")'"
             ' AND NOT rule @? \'$.rules[*] ? (@.action == "SETPOINT" && !(@.setpoint_c.type() == "number"))\''
             ' AND NOT rule @? \'$.rules[*] ? (@.action == "OFF" && @.setpoint_c.type() == "number")\''

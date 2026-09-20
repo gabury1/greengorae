@@ -20,10 +20,11 @@
   `SETPOINT` 인데 온도가 없거나 `OFF` 인데 온도가 있거나 `RULE` 인데 조건이 없는 조합은
   저장되지 못한다 — 도메인이 같은 짝을 재지만(`ZoneSchedule.validate_kind_shape`),
   이관·수기 SQL 은 도메인을 안 지난다.
-- **`rule` 의 모양이 CHECK(`ck_zone_schedules_rule_shape`)로 걸린다**(S3, `20260921_0001`).
-  조건 1~2개 · 비교·기준값·행동·값 칸의 짝이 맞는지를 jsonpath 로 잰다. `threshold_c`
-  소수 · 하한(AT_MOST)이 상한(AT_LEAST) 이상으로 역전 · 조건 키 누락 셋은 이 CHECK 가 못
-  잡는다 — 도메인(`ZoneScheduleRule`)의 몫이고, 그 셋을 재는 테스트는
+- **`rule` 의 모양이 CHECK(`ck_zone_schedules_rule_shape`)로 걸린다**(S3, `20260921_0001` ·
+  `action` 멤버십은 `20260921_0002`). 조건 1~2개 · 비교·행동 멤버십·기준값·행동·값 칸의
+  짝이 맞는지를 jsonpath 로 잰다. `threshold_c` 소수 · 하한(AT_MOST)이 상한(AT_LEAST)
+  이상으로 역전 · 조건 키 누락 셋은 이 CHECK 가 못 잡는다 — 도메인(`ZoneScheduleRule`)의
+  몫이고, 그 셋을 재는 테스트는
   `tests/unit/test_zone_schedule_entity.py`·`tests/unit/test_zone_schedule_rule_value.py` 에 있다.
 - **메모 칸이 nullable text 이고 길이 CHECK 이 막는다.** 상한을 `varchar(n)` 이 아니라 CHECK
   으로 재기로 했으므로(`20260915_0002`), 그 CHECK 이 안 서면 아무 길이나 들어간다 — 타입만
@@ -466,10 +467,28 @@ def test_rule_shape_accepts_a_high_and_low_pair(engine) -> None:
             },
             id="setpoint_c_below_the_safe_range",
         ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "FAN",
+                        "setpoint_c": 23,
+                    }
+                ]
+            },
+            id="action_is_not_a_known_member",
+        ),
     ],
 )
 def test_rule_shape_rejects_malformed_rules(engine, rule: dict) -> None:
-    """실측(정본 문서 §3)에서 DB CHECK 가 거절한 여덟 가지 — 그대로 옮긴다."""
+    """실측(정본 문서 §3, `action` 멤버십은 `20260921_0002` 실측)에서 DB CHECK 가 거절한
+    아홉 가지 — 그대로 옮긴다. `action_is_not_a_known_member` 는 `20260921_0002` 이전에는
+    이 CHECK 를 그냥 통과했다(적대 검수 2026-09-21 이 잡은 구멍) — `SETPOINT`·`OFF` 짝
+    조건 두 jsonpath 절 어디에도 `action` 멤버십을 재는 게 없었기 때문이다.
+    """
     with pytest.raises(IntegrityError):
         with engine.begin() as conn:
             _insert(conn, 1, time(23, 0), None, kind="RULE", rule=rule)
