@@ -10,11 +10,18 @@ Create Date: 2026-09-21
 jsonpath 절(`SETPOINT`면 `setpoint_c` 있어야 한다 · `OFF`면 없어야 한다) 어디에도 안 걸려
 그냥 통과했다. 그 통과가 바로 이 판이 닫는 구멍이다.
 
-**닫고 나면 도메인만 잡는 것이 다시 정확히 셋이 된다.** `threshold_c` 소수 ·
-하한(AT_MOST)이 상한(AT_LEAST) 이상으로 역전 · 조건 키 누락 — `20260921_0001` 의 docstring이
-"셋" 이라고 적은 그 목록이다. `action` 멤버십은 그 목록에 없었는데도 실제로는 CHECK 가
-못 잡고 있었다(수를 세는 주석이 처음부터 넷을 셋으로 적었다) — 이 판이 그 넷째 구멍을
-닫아 목록을 다시 맞춘다.
+**닫는 것은 `action` 멤버십 구멍 하나다.** `threshold_c` 소수 · 하한(AT_MOST)이
+상한(AT_LEAST) 이상으로 역전 · 조건 키 누락 — `20260921_0001` 의 docstring이 "셋" 이라고
+적은 그 목록에 `action` 멤버십은 없었는데도 실제로는 CHECK 가 못 잡고 있었다. 이 판이 그
+구멍을 닫는다.
+
+NOTE (정정, S5 검수 4번, 2026-09-21) **"닫고 나면 도메인만 잡는 것이 정확히 셋" 이라는
+이 자리의 원래 주장은 틀렸다.** `action` 멤버십 하나를 닫아도 도메인만 잡는 것은 셋으로
+안 줄어든다 — 재실측 결과 그 수는 애초에 열하나였다(근거는 `20260921_0001` 모듈
+docstring 의 재정정 NOTE, 그리고 `tests/integration/test_zone_schedules_migration_db.py`
+의 `test_rule_shape_lets_the_eleven_domain_only_cases_through`). `action` 멤버십은
+그 열하나 중 하나가 아니라 **별도의 넷째 구멍**이었고(이 판이 닫는다), 닫아도 나머지
+열하나는 그대로 도메인의 몫으로 남는다.
 
 **드롭·재생성 하나뿐이다.** `ck_zone_schedules_rule_shape` 를 드롭하고, `comparison` 절
 바로 다음에 같은 모양의 `action` 멤버십 절 하나를 끼워 다시 만든다. 나머지 절은 그대로다.

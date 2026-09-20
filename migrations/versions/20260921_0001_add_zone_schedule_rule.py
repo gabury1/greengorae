@@ -28,14 +28,24 @@ Create Date: 2026-09-21
 3. `ck_zone_schedules_rule_shape` 를 새로 건다 — `rule` 이 있으면 그 모양(조건 1~2개,
    비교·기준값·행동·값 칸)을 jsonpath 로 잰다. 이 SQL 은 로컬 `tempio-postgres`
    (PostgreSQL 17)에 실제로 걸어 열여덟 가지를 넣어 실측한 것을 그대로 옮긴다(정본 문서
-   §3) — `threshold_c` 소수·하한(AT_MOST) 역전·조건 키 누락 셋은 이 CHECK 가 못 잡고
+   §3) — `threshold_c` 소수·하한(AT_MOST) 역전·조건 키 누락은 이 CHECK 가 못 잡고
    도메인(`ZoneScheduleRule`)이 잡는다.
 
    NOTE (정정, 2026-09-21) **이 판이 세운 CHECK 는 넷째 구멍도 갖고 있었다.** `action`
    값의 멤버십(`SETPOINT`·`OFF`)을 재는 jsonpath 절이 없어서 `action: "FAN"` 같은 값이
-   그냥 통과했다 — 위 "셋" 목록에는 없던 구멍이다(적대 검수가 실측으로 잡았다).
-   `20260921_0002` 가 `action` 멤버십 절을 더해 닫았다 — 그 뒤로는 "도메인만 잡는 것은
-   셋" 이 다시 정확하다.
+   그냥 통과했다 — 위 목록에는 없던 구멍이다(적대 검수가 실측으로 잡았다). `20260921_0002`
+   가 `action` 멤버십 절을 더해 닫았다.
+
+   NOTE (재정정, S5 검수 4번, 2026-09-21) **"도메인만 잡는 것" 의 수 자체가 처음부터
+   틀렸다.** 위에서 "셋" 이라 적은 목록(`threshold_c` 소수·하한 역전·조건 키 누락)
+   말고도 이 CHECK 를 그냥 지나가는 것이 여덟 더 있다 — `AT_LEAST` 둘·`AT_MOST` 둘·`id`
+   빈 문자열·`id` 중복·조건 안의 모르는 키·`setpoint_c` 소수·`id` 가 문자열이 아님·
+   `rules` 원소가 객체가 아님. 합쳐서 **열하나**다(재실측 확인, `tests/integration/
+   test_zone_schedules_migration_db.py` 의 `test_rule_shape_lets_the_eleven_domain_only_
+   cases_through`). 이 CHECK 는 상한·하한 짝(`comparison`)·행동 멤버십(`action`)·
+   `threshold_c`·`setpoint_c` 의 **타입**(숫자인가)과 SETPOINT/OFF 짝, 그리고 `setpoint_c`
+   범위만 잰다 — `id`·조건 개수 상한(AT_LEAST/AT_MOST 각 최대 1개)·조건 안의 모르는
+   키·정수 여부는 처음부터 이 CHECK 의 범위 밖이었다. 도메인이 그 전부를 잡는다.
 
 **적용 안전성.** 1은 nullable 이라 기존 행이 무엇이든 실패하지 않는다. 2·3 은 드롭 뒤
 다시 거는 CHECK 뿐이고 백필이 없다 — 기존 행은 전부 `SETPOINT`·`OFF` 이고 `rule` 은

@@ -22,10 +22,11 @@
   이관·수기 SQL 은 도메인을 안 지난다.
 - **`rule` 의 모양이 CHECK(`ck_zone_schedules_rule_shape`)로 걸린다**(S3, `20260921_0001` ·
   `action` 멤버십은 `20260921_0002`). 조건 1~2개 · 비교·행동 멤버십·기준값·행동·값 칸의
-  짝이 맞는지를 jsonpath 로 잰다. `threshold_c` 소수 · 하한(AT_MOST)이 상한(AT_LEAST)
-  이상으로 역전 · 조건 키 누락 셋은 이 CHECK 가 못 잡는다 — 도메인(`ZoneScheduleRule`)의
-  몫이고, 그 셋을 재는 테스트는
-  `tests/unit/test_zone_schedule_entity.py`·`tests/unit/test_zone_schedule_rule_value.py` 에 있다.
+  짝이 맞는지를 jsonpath 로 잰다. ⚠️ 도메인만 잡는 것은 **셋이 아니라 열하나**다(S5
+  검수 4번 재실측, 2026-09-21 — `test_rule_shape_lets_the_eleven_domain_only_cases_through`
+  가 그 목록 그대로다). 이 CHECK 가 못 잡는 것을 도메인(`ZoneScheduleRule`·
+  `RuleCondition`)이 잡고, 그 테스트는 `tests/unit/test_zone_schedule_rule_value.py` 에
+  있다.
 - **메모 칸이 nullable text 이고 길이 CHECK 이 막는다.** 상한을 `varchar(n)` 이 아니라 CHECK
   으로 재기로 했으므로(`20260915_0002`), 그 CHECK 이 안 서면 아무 길이나 들어간다 — 타입만
   보는 눈에는 안 보이는 자리다.
@@ -543,15 +544,147 @@ def test_rule_shape_rejects_malformed_rules(engine, rule: dict) -> None:
             {"rules": [{"id": "a", "comparison": "AT_LEAST", "action": "SETPOINT", "setpoint_c": 23}]},
             id="missing_threshold_c_key",
         ),
+        # 아래 여덟은 S5 검수 4번(2026-09-21) 재실측이 더한 것이다 — 정본 문서 §3 하단
+        # 표가 "DB 가 못 잡는 것은 셋" 이라고 적었는데, 실 DB 로 대조하니 여덟이 더
+        # 있었다. 도메인만 잡는 것은 셋이 아니라 **열하나**다(이 리스트의 항목 수).
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    },
+                    {
+                        "id": "b",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 27,
+                        "action": "SETPOINT",
+                        "setpoint_c": 20,
+                    },
+                ]
+            },
+            id="at_least_twice",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_MOST",
+                        "threshold_c": 22,
+                        "action": "SETPOINT",
+                        "setpoint_c": 26,
+                    },
+                    {
+                        "id": "b",
+                        "comparison": "AT_MOST",
+                        "threshold_c": 20,
+                        "action": "SETPOINT",
+                        "setpoint_c": 27,
+                    },
+                ]
+            },
+            id="at_most_twice",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    }
+                ]
+            },
+            id="id_is_an_empty_string",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "same",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    },
+                    {
+                        "id": "same",
+                        "comparison": "AT_MOST",
+                        "threshold_c": 22,
+                        "action": "SETPOINT",
+                        "setpoint_c": 26,
+                    },
+                ]
+            },
+            id="id_is_duplicated",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                        "priority": 1,
+                    }
+                ]
+            },
+            id="unknown_key_inside_a_condition",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23.5,
+                    }
+                ]
+            },
+            id="setpoint_c_is_a_decimal",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": 5,
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    }
+                ]
+            },
+            id="id_is_not_a_string",
+        ),
+        pytest.param({"rules": [1, 2]}, id="rules_element_is_not_an_object"),
     ],
 )
-def test_rule_shape_lets_the_three_domain_only_cases_through(engine, rule: dict) -> None:
-    """DB 가 못 잡는 셋(실측, 정본 문서 §3) — 여기는 **통과한다.**
+def test_rule_shape_lets_the_eleven_domain_only_cases_through(engine, rule: dict) -> None:
+    """DB 가 못 잡는 열하나(재실측, S5 검수 4번) — 여기는 **통과한다.**
 
-    `threshold_c` 소수 · 하한(AT_MOST)이 상한(AT_LEAST) 이상으로 역전 · 조건 키 누락은
-    DB CHECK 를 그냥 지나간다. 도메인(`ZoneScheduleRule`)이 반드시 잡아야 하고, 그
-    테스트는 `tests/unit/test_zone_schedule_rule_value.py` 에 있다 — 이 테스트를 빠뜨리면
-    "DB 는 통과시키는데 도메인도 안 잡는" 구멍이 생긴다.
+    정본 문서 §3 하단 표는 "도메인만 잡는 것은 셋" 이라고 적었다 —
+    `threshold_c` 소수 · 하한(AT_MOST)이 상한(AT_LEAST) 이상으로 역전 · 조건 키 누락.
+    실 DB 로 다시 대조하니(2026-09-21) 그 수가 틀렸다 — 여덟이 더 DB CHECK 를 그냥
+    지나갔다: `AT_LEAST` 둘 · `AT_MOST` 둘 · `id` 빈 문자열 · `id` 중복 · 조건 안의
+    모르는 키(최상위 키와는 다른 자리다 — 그건 `unknown_top_level_key` 가 잰다) ·
+    `setpoint_c` 소수(`threshold_c` 와 같은 구멍이 다른 칸에도 있었다) · `id` 가
+    문자열이 아님 · `rules` 의 원소가 객체가 아님. 합쳐서 열하나다.
+
+    도메인(`ZoneScheduleRule`·`RuleCondition`)이 전부 잡아야 하고, 그 테스트는
+    `tests/unit/test_zone_schedule_rule_value.py` 에 있다 — 이 테스트를 빠뜨리면
+    "DB 는 통과시키는데 도메인도 안 잡는" 구멍이 생긴다. 정본 문서의 "셋" 은 이 판의
+    다른 수선(§3 하단 표 정정)이 따로 진다 — 이 파일은 코드 쪽 수만 바로잡는다.
     """
     with engine.begin() as conn:
         _insert(conn, 1, time(23, 0), None, kind="RULE", rule=rule)
