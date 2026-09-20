@@ -102,3 +102,20 @@ def test_조건이_하나뿐이어도_걸리지_않으면_IDLE이다():
     result = service.judge(_rule(HIGH), 20.0)
 
     assert result == RuleJudgement(state=RuleJudgementState.IDLE)
+
+
+def test_조건_순서를_뒤집어도_같은_실온에서_같은_판정이다():
+    """S5 검수 6번 — `judge` docstring이 "겹치는 입력은 존재하지 않아 우선순위를 가릴
+    필요가 없다" 고 주장하는데, 그 주장을 재는 테스트가 없었다. 저장 단계가 상한·하한
+    짝을 보장하므로(`ZoneScheduleRule.validate_rules`) 한 실온이 두 조건에 동시에
+    걸리는 입력이 없고, 그래서 `rules` 리스트에서 먼저 도는 조건이 무엇이든 결과가
+    같아야 한다 — 이 테스트가 그것을 실제로 잰다(경계값 셋 모두).
+    """
+    service = RuleJudgementService()
+    forward = _rule(HIGH, LOW)
+    reversed_order = _rule(LOW, HIGH)
+
+    for temperature_c in (25.0, 22.0, 23.5):
+        assert service.judge(forward, temperature_c) == service.judge(reversed_order, temperature_c), (
+            f"실온 {temperature_c} 에서 조건 순서에 따라 판정이 갈렸다"
+        )
