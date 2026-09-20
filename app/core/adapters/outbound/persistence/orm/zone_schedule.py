@@ -12,6 +12,12 @@
   모양이다(그쪽은 MAC).
 - **`setpoint_c IS NULL` 이 곧 "끄기" 다** — 별도 플래그 컬럼을 두지 않는다. 그래서 아래
   온도 CHECK 가 `IS NULL OR` 로 시작한다: NULL 까지 범위로 재면 "끄기" 를 적을 값이 사라진다.
+- **`kind` 는 `setpoint_c` 가 못 가르는 것을 명시로 적는 칸이다**(NOT NULL). 이번 판(S1)엔
+  `SETPOINT`·`OFF` 두 값뿐이고 어느 쪽이든 `setpoint_c` 의 널 여부에서 계산으로 나오는
+  값이라(도메인 `ZoneSchedule.kind`), `ck_zone_schedules_kind_value` 가 둘의 짝을 강제한다.
+  다음 판(S3)에서 `RULE`(그 값도 `setpoint_c IS NULL`)이 서면 계산만으로 못 가르는
+  유일한 축이 된다 — 스키마를 먼저 세워 두는 것이 이 칼럼의 존재 이유다. 마이그레이션
+  정본은 `20260920_0001`.
 - **`memo` 는 전환점에 붙는 메모다**(nullable). 저장 단위가 전환점이라 붙을 자리가 여기다 —
   사장님이 온도 바꾸기 시트에서 적고, 그 값을 실어 나르는 것은 이미 있던 시간표 조회·저장
   창구다(새 표도 새 창구도 서지 않는다). 마이그레이션 정본은 `20260915_0002`.
@@ -48,6 +54,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import (
     MAX_ISO_WEEKDAY,
     MAX_MEMO_LENGTH,
@@ -97,6 +104,15 @@ class ZoneScheduleRow(Base):
             f"memo IS NULL OR char_length(memo) <= {MAX_MEMO_LENGTH}",
             name="ck_zone_schedules_memo_length",
         ),
+        # 어휘의 정본은 도메인 `ScheduleKind` 다. **이번 판(S1)엔 두 값뿐이라 등호 둘의
+        # OR 로 충분하다** — `rule` 칼럼이 아직 없어 `RULE` 갈래를 가를 셋째 조건이 없다.
+        # 다음 판(S3)이 `rule IS NOT NULL` 짝을 더할 때 이 제약도 세 갈래로 늘어난다
+        # (설계 문서 `ck_zone_schedules_kind_value` 참고).
+        CheckConstraint(
+            f"(kind = '{ScheduleKind.SETPOINT.value}' AND setpoint_c IS NOT NULL)"
+            f" OR (kind = '{ScheduleKind.OFF.value}' AND setpoint_c IS NULL)",
+            name="ck_zone_schedules_kind_value",
+        ),
     )
 
     zone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"))
@@ -107,6 +123,11 @@ class ZoneScheduleRow(Base):
     # 접는 것은 `now` 를 쥔 바깥의 일이다.
     at: Mapped[time] = mapped_column(Time)
     setpoint_c: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
+    # `setpoint_c` 만으로 못 가르는 것을 명시로 적는 칸 — 이번 판엔 그 값에서 계산해도
+    # 항상 같은 답이 나오지만(도메인 `ZoneSchedule.kind` 가 계산한다), 다음 판(S3)에서
+    # `RULE` 이 서면 계산으로 못 구하는 유일한 축이 된다. `Text` 인 이유는 이 레포의
+    # 문자열 컬럼이 전부 `Text` 라서다(`varchar(n)` 이 한 자리도 없다).
+    kind: Mapped[str] = mapped_column(Text)
     # 사장님이 *"왜 이 온도인가"* 를 적는 칸. NULL 이 **안 적었다**이고 빈 문자열과 갈린다 —
     # 저장이 그 둘을 접지 않는 것은 도메인 `ZoneSchedule.memo` 와 같은 근거다.
     memo: Mapped[Optional[str]] = mapped_column(Text, default=None)

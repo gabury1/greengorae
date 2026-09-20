@@ -7,7 +7,7 @@
 이 표의 실패 모드다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 표에서만 재야 하는 것이 다섯이다.
+이 표에서만 재야 하는 것이 여섯이다.
 
 - **PK 가 자연키다.** `(zone_id, iso_weekday, at)` 에 채번 `id` 가 없다. 같은 좌표에 두
   값이 못 생기는 것을 산문이 아니라 이 제약이 막는다.
@@ -16,6 +16,9 @@
 - **`setpoint_c IS NULL` 이 통과한다.** 끄기 전환점이라 NULL 이 정상값이다 — 온도 CHECK 가
   `IS NULL OR` 를 잃으면 시간표에 "끄기" 를 적을 수 없게 되는데, 그 회귀는 값을 넣어 봐야
   드러난다.
+- **`kind` 이 `setpoint_c` 와 어긋나면 CHECK(`ck_zone_schedules_kind_value`)가 막는다.**
+  `SETPOINT` 인데 온도가 없거나 `OFF` 인데 온도가 있는 조합은 저장되지 못한다 — 도메인이
+  같은 짝을 재지만(`ZoneSchedule.kind`), 이관·수기 SQL 은 도메인을 안 지난다(`20260920_0001`).
 - **메모 칸이 nullable text 이고 길이 CHECK 이 막는다.** 상한을 `varchar(n)` 이 아니라 CHECK
   으로 재기로 했으므로(`20260915_0002`), 그 CHECK 이 안 서면 아무 길이나 들어간다 — 타입만
   보는 눈에는 안 보이는 자리다.
@@ -83,12 +86,24 @@ def _seed(engine) -> None:
         )
 
 
-def _insert(conn, iso_weekday: int, at: time, setpoint_c: int | None, memo: str | None = None) -> None:
+def _insert(
+    conn,
+    iso_weekday: int,
+    at: time,
+    setpoint_c: int | None,
+    memo: str | None = None,
+    *,
+    kind: str | None = None,
+) -> None:
+    """`kind` 는 안 주면 `setpoint_c` 에서 계산한다 — 기존 호출부가 두 값을 어긋나게 만들
+    수 없다. `ck_zone_schedules_kind_value` 자체를 재는 테스트만 명시로 어긋난 값을 준다."""
+    if kind is None:
+        kind = "OFF" if setpoint_c is None else "SETPOINT"
     conn.execute(
         text(
             """
-            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, memo)
-            values (:zone_id, :iso_weekday, :at, :setpoint_c, :memo)
+            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, memo, kind)
+            values (:zone_id, :iso_weekday, :at, :setpoint_c, :memo, :kind)
             """
         ),
         {
@@ -97,12 +112,13 @@ def _insert(conn, iso_weekday: int, at: time, setpoint_c: int | None, memo: str 
             "at": at,
             "setpoint_c": setpoint_c,
             "memo": memo,
+            "kind": kind,
         },
     )
 
 
 def test_table_stands_with_the_declared_columns(engine) -> None:
-    """컬럼 여섯이 선언한 타입·널 허용 그대로 서 있다 — 그리고 채번 `id` 가 없다."""
+    """컬럼 일곱이 선언한 타입·널 허용 그대로 서 있다 — 그리고 채번 `id` 가 없다."""
     with engine.connect() as conn:
         columns = {
             row.column_name: (row.data_type, row.is_nullable)
@@ -127,6 +143,8 @@ def test_table_stands_with_the_declared_columns(engine) -> None:
         # 안 적은 전환점이 정상이라 NULL 을 받고, 길이 상한은 타입이 아니라 CHECK 이 잰다.
         "memo": ("text", "YES"),
         "updated_at": ("timestamp with time zone", "NO"),
+        # `setpoint_c` 가 못 가르는 것을 명시로 적는 칸이라 NOT NULL 이다(`20260920_0001`).
+        "kind": ("text", "NO"),
     }
 
 
@@ -207,6 +225,59 @@ def test_the_range_edges_and_off_are_accepted(engine, setpoint_c: int | None) ->
         ).scalar_one()
 
     assert stored == setpoint_c
+
+
+def test_kind_check_rejects_setpoint_without_a_temperature(engine) -> None:
+    """`SETPOINT` 인데 `setpoint_c` 가 없으면 — 그 온도로 켤 값 자체가 없다."""
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, 1, time(7, 0), None, kind="SETPOINT")
+
+
+def test_kind_check_rejects_off_with_a_temperature(engine) -> None:
+    """`OFF` 인데 `setpoint_c` 가 있으면 — 꺼진 구간에 온도가 실려 있다는 뜻이 안 선다."""
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, 1, time(7, 0), 23, kind="OFF")
+
+
+@pytest.mark.parametrize("kind,setpoint_c", [("SETPOINT", 23), ("OFF", None)])
+def test_kind_check_accepts_the_matching_pairs(engine, kind: str, setpoint_c: int | None) -> None:
+    """짝이 맞는 둘은 통과한다 — 이번 판(S1)이 다루는 값 전부다."""
+    with engine.begin() as conn:
+        _insert(conn, 1, time(22, 0), setpoint_c, kind=kind)
+
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text(
+                """
+                select kind, setpoint_c from zone_schedules
+                where zone_id = :zone_id and iso_weekday = 1 and at = :at
+                """
+            ),
+            {"zone_id": str(ZONE_ID), "at": time(22, 0)},
+        ).one()
+
+    assert (stored.kind, stored.setpoint_c) == (kind, setpoint_c)
+
+
+def test_kind_column_rejects_null(engine) -> None:
+    """`kind` 는 NOT NULL 이다 — 옛 행을 백필한 마이그레이션(`20260920_0001`) 뒤로는
+    `setpoint_c` 만 보내고 `kind` 를 빠뜨리는 경로가 있으면 안 된다.
+
+    `_insert()` 는 안 주면 계산해서 채우므로, 진짜 NULL 을 보내려면 문장을 직접 쓴다.
+    """
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind)
+                    values (:zone_id, 1, :at, 23, NULL)
+                    """
+                ),
+                {"zone_id": str(ZONE_ID), "at": time(7, 0)},
+            )
 
 
 def test_the_memo_check_rejects_a_string_over_the_cap(engine) -> None:
