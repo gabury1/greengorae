@@ -73,6 +73,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import
 from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
     PostgresZoneModeQueries,
 )
+from app.core.adapters.outbound.persistence.queries.postgres_zone_reading_queries import (
+    PostgresZoneReadingQueries,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
     PostgresZoneScheduleQueries,
 )
@@ -81,6 +84,7 @@ from app.core.adapters.outbound.persistence.queries.postgres_reading_series_quer
 )
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import ZoneScheduleWriteService
@@ -511,6 +515,12 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 정본(`PostgresTelemetryRepository`)은 원측정을 한 줄씩 내는 자리라 한 달 창을 그리면
     # 수만 행이 앱으로 나간다. 눈금으로 접는 문장이 이 어댑터다.
     reading_series_queries = PostgresReadingSeriesQueries(session_factory)
+    # 규칙 구간(S4) 판정의 재료 — 존 배정 에어컨의 최신 리딩을 매장 단위로 낸다. 발사기
+    # (아래 `zone_schedule_tick`)의 첫 프로덕션 호출자다.
+    zone_reading_queries = PostgresZoneReadingQueries(session_factory)
+    # 실온 평균과 조건 판정도 도메인 서비스다 — 존 목록(`list_zones_usecase`)과 이 인스턴스를
+    # 나눠 쓴다. 두 벌이면 화면과 실제가 갈린다(각 서비스 docstring).
+    rule_judgement_service = RuleJudgementService()
     # 페어링 판정의 정본. 포트를 안 든다 — 조회는 `NodeService` 가 하고 여기는 그 결과와
     # 요청 목록만 본다(그 서비스 docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에
     # 넘긴다: 단건 판정은 `NodeService` 가 조회와 엮어 부르고, 배치 판정은 창구가 직접 묻는다.
@@ -613,6 +623,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             device_command_queries,
             device_command_repo,
             command_service,
+            zone_reading_queries,
+            zone_temperature_service,
+            rule_judgement_service,
         ),
         settings.zone_schedule_tick_seconds,
     )

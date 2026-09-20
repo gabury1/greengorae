@@ -44,13 +44,19 @@ from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.domain.models.zone.zone import Zone
+from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
+from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.control import ManualControlTargetView
+from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.contracts.zone import ZoneWithAirconsView
 from tests.conftest import make_aircon
 
@@ -64,6 +70,8 @@ JUST_AFTER_MIDNIGHT = datetime(2026, 8, 24, 15, 3, 0, tzinfo=timezone.utc)
 MIDNIGHT = time(0, 0)
 MONDAY = 1
 TUESDAY = 2
+# 화요일 07:00 — `NOW`(KST 화 07:05)가 지배하는 전환점 좌표. `TestRule` 이 쓴다.
+RULE_TIME = time(7, 0)
 
 STORE_ID = uuid4()
 ZONE_ID = uuid4()
@@ -147,6 +155,18 @@ class FakeDeviceCommandRepository:
         return target
 
 
+class FakeZoneReadingQueries:
+    """존 배정 에어컨의 최신 리딩 대역 — 심지 않은 매장은 빈 목록이다."""
+
+    def __init__(self, readings_by_store: dict[UUID, list[StoreAirconSnapshotView]] | None = None):
+        self.readings_by_store = readings_by_store or {}
+        self.asked: list[UUID] = []
+
+    def find_latest_readings_by_store(self, store_id: UUID) -> list[StoreAirconSnapshotView]:
+        self.asked.append(store_id)
+        return list(self.readings_by_store.get(store_id, []))
+
+
 class RecordingCommandService:
     def __init__(self, *, fails: bool = False):
         self.fails = fails
@@ -197,6 +217,49 @@ def _switch(at, setpoint_c, *, iso_weekday=TUESDAY, zone_id: UUID | None = None)
     )
 
 
+def _rule_switch(
+    at, rule: ZoneScheduleRule, *, iso_weekday=TUESDAY, zone_id: UUID | None = None
+) -> ZoneSchedule:
+    return ZoneSchedule.of_value(zone_id=zone_id or ZONE_ID, iso_weekday=iso_weekday, at=at, rule=rule)
+
+
+# 상한 25 이상 → 23도 · 하한 22 이하 → 26도. 정본 문서 §2 #1 의 예시와 같은 값이다.
+RULE_HIGH_LOW = ZoneScheduleRule(
+    rules=[
+        RuleCondition(
+            id="high-temp",
+            comparison=RuleComparison.AT_LEAST,
+            threshold_c=25,
+            action=RuleAction.SETPOINT,
+            setpoint_c=23,
+        ),
+        RuleCondition(
+            id="low-temp",
+            comparison=RuleComparison.AT_MOST,
+            threshold_c=22,
+            action=RuleAction.SETPOINT,
+            setpoint_c=26,
+        ),
+    ]
+)
+RULE_LOW_OFF = ZoneScheduleRule(
+    rules=[
+        RuleCondition(id="low-off", comparison=RuleComparison.AT_MOST, threshold_c=22, action=RuleAction.OFF)
+    ]
+)
+
+
+def _reading(zone_id, temperature_c, *, seen_at=NOW) -> StoreAirconSnapshotView:
+    """에어컨 한 대의 최신 리딩 — 규칙 판정의 재료다. 실물과 같은 투영 모양이다."""
+    return StoreAirconSnapshotView(
+        aircon_id=str(uuid4()),
+        aircon_name="에어컨",
+        zone_id=str(zone_id) if zone_id is not None else None,
+        latest_temperature_c=temperature_c,
+        latest_sensor_seen_at=seen_at,
+    )
+
+
 def _target(aircon_id: UUID, **overrides) -> ManualControlTargetView:
     fields = {
         "aircon_id": str(aircon_id),
@@ -235,6 +298,7 @@ class _Bench:
         mode_rows=None,
         targets=None,
         publish_fails=False,
+        readings=None,
         now: datetime = NOW,
     ):
         store_list = stores if stores is not None else [_store()]
@@ -253,6 +317,9 @@ class _Bench:
         )
         self.command_repository = FakeDeviceCommandRepository()
         self.command_service = RecordingCommandService(fails=publish_fails)
+        # 규칙 판정의 재료 — 심지 않으면 빈 목록이라(FakeZoneReadingQueries 기본값) 기존
+        # 시나리오(SETPOINT·OFF)는 이 자리를 아예 안 건드린다.
+        self.reading_queries = FakeZoneReadingQueries(readings)
         self.usecase = DispatchZoneScheduleUsecase(
             self.store_repository,
             self.zone_queries,
@@ -262,6 +329,9 @@ class _Bench:
             self.command_queries,
             self.command_repository,
             self.command_service,
+            self.reading_queries,
+            ZoneTemperatureService(),
+            RuleJudgementService(),
             clock=lambda: now,
         )
 
@@ -613,3 +683,158 @@ class TestIsolation:
         result = await bench.usecase.execute()
         assert result.zones_examined == 0
         assert bench.command_service.sent == []
+
+
+class TestRule:
+    """규칙 구간(`kind=RULE`) — S4 의 본체. 발사기와 존 목록이 같은 판정 함수를 쓴다는
+    전제를 여기서 실측한다(`RuleJudgementService`·`ZoneTemperatureService`).
+
+    좌표는 화요일 07:00 로 고정한다(`RULE_TIME`) — `NOW` 는 KST 화요일 07:05 라 그 전환점이
+    지금을 지배한다(TestTickMoment 의 좌표와 같다).
+    """
+
+    @pytest.mark.asyncio
+    async def test_상한_이상이면_그_조건의_설정온도를_쏜다(self):
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
+        )
+        result = await bench.usecase.execute()
+        assert result.zones_dispatched == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+
+    @pytest.mark.asyncio
+    async def test_상한보다_높아도_그_조건이_걸린다(self):
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 29.0)]},
+        )
+        result = await bench.usecase.execute()
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert result.zones_dispatched == 1
+
+    @pytest.mark.asyncio
+    async def test_하한_이하이면_그_조건의_설정온도를_쏜다(self):
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 22.0)]},
+        )
+        result = await bench.usecase.execute()
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}
+        assert result.zones_dispatched == 1
+
+    @pytest.mark.asyncio
+    async def test_OFF_액션_조건이_걸리면_끄기를_쏜다(self):
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_LOW_OFF)],
+            readings={STORE_ID: [_reading(ZONE_ID, 20.0)]},
+        )
+        result = await bench.usecase.execute()
+        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert result.zones_dispatched == 1
+
+    @pytest.mark.asyncio
+    async def test_사이면_아무것도_안_쏜다(self):
+        # 25 미만·22 초과 — 어느 조건에도 안 걸린다. 직전 결정을 유지하므로 재단언도 없다.
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 23.5)]},
+        )
+        result = await bench.usecase.execute()
+        assert result.zones_dispatched == 0
+        assert result.zones_examined == 1
+        assert result.rule_no_reading == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_센서가_없으면_NO_READING이고_안_쏜다(self):
+        bench = _Bench(schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)], readings={})
+        result = await bench.usecase.execute()
+        assert result.rule_no_reading == 1
+        assert result.zones_dispatched == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_센서가_오래됐으면_NO_READING이다(self):
+        stale = NOW - timedelta(minutes=15)
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 25.0, seen_at=stale)]},
+        )
+        result = await bench.usecase.execute()
+        assert result.rule_no_reading == 1
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_수동_모드면_규칙_판정_전에_건너뛴다(self):
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
+            mode_rows={ZONE_ID: _mode_row(OperationMode.MANUAL)},
+        )
+        result = await bench.usecase.execute()
+        assert result.zones_skipped_manual == 1
+        assert result.zones_dispatched == 0
+        assert result.rule_no_reading == 0
+        assert bench.command_service.sent == []
+        # 규칙을 볼 필요조차 없었다 — 리딩을 묻지 않는다.
+        assert bench.reading_queries.asked == []
+
+    @pytest.mark.asyncio
+    async def test_자정_직후_틱도_규칙을_판정한다(self):
+        bench = _Bench(
+            schedules=[_rule_switch(MIDNIGHT, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
+            now=JUST_AFTER_MIDNIGHT,
+        )
+        result = await bench.usecase.execute()
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert result.zones_dispatched == 1
+
+    @pytest.mark.asyncio
+    async def test_발동_시_구조화_로그를_남긴다(self, caplog):
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
+        )
+        with caplog.at_level("INFO"):
+            await bench.usecase.execute()
+        fired = [
+            record._obs
+            for record in caplog.records
+            if getattr(record, "_obs", {}).get("event") == "zone_rule_fired"
+        ]
+        assert len(fired) == 1
+        payload = fired[0]["payload"]
+        assert payload["temperature_c"] == 25.0
+        assert payload["rule_id"] == "high-temp"
+        assert payload["setpoint_c"] == 23
+
+    @pytest.mark.asyncio
+    async def test_매_틱_같은_값을_다시_쏜다(self):
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
+        )
+        await bench.usecase.execute()
+        await bench.usecase.execute()
+        assert len(bench.command_service.sent) == 2
+        assert bench.command_service.sent[0][1][0].payload == bench.command_service.sent[1][1][0].payload
+
+    @pytest.mark.asyncio
+    async def test_리딩은_매장당_한_번만_묻는다(self):
+        """존이 여럿이어도 매장 단위 일괄 — 존마다 물으면 N+1 이다."""
+        other_zone_id = uuid4()
+        aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID), make_aircon(STORE_ID, zone_id=other_zone_id)]
+        bench = _Bench(
+            zones=[_zone(), _zone(zone_id=other_zone_id)],
+            aircons=aircons,
+            schedules=[
+                _rule_switch(RULE_TIME, RULE_HIGH_LOW),
+                _rule_switch(RULE_TIME, RULE_HIGH_LOW, zone_id=other_zone_id),
+            ],
+            readings={STORE_ID: [_reading(ZONE_ID, 25.0), _reading(other_zone_id, 22.0)]},
+        )
+        bench.command_queries.targets[str(aircons[1].id)] = _target(aircons[1].id)
+        await bench.usecase.execute()
+        assert bench.reading_queries.asked == [STORE_ID]

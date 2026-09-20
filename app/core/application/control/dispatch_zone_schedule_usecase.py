@@ -1,14 +1,22 @@
 """application · Usecase — 존 시간표가 지금 시각에 내린 설정값을 그 존의 에어컨에 IR 로 내보낸다.
 
-5분 틱 한 번이 이 시나리오 하나다. **매 틱이 그 시각의 지배 설정값을 다시 쏜다** — 무엇을
-쏠지는 시간표가 이미 정했고, 여기서는 순서만 짠다. 센서를 읽지도, 온도를 계산하지도, 상태를
-기억하지도 않는다.
+5분 틱 한 번이 이 시나리오 하나다. **매 틱이 그 시각의 지배 설정값을 다시 쏜다** — 규칙
+구간이 아니면 무엇을 쏠지는 시간표가 이미 정했고, 여기서는 순서만 짠다.
 
-- 훑는 순서: 매장 → 존 → 지금의 설정값 → 운영 모드 → 배정 에어컨 → 발행.
+NOTE **규칙 구간(`kind=RULE`)은 다르다**(S4, 2026-09-21). 그 구간에서는 실온을 읽고
+조건을 판정해야 쏠 값이 나온다 — 재료는 `ZoneReadingQueries`(존별 최근 측정값), 계산은
+`ZoneTemperatureService`(대표 실온)·`RuleJudgementService`(조건 판정)이고, 셋 다 존
+목록(`ListZonesUsecase`)과 같은 것을 쓴다. 이 usecase 가 직접 SQL 을 짜거나 평균을 내지
+않는다 — 그 계산은 도메인 서비스가 지고, 여기서는 그 결과를 받아 순서만 짠다.
+
+- 훑는 순서: 매장 → 존 → 지금의 전환점 → 운영 모드 → (규칙이면) 실온 판정 → 설정값 →
+  배정 에어컨 → 발행.
 - 규칙을 맡기는 자리: 제어 대상 매장은 `Store.is_controllable`, 제어 대상 존은
   `Zone.is_controllable`, 지금을 지배하는 전환점은 `ZoneScheduleService.run_of`,
-  지금 모드는 `ZoneModeService.resolve_mode`, 보낼 수 있는 대상인지는
-  `DeviceCommand.why_unreachable`, 명령의 유효성은 `Command.build_ir_command` 가 진다.
+  지금 모드는 `ZoneModeService.resolve_mode`, 규칙 구간의 실온은
+  `ZoneTemperatureService.temperatures_by_zone`, 규칙 판정은
+  `RuleJudgementService.judge`, 보낼 수 있는 대상인지는 `DeviceCommand.why_unreachable`,
+  명령의 유효성은 `Command.build_ir_command` 가 진다.
 - 트랜잭션을 열지 않는다 — 쓰기가 명령 원장 둘(생성·확정)뿐이고 그 사이에 외부 발행이
   있어 한 덩어리로 못 묶는다(`ManualControlUsecase` 와 같은 자리·같은 근거).
 
@@ -90,12 +98,17 @@ from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgementState
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.services.device.command_service import CommandService
+from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
+from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.command import Command
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
+from app.core.ports.queries.zone_reading_queries import ZoneReadingQueries
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
@@ -126,6 +139,9 @@ class ZoneScheduleDispatchResult(BaseModel):
     zones_dispatched: int
     # 시간표는 있었으나 자동 운영이 아니라 건너뛴 존의 수.
     zones_skipped_manual: int
+    # 규칙 구간(`kind=RULE`)인데 실온을 몰라(`RuleJudgementState.NO_READING`) 판정을 못
+    # 하고 건너뛴 존의 수. `zones_dispatched` 에는 안 든다 — 아무것도 못 쐈다(S4).
+    rule_no_reading: int = 0
     # 허브로 내보낸 명령 수. **허브에 보냈다는 뜻이지 에어컨이 그렇게 됐다는 뜻이 아니다.**
     commands_published: int
     # 발행이 실패해 원장에 FAILED 로 확정한 명령 수.
@@ -147,6 +163,9 @@ class DispatchZoneScheduleUsecase:
         device_command_queries: DeviceCommandQueries,
         device_command_repository: DeviceCommandRepository,
         command_service: CommandService,
+        zone_reading_queries: ZoneReadingQueries,
+        zone_temperature_service: ZoneTemperatureService,
+        rule_judgement_service: RuleJudgementService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.store_repository = store_repository
@@ -157,6 +176,11 @@ class DispatchZoneScheduleUsecase:
         self.device_command_queries = device_command_queries
         self.device_command_repository = device_command_repository
         self.command_service = command_service
+        # 규칙 구간(S4)의 재료 셋. 존 목록(`ListZonesUsecase`)과 같은 것을 쓴다 — 두 벌이면
+        # 화면과 실제가 갈린다(각 서비스 docstring).
+        self.zone_reading_queries = zone_reading_queries
+        self.zone_temperature_service = zone_temperature_service
+        self.rule_judgement_service = rule_judgement_service
         self.clock = clock
 
     async def execute(self) -> ZoneScheduleDispatchResult:
@@ -170,6 +194,11 @@ class DispatchZoneScheduleUsecase:
            `None` 이면 지금이 꺼짐 구간이고, 그때는 끄기를 재단언한다. 전환점 자체가
            안 나오면 그 존은 불변식이 깨진 것이라 관측 로그를 한 줄 낸다(아래 NOTE).
         5. 그 존의 운영 모드를 묻는다. `AUTO` 가 아니면 건너뛴다.
+        5.5. **전환점이 `kind=RULE` 이면**(S4) 그 매장의 존별 대표 실온을 (매장당 한
+           번만) 읽어 조건을 판정한다(`RuleJudgementService.judge`). `NO_READING` 이면
+           아무것도 안 쏘고 `rule_no_reading` 을 센다, `IDLE` 이면 직전 결정을 유지하고
+           아무것도 안 쏜다, `FIRED` 면 걸린 조건의 값을 쏘고 구조화 로그
+           (`zone_rule_fired`)를 남긴다. 그렇지 않으면 전환점의 값을 그대로 쓴다.
         6. 그 존의 에어컨마다 지금의 설정 온도를 내보낸다(`_fire`).
 
         한 존이 터져도 나머지 존·매장은 계속 돈다 — 틱은 데몬이라 한 매장의 사정으로
@@ -186,6 +215,7 @@ class DispatchZoneScheduleUsecase:
         zones_examined = 0
         zones_dispatched = 0
         zones_skipped_manual = 0
+        rule_no_reading = 0
         published = 0
         failed = 0
         unreachable = 0
@@ -216,6 +246,12 @@ class DispatchZoneScheduleUsecase:
                 self._observe_failure("list_zones", now, store_id=str(store.id))
                 continue
 
+            # 존별 대표 실온(S4) — **지연 조회**다. 이 매장에 규칙 구간을 쓰는 존이 하나도
+            # 없으면 한 번도 안 묻는다. 첫 규칙 존을 만나는 순간 매장 단위로 한 번만
+            # 읽어 이후 같은 매장의 규칙 존들이 이 dict 를 나눠 쓴다 — 존마다 물으면 그
+            # 수가 규칙 존 수만큼 늘어난다(`ZoneReadingQueries` 모듈 docstring).
+            temperatures: dict[UUID, float] | None = None
+
             for zone_view in zone_views:
                 zone = zone_view.zone
                 if not zone.is_controllable():
@@ -240,18 +276,9 @@ class DispatchZoneScheduleUsecase:
                             zone_id=str(zone.id),
                             iso_weekday=tick_at.isoweekday(),
                         )
-                    # `None` 이면 꺼짐 구간이고 그것도 쏠 값이다.
-                    #
-                    # NOTE ⚠️ **`kind=RULE` 전환점은 아직 여기서 끄기로 읽힌다 — 이 판(S3)
-                    # 은 `rule` 을 저장할 자리만 열었지, 이 발사기의 판정에는 아직 안 끼웠다
-                    # (S4 가 할 일).** `run.kind is RULE` 이면 `run.setpoint_c` 도 `None`
-                    # 이라(`ZoneSchedule` — `RULE`·`OFF` 둘 다 `setpoint_c` 가 비어 있다)
-                    # 위 줄이 `OFF` 와 구분 없이 끄기를 쏜다. **S3 만 배포되고 S4 가 같은
-                    # 브랜치에서 안 이어지면, 규칙 구간이 실제로는 5분마다 끄기 명령을
-                    # 받는다.** S4 가 `run.kind is RULE` 분기를 여기(또는 `_fire` 앞)에
-                    # 끼워 조건을 판정하고 값을 내는 순간 이 문단은 지워도 된다 — 그전까지는
-                    # 이 usecase 를 단독으로 배포하지 않는다.
-                    setpoint_c = run.setpoint_c if run is not None else None
+                    # `None` 이면 꺼짐 구간이고 그것도 쏠 값이다. 값 자체는 5의 모드 게이트
+                    # **뒤**에 정한다 — 규칙 판정은 값싼 계산이 아니라서 AUTO 가 아닌 존까지
+                    # 실온을 읽을 이유가 없다(정본 문서 §4 의사코드와 같은 순서).
 
                     # 5 자동으로 도는 존인가. 지시가 하나도 없는 존의 답은 AUTO 다.
                     effective = self.zone_operation_mode_repository.find_effective(zone_id=zone.id, now=now)
@@ -268,6 +295,34 @@ class DispatchZoneScheduleUsecase:
                             mode=mode.value,
                         )
                         continue
+
+                    # 5.5 규칙 구간(S4)이면 지금 실온으로 조건을 판정한다 — 존 목록(#3)과
+                    # 같은 함수를 쓴다. 그렇지 않으면 지금까지처럼 전환점의 값을 그대로 쓴다.
+                    if run is not None and run.kind is ScheduleKind.RULE:
+                        if temperatures is None:
+                            readings = self.zone_reading_queries.find_latest_readings_by_store(store.id)
+                            temperatures = self.zone_temperature_service.temperatures_by_zone(readings, now)
+                        temperature_c = temperatures.get(zone.id)
+                        judgement = self.rule_judgement_service.judge(run.rule, temperature_c)
+                        if judgement.state is RuleJudgementState.NO_READING:
+                            rule_no_reading += 1
+                            continue
+                        if judgement.state is RuleJudgementState.IDLE:
+                            # 직전 결정을 유지한다 — 아무것도 안 쏜다(정본 문서 동작 원칙 2).
+                            continue
+                        setpoint_c = judgement.setpoint_c
+                        self._observe(
+                            "zone_rule_fired",
+                            "규칙 조건이 걸려 값을 다시 쏜다",
+                            store_id=str(store.id),
+                            zone_id=str(zone.id),
+                            temperature_c=temperature_c,
+                            rule_id=judgement.rule_id,
+                            setpoint_c=setpoint_c,
+                        )
+                    else:
+                        setpoint_c = run.setpoint_c if run is not None else None
+
                     zones_dispatched += 1
 
                     # 6 그 존의 에어컨 전부에 같은 값을 내보낸다.
@@ -293,6 +348,7 @@ class DispatchZoneScheduleUsecase:
             zones_examined=zones_examined,
             zones_dispatched=zones_dispatched,
             zones_skipped_manual=zones_skipped_manual,
+            rule_no_reading=rule_no_reading,
             commands_published=published,
             commands_failed=failed,
             aircons_unreachable=unreachable,
