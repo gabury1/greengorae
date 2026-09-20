@@ -46,6 +46,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_
 )
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 
 from tests.integration.conftest import DB_URL, make_integration_engine
 
@@ -264,6 +265,58 @@ def test_create_then_find_all_round_trips_every_field(engine):
         (1, time(14, 30), None),
         (6, time(10, 0), 23),
     ]
+
+
+def test_a_rule_switch_round_trips_as_rule_not_off(engine):
+    """S3 — `RULE` 행이 `find_all` 에서도 `RULE` 로 돌아온다. **C3-b 핵심 회귀.**
+
+    `RULE` 도 `setpoint_c IS NULL` 이라, 복원 매핑이 `row["kind"]` 를 안 읽고 옛 S1 방식
+    (`setpoint_c` 의 널 여부에서 계산)으로 되돌아가면 이 행은 조용히 `OFF` 로 복원된다.
+    그러면 같은 행을 존 목록(`kind` 를 DB 컬럼에서 직접 읽는 별도 조회 경로, S2)은
+    `RULE` 이라 답하고 시간표 조회(`GetZoneScheduleUsecase` → 이 저장소)는 `OFF` 라고
+    답해 화면이 서로 다른 이야기를 듣는다. `rule` 값 자체가 손실 없이 돌아오는지도
+    함께 잰다 — 조건 목록이 깎이면 발사기(S4)가 존재하지 않는 규칙을 판정하게 된다.
+    """
+    repo = _repo(engine)
+    rule = ZoneScheduleRule.model_validate(
+        {
+            "rules": [
+                {
+                    "id": "high-temp",
+                    "comparison": "AT_LEAST",
+                    "threshold_c": 25,
+                    "action": "SETPOINT",
+                    "setpoint_c": 23,
+                },
+                {
+                    "id": "low-temp",
+                    "comparison": "AT_MOST",
+                    "threshold_c": 22,
+                    "action": "OFF",
+                    "setpoint_c": None,
+                },
+            ]
+        }
+    )
+    switch = ZoneSchedule(
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(23, 0),
+        kind=ScheduleKind.RULE,
+        setpoint_c=None,
+        rule=rule,
+    )
+
+    repo.create(store_id=STORE_ID, zone_id=ZONE_ID, schedule=switch)
+    listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+
+    assert len(listed) == 1
+    restored = listed[0]
+    assert restored.kind is ScheduleKind.RULE, (
+        f"RULE 행이 {restored.kind} 로 복원됐다 — 존 목록과 시간표 조회가 서로 다른 종류를 답한다"
+    )
+    assert restored.setpoint_c is None
+    assert restored.rule == rule
 
 
 def test_the_returned_entity_comes_from_the_stored_row(engine):
