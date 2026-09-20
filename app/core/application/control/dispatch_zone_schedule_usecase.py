@@ -141,7 +141,14 @@ class ZoneScheduleDispatchResult(BaseModel):
     zones_skipped_manual: int
     # 규칙 구간(`kind=RULE`)인데 실온을 몰라(`RuleJudgementState.NO_READING`) 판정을 못
     # 하고 건너뛴 존의 수. `zones_dispatched` 에는 안 든다 — 아무것도 못 쐈다(S4).
-    rule_no_reading: int = 0
+    #
+    # ⚠️ **기본값을 안 둔다.** 형제 여섯(`zones_examined`·`zones_dispatched`·
+    # `zones_skipped_manual`·`commands_published`·`commands_failed`·
+    # `aircons_unreachable`)이 전부 필수이므로 이 칸만 "안 채워도 통과"가 되면, 이 칸을
+    # 빠뜨린 채 만든 결과가 조용히 0으로 지어져 그 빠뜨림이 pydantic 검증을 안 거친다
+    # (2026-09-21 검수 실측 — early-return 자리 하나가 실제로 이 칸을 빠뜨렸는데 기본값이
+    # 가려 줬다).
+    rule_no_reading: int
     # 허브로 내보낸 명령 수. **허브에 보냈다는 뜻이지 에어컨이 그렇게 됐다는 뜻이 아니다.**
     commands_published: int
     # 발행이 실패해 원장에 FAILED 로 확정한 명령 수.
@@ -230,6 +237,7 @@ class DispatchZoneScheduleUsecase:
                 zones_examined=0,
                 zones_dispatched=0,
                 zones_skipped_manual=0,
+                rule_no_reading=0,
                 commands_published=0,
                 commands_failed=0,
                 aircons_unreachable=0,

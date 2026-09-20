@@ -37,6 +37,9 @@ def _result() -> ZoneScheduleDispatchResult:
         zones_examined=1,
         zones_dispatched=1,
         zones_skipped_manual=0,
+        # 0이 아닌 값을 먹인다 — 기본값(옛 `= 0`)이 있던 시절에는 이 칸을 안 채워도 통과했고,
+        # 그래서 이 칸이 로그 payload 로 실제로 실리는지를 못 잤다(2번 검수).
+        rule_no_reading=2,
         commands_published=1,
         commands_failed=0,
         aircons_unreachable=0,
@@ -96,6 +99,9 @@ class TestDelegation:
         payloads = [r._obs["payload"] for r in caplog.records if hasattr(r, "_obs")]
         assert payloads[-1]["commands_published"] == 1
         assert payloads[-1]["tick_at"] == TICK_AT.isoformat()
+        # `rule_no_reading` 을 지키는 그물 — 기본값이 없어진 뒤에도 이 칸이 실제로 로그
+        # payload 까지 실리는지 잰다(2번 검수, `_result()` 의 NOTE).
+        assert payloads[-1]["rule_no_reading"] == 2
 
 
 class TestLoopSurvives:
