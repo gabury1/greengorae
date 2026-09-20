@@ -97,6 +97,7 @@ def test_매장과_시각을_안_싣는다():
         "temperature_c",
         "setpoint_c",
         "next_switch_at",
+        "schedule_kind",
     }
 
 

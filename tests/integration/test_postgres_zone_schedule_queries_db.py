@@ -192,3 +192,32 @@ def test_남의_매장_존은_안_나온다(engine):
     runs = _runs(engine, at=time(18, 0))
 
     assert runs == {}
+
+
+# ---------------------------------------------------------------------------
+# kind — S2: `find_runs_by_store` 가 `setpoint_c` 뿐 아니라 저장된 `kind` 도 낸다
+# ---------------------------------------------------------------------------
+
+
+def _kinds(engine, *, iso_weekday: int = MONDAY, at: time) -> dict[UUID, str]:
+    views = PostgresZoneScheduleQueries(sessionmaker(engine)).find_runs_by_store(
+        store_id=STORE_ID, iso_weekday=iso_weekday, at=at
+    )
+    return {view.zone_id: view.kind.value for view in views}
+
+
+def test_지금_구간의_kind가_저장값_그대로_나온다(engine):
+    """`setpoint_c` 에서 계산하지 않는다 — 저장된 `kind` 칼럼을 그대로 집는다."""
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+    _switch(engine, HALL_ID, MONDAY, time(22, 0), None)
+
+    assert _kinds(engine, at=time(12, 0))[HALL_ID] == "SETPOINT"
+    assert _kinds(engine, at=time(23, 0))[HALL_ID] == "OFF"
+
+
+def test_지금_구간이_없는_존의_kind는_OFF다(engine):
+    """그 요일의 앞선 전환점이 아예 없는 존 — 답이 없는 것도 "지금은 꺼짐" 과 같은 뜻이다."""
+    # HALL_ID 는 09:00 부터만 켜진다 — 그 전 시각에는 앞선 전환점이 없다.
+    _switch(engine, HALL_ID, MONDAY, time(9, 0), 26)
+
+    assert _kinds(engine, at=time(7, 0))[HALL_ID] == "OFF"

@@ -370,6 +370,9 @@ def test_wire_mobile_list_zones(wire_app, client):
                     temperature_c=24.5,
                     setpoint_c=26,
                     next_switch_at=time(22, 0),
+                    # 기본값(`OFF`)이 아닌 값을 먹인다 — 그래야 이 칸이 실제로 접혀 나오는지
+                    # 못 잰다는 사고를 피한다(`unassigned_aircon_count` 와 같은 근거).
+                    schedule_kind=ScheduleKind.SETPOINT,
                 )
             ],
             # 0 이 아닌 값을 먹인다 — 기본값 그대로면 이 칸이 실제로 접혀 나오는지 못 잰다.

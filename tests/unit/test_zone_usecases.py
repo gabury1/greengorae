@@ -43,6 +43,7 @@ from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
@@ -172,6 +173,9 @@ class FakeZoneScheduleQueries(ZoneScheduleQueries):
             views.append(
                 ZoneScheduleRunView(
                     zone_id=zone.id,
+                    # 답이 없는 존(`run is None`)도 `OFF` 다 — 실물 구현
+                    # (`PostgresZoneScheduleQueries.find_runs_by_store`)과 같은 기본값이다.
+                    kind=run.kind if run is not None else ScheduleKind.OFF,
                     setpoint_c=run.setpoint_c if run is not None else None,
                     next_switch_at=upcoming.at if upcoming is not None else None,
                 )
@@ -777,6 +781,59 @@ def test_점주_앱_한_줄이_설정값과_다음_전환을_싣고_대시보드
     dumped = listed.items[0].model_dump()
     assert "setpoint_c" not in dumped
     assert "next_switch_at" not in dumped
+
+
+# ---------------------------------------------------------------------------
+# schedule_kind — S2: 존 목록이 "지금 도는 구간의 종류" 를 낸다
+# ---------------------------------------------------------------------------
+
+
+def test_지금_도는_구간이_설정온도면_schedule_kind가_SETPOINT다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.schedule_kind is ScheduleKind.SETPOINT
+
+
+def test_지금_도는_구간이_꺼짐이면_schedule_kind가_OFF다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(12, 0), None),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    # NOW(UTC 09:00)는 KST 18:00 이라 위 12:00 끄기 전환점이 지금 구간이다.
+    assert item.schedule_kind is ScheduleKind.OFF
+
+
+def test_시간표가_빈_존의_schedule_kind는_OFF다(world, store_id):
+    """시간표가 아직 없는 존도 "지금은 꺼짐" 과 같은 뜻이다 — 답이 없는 존은 줄이 안 선다."""
+    _open_zone(world, store_id)
+
+    item = _list(world, store_id).items[0]
+
+    assert item.schedule_kind is ScheduleKind.OFF
+
+
+def test_점주_앱_한_줄이_schedule_kind를_싣고_대시보드_한_줄은_안_싣는다(world, store_id):
+    """새 칸도 모바일 갈래에만 나간다 — 대시보드 응답 모양은 이 작업으로 안 바뀐다."""
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+    ]
+
+    listed = _list(world, store_id)
+    folded = MobileZoneListResult.of(listed)
+
+    assert folded.items[0].schedule_kind is ScheduleKind.SETPOINT
+    dumped = listed.items[0].model_dump()
+    assert "schedule_kind" not in dumped
 
 
 # 구역에 안 걸린 에어컨 대수 — 목록 봉투가 *"구역에 없는 에어컨 2대"* 한 줄을 든다.

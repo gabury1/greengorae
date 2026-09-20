@@ -867,6 +867,9 @@ def test_wire_dashboard_list_zones(wire_app, client):
                     temperature_c=24.5,
                     setpoint_c=26,
                     next_switch_at=time(22, 0),
+                    # 기본값(`OFF`)이 아닌 값을 먹인다 — 그래야 아래 `not in` 이 "애초에
+                    # 안 실은" 것과 "실었는데 빠뜨렸다" 를 못 가르는 사고를 피한다.
+                    schedule_kind=ScheduleKind.SETPOINT,
                 )
             ]
         ),
@@ -878,6 +881,7 @@ def test_wire_dashboard_list_zones(wire_app, client):
     assert "temperature_c" not in response.text
     assert "setpoint_c" not in response.text
     assert "next_switch_at" not in response.text
+    assert "schedule_kind" not in response.text
 
 
 def test_wire_dashboard_create_zone(wire_app, client):

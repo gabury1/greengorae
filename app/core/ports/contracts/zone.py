@@ -28,6 +28,7 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.zone import Zone
 
 
@@ -77,7 +78,7 @@ class ZoneWithModeView(BaseModel):
 
 
 class ZoneScheduleRunView(BaseModel):
-    """존 하나 + **지금 도는 구간의 설정 온도**, 그리고 그 요일에 올 다음 전환 시각.
+    """존 하나 + **지금 도는 구간의 종류·설정 온도**, 그리고 그 요일에 올 다음 전환 시각.
 
     점주 앱 존 목록 한 줄의 아래 두 줄이 이 모양이다 — *"지금 26℃로 돌고 있어요 / 오후
     10시에 꺼져요"*. `ZoneWithModeView` 와 같은 자리·같은 근거로 `Zone` 엔티티를 안 싣는다:
@@ -94,6 +95,13 @@ class ZoneScheduleRunView(BaseModel):
     """
 
     zone_id: UUID
+
+    # 지금 도는 구간의 종류(S2). **답이 없는 존(그 요일에 전환점이 아예 없는 존)도 `OFF`
+    # 다** — "지금은 냉방을 안 하는 구간" 이라는 뜻이 전환점의 부재와 끄기 전환점 둘 다에서
+    # 같으므로, 구현(`PostgresZoneScheduleQueries.find_runs_by_store`)이 그 자리를 `OFF` 로
+    # 채운다. 늘 채워진 값이라 `Optional` 이 아니다 — `setpoint_c`·`next_switch_at` 과
+    # 달리 "모른다" 라는 상태가 없다.
+    kind: ScheduleKind
 
     # 지금 도는 구간의 설정 온도(℃). **`None` 은 "지금은 냉방을 안 하는 구간"** 이다 —
     # 그 요일의 앞선 전환점이 아예 없거나(각 요일은 00:00 에 꺼진 상태로 시작한다) 앞선
