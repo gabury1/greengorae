@@ -253,9 +253,19 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         """엔티티의 `rule` 값객체를 jsonb 에 실을 평 dict 로 편다.
 
         `JSONB(none_as_null=True)` 컬럼은 파이썬 dict 나 `None` 을 받는다 — pydantic
-        모델 인스턴스를 그대로 넘기면 드라이버가 못 직렬화한다. `mode="json"` 으로
-        덤프해야 중첩 enum(`RuleComparison`·`RuleAction`)이 문자열로 나간다(기본
-        `model_dump()` 는 enum 멤버 객체를 그대로 남긴다).
+        모델 인스턴스를 그대로 넘기면 드라이버가 못 직렬화한다.
+
+        `mode="json"` 을 쓰는 것은 기본 `model_dump()` 가 중첩 enum(`RuleComparison`·
+        `RuleAction`) 자리에 **enum 멤버 객체**를 남기기 때문이다 — 다만 (정정, S5 검수
+        5번, 2026-09-21) 그 값이 드라이버를 "터뜨린다" 는 옛 표현은 과장이었다.
+        `RuleComparison`·`RuleAction` 이 `StrEnum` 이라 멤버 자체가 `str` 서브클래스라서,
+        기본 덤프로 바꿔도(`schedule.rule.model_dump()`) 전량 초록인 것이 실측됐다 —
+        `json.dumps` 도 psycopg 의 jsonb 바인딩도 `str` 서브클래스를 그냥 문자열로 받는다.
+        **그래도 `mode="json"` 을 쓰는 이유는 조건이 하나 걸려서다**: 두 enum 이 언젠가
+        `StrEnum` 이 아니게 되는 날(예: 값이 문자열이 아닌 enum 으로 바뀌거나 plain
+        `Enum` 으로 되돌아가는 날) 기본 덤프는 그 순간부터 다시 깨진다 — `mode="json"`
+        은 그 전제가 깨져도 안전한 쪽이라 미리 골라 둔 것이지, 지금 당장 안 쓰면 터지는
+        것이 아니다.
         """
         return None if schedule.rule is None else schedule.rule.model_dump(mode="json")
 

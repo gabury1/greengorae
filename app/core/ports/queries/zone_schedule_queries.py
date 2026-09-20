@@ -38,13 +38,21 @@ from app.core.ports.contracts.zone import ZoneScheduleRunView
 @runtime_checkable
 class ZoneScheduleQueries(Protocol):
     def find_runs_by_store(self, *, store_id: UUID, iso_weekday: int, at: time) -> list[ZoneScheduleRunView]:
-        """그 매장 존들의 `(iso_weekday, at)` 좌표 기준 지금 구간 + 다음 전환 시각.
+        """그 매장 존들의 `(iso_weekday, at)` 좌표 기준 지금 구간(`kind`·`setpoint_c`·
+        `rule`) + 다음 전환 시각(`next_switch_at`).
+
+        ⚠️ (정정, S5 — 옛 docstring은 "두 칸"만 말했다) `ZoneScheduleRunView` 가 내는 것은
+        오늘 **네 칸**이다 — `kind`·`setpoint_c`·`next_switch_at`·`rule`(S3·S4, 정본 문서
+        §2 #3). 아래 "빈 존" 판정은 그중 `setpoint_c`·`next_switch_at` 두 칸만 본다 —
+        `kind` 는 답이 없어도 `OFF` 로 채워지므로(포트 계약, 필드 주석) 이 판정에서 `None`
+        여부를 가르는 축이 아니다.
 
         **전환점이 주어다.** 형제 `ZoneModeQueries.find_modes_by_store` 는 존을 주어로
         삼아 지시가 없는 존도 목록에 세우지만, 여기는 그럴 이유가 없다 — 시간표가 빈 존의
-        답은 *"지금 꺼짐 · 다음 전환 없음"* 이고 그것이 두 칸 모두 `None` 인 줄과 글자
-        하나까지 같다. 그래서 **둘 중 하나라도 답이 있는 존만** 나오고, 부르는 쪽은 없는
-        존을 두 `None` 으로 읽는다. 이 계약 덕에 구현이 존 목록을 한 번 더 읽지 않는다.
+        답은 *"지금 꺼짐 · 다음 전환 없음"* 이고 그것이 `setpoint_c`·`next_switch_at` 두
+        칸 모두 `None` 인 줄과 글자 하나까지 같다. 그래서 **둘 중 하나라도 답이 있는 존만**
+        나오고, 부르는 쪽은 없는 존을 두 `None`(과 `kind=OFF`·`rule=None`)으로 읽는다. 이
+        계약 덕에 구현이 존 목록을 한 번 더 읽지 않는다.
 
         **경계 두 개가 서로 다르다.** 지금 구간은 `at` 과 **같은 시각을 포함**하고
         (`at <= ?`), 다음 전환은 **포함하지 않는다**(`at > ?`). 도메인 서비스가 가른 그

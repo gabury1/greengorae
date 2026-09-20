@@ -10,8 +10,10 @@
   가리키는 FK 가 없고(이력은 좌표를 FK 가 아니라 값으로 복사한다), 좌표가 곧 신원이라
   채번한 id 를 두면 그 유일성을 UNIQUE 로 한 벌 더 걸어야 한다. `DeviceRow` 가 같은
   모양이다(그쪽은 MAC).
-- **`setpoint_c IS NULL` 이 곧 "끄기" 다** — 별도 플래그 컬럼을 두지 않는다. 그래서 아래
-  온도 CHECK 가 `IS NULL OR` 로 시작한다: NULL 까지 범위로 재면 "끄기" 를 적을 값이 사라진다.
+- **`setpoint_c IS NULL` 은 "끄기 또는 규칙" 이다 — 더 이상 "끄기" 와 동의어가 아니다**
+  (S3 정정, 2026-09-21). `OFF`·`RULE` 둘 다 이 칸을 비운다. 아래 온도 CHECK 가 여전히
+  `IS NULL OR` 로 시작하는 이유는 그대로다 — NULL 까지 범위로 재면 두 값 다 적을 수
+  없어진다. **어느 쪽인지는 `setpoint_c` 가 아니라 `kind` 가 가른다** — 바로 아랫줄.
 - **`kind` 는 `setpoint_c`·`rule` 이 못 가르는 것을 명시로 적는 칸이다**(NOT NULL).
   `SETPOINT`·`OFF`·`RULE` 세 값이고(S3), 도메인 `ZoneSchedule.kind` 가 이제 독립 필드다 —
   `RULE` 도 `setpoint_c IS NULL` 이라 그 값 하나로는 `OFF` 와 못 가른다.
@@ -124,8 +126,9 @@ class ZoneScheduleRow(Base):
             name="ck_zone_schedules_memo_length",
         ),
         # 멤버십 — 어휘에 값이 늘면 `_sql_values` 가 이 목록을 자동으로 늘린다(형제 다섯
-        # ORM 과 같은 관행). `RULE` 이 `ScheduleKind` 에 더해지는 날 이 CHECK 는 손대지
-        # 않아도 세 값을 받는다 — 손대야 하는 것은 아래 짝 CHECK 쪽이다.
+        # ORM 과 같은 관행). `RULE` 은 이미 `ScheduleKind` 의 멤버다(S3, `20260921_0001`) —
+        # 그 값이 더해질 때 이 CHECK 는 손대지 않고도 세 값을 받았다. 손대야 했던 것은
+        # 아래 짝 CHECK 쪽이다.
         CheckConstraint(f"kind IN ({_sql_values(ScheduleKind)})", name="ck_zone_schedules_kind"),
         # 짝 — `kind` 와 `setpoint_c`·`rule` 의 **관계**를 재는 것이라 멤버십과 다른
         # 조건이고, `_sql_values` 로 못 조립한다(S3 — 세 갈래로 늘어났다. 정본은 설계 문서
@@ -139,8 +142,13 @@ class ZoneScheduleRow(Base):
         # `rule` 의 모양 — 조건 1~2개, 비교·행동 멤버십·기준값·행동·값 칸이 규칙을 지키는지
         # jsonpath 로 잰다. NULL 은 통과다(`kind != RULE` 인 행). 실측(2026-09-20 최초,
         # `action` 멤버십은 2026-09-21 추가 — 둘 다 로컬 PostgreSQL 17)으로 검증된 식을
-        # 그대로 쓴다 — 도메인만 잡는 것은 셋(문서 §3): `threshold_c` 소수,
-        # 하한(AT_MOST) ≥ 상한(AT_LEAST) 역전, 조건 키 누락은 이 CHECK 가 못 잡는다.
+        # 그대로 쓴다 — ⚠️ **도메인만 잡는 것은 셋이 아니라 열하나다**(S5 검수 4번
+        # 재실측, 2026-09-21). `threshold_c` 소수·하한(AT_MOST) ≥ 상한(AT_LEAST) 역전·
+        # 조건 키 누락 외에도 `AT_LEAST`/`AT_MOST` 각 둘·`id` 빈 문자열·`id` 중복·조건
+        # 안의 모르는 키·`setpoint_c` 소수·`id` 가 문자열이 아님·`rules` 원소가 객체가
+        # 아님을 이 CHECK 가 못 잡는다 — 전부 도메인(`ZoneScheduleRule`·`RuleCondition`)
+        # 의 몫이다. 목록의 정본은 `tests/integration/test_zone_schedules_migration_db.py`
+        # 의 `test_rule_shape_lets_the_eleven_domain_only_cases_through`.
         # 온도 상수(18·30)는 이 파일이 이미 든 `MIN/MAX_SETPOINT_C` 에서 조립한다 — 규칙
         # 조건의 `setpoint_c` 도 같은 사람이 고르는 값의 상식 범위라서다.
         #
