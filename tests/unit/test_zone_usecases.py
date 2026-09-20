@@ -50,6 +50,7 @@ from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_service import ZoneService
+from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.contracts.zone import (
     ZoneScheduleRunView,
@@ -75,6 +76,7 @@ ADMIN = DashboardSession(
 )
 # 판정은 포트를 안 드는 도메인 서비스다 — 창구도 대역도 같은 인스턴스를 쓴다.
 ZONE_MODE_SERVICE = ZoneModeService()
+ZONE_TEMPERATURE_SERVICE = ZoneTemperatureService()
 
 NOW = datetime(2026, 8, 14, 9, 0, 0, tzinfo=timezone.utc)
 LATER = datetime(2026, 8, 14, 10, 0, 0, tzinfo=timezone.utc)
@@ -294,6 +296,7 @@ def _list(world, store_id, *, now=NOW):
         world["store_queries"],
         world["schedule_queries"],
         ZONE_MODE_SERVICE,
+        ZONE_TEMPERATURE_SERVICE,
         clock=lambda: now,
     ).execute(store_id)
 

@@ -16,22 +16,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.common.clock import to_kst, utc_now
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
-from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
-from app.core.ports.contracts.store import StoreAirconSnapshotView
+from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.zone import ZoneScheduleRunView, ZoneWithModeView
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
 from app.core.ports.queries.zone_schedule_queries import ZoneScheduleQueries
-
-
-# 대표 온도를 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
-# 남긴다 — 더 내면 화면에 `24.333333` 이 뜨고, 덜 내면 존 사이 차이가 뭉개진다.
-TEMPERATURE_DECIMALS = 1
 
 
 class ZoneModeBadgeResult(BaseModel):
@@ -278,6 +272,7 @@ class ListZonesUsecase:
         store_queries: StoreQueries,
         zone_schedule_queries: ZoneScheduleQueries,
         zone_mode_service: ZoneModeService,
+        zone_temperature_service: ZoneTemperatureService,
         clock: Callable[[], datetime] = utc_now,
     ):
         # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
@@ -300,6 +295,11 @@ class ListZonesUsecase:
         self.zone_schedule_queries = zone_schedule_queries
         # 판정도 함께 받는다 — 조회에 없는 존의 배지를 그 판정에게 물어 받는다(`_badge`).
         self.zone_mode_service = zone_mode_service
+        # 존 대표 온도 판정 — 예전엔 이 파일의 비공개 메서드였다. 도메인 서비스로
+        # 승격한 것은 발사기(`DispatchZoneScheduleUsecase`)의 규칙 판정이 같은 계산을
+        # 써야 해서다(`ZoneTemperatureService` 모듈 docstring) — 두 벌이면 화면과 실제가
+        # 갈린다.
+        self.zone_temperature_service = zone_temperature_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
         self.clock = clock
 
@@ -351,7 +351,7 @@ class ListZonesUsecase:
         # 이 목록을 **여기서 한 번** 읽는다 — 대표 온도와 미배정 대수가 같은 재료를 쓰므로
         # 각자 읽게 두면 같은 화면을 그리는 데 문장이 둘이 된다.
         snapshots = self.store_queries.list_store_aircon_snapshots(str(store_id))
-        temperatures = self._temperatures(snapshots, now)
+        temperatures = self.zone_temperature_service.temperatures_by_zone(snapshots, now)
         runs = self._runs(store_id, now)
         items: list[ZoneListItemResult] = []
         for view in views:
@@ -377,32 +377,6 @@ class ListZonesUsecase:
             # `_temperatures` 에 얹으면 그 함수가 두 가지를 돌려주게 된다.
             unassigned_aircon_count=sum(1 for snapshot in snapshots if snapshot.zone_id is None),
         )
-
-    def _temperatures(self, snapshots: list[StoreAirconSnapshotView], now: datetime) -> dict[UUID, float]:
-        """존별 대표 온도 — 이미 읽어 둔 매장 에어컨 리딩을 존 축으로 접는다.
-
-        본문에 두지 않고 갈라 둔 것은 `execute` 의 조립 식이 읽히지 않게 되기 때문이다.
-        조회를 안 내고 **읽은 것을 받는** 것은 미배정 대수가 같은 목록을 쓰기 때문이다.
-        잴 값이 하나도 없는 존은 **키가 아예 없다** — 부르는 쪽이 `get` 으로 `None` 을 받아
-        그 자리를 비운다. 여기서 `None` 을 담으면 "0대"와 "평균 미상"이 같은 모양이 된다.
-        """
-        readings: dict[UUID, list[float]] = {}
-        for snapshot in snapshots:
-            # 미배정 에어컨(`zone_id` 없음)과 온도가 없는 에어컨은 셈에서 빠진다.
-            if snapshot.zone_id is None or snapshot.latest_temperature_c is None:
-                continue
-            # 오래된 리딩은 빼고 센다 — 임계의 정본은 도메인이고(`SensorReading.STALE_AFTER`),
-            # 판정 시각은 `execute` 가 쥔 것을 그대로 받는다. 여기서 다시 읽으면 배지와
-            # 온도가 한 목록 안에서 다른 시각을 본다.
-            if SensorReading.judge_stale(
-                snapshot.latest_sensor_seen_at, now, stale_after=SensorReading.STALE_AFTER
-            ):
-                continue
-            readings.setdefault(UUID(snapshot.zone_id), []).append(snapshot.latest_temperature_c)
-        return {
-            zone_id: round(sum(values) / len(values), TEMPERATURE_DECIMALS)
-            for zone_id, values in readings.items()
-        }
 
     def _runs(self, store_id: UUID, now: datetime) -> dict[UUID, ZoneScheduleRunView]:
         """존별 지금 구간 — 매장 시간표를 한 번 읽어 존 축으로 접는다. KST 로 접는 자리다.
