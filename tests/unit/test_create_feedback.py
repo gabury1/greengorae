@@ -32,11 +32,14 @@ from app.core.application.feedback.create_feedback_usecase import (
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.ports.repositories.zone_schedule_change_repository import FEEDBACK_CAUSES
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
@@ -558,6 +561,24 @@ def _weekday_schedules(open_c: int | None = 23) -> list[ZoneSchedule]:
     ]
 
 
+def _rule_switch(at: time, rule: ZoneScheduleRule, *, iso_weekday: int = TODAY) -> ZoneSchedule:
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, rule=rule)
+
+
+# 상한 25 이상 → 23도. S4 C6 의 RULE_RUN 테스트가 쓴다.
+SAMPLE_RULE = ZoneScheduleRule(
+    rules=[
+        RuleCondition(
+            id="high-temp",
+            comparison=RuleComparison.AT_LEAST,
+            threshold_c=25,
+            action=RuleAction.SETPOINT,
+            setpoint_c=23,
+        )
+    ]
+)
+
+
 def _known_zone() -> FakeZoneLookup:
     return FakeZoneLookup({ZONE_ID: UUID(STORE_ID)})
 
@@ -937,6 +958,93 @@ def test_a_zone_with_no_schedule_at_all_is_an_off_run():
     assert result.schedule.outcome == "OFF_RUN"
 
 
+# ---------------------------------------------------------------------------
+# RULE_RUN — S4 C6: 규칙 구간에서 누르면 접수만 하고 규칙 값은 안 건드린다(9/18 회의)
+# ---------------------------------------------------------------------------
+
+
+def test_규칙_구간에서_누르면_RULE_RUN이고_시간표를_안_건드린다():
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(
+        [
+            _rule_switch(OPEN_AT, SAMPLE_RULE),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+        ]
+    )
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(repository, _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "RULE_RUN"
+    assert result.schedule.setpoint_c is None
+    assert result.schedule.group_id is None
+    assert result.schedule.effective_until is None
+    assert result.schedule.interrupted_by_off_run is False
+    # 접수는 그대로 간다 — OFF_RUN 과 같은 원칙이다.
+    assert repository.recorded.zone_id == ZONE_ID
+    # 규칙 값은 건드리지 않는다 — 시간표에도 이력에도 아무 행이 안 남는다.
+    assert schedules.writes == []
+    assert changes.recorded == []
+
+
+def test_규칙_전환점을_만나면_민_구간이_거기서_끊기고_interrupted_by_off_run은_거짓이다():
+    """규칙 구간에는 규칙만 말한다(동작 원칙 1) — 피드백이 규칙 전환점을 밀지 않는다.
+
+    16:00 이 규칙이면 그 앞(07:00~16:00)만 밀리고, `interrupted_by_off_run` 은 **꺼짐**
+    전용 신호다 — 규칙으로 멈춘 것을 꺼짐으로 잘못 알리면 화면이 없는 정전을 말한다.
+    """
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            _rule_switch(time(16, 0), SAMPLE_RULE),
+        ]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.effective_until == time(16, 0)
+    assert result.schedule.interrupted_by_off_run is False
+
+
+def test_규칙_구간_피드백은_앱_문구와_같은_뜻의_outcome을_낸다():
+    """문서 §2 #4 — `outcome` 문자열 자체가 앱이 읽는 계약이다."""
+    schedules = FakeZoneScheduleRepository([_rule_switch(OPEN_AT, SAMPLE_RULE)])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "RULE_RUN"
+
+
+def test_락_안에서_규칙으로_바뀌면_사실에_맞는_문구로_거절한다():
+    """계획할 때는 설정 온도였는데, 락을 잡아 보니 그 사이 규칙으로 바뀌었다.
+
+    옛 문구("이 구간이 꺼져")는 이 경우에 거짓말이다 — 규칙 구간은 꺼진 게 아니다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    schedules.on_lock = _become_rule(schedules, at=OPEN_AT)
+    changes = FakeZoneScheduleChangeRepository()
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED
+    assert "규칙" in exc_info.value.detail
+    assert "꺼져" not in exc_info.value.detail
+    assert schedules.writes == []
+    assert changes.recorded == []
+
+
 @pytest.mark.parametrize(
     ("feedback_type", "edge_c", "expected_code"),
     [
@@ -1140,6 +1248,19 @@ def _operator_edit(schedules: FakeZoneScheduleRepository, *, at: time, setpoint_
         for index, schedule in enumerate(schedules.schedules):
             if (schedule.iso_weekday, schedule.at) == (TODAY, at):
                 schedules.schedules[index] = _with(schedule, setpoint_c=setpoint_c)
+                return
+        raise AssertionError("고칠 전환점이 없다 — 세상이 시험이 세운 모양과 다르다")
+
+    return edit
+
+
+def _become_rule(schedules: FakeZoneScheduleRepository, *, at: time):
+    """존 락을 잡는 순간, 그 좌표가 규칙 구간으로 바뀌어 있는 운영자 저장(S4 C6)."""
+
+    def edit() -> None:
+        for index, schedule in enumerate(schedules.schedules):
+            if (schedule.iso_weekday, schedule.at) == (TODAY, at):
+                schedules.schedules[index] = _with(schedule, setpoint_c=None, rule=SAMPLE_RULE)
                 return
         raise AssertionError("고칠 전환점이 없다 — 세상이 시험이 세운 모양과 다르다")
 

@@ -14,10 +14,13 @@
   아니면 전무이고, 그 전부가 한 묶음(`group_id`)이다. 거절된 누름은 아무 행도 안 남긴다.
 - ⚠️ 꺼진 구간에서 누르면 전환점을 안 찍는다. 그 판정이 제일 먼저다 — 안 하면 영업이
   끝난 시각의 누름이 꺼져 있어야 할 시간에 에어컨을 켠다. 그때는 접수만 하고 `OFF_RUN` 이다.
+- ⚠️ **규칙 구간(`kind=RULE`, S4)에서 누르면 규칙 값을 안 건드린다**(9/18 회의 결정) —
+  접수만 하고 `RULE_RUN` 이다. 규칙은 조건이 맡는 구간이라 ±1℃ 절대 조정이라는 개념이
+  안 선다.
 - ⚠️ 무엇을 얼마로 바꿀지는 존 락 뒤에서 정한다. 어느 좌표를 건드릴지는 `with` 앞에서
   고르지만, 값을 락 앞에서 재면 그 사이 남이 저장한 것을 절대값으로 덮는다.
-- 끄기(`setpoint_c is None`) 전환점은 건너뛴다 — 밀 값이 없고, 밀면 안 켜는 시간대에
-  온도가 선다.
+- 끄기·규칙(`setpoint_c is None`) 전환점은 건너뛴다 — 밀 값이 없고, 밀면 안 켜는
+  시간대에 온도가 서거나 규칙이 낸 값을 사람이 덮어쓴다.
 - 연속 입력 제한은 **첫 쓰기에서 한 번만** 잰다. 뒤 좌표에서 다시 재면 이 트랜잭션이 방금
   남긴 이력을 자기가 읽어 제 누름을 연타로 거절한다. 그 제한이 세는 것은 **사장님이 누른
   계열의 조정**뿐이다(2026-09-16) — 운영자가 대시보드로 고친 직후의 누름은 통과한다.
@@ -56,6 +59,16 @@ from app.core.ports.unit_of_work import UnitOfWork
 logger = logging.getLogger(__name__)
 
 
+def _no_value_reason(kind: ScheduleKind) -> str:
+    """락 안에서 `current_c is None` 이 된 이유를 사실대로 말한다(S4).
+
+    옛 문구는 모든 원인을 "꺼져"로 뭉뚱그렸는데, 계획 뒤·락 앞 사이에 누가 그 구간을
+    규칙으로 바꾼 경우는 꺼진 것이 아니다 — 규칙 구간은 실온이 조건에 안 걸렸을 뿐
+    냉방이 도는 상태일 수도 있다.
+    """
+    return "규칙 구간이 되어" if kind is ScheduleKind.RULE else "이 구간이 꺼져"
+
+
 class ScheduleAdjustResult(BaseModel):
     """접수한 피드백이 시간표에 무엇을 했나 — 응답에 함께 실린다.
 
@@ -74,24 +87,30 @@ class ScheduleAdjustResult(BaseModel):
 
     # APPLIED = 누른 시각부터 그 요일 끝까지의 설정 온도가 실제로 바뀌었다. OFF_RUN = 지금이
     # 냉방이 꺼진 구간이라 조정할 값이 없었다(앞선 전환점이 아예 없는 시각도 여기다 — 각
-    # 요일은 00:00 에 꺼진 상태로 시작한다).
-    outcome: Literal["APPLIED", "OFF_RUN"]
+    # 요일은 00:00 에 꺼진 상태로 시작한다). RULE_RUN = 지금이 규칙 구간이다(S4) — 접수는
+    # 되지만 **규칙 값은 건드리지 않는다**(9/18 회의 결정). 앱 문구는 "지금은 규칙이 온도를
+    # 맡고 있어요".
+    outcome: Literal["APPLIED", "OFF_RUN", "RULE_RUN"]
     zone_id: UUID  # 조정 대상 존. 좌표(요일·시각)는 싣지 않는다 — 그것을 읽는 곳은 이력 조회 API 다
-    # 누른 시각부터의 설정 온도. `OFF_RUN` 이면 None 이고, 그때 화면이 할 말은 "지금은
-    # 냉방을 안 하는 시간이라 바꿀 값이 없어요" 다.
+    # 누른 시각부터의 설정 온도. `OFF_RUN`·`RULE_RUN` 이면 None 이고, 그때 화면이 할 말은
+    # "지금은 냉방을 안 하는 시간이라 바꿀 값이 없어요"(`OFF_RUN`) 또는 "지금은 규칙이
+    # 맡고 있어요"(`RULE_RUN`)다.
     setpoint_c: Optional[int] = None
-    # 확장 손잡이 — 이 조정이 남긴 이력 묶음. `OFF_RUN` 이면 남긴 것이 없어 None 이다.
+    # 확장 손잡이 — 이 조정이 남긴 이력 묶음. `OFF_RUN`·`RULE_RUN` 이면 남긴 것이 없어
+    # None 이다.
     group_id: Optional[UUID] = None
     # 이 조정이 효력을 잃는 때 — 마지막으로 민 전환점 다음의 전환 시각(KST 벽시계).
-    # 그 뒤에 전환점이 없어 그 요일 끝까지 가면 `None` 이고, `OFF_RUN` 이면 민 것이 없으니
-    # 잃을 효력도 없어 역시 `None` 이다.
+    # 그 뒤에 전환점이 없어 그 요일 끝까지 가면 `None` 이고, `OFF_RUN`·`RULE_RUN` 이면 민
+    # 것이 없으니 잃을 효력도 없어 역시 `None` 이다.
     # 시각이지만 건드린 좌표가 아니다 — 우리가 안 건드린 다음 전환점이 어디서 이 조정을
     # 닫는가라는 요약이라, 위 `zone_id` 줄의 "좌표는 안 싣는다" 와 부딪히지 않는다.
     effective_until: Optional[time] = None
-    # 누른 시각과 `effective_until` 사이에 냉방이 꺼지는 전환점이 끼어 있는가. 끼어 있으면
-    # 조정이 닿는 시간이 한 덩어리가 아니라 토막이라, 화면이 끝 시각을 말하면 꺼진 토막까지
-    # 켜는 것으로 읽힌다(본죽 평일 14:30 끄기·16:00 켜기가 그 모양이다). `OFF_RUN` 이면 민
-    # 구간 자체가 없어 거짓이다.
+    # 누른 시각과 `effective_until` 사이에 **냉방이 꺼지는**(`kind=OFF`) 전환점이 끼어
+    # 있는가. 규칙 전환점(`kind=RULE`)은 여기 안 든다 — 규칙 구간에는 규칙만 말하므로
+    # (동작 원칙 1) 애초에 밀리지 않고, 꺼진 것도 아니라서 이 신호를 켜면 화면이 없는
+    # 정전을 말한다. 끼어 있으면 조정이 닿는 시간이 한 덩어리가 아니라 토막이라, 화면이
+    # 끝 시각을 말하면 꺼진 토막까지 켜는 것으로 읽힌다(본죽 평일 14:30 끄기·16:00 켜기가
+    # 그 모양이다). `OFF_RUN`·`RULE_RUN` 이면 민 구간 자체가 없어 거짓이다.
     # 서버는 여기까지만 낸다 — 이 둘로 어떤 문장을 고를지는 화면이 정한다.
     interrupted_by_off_run: bool = False
 
@@ -131,8 +150,9 @@ class _AdjustPlan(BaseModel):
     # 또 세우면 저장소가 `ValueError` 를 낸다. **값은 락 안에서 다시 읽으므로** 여기 실린
     # `setpoint_c` 는 "그때 그랬다" 는 기록일 뿐 조정의 재료가 아니다.
     pressed: Optional[ZoneSchedule] = None
-    # 같은 요일에서 누른 시각 뒤에 오는 전환점들, 시각 오름차순. 끄기는 빠져 있다 —
-    # 밀 값이 없다. 좌표만 쓴다(값은 락 안에서 다시 본다).
+    # 같은 요일에서 누른 시각 뒤에 오는 전환점들, 시각 오름차순. **설정 온도 전환점만
+    # 든다** — 끄기·규칙(S4)은 둘 다 빠져 있다. 밀 값이 없거나(끄기), 사람이 밀 수 있는
+    # 값이 아니다(규칙, 동작 원칙 1). 좌표만 쓴다(값은 락 안에서 다시 본다).
     later: list[ZoneSchedule] = []
     # 아래 둘은 건드릴 좌표가 아니라 그 조정이 어디까지 닿는가이고, 접수증이 그대로
     # 싣는다(`ScheduleAdjustResult` 의 같은 이름 두 필드). 여기 함께 실리는 것은 재료가 같아서다
@@ -208,8 +228,13 @@ class CreateFeedbackUsecase:
         if zone_id is not None and self.zone_repository.find(store_id=store_id, zone_id=zone_id) is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
 
-        # 2 조정 대상을 고른다(읽기만). 꺼진 구간이면 `None` 이고, 그것은 거절이 아니라 접수증에 실린다.
-        plan = self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now) if zone_id is not None else None
+        # 2 조정 대상을 고른다(읽기만). 꺼진 구간·규칙 구간이면 그 사실을 나타내는 문자열이고,
+        #   그것은 거절이 아니라 접수증에 실린다(`_AdjustPlan` 이 서는 것은 설정 온도
+        #   구간뿐이다).
+        plan_outcome = (
+            self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now) if zone_id is not None else None
+        )
+        plan = plan_outcome if isinstance(plan_outcome, _AdjustPlan) else None
 
         # 3 `comfort_feedback`·시간표·이력을 한 경계 안에서 저장한다. 거절도 이 안에서 나고 되감긴다.
         group_id = uuid7() if plan is not None else None
@@ -229,7 +254,9 @@ class CreateFeedbackUsecase:
                     plan, feedback_type=feedback_type, member_id=member_id, group_id=group_id, now=now
                 )
 
-        adjust = self._receipt_adjust(zone_id=zone_id, plan=plan, saved=saved, group_id=group_id)
+        adjust = self._receipt_adjust(
+            zone_id=zone_id, plan_outcome=plan_outcome, saved=saved, group_id=group_id
+        )
 
         # 4 응답은 접수 내용을 안 싣는다 — 조정하지 못한 이유가 남는 유일한 곳이 이 로그다.
         logger.info(
@@ -258,16 +285,20 @@ class CreateFeedbackUsecase:
             schedule=adjust,
         )
 
-    def _plan_adjust(self, *, store_id: UUID, zone_id: UUID, now: datetime) -> _AdjustPlan | None:
+    def _plan_adjust(
+        self, *, store_id: UUID, zone_id: UUID, now: datetime
+    ) -> "_AdjustPlan | Literal['OFF_RUN', 'RULE_RUN']":
         """조정할 좌표들을 고른다. 아무것도 저장하지 않고, 거절도 여기서 안 난다.
 
         조정 대상 경로임은 호출자가 이미 확인했다 — `zone_id` 가 실려 왔다. 여기서 다시
         확인하지 않는 것은 그 판정이 응답의 `schedule` 필드도 함께 결정하기 때문이다
         (두 벌이면 서로 어긋난다).
 
-        `None` 은 "거절이 아니라 조정할 값이 없다" 하나뿐이다 — 누른 시각이 냉방이 꺼진
-        구간이다. 그 판정이 먼저다: 안 하면 영업이 끝난 시각의 누름이 꺼져 있어야 할
-        시간에 전환점을 세운다.
+        `_AdjustPlan` 이 아닌 문자열은 "거절이 아니라 조정할 값이 없다" 는 뜻이다 —
+        `OFF_RUN`(냉방이 꺼진 구간) 또는 `RULE_RUN`(규칙이 맡은 구간, S4). 둘 다 그
+        판정이 먼저다: 안 하면 영업이 끝난 시각의 누름이 꺼져 있어야 할 시간에 전환점을
+        세우거나, 규칙 구간의 값을 건드리게 된다(9/18 회의 결정 — 피드백은 규칙 값을
+        안 바꾼다).
 
         값은 여기서 안 정한다. 조정 폭도 연속 입력 제한도 존 락 뒤라야 뜻이 서고, 그
         자리는 쓰기 슬롯의 콜백이다(모듈 docstring). 여기 남는 것은 *"어느 좌표를 세우고 어느
@@ -285,14 +316,19 @@ class CreateFeedbackUsecase:
         run = self.zone_schedule_service.run_of(
             store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
         )
-        if run is None or run.setpoint_c is None:
+        if run is None or run.kind is ScheduleKind.OFF:
             # 냉방이 꺼진 구간. 접수는 그대로 진행하고, 그 사실이 응답에 실린다.
-            return None
+            return "OFF_RUN"
+        if run.kind is ScheduleKind.RULE:
+            # 규칙이 맡은 구간(S4). 접수만 하고 규칙 값은 안 건드린다.
+            return "RULE_RUN"
+        # 여기 왔으면 `run.kind is SETPOINT` 이고 `run.setpoint_c` 가 있다(불변식).
         remaining = self.zone_schedule_service.switches_after(
             store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
         )
-        # 끄기는 뺀다 — 밀 값이 없다. 그 전환점은 제자리에 남아 구간을 그대로 닫는다.
-        later = [switch for switch in remaining if switch.setpoint_c is not None]
+        # 설정 온도 전환점만 민다 — 끄기도 규칙도 뺀다(둘 다 `setpoint_c is None`). 규칙
+        # 구간에는 규칙만 말하므로(동작 원칙 1) 피드백이 규칙 전환점의 값을 밀 수 없다.
+        later = [switch for switch in remaining if switch.kind is ScheduleKind.SETPOINT]
         # 조정이 닿는 끝은 마지막으로 미는 전환점 다음이다. 밀 것이 하나도 없으면 누른
         # 시각 자체가 마지막이고, 그 뒤가 아예 없으면 조정은 그 요일 끝까지 간다(`None`).
         last_at = later[-1].at if later else at
@@ -307,9 +343,12 @@ class CreateFeedbackUsecase:
             pressed=run if run.at == at else None,
             later=later,
             effective_until=beyond[0].at if beyond else None,
-            # 끝에 선 끄기는 조정을 닫는 것이지 토막 내는 것이 아니라, 그 앞의 것만 센다.
+            # **꺼짐 전환점만** 센다 — 규칙 전환점(S4)은 안 든다. 규칙 구간은 꺼진 게
+            # 아니라서(위 `later` 필터가 이미 규칙을 밀지 않는 것과 같은 이유) 여기서
+            # 섞으면 `interrupted_by_off_run` 이 없는 정전을 화면에 알린다. 끝에 선 끄기는
+            # 조정을 닫는 것이지 토막 내는 것이 아니라, 그 앞의 것만 센다.
             interrupted_by_off_run=any(
-                switch.setpoint_c is None and switch.at < last_at for switch in remaining
+                switch.kind is ScheduleKind.OFF and switch.at < last_at for switch in remaining
             ),
         )
 
@@ -411,7 +450,11 @@ class CreateFeedbackUsecase:
             if current_c is None:
                 raise AppException(
                     ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
-                    detail=f"{plan.iso_weekday}요일 {plan.at}: 그 사이에 이 구간이 꺼져 조정할 값이 없습니다",
+                    detail=(
+                        f"{plan.iso_weekday}요일 {plan.at}: 그 사이에 "
+                        f"{_no_value_reason(run.kind if run is not None else ScheduleKind.OFF)} "
+                        "조정할 값이 없습니다"
+                    ),
                 )
             replacement = _stepped(schedule, current_c, coordinate_label=f"{plan.iso_weekday}요일 {plan.at}")
             return replacement, current_c
@@ -430,7 +473,10 @@ class CreateFeedbackUsecase:
             if current_c is None:
                 raise AppException(
                     ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
-                    detail=f"{schedule.iso_weekday}요일 {schedule.at}: 그 사이에 이 구간이 꺼져 조정할 값이 없습니다",
+                    detail=(
+                        f"{schedule.iso_weekday}요일 {schedule.at}: 그 사이에 "
+                        f"{_no_value_reason(schedule.kind)} 조정할 값이 없습니다"
+                    ),
                 )
             return _stepped(schedule, current_c, coordinate_label=f"{schedule.iso_weekday}요일 {schedule.at}")
 
@@ -493,7 +539,7 @@ class CreateFeedbackUsecase:
     def _receipt_adjust(
         *,
         zone_id: UUID | None,
-        plan: _AdjustPlan | None,
+        plan_outcome: "_AdjustPlan | Literal['OFF_RUN', 'RULE_RUN'] | None",
         saved: list[ZoneSchedule] | None,
         group_id: UUID | None,
     ) -> ScheduleAdjustResult | None:
@@ -506,11 +552,19 @@ class CreateFeedbackUsecase:
 
         조정이 닿는 끝은 계획에서 읽는다. 그것은 값이 아니라 좌표가 정하는 사실이고,
         좌표는 락 안에서 안 움직인다 — 쓰기 슬롯은 받은 좌표의 행을 제자리에서 고칠 뿐이다.
+
+        `plan_outcome` 이 `_AdjustPlan` 이 아니면(`"OFF_RUN"`·`"RULE_RUN"` 문자열이거나
+        `None`) 그 값이 곧 `outcome` 이다 — `zone_id` 가 없었으면 애초에 이 메서드가
+        `None` 을 낸다(위 가드), 그 경우를 뺀 `None` 은 안 온다(호출자가 `zone_id is not
+        None` 일 때만 `_plan_adjust` 를 불러 문자열이나 계획을 채운다).
         """
         if zone_id is None:
             return None
-        if plan is None or not saved:
-            return ScheduleAdjustResult(outcome="OFF_RUN", zone_id=zone_id)
+        if isinstance(plan_outcome, _AdjustPlan) and saved:
+            plan = plan_outcome
+        else:
+            reason = plan_outcome if isinstance(plan_outcome, str) else "OFF_RUN"
+            return ScheduleAdjustResult(outcome=reason, zone_id=zone_id)
         return ScheduleAdjustResult(
             outcome="APPLIED",
             zone_id=zone_id,
