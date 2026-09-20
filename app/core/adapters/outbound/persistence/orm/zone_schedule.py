@@ -12,12 +12,17 @@
   모양이다(그쪽은 MAC).
 - **`setpoint_c IS NULL` 이 곧 "끄기" 다** — 별도 플래그 컬럼을 두지 않는다. 그래서 아래
   온도 CHECK 가 `IS NULL OR` 로 시작한다: NULL 까지 범위로 재면 "끄기" 를 적을 값이 사라진다.
-- **`kind` 는 `setpoint_c` 가 못 가르는 것을 명시로 적는 칸이다**(NOT NULL). 이번 판(S1)엔
-  `SETPOINT`·`OFF` 두 값뿐이고 어느 쪽이든 `setpoint_c` 의 널 여부에서 계산으로 나오는
-  값이라(도메인 `ZoneSchedule.kind`), `ck_zone_schedules_kind_value` 가 둘의 짝을 강제한다.
-  다음 판(S3)에서 `RULE`(그 값도 `setpoint_c IS NULL`)이 서면 계산만으로 못 가르는
-  축이 된다 — 스키마를 먼저 세워 두는 것이 이 칼럼의 존재 이유다. 마이그레이션
-  정본은 `20260920_0001`.
+- **`kind` 는 `setpoint_c`·`rule` 이 못 가르는 것을 명시로 적는 칸이다**(NOT NULL).
+  `SETPOINT`·`OFF`·`RULE` 세 값이고(S3), 도메인 `ZoneSchedule.kind` 가 이제 독립 필드다 —
+  `RULE` 도 `setpoint_c IS NULL` 이라 그 값 하나로는 `OFF` 와 못 가른다.
+  `ck_zone_schedules_kind_value` 가 `kind`·`setpoint_c`·`rule` 세 칸의 짝을 강제한다.
+  마이그레이션 정본은 `20260920_0001`(칼럼 신설) · `20260921_0001`(`RULE` 확장).
+- **`rule` 은 `kind=RULE` 일 때만 값이 있는 jsonb 다**(nullable). `JSONB(none_as_null=True)`
+  로 선언한다 — 기본값 그대로면 파이썬 `None` 이 `'null'::jsonb` 로 나가
+  `rule IS NULL`/`rule IS NOT NULL` 로 재는 CHECK 와 조회가 SQL 층에서 조용히 깨진다
+  (선례: `stores.business_hours`, `orm/store.py`). 모양은
+  `ck_zone_schedules_rule_shape` 가 잰다(jsonpath) — 정본은 도메인
+  `ZoneScheduleRule`·마이그레이션 `20260921_0001`.
 - **`memo` 는 전환점에 붙는 메모다**(nullable). 저장 단위가 전환점이라 붙을 자리가 여기다 —
   사장님이 온도 바꾸기 시트에서 적고, 그 값을 실어 나르는 것은 이미 있던 시간표 조회·저장
   창구다(새 표도 새 창구도 서지 않는다). 마이그레이션 정본은 `20260915_0002`.
@@ -40,7 +45,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, time
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import (
     CheckConstraint,
@@ -52,6 +57,7 @@ from sqlalchemy import (
     Time,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
@@ -120,15 +126,35 @@ class ZoneScheduleRow(Base):
         # ORM 과 같은 관행). `RULE` 이 `ScheduleKind` 에 더해지는 날 이 CHECK 는 손대지
         # 않아도 세 값을 받는다 — 손대야 하는 것은 아래 짝 CHECK 쪽이다.
         CheckConstraint(f"kind IN ({_sql_values(ScheduleKind)})", name="ck_zone_schedules_kind"),
-        # 짝 — `kind` 와 `setpoint_c` 의 **관계**를 재는 것이라 멤버십과 다른 조건이고,
-        # `_sql_values` 로 못 조립한다. **이번 판(S1)엔 두 값뿐이라 등호 둘의 OR 로
-        # 충분하다** — `rule` 칼럼이 아직 없어 `RULE` 갈래를 가를 셋째 조건이 없다. 다음
-        # 판(S3)이 `rule IS NOT NULL` 짝을 더할 때 이 제약이 세 갈래로 늘어난다(설계 문서
-        # `ck_zone_schedules_kind_value` 참고).
+        # 짝 — `kind` 와 `setpoint_c`·`rule` 의 **관계**를 재는 것이라 멤버십과 다른
+        # 조건이고, `_sql_values` 로 못 조립한다(S3 — 세 갈래로 늘어났다. 정본은 설계 문서
+        # `ck_zone_schedules_kind_value`).
         CheckConstraint(
-            f"(kind = '{ScheduleKind.SETPOINT.value}' AND setpoint_c IS NOT NULL)"
-            f" OR (kind = '{ScheduleKind.OFF.value}' AND setpoint_c IS NULL)",
+            f"(kind = '{ScheduleKind.SETPOINT.value}' AND setpoint_c IS NOT NULL AND rule IS NULL)"
+            f" OR (kind = '{ScheduleKind.OFF.value}' AND setpoint_c IS NULL AND rule IS NULL)"
+            f" OR (kind = '{ScheduleKind.RULE.value}' AND setpoint_c IS NULL AND rule IS NOT NULL)",
             name="ck_zone_schedules_kind_value",
+        ),
+        # `rule` 의 모양 — 조건 1~2개, 비교·기준값·행동·값 칸이 규칙을 지키는지 jsonpath 로
+        # 잰다. NULL 은 통과다(`kind != RULE` 인 행). 실측(2026-09-20, 로컬 PostgreSQL 17)
+        # 으로 검증된 식을 그대로 쓴다 — 도메인이 몫인 셋(문서 §3): `threshold_c` 소수,
+        # 하한(AT_MOST) ≥ 상한(AT_LEAST) 역전, 조건 키 누락은 이 CHECK 가 못 잡는다.
+        # 온도 상수(18·30)는 이 파일이 이미 든 `MIN/MAX_SETPOINT_C` 에서 조립한다 — 규칙
+        # 조건의 `setpoint_c` 도 같은 사람이 고르는 값의 상식 범위라서다.
+        CheckConstraint(
+            "rule IS NULL OR ("
+            "jsonb_typeof(rule) = 'object'"
+            " AND rule ?& array['rules'] AND rule - 'rules' = '{}'::jsonb"
+            " AND jsonb_typeof(rule->'rules') = 'array'"
+            " AND jsonb_array_length(rule->'rules') BETWEEN 1 AND 2"
+            ' AND NOT rule @? \'$.rules[*] ? (@.comparison != "AT_LEAST" && @.comparison != "AT_MOST")\''
+            " AND NOT rule @? '$.rules[*] ? (@.threshold_c.type() != \"number\")'"
+            ' AND NOT rule @? \'$.rules[*] ? (@.action == "SETPOINT" && !(@.setpoint_c.type() == "number"))\''
+            ' AND NOT rule @? \'$.rules[*] ? (@.action == "OFF" && @.setpoint_c.type() == "number")\''
+            f' AND NOT rule @? \'$.rules[*] ? (@.setpoint_c.type() == "number"'
+            f" && (@.setpoint_c < {MIN_SETPOINT_C} || @.setpoint_c > {MAX_SETPOINT_C}))'"
+            ")",
+            name="ck_zone_schedules_rule_shape",
         ),
     )
 
@@ -140,11 +166,16 @@ class ZoneScheduleRow(Base):
     # 접는 것은 `now` 를 쥔 바깥의 일이다.
     at: Mapped[time] = mapped_column(Time)
     setpoint_c: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
-    # `setpoint_c` 만으로 못 가르는 것을 명시로 적는 칸 — 이번 판엔 그 값에서 계산해도
-    # 항상 같은 답이 나오지만(도메인 `ZoneSchedule.kind` 가 계산한다), 다음 판(S3)에서
-    # `RULE` 이 서면 계산으로 못 구하는 축이 된다. `Text` 인 이유는 이 레포의
-    # 문자열 컬럼이 전부 `Text` 라서다(`varchar(n)` 이 한 자리도 없다).
+    # 전환점 종류 — `SETPOINT`·`OFF`·`RULE`(S3). 도메인 `ZoneSchedule.kind` 가 독립 필드로
+    # 승격했으니 이 칼럼도 저장값 그대로 왕복한다(계산으로 되짚지 않는다). `Text` 인
+    # 이유는 이 레포의 문자열 컬럼이 전부 `Text` 라서다(`varchar(n)` 이 한 자리도 없다).
     kind: Mapped[str] = mapped_column(Text)
+    # `kind=RULE` 일 때만 값이 있다(S3). `none_as_null=True` — 파이썬 `None` 을 JSONB
+    # `null` 리터럴이 아니라 SQL NULL 로 내보낸다(근거는 `orm/store.py` 의
+    # `business_hours` 같은 선언 — 안 그러면 `rule IS NULL` CHECK·조회가 SQL 층에서
+    # 조용히 깨진다). NULL 표현 선언의 정본은 `tests/unit/test_orm_conventions.py` 의
+    # `_NULLABLE_JSONB_NULL_SPELLING` 이다.
+    rule: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True), default=None)
     # 사장님이 *"왜 이 온도인가"* 를 적는 칸. NULL 이 **안 적었다**이고 빈 문자열과 갈린다 —
     # 저장이 그 둘을 접지 않는 것은 도메인 `ZoneSchedule.memo` 와 같은 근거다.
     memo: Mapped[Optional[str]] = mapped_column(Text, default=None)
