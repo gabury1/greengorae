@@ -14,14 +14,18 @@
 - **모르는 키를 막는다**(`extra="forbid"`) — DB CHECK(`ck_zone_schedules_rule_shape`)가
   최상위 키를 `rules` 하나로 강제하는 것과 짝이다. 도메인이 더 느슨하면 API 로 들어온
   값이 여기는 통과하고 DB 에서만 막혀, 거절이 400 대신 무번역 500 이 된다.
-- **`threshold_c` 는 `int` 타입 하나로 정수를 강제한다.** pydantic 의 lax 모드가 소수부
-  있는 float(`25.5`)를 거절한다 — 별도 검증자가 필요 없다. DB CHECK 는 이 경우를 못
-  잡는다(실측, 정본 문서 §3) — 이 필드 타입이 그 구멍을 도메인에서 막는 자리다.
-- **온도 상수를 새로 하나 더 든다** — `ZoneSchedule.MIN/MAX_SETPOINT_C` 와 값은 같지만
-  (사장님이 고르는 온도의 상식 범위, 같은 개념) 리터럴을 다시 적는다. `schedule.py` 가
-  이 파일의 `ZoneScheduleRule` 을 필드로 물기 때문에(`schedule.py` → `values/rule.py`),
-  반대로 이 파일이 `schedule.py` 의 상수를 가져오면 두 모듈이 서로를 import 하는 순환이
-  생긴다. 상수 하나가 갈리면 두 자리를 함께 고친다.
+- **`threshold_c` 는 `int` 타입 하나로 소수부 있는 값을 거절한다.** pydantic lax 모드는
+  `int` 필드에 `"25"` 같은 정수 모양 문자열이나 `25.0` 같은 정수 모양 float 는 그대로
+  받아들이고, `25.5` 처럼 **소수부가 있는 값만** 거절한다 — "정수 타입을 강제한다" 가
+  아니라 "소수부를 거절한다" 가 정확한 표현이다. 별도 검증자 없이 DB CHECK 가 못 잡는
+  구멍(실측, 정본 문서 §3) 하나를 이 필드 타입이 도메인에서 막는다.
+- **온도 상수(`MIN/MAX_RULE_SETPOINT_C`)의 정본이 이 파일이다** — `schedule.py` 가 이미
+  이 파일의 `ZoneScheduleRule` 을 필드로 물고 있어서(`schedule.py` → `values/rule.py`),
+  방향을 뒤집어 이 파일이 상수를 소유하고 `schedule.py` 가 그것을 가져와 자신의
+  `MIN/MAX_SETPOINT_C` 로 다시 노출해도 순환이 생기지 않는다(정정, 2026-09-21 —
+  이전 버전은 "순환이 불가피하다" 고 적었는데 실제로는 이미 있는 단방향 의존을 그대로
+  타면 될 일이었다). 사장님이 고르는 온도의 상식 범위라는 같은 개념을 상수 하나가
+  진다 — `schedule.py` 의 값은 이 파일 값의 별칭이지 별도 리터럴이 아니다.
 """
 
 from __future__ import annotations
@@ -31,8 +35,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.domain.models.zone.enums.rule_action import RuleAction
 from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 
-# `ZoneSchedule.MIN/MAX_SETPOINT_C` 와 같은 개념·같은 값이다 — 모듈 docstring의 순환 회피
-# 설명을 보라.
+# 정본. `ZoneSchedule.MIN/MAX_SETPOINT_C` (사장님이 고르는 온도의 상식 범위, 같은 개념)는
+# 이 값을 가져다 쓰는 별칭이다 — 모듈 docstring을 보라.
 MIN_RULE_SETPOINT_C = 18
 MAX_RULE_SETPOINT_C = 30
 

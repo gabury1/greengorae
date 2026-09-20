@@ -35,9 +35,12 @@
 - 불변식을 필드가 진다: `iso_weekday` 가 1~7 일 것 · `at` 이 `datetime.time` 일 것 ·
   `setpoint_c` 가 `None` 이거나 안전 범위 안일 것 · `memo` 가 `None` 이거나 상한 안일 것.
   `kind`·`setpoint_c`·`rule` 세 칸의 **관계**는 모델 검증자(아래 `validate_kind_shape`)가 진다.
-- **값 상수(범위 둘 · 메모 길이)를 이 파일이 소유한다** — 판정과 같은 자리에 있어야 둘이 안 갈린다
-  (`TemperatureRange` 가 같은 이유로 같은 모양이다). 값을 넣는 채널이 넷이라(운영자 창구 ·
-  점주 창구 · 이관 · 피드백) 상한을 DTO 에 두면 규칙이 채널 수만큼 갈린다.
+- **값 상수(요일 범위 · 메모 길이)를 이 파일이 소유한다** — 판정과 같은 자리에 있어야 둘이 안
+  갈린다(`TemperatureRange` 가 같은 이유로 같은 모양이다). 값을 넣는 채널이 넷이라(운영자
+  창구 · 점주 창구 · 이관 · 피드백) 상한을 DTO 에 두면 규칙이 채널 수만큼 갈린다.
+  **설정 온도 범위(`MIN/MAX_SETPOINT_C`)만 예외다** — 정본이 `values/rule.py`
+  (`MIN/MAX_RULE_SETPOINT_C`)로 옮겨졌고, 여기 이름은 그 값을 가져다 쓰는 별칭이다(근거는
+  아래 상수 선언 옆 주석과 `values/rule.py` 모듈 docstring — 순환 없이 단방향으로 문다).
 
 ## `kind` — 계산 속성에서 독립 필드로(S3 전환)
 
@@ -45,7 +48,9 @@ S1 은 `kind` 를 계산 속성으로 뒀다 — 그때 어휘가 `SETPOINT`·`O
 널 여부 하나로 완전히 가려졌다. `RULE` 이 서면 그 계산이 깨진다 — `RULE` 도 `setpoint_c`
 가 `None` 이라 `OFF` 와 구분이 안 된다. 그래서 `kind` 가 이제 **독립 필드**다.
 
-**이 모델이 `frozen=True` 인 이유가 바로 이 승격이다.** `validate_assignment` 를 켠 모델에서
+**이 모델이 `frozen=True` 인 이유가 바로 이 승격이다.** (이 레포에서 `frozen=True` 인
+유일한 엔티티다 — 나머지 엔티티는 전부 `validate_assignment=True` 로 대입 시 재검증한다.
+형제 엔티티를 보고 이 타입도 필드 대입이 될 것으로 짐작하지 않도록 여기 적어 둔다.) `validate_assignment` 를 켠 모델에서
 `model_validator(mode="after")` 는 대입을 **먼저 저장하고** 나서 돌아, 거절해도 방금 대입한
 값이 인스턴스에 남는다 — `kind`·`setpoint_c`·`rule` 을 각각 딴 필드로 두고 셋의 짝을 그
 검증자로 재면, 필드를 하나씩 순서대로 대입하는 호출부(`SaveZoneScheduleUsecase.move_and_set`
@@ -71,13 +76,23 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
-from app.core.domain.models.zone.values.rule import ZoneScheduleRule
+from app.core.domain.models.zone.values.rule import (
+    MAX_RULE_SETPOINT_C,
+    MIN_RULE_SETPOINT_C,
+    ZoneScheduleRule,
+)
 
 # 사장님이 고를 수 있는 설정 온도의 아래·위. `control_policies` 의 안전 한계
 # (`MIN/MAX_SAFE_TARGET_TEMP_C` = 16~30)와는 다른 값이고 합치지 않는다 — 저쪽은 자동제어가
 # 겨눌 수 있는 물리 한계고, 이쪽은 사람이 예약으로 적는 값의 상식 범위다.
-MIN_SETPOINT_C = 18
-MAX_SETPOINT_C = 30
+#
+# 정본은 `values/rule.py` 의 `MIN/MAX_RULE_SETPOINT_C` 다 — 여기서는 별칭만 든다.
+# `ZoneScheduleRule.rules[].setpoint_c` 와 이 필드가 재는 것이 같은 개념(사람이 고르는
+# 온도의 상식 범위)이라, 리터럴을 두 자리에 다시 적으면 하나만 바뀌는 사고가 난다.
+# 이 파일이 이미 `values/rule.py` 를 import 하므로(`ZoneScheduleRule` 을 필드로 문다)
+# 방향을 뒤집어 저 파일이 상수를 내고 여기가 받아도 순환이 없다.
+MIN_SETPOINT_C = MIN_RULE_SETPOINT_C
+MAX_SETPOINT_C = MAX_RULE_SETPOINT_C
 
 # 메모 한 칸의 글자 상한. 범위 상수와 **같은 자리에 둔다** — 메모를 적는 채널이 둘이라
 # (운영자 창구 · 점주 창구) 상한을 DTO 에 두면 같은 규칙이 채널 수만큼 갈린다. 200 자는
