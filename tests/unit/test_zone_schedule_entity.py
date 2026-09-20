@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import (
     MAX_ISO_WEEKDAY,
     MAX_MEMO_LENGTH,
@@ -107,6 +108,31 @@ class TestOff:
 
     def test_기본값도_끄기다(self):
         assert ZoneSchedule(zone_id=ZONE_ID, iso_weekday=1, at=time(20, 0)).setpoint_c is None
+
+
+class TestKind:
+    """`kind` 는 독립 필드가 아니라 `setpoint_c` 에서 계산된 값이다(모듈 docstring 참고
+    — `ScheduleKind` 가 그 판단 근거를 든다). 그래서 "어긋난 조합" 자체가 생성 통로가 없다."""
+
+    def test_설정_온도가_있으면_SETPOINT(self):
+        assert _schedule(setpoint_c=23).kind is ScheduleKind.SETPOINT
+
+    def test_설정_온도가_없으면_OFF(self):
+        assert _schedule(setpoint_c=None).kind is ScheduleKind.OFF
+
+    def test_setpoint_c_대입에_따라_같이_바뀐다(self):
+        # 계산값이라 대입 하나로 항상 옳은 답이 나온다 — 두 필드를 따로 맞출 필요가 없다.
+        schedule = _schedule(setpoint_c=23)
+        assert schedule.kind is ScheduleKind.SETPOINT
+
+        schedule.setpoint_c = None
+        assert schedule.kind is ScheduleKind.OFF
+
+    def test_kind_에_직접_대입할_수_없다(self):
+        # 세터가 없다 — 어긋난 kind 를 만들 통로 자체가 없다(C2).
+        schedule = _schedule()
+        with pytest.raises(AttributeError):
+            schedule.kind = ScheduleKind.OFF
 
 
 class TestMemo:

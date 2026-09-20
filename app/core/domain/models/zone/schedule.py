@@ -43,6 +43,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
+
 # 사장님이 고를 수 있는 설정 온도의 아래·위. `control_policies` 의 안전 한계
 # (`MIN/MAX_SAFE_TARGET_TEMP_C` = 16~30)와는 다른 값이고 합치지 않는다 — 저쪽은 자동제어가
 # 겨눌 수 있는 물리 한계고, 이쪽은 사람이 예약으로 적는 값의 상식 범위다.
@@ -110,3 +112,22 @@ class ZoneSchedule(BaseModel):
     # 복원에서 터지는 `Device.MAX_LENGTHS` 의 실패 모드도 여기엔 없다: 저장 CHECK 가 같은
     # 상한을 들고 있어 그런 행이 애초에 저장되지 못한다.
     memo: str | None = Field(default=None, max_length=MAX_MEMO_LENGTH)
+
+    @property
+    def kind(self) -> ScheduleKind:
+        """이 전환점이 무슨 종류인지 — **필드가 아니라 `setpoint_c` 에서 계산한다**
+        (판단 근거는 `ScheduleKind` docstring — 이번 판엔 두 값뿐이라 계산으로 완전히
+        정해진다).
+
+        독립 필드로 두지 않는 이유는 `validate_assignment` 와 부딪힌다: 이 모델은 대입마다
+        다시 검증하는데(위 `model_config`), `kind`·`setpoint_c` 를 각각 딴 필드로 두고 둘의
+        짝을 `model_validator` 로 재면 `SaveZoneScheduleUsecase.move_and_set` 처럼 필드를
+        하나씩 순서대로 대입하는 호출부가 "둘 다 옳아지기 전" 중간 상태에서 거절당한다.
+        게다가 그 거절은 조용히 실패하지 않는다 — pydantic 은 대입을 **먼저 저장하고 나서**
+        모델 검증자를 돌려서, 거절돼도 방금 대입한 값은 인스턴스에 남는다(2026-09-20 실측:
+        `setpoint_c` 만 `None` 으로 대입해도 `kind` 를 못 맞춰 거절되는데, 거절된 뒤에도
+        `setpoint_c` 는 `None` 인 채로 남아 오히려 그 순간 `SETPOINT` 인데 `setpoint_c`
+        가 없는 상태가 된다 — 막으려던 바로 그 불변식이 검증기 자체 때문에 깨진다).
+        계산값으로 두면 그 창이 아예 생기지 않는다 — 대입 하나가 곧 유일한 진실이다.
+        """
+        return ScheduleKind.OFF if self.setpoint_c is None else ScheduleKind.SETPOINT
