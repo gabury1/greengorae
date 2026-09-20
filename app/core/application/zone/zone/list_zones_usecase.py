@@ -101,6 +101,9 @@ class ZoneListItemResult(BaseModel):
     # (`RuleJudgementService.judge`)를 쓴다. 서버는 규칙이 마지막에 무엇을 보냈는지
     # 저장하지 않으므로 `IDLE` 일 때는 에어컨이 지금 몇 도로 도는지 알려줄 수 없다
     # (정본 문서 §2 #3). `rule` 이 없으면(규칙 구간이 아니면) 이 칸도 `None` 이다.
+    # **운영 모드가 `MANUAL` 이어도 `None` 이다** — 발사기는 `AUTO` 인 존만 판정하므로
+    # (`DispatchZoneScheduleUsecase` 5번 게이트), `MANUAL` 인데 값을 채우면 화면이 발사기가
+    # 한 번도 안 쏜 값을 "지금 냉방 중"으로 보여 준다.
     # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
     rule_status: RuleJudgement | None = Field(default=None, exclude=True)
 
@@ -387,21 +390,29 @@ class ListZonesUsecase:
             # 시간표가 빈 존은 키가 없다 — 그 존의 답은 *"지금 꺼짐 · 다음 전환 없음"* 이라
             # 두 칸이 모두 빈 줄과 같다(그 계약은 `ZoneScheduleQueries` 가 든다).
             run = runs.get(view.zone.id)
+            badge = self._badge(badges, view.zone.id, now)
             # `rule` 은 `run.kind` 가 `RULE` 일 때만 값이 있다(`ZoneSchedule` 불변식) —
             # 그렇지 않은 run(또는 run 자체가 없는 존)은 `None` 이다.
             rule = run.rule if run is not None else None
             # `rule_status` 는 **조회할 때마다 다시 낸다**(정본 문서 §2 #3) — 서버는 규칙이
             # 마지막에 무엇을 보냈는지 저장하지 않는다. 발사기와 같은 함수를 쓴다
             # (`RuleJudgementService.judge`).
+            #
+            # ⚠️ **`MANUAL` 이면 `None` 이다.** 발사기는 운영 모드가 `AUTO` 일 때만 규칙을
+            # 판정한다(`DispatchZoneScheduleUsecase.execute` 5번 게이트) — `MANUAL` 존은
+            # 규칙을 걸어 둔 채 수동으로 돌려도 발사기가 그 존을 건너뛰어 아무것도 안 쏜다.
+            # 여기서 모드를 안 보고 값을 채우면 화면은 "지금 규칙으로 23℃ 냉방 중이에요" 로
+            # 뜨는데 실제로는 에어컨이 그 값을 받은 적이 없다 — 화면과 실제가 갈리는 자리를
+            # 이 판이 최대 실패로 다룬다(2026-09-21 검수).
             rule_status = (
                 self.rule_judgement_service.judge(rule, temperatures.get(view.zone.id))
-                if rule is not None
+                if rule is not None and badge.mode is OperationMode.AUTO
                 else None
             )
             items.append(
                 ZoneListItemResult.of(
                     ZoneDetailResult.of(view),
-                    self._badge(badges, view.zone.id, now),
+                    badge,
                     temperature_c=temperatures.get(view.zone.id),
                     setpoint_c=run.setpoint_c if run is not None else None,
                     next_switch_at=run.next_switch_at if run is not None else None,

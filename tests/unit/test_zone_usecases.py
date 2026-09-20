@@ -930,6 +930,27 @@ def test_센서가_없으면_rule_status가_NO_READING이다(world, store_id):
     assert item.rule_status.state is RuleJudgementState.NO_READING
 
 
+def test_MANUAL_존은_규칙이_걸려도_rule_status가_없다(world, store_id):
+    """2026-09-21 검수 — 발사기는 `AUTO` 인 존만 규칙을 판정한다
+    (`DispatchZoneScheduleUsecase.execute` 5번 게이트). `MANUAL` 로 돌려 둔 존까지
+    `rule_status` 를 채우면 화면이 "지금 규칙으로 23℃ 냉방 중이에요" 라고 말하는데
+    발사기는 그 존을 건너뛰어 아무것도 안 쏜 상태다 — 화면과 실제가 갈린다.
+    `rule`(규칙 정의 자체)은 그대로 실린다, 지금 판정만 비운다.
+    """
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _rule_switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), RULE_HIGH_LOW),
+    ]
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 25.0)]
+    world["mode_queries"].directives[zone.id] = [_directive(zone.id, OperationMode.MANUAL, NOW)]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.operation_mode.mode is OperationMode.MANUAL
+    assert item.rule == RULE_HIGH_LOW
+    assert item.rule_status is None
+
+
 def test_점주_앱_한_줄이_rule과_rule_status를_싣고_대시보드_한_줄은_안_싣는다(world, store_id):
     zone = _open_zone(world, store_id)
     world["schedule_queries"].schedules[zone.id] = [
