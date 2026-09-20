@@ -26,8 +26,10 @@ Create Date: 2026-09-20
 2. 백필: `setpoint_c IS NULL` 이면 `'OFF'`, 아니면 `'SETPOINT'` — 지금 코드가 이미
    그 둘을 그렇게 읽고 있으니(`ZoneSchedule` 모듈 docstring), 새로 세우는 값이 아니라
    이미 참인 사실을 칸에 옮겨 적는 것이다.
-3. `kind` 를 NOT NULL 로 바꾸고 `ck_zone_schedules_kind_value` 를 건다 — 짝이 어긋난
-   조합(`SETPOINT` 인데 온도가 없거나 `OFF` 인데 온도가 있음)을 이 CHECK 가 막는다.
+3. `kind` 를 NOT NULL 로 바꾸고 CHECK 둘을 건다 — 멤버십(`ck_zone_schedules_kind`, 목록에
+   있나)과 짝(`ck_zone_schedules_kind_value`, `SETPOINT` 인데 온도가 없거나 `OFF` 인데
+   온도가 있는 조합을 막는다)이다. ORM `_sql_values(ScheduleKind)` 관행과 짝을 맞추려
+   둘로 갈랐다 — 실제 DB 반영은 이 마이그레이션이 그 시점 스냅샷 리터럴로 다시 적는다.
 
 **적용 안전성.** 1은 nullable 이라 기존 행이 무엇이든 실패하지 않는다. 2는 UPDATE 라
 표 크기만큼 시간이 들지만 잠그는 것은 이 표 하나이고, `zone_schedules` 는 매장 하나당
@@ -56,6 +58,10 @@ depends_on: Union[str, Sequence[str], None] = None
 _TABLE = "zone_schedules"
 _COLUMN = "kind"
 _CONSTRAINT = "ck_zone_schedules_kind_value"
+# 멤버십 CHECK — ORM `_sql_values(ScheduleKind)` 관행과 짝이다. 값을 손으로 나열하는
+# 조합 CHECK(_CONSTRAINT)와 갈라 두는 이유는 도메인·ORM 쪽 주석과 같다: 하나는 목록
+# 소속을, 하나는 `kind` 와 `setpoint_c` 의 관계를 잰다.
+_MEMBERSHIP_CONSTRAINT = "ck_zone_schedules_kind"
 
 # 이번 판의 스냅샷 리터럴이다 — 정본은 도메인 `ScheduleKind` 이고, 마이그레이션은 그 시점의
 # 값을 다시 적는다(`20260915_0002` 의 `MAX_MEMO_LENGTH` 와 같은 근거 — 앱 코드를 import
@@ -81,6 +87,11 @@ def upgrade() -> None:
     op.execute(BACKFILL_SQL)
     op.alter_column(_TABLE, _COLUMN, nullable=False)
     op.create_check_constraint(
+        _MEMBERSHIP_CONSTRAINT,
+        _TABLE,
+        f"kind IN ('{SETPOINT}', '{OFF}')",
+    )
+    op.create_check_constraint(
         _CONSTRAINT,
         _TABLE,
         f"(kind = '{SETPOINT}' AND setpoint_c IS NOT NULL) OR (kind = '{OFF}' AND setpoint_c IS NULL)",
@@ -91,6 +102,7 @@ def downgrade() -> None:
     # 제약을 먼저 떨어뜨린다 — 칸을 지우면 딸려 사라지지만, 그 순서에 기대면 이 표에
     # 남는 제약이 무엇인지 문장만 보고는 답할 수 없다(`20260915_0002` 와 같은 규율).
     op.drop_constraint(_CONSTRAINT, _TABLE, type_="check")
+    op.drop_constraint(_MEMBERSHIP_CONSTRAINT, _TABLE, type_="check")
     # 계산값이라 잃는 정보가 없다 — `setpoint_c` 하나로 언제든 다시 만들 수 있다
     # (모듈 docstring).
     op.drop_column(_TABLE, _COLUMN)

@@ -66,6 +66,18 @@ from app.core.domain.models.zone.schedule import (
 from app.core.adapters.outbound.persistence.orm.base import Base
 
 
+def _sql_values(enum_type) -> str:
+    """도메인 enum 의 값 목록을 CHECK 제약에 넣을 SQL 리터럴로 만든다.
+
+    값 목록을 손으로 베끼면 도메인과 스키마가 갈린다 — enum 에 값이 하나 늘 때 한쪽만
+    고치는 사고가 난다. `orm/zone.py`·`orm/zone_operation_mode.py`·`orm/member.py`·
+    `orm/zone_schedule_change.py` 가 같은 이유로 같은 helper 를 든다(어댑터가 도메인을
+    참조하는 방향이라 헥사고날 레이어 계약 `adapters → domain.models` 에 어긋나지
+    않는다). 실제 DB 반영은 마이그레이션이 별도로 진다.
+    """
+    return ", ".join(f"'{member.value}'" for member in enum_type)
+
+
 class ZoneScheduleRow(Base):
     """`zone_schedules` 테이블 — 존 시간표의 전환점 하나.
 
@@ -104,10 +116,15 @@ class ZoneScheduleRow(Base):
             f"memo IS NULL OR char_length(memo) <= {MAX_MEMO_LENGTH}",
             name="ck_zone_schedules_memo_length",
         ),
-        # 어휘의 정본은 도메인 `ScheduleKind` 다. **이번 판(S1)엔 두 값뿐이라 등호 둘의
-        # OR 로 충분하다** — `rule` 칼럼이 아직 없어 `RULE` 갈래를 가를 셋째 조건이 없다.
-        # 다음 판(S3)이 `rule IS NOT NULL` 짝을 더할 때 이 제약도 세 갈래로 늘어난다
-        # (설계 문서 `ck_zone_schedules_kind_value` 참고).
+        # 멤버십 — 어휘에 값이 늘면 `_sql_values` 가 이 목록을 자동으로 늘린다(형제 다섯
+        # ORM 과 같은 관행). `RULE` 이 `ScheduleKind` 에 더해지는 날 이 CHECK 는 손대지
+        # 않아도 세 값을 받는다 — 손대야 하는 것은 아래 짝 CHECK 쪽이다.
+        CheckConstraint(f"kind IN ({_sql_values(ScheduleKind)})", name="ck_zone_schedules_kind"),
+        # 짝 — `kind` 와 `setpoint_c` 의 **관계**를 재는 것이라 멤버십과 다른 조건이고,
+        # `_sql_values` 로 못 조립한다. **이번 판(S1)엔 두 값뿐이라 등호 둘의 OR 로
+        # 충분하다** — `rule` 칼럼이 아직 없어 `RULE` 갈래를 가를 셋째 조건이 없다. 다음
+        # 판(S3)이 `rule IS NOT NULL` 짝을 더할 때 이 제약이 세 갈래로 늘어난다(설계 문서
+        # `ck_zone_schedules_kind_value` 참고).
         CheckConstraint(
             f"(kind = '{ScheduleKind.SETPOINT.value}' AND setpoint_c IS NOT NULL)"
             f" OR (kind = '{ScheduleKind.OFF.value}' AND setpoint_c IS NULL)",
