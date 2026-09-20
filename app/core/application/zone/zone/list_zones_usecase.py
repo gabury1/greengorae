@@ -404,15 +404,23 @@ class ListZonesUsecase:
             # 마지막에 무엇을 보냈는지 저장하지 않는다. 발사기와 같은 함수를 쓴다
             # (`RuleJudgementService.judge`).
             #
-            # ⚠️ **`MANUAL` 이면 `None` 이다.** 발사기는 운영 모드가 `AUTO` 일 때만 규칙을
-            # 판정한다(`DispatchZoneScheduleUsecase.execute` 5번 게이트) — `MANUAL` 존은
-            # 규칙을 걸어 둔 채 수동으로 돌려도 발사기가 그 존을 건너뛰어 아무것도 안 쏜다.
-            # 여기서 모드를 안 보고 값을 채우면 화면은 "지금 규칙으로 23℃ 냉방 중이에요" 로
-            # 뜨는데 실제로는 에어컨이 그 값을 받은 적이 없다 — 화면과 실제가 갈리는 자리를
-            # 이 판이 최대 실패로 다룬다(2026-09-21 검수).
+            # ⚠️ **`MANUAL` 이거나 존이 `INACTIVE` 면 `None` 이다.** 발사기는 매장
+            # `ACTIVE` → 존 `ACTIVE`(`Zone.is_controllable`) → 모드 `AUTO` 셋을 다 지나야
+            # 규칙을 판정한다(`DispatchZoneScheduleUsecase.execute` 1·2·5번 게이트) —
+            # 그중 하나라도 안 서면 발사기가 그 존을 건너뛰어 아무것도 안 쏜다.
+            # 여기서 게이트를 덜 보고 값을 채우면 화면은 "지금 규칙으로 23℃ 냉방 중이에요"
+            # 로 뜨는데 실제로는 에어컨이 그 값을 받은 적이 없다 — 화면과 실제가 갈리는
+            # 자리를 이 판이 최대 실패로 다룬다(2026-09-21 검수).
+            #
+            # NOTE 매장 축 게이트(`Store.is_controllable`)는 아직 안 본다 — 이 유즈케이스는
+            # `Store` 를 안 읽는다(`execute(store_id)` 가 세션조차 모른다, 모듈 docstring).
+            # 매장이 `ACTIVE` 가 아니면 이 목록 자체가 안 불리는 오늘의 호출 경로에서는
+            # 드러나지 않지만, 매장 축을 안전하게 넣으려면 `StoreQueries` 를 새로 받아야
+            # 하므로 이번 수선(존 축)과 범위를 분리했다. 매장 상태를 직접 들여다보는 호출
+            # 경로가 생기면 이 자리에도 `Store.is_controllable()` 게이트를 더해야 한다.
             rule_status = (
                 self.rule_judgement_service.judge(rule, temperatures.get(view.zone.id))
-                if rule is not None and badge.mode is OperationMode.AUTO
+                if rule is not None and badge.mode is OperationMode.AUTO and view.zone.is_controllable()
                 else None
             )
             items.append(

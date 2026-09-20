@@ -951,6 +951,32 @@ def test_MANUAL_존은_규칙이_걸려도_rule_status가_없다(world, store_id
     assert item.rule_status is None
 
 
+def test_INACTIVE_존은_규칙이_걸려도_rule_status가_없다(world, store_id):
+    """게이트 검수 2번 — 발사기는 매장 `ACTIVE` → 존 `ACTIVE` → 모드 `AUTO` 셋을 다 지나야
+    규칙을 판정한다(`DispatchZoneScheduleUsecase.execute` 1·2·5번 게이트,
+    `Zone.is_controllable`). 존 목록은 모드(`AUTO`) 게이트만 봤으므로, `INACTIVE`(접힌)
+    존이 규칙 구간이면 화면은 "지금 규칙으로 23℃ 냉방 중" 이라 말하는데 발사기는 그 존을
+    건너뛴다 — `MANUAL` 과 같은 화면·실제 어긋남이 존 축에서도 난다.
+
+    매장 축(`Store.is_controllable`) 게이트는 이 유즈케이스가 `Store` 를 안 읽어 한 줄로
+    안 끝나므로 이번 수선에서는 존 축만 고친다(코드 NOTE 참조).
+    """
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _rule_switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), RULE_HIGH_LOW),
+    ]
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 25.0)]
+    UpdateZoneUsecase(world["service"], world["repo"], world["queries"], clock=lambda: NOW).execute(
+        admin=ADMIN, store_id=store_id, zone_id=zone.id, status=ZoneStatus.INACTIVE
+    )
+
+    item = _list(world, store_id).items[0]
+
+    assert item.zone.status is ZoneStatus.INACTIVE
+    assert item.rule == RULE_HIGH_LOW
+    assert item.rule_status is None
+
+
 def test_점주_앱_한_줄이_rule과_rule_status를_싣고_대시보드_한_줄은_안_싣는다(world, store_id):
     zone = _open_zone(world, store_id)
     world["schedule_queries"].schedules[zone.id] = [
