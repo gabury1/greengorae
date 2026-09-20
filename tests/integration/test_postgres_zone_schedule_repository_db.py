@@ -187,6 +187,29 @@ def _rows(engine, zone_id: UUID) -> list[tuple]:
         ]
 
 
+def _kinds(engine, zone_id: UUID) -> list[tuple]:
+    """저장된 `kind` 를 좌표와 함께 뜬다 — 엔티티를 안 거치고 행을 직접 본다.
+
+    반환 엔티티의 `kind` 는 `setpoint_c` 에서 계산하는 property 라(`ZoneSchedule.kind`)
+    저장소가 그 계산에 쓴 `setpoint_c` 만 틀리지 않으면 항상 "옳게" 보인다 — `UPDATE` 의
+    SET 절에서 `kind` 자체가 빠지는 회귀는 반환값만 보면 안 잡히고, 행을 직접 읽어야
+    갈린다(`_memos` 와 같은 근거).
+    """
+    with engine.connect() as conn:
+        return [
+            (row.iso_weekday, row.at, row.kind)
+            for row in conn.execute(
+                text(
+                    """
+                    select iso_weekday, at, kind from zone_schedules
+                    where zone_id = :zone_id order by iso_weekday, at
+                    """
+                ),
+                {"zone_id": str(zone_id)},
+            )
+        ]
+
+
 def _seed_switches(repo, *switches: ZoneSchedule) -> None:
     """세울 전환점들을 차례로 저장한다 — 저장 단위가 전환점 하나라 반복이 곧 준비다."""
     for switch in switches:
@@ -429,6 +452,30 @@ def test_update_changes_the_value_in_place(engine):
     assert updated is not None
     assert (updated.iso_weekday, updated.at, updated.setpoint_c) == (1, time(7, 0), 26)
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 26), (1, time(14, 30), 25)]
+
+
+def test_update_flipping_to_off_round_trips_the_stored_kind(engine):
+    """설정 온도가 있던 전환점을 끄기로 바꾸는 왕복 — 반환 엔티티만 보면 안 잡힌다.
+
+    `kind` 는 계산 property 라 반환 엔티티는 `setpoint_c` 만 보고도 항상 "옳게" 보인다.
+    실제로 재야 하는 것은 `UPDATE` 의 SET 절에 `kind` 가 실제로 실렸는가다 — 빠지면
+    옛 값(`SETPOINT`)이 남아 새 행이 `kind='SETPOINT' AND setpoint_c IS NULL` 이 되고,
+    `ck_zone_schedules_kind_value` 위반으로 `CheckViolation` 500 이 난다.
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    updated = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: setattr(s, "setpoint_c", None),
+    )
+
+    assert updated is not None
+    assert updated.setpoint_c is None
+    assert _kinds(engine, ZONE_ID) == [(1, time(7, 0), "OFF")]
 
 
 def test_update_moves_the_row_when_the_callback_moves_the_coordinate(engine):

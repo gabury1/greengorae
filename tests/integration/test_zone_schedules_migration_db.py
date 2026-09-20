@@ -261,6 +261,21 @@ def test_kind_check_accepts_the_matching_pairs(engine, kind: str, setpoint_c: in
     assert (stored.kind, stored.setpoint_c) == (kind, setpoint_c)
 
 
+def test_kind_rejects_rule_because_s1_only_has_two_members(engine) -> None:
+    """래칫: `RULE` 은 S3 가 여는 값이다 — 지금은 CHECK 가 거절한다.
+
+    이 테스트가 빨개지는 날이 S3 착수일이다. CHECK(`ck_zone_schedules_kind` ·
+    `ck_zone_schedules_kind_value`)를 세 갈래로 넓히는 커밋은 반드시 이 테스트를
+    건드리게 되고, 그 사람이 저장소 복원 매핑
+    (`PostgresZoneScheduleRepository._schedule`)도 함께 열게 만드는 것이 이 테스트의
+    존재 이유다 — 이 커밋 전까지 `tests/` 전체에 `RULE` 문자열이 0건이라 그 자리가
+    그물 없이 비어 있었다.
+    """
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, 1, time(23, 0), None, kind="RULE")
+
+
 def test_kind_column_rejects_null(engine) -> None:
     """`kind` 는 NOT NULL 이다 — 옛 행을 백필한 마이그레이션(`20260920_0001`) 뒤로는
     `setpoint_c` 만 보내고 `kind` 를 빠뜨리는 경로가 있으면 안 된다.
