@@ -1,1 +1,1 @@
-{"status":200,"data":{"zone_id":"019700aa-0000-7000-8000-000000000041","entries":[{"iso_weekday":1,"at":"07:00:00","kind":"SETPOINT","setpoint_c":23,"memo":"점심 손님 몰릴 때라 1도 낮춤"},{"iso_weekday":1,"at":"15:50:00","kind":"SETPOINT","setpoint_c":24,"memo":null}]},"message":null}
+{"status":200,"data":{"zone_id":"019700aa-0000-7000-8000-000000000041","entries":[{"iso_weekday":1,"at":"07:00:00","kind":"SETPOINT","setpoint_c":23,"rule":null,"memo":"점심 손님 몰릴 때라 1도 낮춤"},{"iso_weekday":1,"at":"15:50:00","kind":"SETPOINT","setpoint_c":24,"rule":null,"memo":null}]},"message":null}

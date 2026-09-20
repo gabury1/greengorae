@@ -19,23 +19,27 @@ from pydantic import BaseModel, ConfigDict
 
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 
 
 class ZoneScheduleEntryResult(BaseModel):
     """전환점 하나 — *"이 요일 이 시각부터 몇 도"*.
 
     필드 이름이 외부 계약이다 — 대시보드가 이 모양을 그대로 읽고 wire 스냅샷이 바이트로
-    박제한다. `setpoint_c` 가 `null` 이면 **끄기**이고, 그것이 "값이 빠졌다" 와 같은 모양인
-    것은 저장 모델 그대로다(별도 플래그를 두지 않는다).
+    박제한다. `setpoint_c` 가 `null` 이면 **끄기이거나 규칙**이고, 그 둘을 가르는 것은
+    `kind` 다 — `setpoint_c` 의 널 여부만으로는 화면이 역추론할 수 없다(S3).
 
     **`kind` 는 늘 실린다**(S2) — 전환점의 종류를 `setpoint_c` 의 널 여부로 화면이 역추론하지
-    않게 한다. 값은 엔티티의 계산 속성(`ZoneSchedule.kind`)을 그대로 옮긴 것이고, 다음 판
-    (S3)에서 `RULE` 이 서면 `setpoint_c` 만으로는 구분이 안 되는 값이라 이 칸이 꺼짐 판정의
-    유일한 근거가 된다(정본 문서 "전환점은 `kind` 로 구분한다").
+    않게 한다. 값은 엔티티의 독립 필드(`ZoneSchedule.kind`, S3 부터 계산 속성이 아니다)를
+    그대로 옮긴 것이다.
+
+    **`rule` 은 `kind=RULE` 일 때만 실린다**(S3) — 나머지는 `null` 이다. 조건 목록의 모양은
+    도메인 `ZoneScheduleRule` 이 정본이라(정본 문서 §3), 여기서 다시 정의하지 않고 그
+    타입을 그대로 재사용한다.
 
     **`memo` 는 두 화면에 함께 나간다.** 점주 앱의 온도 바꾸기 시트가 적는 칸이지만 시간표를
     내는 유즈케이스가 하나라, 대시보드 갈래에도 같은 칸이 실린다 — 운영자가 사장님이 왜 그
-    온도를 골랐는지 보게 되는 것이 잃는 것 없는 쪽이다. `null` 은 **안 적었다**이고 빈
+    값을 골랐는지 보게 되는 것이 잃는 것 없는 쪽이다. `null` 은 **안 적었다**이고 빈
     문자열과 갈린다(저장 모델 그대로).
     """
 
@@ -44,7 +48,8 @@ class ZoneScheduleEntryResult(BaseModel):
     iso_weekday: int  # 1=월 … 7=일. Postgres 의 `dow`(0=일)와 한 칸 어긋난다
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로다
     kind: ScheduleKind  # 전환점 종류. 늘 실린다(S2)
-    setpoint_c: int | None  # 설정 온도. None 이면 끄기
+    setpoint_c: int | None  # 설정 온도. None 이면 끄기이거나 규칙(kind 로 가른다)
+    rule: ZoneScheduleRule | None = None  # 규칙 조건 목록. kind=RULE 일 때만(S3)
     memo: str | None  # 이 전환점에 적은 까닭. None 이면 안 적었다
 
     @classmethod
@@ -55,6 +60,7 @@ class ZoneScheduleEntryResult(BaseModel):
             at=schedule.at,
             kind=schedule.kind,
             setpoint_c=schedule.setpoint_c,
+            rule=schedule.rule,
             memo=schedule.memo,
         )
 
