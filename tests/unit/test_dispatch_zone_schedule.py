@@ -747,12 +747,50 @@ class TestRule:
         assert bench.command_service.sent == []
 
     @pytest.mark.asyncio
+    async def test_사이면_어느_존인지_관측_로그로_남긴다(self, caplog):
+        """2번 검수 — `IDLE` 은 아무것도 안 쏘고 `continue` 하므로 이 존이 관측 로그로도
+        안 남으면 밤새 한 번도 안 걸린 규칙 존을 아무도 못 짚는다(정본 문서 §8 의 센서
+        가짜값 시나리오가 정확히 이 자리다). 형제 갈래(`zone_schedule_dispatch_skipped`·
+        `zone_rule_fired`)와 같은 관례로 `zone_id` 를 싣는지를 잰다."""
+        bench = _Bench(
+            schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
+            readings={STORE_ID: [_reading(ZONE_ID, 23.5)]},
+        )
+        with caplog.at_level("INFO"):
+            await bench.usecase.execute()
+        idle = [
+            record._obs
+            for record in caplog.records
+            if getattr(record, "_obs", {}).get("event") == "zone_rule_idle"
+        ]
+        assert len(idle) == 1
+        assert idle[0]["payload"]["zone_id"] == str(ZONE_ID)
+        assert idle[0]["payload"]["store_id"] == str(STORE_ID)
+        assert idle[0]["payload"]["temperature_c"] == 23.5
+
+    @pytest.mark.asyncio
     async def test_센서가_없으면_NO_READING이고_안_쏜다(self):
         bench = _Bench(schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)], readings={})
         result = await bench.usecase.execute()
         assert result.rule_no_reading == 1
         assert result.zones_dispatched == 0
         assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_NO_READING도_어느_존인지_관측_로그로_남긴다(self, caplog):
+        """`rule_no_reading` 은 틱 단위 카운트라 어느 존인지가 없다(2번 검수) — 이 로그가
+        그 빈자리를 존 축으로 채운다."""
+        bench = _Bench(schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)], readings={})
+        with caplog.at_level("INFO"):
+            await bench.usecase.execute()
+        no_reading = [
+            record._obs
+            for record in caplog.records
+            if getattr(record, "_obs", {}).get("event") == "zone_rule_no_reading"
+        ]
+        assert len(no_reading) == 1
+        assert no_reading[0]["payload"]["zone_id"] == str(ZONE_ID)
+        assert no_reading[0]["payload"]["store_id"] == str(STORE_ID)
 
     @pytest.mark.asyncio
     async def test_센서가_오래됐으면_NO_READING이다(self):

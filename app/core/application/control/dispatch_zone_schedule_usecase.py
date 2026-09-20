@@ -314,9 +314,29 @@ class DispatchZoneScheduleUsecase:
                         judgement = self.rule_judgement_service.judge(run.rule, temperature_c)
                         if judgement.state is RuleJudgementState.NO_READING:
                             rule_no_reading += 1
+                            # 어느 존인지를 남긴다 — 틱 단위 카운트(`rule_no_reading`)만으로는
+                            # 어느 존의 센서가 죽었는지 못 짚는다. 문서 §8 이 경고한 자리가
+                            # 정확히 여기다: 센서 펌웨어가 측정 실패 시 가짜 값을 실측과 구분
+                            # 없이 보내면 규칙이 밤새 한 번도 안 걸리는데, 존 축이 없는 로그는
+                            # 숫자만 남기고 범인을 못 짚는다.
+                            self._observe(
+                                "zone_rule_no_reading",
+                                "실온을 몰라 규칙을 판정할 수 없다 — 아무것도 안 쏜다",
+                                store_id=str(store.id),
+                                zone_id=str(zone.id),
+                            )
                             continue
                         if judgement.state is RuleJudgementState.IDLE:
                             # 직전 결정을 유지한다 — 아무것도 안 쏜다(정본 문서 동작 원칙 2).
+                            # 형제 갈래(`zone_schedule_dispatch_skipped`·`..._run_missing`·
+                            # `zone_rule_fired`)와 같이 존 축을 남긴다.
+                            self._observe(
+                                "zone_rule_idle",
+                                "어느 조건에도 안 걸려 직전 결정을 유지한다 — 아무것도 안 쏜다",
+                                store_id=str(store.id),
+                                zone_id=str(zone.id),
+                                temperature_c=temperature_c,
+                            )
                             continue
                         setpoint_c = judgement.setpoint_c
                         self._observe(
