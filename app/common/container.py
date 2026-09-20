@@ -73,9 +73,6 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import
 from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
     PostgresZoneModeQueries,
 )
-from app.core.adapters.outbound.persistence.queries.postgres_zone_reading_queries import (
-    PostgresZoneReadingQueries,
-)
 from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
     PostgresZoneScheduleQueries,
 )
@@ -515,9 +512,12 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 정본(`PostgresTelemetryRepository`)은 원측정을 한 줄씩 내는 자리라 한 달 창을 그리면
     # 수만 행이 앱으로 나간다. 눈금으로 접는 문장이 이 어댑터다.
     reading_series_queries = PostgresReadingSeriesQueries(session_factory)
-    # 규칙 구간(S4) 판정의 재료 — 존 배정 에어컨의 최신 리딩을 매장 단위로 낸다. 발사기
-    # (아래 `zone_schedule_tick`)의 첫 프로덕션 호출자다.
-    zone_reading_queries = PostgresZoneReadingQueries(session_factory)
+    # 규칙 구간(S4) 판정의 재료는 별도 포트를 안 든다 — `store_queries.
+    # list_store_aircon_snapshots`(존 목록도 쓰는 바로 그 조회)를 발사기에도 그대로
+    # 주입한다. 한때 `ZoneReadingQueries`·`PostgresZoneReadingQueries` 를 따로 세웠지만
+    # SQL 이 `aircons.zone_id IS NOT NULL` 조건 하나만 빼고 이 조회와 글자까지 같았고,
+    # 그 조건은 소비자(`ZoneTemperatureService`)가 이미 `zone_id is None` 을 걸러 내며
+    # 지고 있어 중복이었다(2026-09-21 검수로 걷어 냈다).
     # 실온 평균과 조건 판정도 도메인 서비스다 — 존 목록(`list_zones_usecase`)과 이 인스턴스를
     # 나눠 쓴다. 두 벌이면 화면과 실제가 갈린다(각 서비스 docstring).
     rule_judgement_service = RuleJudgementService()
@@ -623,7 +623,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             device_command_queries,
             device_command_repo,
             command_service,
-            zone_reading_queries,
+            store_queries,
             zone_temperature_service,
             rule_judgement_service,
         ),

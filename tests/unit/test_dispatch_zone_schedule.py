@@ -155,16 +155,25 @@ class FakeDeviceCommandRepository:
         return target
 
 
-class FakeZoneReadingQueries:
-    """존 배정 에어컨의 최신 리딩 대역 — 심지 않은 매장은 빈 목록이다."""
+class FakeStoreQueries:
+    """`StoreQueries` 대역 — 발사기가 부르는 슬롯(`list_store_aircon_snapshots`) 하나만 든다.
+
+    존 목록(`ListZonesUsecase`)과 **같은 포트**를 나눠 쓴다는 것이 2번 검수 수선의 요점이다
+    — 한때 이 자리에 전용 `ZoneReadingQueries` 대역이 있었는데, 그 포트 자체가 기존
+    `StoreQueries.list_store_aircon_snapshots` 와 SQL 이 글자까지 같아 걷혔다(2026-09-21).
+    심지 않은 매장은 빈 목록이다.
+    """
 
     def __init__(self, readings_by_store: dict[UUID, list[StoreAirconSnapshotView]] | None = None):
         self.readings_by_store = readings_by_store or {}
+        # 실물 포트 계약(`StoreQueries.list_store_aircon_snapshots`)은 `str` 을 받는다 —
+        # 발사기가 `str(store.id)` 로 부른다. 대역은 그 문자열을 그대로 기록하되 되읽는
+        # 테스트가 UUID 로 비교하던 관례를 지키려고 `UUID` 로 되돌려 든다.
         self.asked: list[UUID] = []
 
-    def find_latest_readings_by_store(self, store_id: UUID) -> list[StoreAirconSnapshotView]:
-        self.asked.append(store_id)
-        return list(self.readings_by_store.get(store_id, []))
+    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
+        self.asked.append(UUID(store_id))
+        return list(self.readings_by_store.get(UUID(store_id), []))
 
 
 class RecordingCommandService:
@@ -317,9 +326,11 @@ class _Bench:
         )
         self.command_repository = FakeDeviceCommandRepository()
         self.command_service = RecordingCommandService(fails=publish_fails)
-        # 규칙 판정의 재료 — 심지 않으면 빈 목록이라(FakeZoneReadingQueries 기본값) 기존
-        # 시나리오(SETPOINT·OFF)는 이 자리를 아예 안 건드린다.
-        self.reading_queries = FakeZoneReadingQueries(readings)
+        # 규칙 판정의 재료 — 심지 않으면 빈 목록이라(FakeStoreQueries 기본값) 기존
+        # 시나리오(SETPOINT·OFF)는 이 자리를 아예 안 건드린다. 존 목록과 같은 포트
+        # (`StoreQueries`)를 쓴다(2번 검수 수선) — 위치 인자 순서가 바뀌었으니 여기를
+        # 고칠 때 `container.py` 의 배선도 함께 본다.
+        self.reading_queries = FakeStoreQueries(readings)
         self.usecase = DispatchZoneScheduleUsecase(
             self.store_repository,
             self.zone_queries,

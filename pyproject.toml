@@ -172,7 +172,6 @@ modules = [
     "app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
-    "app.core.adapters.outbound.persistence.queries.postgres_zone_reading_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_change_queries",
     "app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries",
@@ -205,7 +204,6 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries",
-    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_reading_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_reading_series_queries",
 ]

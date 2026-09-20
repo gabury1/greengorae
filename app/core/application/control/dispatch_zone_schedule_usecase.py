@@ -4,9 +4,13 @@
 구간이 아니면 무엇을 쏠지는 시간표가 이미 정했고, 여기서는 순서만 짠다.
 
 NOTE **규칙 구간(`kind=RULE`)은 다르다**(S4, 2026-09-21). 그 구간에서는 실온을 읽고
-조건을 판정해야 쏠 값이 나온다 — 재료는 `ZoneReadingQueries`(존별 최근 측정값), 계산은
-`ZoneTemperatureService`(대표 실온)·`RuleJudgementService`(조건 판정)이고, 셋 다 존
-목록(`ListZonesUsecase`)과 같은 것을 쓴다. 이 usecase 가 직접 SQL 을 짜거나 평균을 내지
+조건을 판정해야 쏠 값이 나온다 — 재료는 `StoreQueries.list_store_aircon_snapshots`(매장
+에어컨별 최신 리딩. 존 목록(`ListZonesUsecase`)이 쓰는 것과 **같은 조회**다 — 2026-09-21
+검수 전에는 이 포트만 위해 `ZoneReadingQueries`·`PostgresZoneReadingQueries` 를 따로 세워
+뒀는데, SQL 이 `aircons.zone_id IS NOT NULL` 조건 하나만 빼고 글자까지 같았고 그 조건은
+소비자(`ZoneTemperatureService`)가 이미 `zone_id is None` 을 걸러 내며 지고 있어 중복이었다
+— 걷어 냈다), 계산은 `ZoneTemperatureService`(대표 실온)·`RuleJudgementService`(조건
+판정)이고, 셋 다 존 목록과 같은 것을 쓴다. 이 usecase 가 직접 SQL 을 짜거나 평균을 내지
 않는다 — 그 계산은 도메인 서비스가 지고, 여기서는 그 결과를 받아 순서만 짠다.
 
 - 훑는 순서: 매장 → 존 → 지금의 전환점 → 운영 모드 → (규칙이면) 실온 판정 → 설정값 →
@@ -107,8 +111,8 @@ from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleServ
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.command import Command
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
-from app.core.ports.queries.zone_reading_queries import ZoneReadingQueries
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
@@ -170,7 +174,7 @@ class DispatchZoneScheduleUsecase:
         device_command_queries: DeviceCommandQueries,
         device_command_repository: DeviceCommandRepository,
         command_service: CommandService,
-        zone_reading_queries: ZoneReadingQueries,
+        store_queries: StoreQueries,
         zone_temperature_service: ZoneTemperatureService,
         rule_judgement_service: RuleJudgementService,
         clock: Callable[[], datetime] = utc_now,
@@ -183,9 +187,10 @@ class DispatchZoneScheduleUsecase:
         self.device_command_queries = device_command_queries
         self.device_command_repository = device_command_repository
         self.command_service = command_service
-        # 규칙 구간(S4)의 재료 셋. 존 목록(`ListZonesUsecase`)과 같은 것을 쓴다 — 두 벌이면
-        # 화면과 실제가 갈린다(각 서비스 docstring).
-        self.zone_reading_queries = zone_reading_queries
+        # 규칙 구간(S4)의 재료 셋. 존 목록(`ListZonesUsecase`)과 **같은 포트·같은 인스턴스**를
+        # 쓴다 — 두 벌이면 화면과 실제가 갈린다(각 서비스 docstring, 그리고 이 파일 모듈
+        # docstring의 2026-09-21 NOTE).
+        self.store_queries = store_queries
         self.zone_temperature_service = zone_temperature_service
         self.rule_judgement_service = rule_judgement_service
         self.clock = clock
@@ -257,7 +262,7 @@ class DispatchZoneScheduleUsecase:
             # 존별 대표 실온(S4) — **지연 조회**다. 이 매장에 규칙 구간을 쓰는 존이 하나도
             # 없으면 한 번도 안 묻는다. 첫 규칙 존을 만나는 순간 매장 단위로 한 번만
             # 읽어 이후 같은 매장의 규칙 존들이 이 dict 를 나눠 쓴다 — 존마다 물으면 그
-            # 수가 규칙 존 수만큼 늘어난다(`ZoneReadingQueries` 모듈 docstring).
+            # 수가 규칙 존 수만큼 늘어난다(`StoreQueries.list_store_aircon_snapshots` 계약).
             temperatures: dict[UUID, float] | None = None
 
             for zone_view in zone_views:
@@ -308,8 +313,8 @@ class DispatchZoneScheduleUsecase:
                     # 같은 함수를 쓴다. 그렇지 않으면 지금까지처럼 전환점의 값을 그대로 쓴다.
                     if run is not None and run.kind is ScheduleKind.RULE:
                         if temperatures is None:
-                            readings = self.zone_reading_queries.find_latest_readings_by_store(store.id)
-                            temperatures = self.zone_temperature_service.temperatures_by_zone(readings, now)
+                            snapshots = self.store_queries.list_store_aircon_snapshots(str(store.id))
+                            temperatures = self.zone_temperature_service.temperatures_by_zone(snapshots, now)
                         temperature_c = temperatures.get(zone.id)
                         judgement = self.rule_judgement_service.judge(run.rule, temperature_c)
                         if judgement.state is RuleJudgementState.NO_READING:
