@@ -1,13 +1,13 @@
 """`zone_schedules` 스키마 실 DB 통합 테스트 — 마이그레이션이 실제로 세운 것을 잰다.
 
 `20260821_0001` 이 만든 표와 그 뒤에 붙은 칸(`20260915_0002` 의 `memo`·`20260920_0001` 의
-`kind`)의 **제약**을 재는 자리다. 단위 테스트는 `ZoneScheduleRow` 의
+`kind`·`20260921_0001` 의 `rule`)의 **제약**을 재는 자리다. 단위 테스트는 `ZoneScheduleRow` 의
 `__table_args__` 선언만 볼 수 있어서 *"선언은 맞는데 DB 에는 안 섰다"* 를 원리적으로 못
 가른다 — 마이그레이션과 ORM 이 각자 리터럴을 들고 있는 구조(D25)라 둘이 갈리는 것이 바로
 이 표의 실패 모드다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 표에서만 재야 하는 것이 여섯이다.
+이 표에서만 재야 하는 것이 일곱이다.
 
 - **PK 가 자연키다.** `(zone_id, iso_weekday, at)` 에 채번 `id` 가 없다. 같은 좌표에 두
   값이 못 생기는 것을 산문이 아니라 이 제약이 막는다.
@@ -16,9 +16,15 @@
 - **`setpoint_c IS NULL` 이 통과한다.** 끄기 전환점이라 NULL 이 정상값이다 — 온도 CHECK 가
   `IS NULL OR` 를 잃으면 시간표에 "끄기" 를 적을 수 없게 되는데, 그 회귀는 값을 넣어 봐야
   드러난다.
-- **`kind` 이 `setpoint_c` 와 어긋나면 CHECK(`ck_zone_schedules_kind_value`)가 막는다.**
-  `SETPOINT` 인데 온도가 없거나 `OFF` 인데 온도가 있는 조합은 저장되지 못한다 — 도메인이
-  같은 짝을 재지만(`ZoneSchedule.kind`), 이관·수기 SQL 은 도메인을 안 지난다(`20260920_0001`).
+- **`kind` 이 `setpoint_c`·`rule` 과 어긋나면 CHECK(`ck_zone_schedules_kind_value`)가 막는다.**
+  `SETPOINT` 인데 온도가 없거나 `OFF` 인데 온도가 있거나 `RULE` 인데 조건이 없는 조합은
+  저장되지 못한다 — 도메인이 같은 짝을 재지만(`ZoneSchedule.validate_kind_shape`),
+  이관·수기 SQL 은 도메인을 안 지난다.
+- **`rule` 의 모양이 CHECK(`ck_zone_schedules_rule_shape`)로 걸린다**(S3, `20260921_0001`).
+  조건 1~2개 · 비교·기준값·행동·값 칸의 짝이 맞는지를 jsonpath 로 잰다. `threshold_c`
+  소수 · 하한(AT_MOST)이 상한(AT_LEAST) 이상으로 역전 · 조건 키 누락 셋은 이 CHECK 가 못
+  잡는다 — 도메인(`ZoneScheduleRule`)의 몫이고, 그 셋을 재는 테스트는
+  `tests/unit/test_zone_schedule_entity.py`·`tests/unit/test_zone_schedule_rule_value.py` 에 있다.
 - **메모 칸이 nullable text 이고 길이 CHECK 이 막는다.** 상한을 `varchar(n)` 이 아니라 CHECK
   으로 재기로 했으므로(`20260915_0002`), 그 CHECK 이 안 서면 아무 길이나 들어간다 — 타입만
   보는 눈에는 안 보이는 자리다.
@@ -32,6 +38,7 @@ NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 �
 
 from __future__ import annotations
 
+import json
 from datetime import time
 from uuid import UUID
 
@@ -94,16 +101,18 @@ def _insert(
     memo: str | None = None,
     *,
     kind: str | None = None,
+    rule: dict | None = None,
 ) -> None:
-    """`kind` 는 안 주면 `setpoint_c` 에서 계산한다 — 기존 호출부가 두 값을 어긋나게 만들
-    수 없다. `ck_zone_schedules_kind_value` 자체를 재는 테스트만 명시로 어긋난 값을 준다."""
+    """`kind` 는 안 주면 `setpoint_c`·`rule` 에서 고른다 — 기존 호출부가 값을 어긋나게 만들
+    수 없다. `ck_zone_schedules_kind_value`·`ck_zone_schedules_rule_shape` 자체를 재는
+    테스트만 명시로 어긋난 값을 준다. `rule` 은 dict 로 받아 여기서 jsonb 문자열로 접는다."""
     if kind is None:
-        kind = "OFF" if setpoint_c is None else "SETPOINT"
+        kind = "RULE" if rule is not None else ("OFF" if setpoint_c is None else "SETPOINT")
     conn.execute(
         text(
             """
-            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, memo, kind)
-            values (:zone_id, :iso_weekday, :at, :setpoint_c, :memo, :kind)
+            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, memo, kind, rule)
+            values (:zone_id, :iso_weekday, :at, :setpoint_c, :memo, :kind, cast(:rule as jsonb))
             """
         ),
         {
@@ -113,12 +122,40 @@ def _insert(
             "setpoint_c": setpoint_c,
             "memo": memo,
             "kind": kind,
+            "rule": json.dumps(rule) if rule is not None else None,
         },
     )
 
 
+# 실측(정본 문서 §3)이 "통과" 라 표시한 짝이 맞는 조건 하나짜리 규칙 — 여러 테스트가 공유한다.
+_SINGLE_CONDITION_RULE = {
+    "rules": [
+        {
+            "id": "high-temp",
+            "comparison": "AT_LEAST",
+            "threshold_c": 25,
+            "action": "SETPOINT",
+            "setpoint_c": 23,
+        }
+    ]
+}
+# 상한 + 하한 짝 — 정본 문서 §2 예시와 같은 값이다.
+_PAIR_RULE = {
+    "rules": [
+        {
+            "id": "high-temp",
+            "comparison": "AT_LEAST",
+            "threshold_c": 25,
+            "action": "SETPOINT",
+            "setpoint_c": 23,
+        },
+        {"id": "low-temp", "comparison": "AT_MOST", "threshold_c": 22, "action": "OFF", "setpoint_c": None},
+    ]
+}
+
+
 def test_table_stands_with_the_declared_columns(engine) -> None:
-    """컬럼 일곱이 선언한 타입·널 허용 그대로 서 있다 — 그리고 채번 `id` 가 없다."""
+    """컬럼 여덟이 선언한 타입·널 허용 그대로 서 있다 — 그리고 채번 `id` 가 없다."""
     with engine.connect() as conn:
         columns = {
             row.column_name: (row.data_type, row.is_nullable)
@@ -143,8 +180,10 @@ def test_table_stands_with_the_declared_columns(engine) -> None:
         # 안 적은 전환점이 정상이라 NULL 을 받고, 길이 상한은 타입이 아니라 CHECK 이 잰다.
         "memo": ("text", "YES"),
         "updated_at": ("timestamp with time zone", "NO"),
-        # `setpoint_c` 가 못 가르는 것을 명시로 적는 칸이라 NOT NULL 이다(`20260920_0001`).
+        # `setpoint_c`·`rule` 이 못 가르는 것을 명시로 적는 칸이라 NOT NULL 이다(`20260920_0001`).
         "kind": ("text", "NO"),
+        # `kind='RULE'` 일 때만 값이 있다(S3, `20260921_0001`).
+        "rule": ("jsonb", "YES"),
     }
 
 
@@ -261,19 +300,235 @@ def test_kind_check_accepts_the_matching_pairs(engine, kind: str, setpoint_c: in
     assert (stored.kind, stored.setpoint_c) == (kind, setpoint_c)
 
 
-def test_kind_rejects_rule_because_s1_only_has_two_members(engine) -> None:
-    """래칫: `RULE` 은 S3 가 여는 값이다 — 지금은 CHECK 가 거절한다.
+def test_kind_now_accepts_rule_with_a_matching_rule_column(engine) -> None:
+    """래칫이 풀렸다: `RULE` 은 S3 가 연 값이다 — `rule` 짝이 있으면 이제 통과한다.
 
-    이 테스트가 빨개지는 날이 S3 착수일이다. CHECK(`ck_zone_schedules_kind` ·
-    `ck_zone_schedules_kind_value`)를 세 갈래로 넓히는 커밋은 반드시 이 테스트를
-    건드리게 되고, 그 사람이 저장소 복원 매핑
-    (`PostgresZoneScheduleRepository._schedule`)도 함께 열게 만드는 것이 이 테스트의
-    존재 이유다 — 이 커밋 전까지 `tests/` 전체에 `RULE` 문자열이 0건이라 그 자리가
-    그물 없이 비어 있었다.
+    이 테스트는 옛 이름 `test_kind_rejects_rule_because_s1_only_has_two_members` 를
+    대신한다 — 그 테스트는 "지금은 CHECK 가 거절한다" 를 재는 래칫이었고, `RULE` 을 여는
+    커밋(`20260921_0001` + `ck_zone_schedules_kind`·`ck_zone_schedules_kind_value` 세
+    갈래 확장 + 저장소 복원 매핑 `PostgresZoneScheduleRepository._schedule` 이 `row["kind"]`
+    를 읽도록 전환)이 바로 이 순간을 위해 놓인 것이었다. 이제 그 순간이 와서 뜻이
+    뒤집힌다 — "거절한다" 가 아니라 "`rule` 이 짝을 맞추면 통과한다" 를 잰다.
     """
+    with engine.begin() as conn:
+        _insert(conn, 1, time(23, 0), None, kind="RULE", rule=_SINGLE_CONDITION_RULE)
+
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text(
+                """
+                select kind, setpoint_c, rule from zone_schedules
+                where zone_id = :zone_id and iso_weekday = 1 and at = :at
+                """
+            ),
+            {"zone_id": str(ZONE_ID), "at": time(23, 0)},
+        ).one()
+
+    assert stored.kind == "RULE"
+    assert stored.setpoint_c is None
+    assert stored.rule == _SINGLE_CONDITION_RULE
+
+
+def test_kind_check_rejects_rule_without_a_rule_column(engine) -> None:
+    """`RULE` 인데 `rule` 이 없으면 — 무엇을 판정할지 적힌 데가 없다는 뜻이다."""
     with pytest.raises(IntegrityError):
         with engine.begin() as conn:
             _insert(conn, 1, time(23, 0), None, kind="RULE")
+
+
+def test_kind_check_rejects_rule_with_a_temperature_too(engine) -> None:
+    """`RULE` 인데 `setpoint_c` 도 있으면 — 완전 배타(정본 문서 §3)가 깨진다."""
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, 1, time(23, 0), 23, kind="RULE", rule=_SINGLE_CONDITION_RULE)
+
+
+def test_kind_check_rejects_setpoint_with_a_rule_too(engine) -> None:
+    """`SETPOINT` 인데 `rule` 도 있으면 — 온도와 규칙이 한 전환점에 동시에 실린다."""
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, 1, time(7, 0), 23, kind="SETPOINT", rule=_SINGLE_CONDITION_RULE)
+
+
+def test_rule_shape_accepts_a_high_and_low_pair(engine) -> None:
+    """상한 + 하한 짝 — 정본 문서 §2 예시가 통과한다."""
+    with engine.begin() as conn:
+        _insert(conn, 1, time(23, 0), None, kind="RULE", rule=_PAIR_RULE)
+
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text("select rule from zone_schedules where zone_id = :zone_id and iso_weekday = 1 and at = :at"),
+            {"zone_id": str(ZONE_ID), "at": time(23, 0)},
+        ).scalar_one()
+
+    assert stored == _PAIR_RULE
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param({"rules": []}, id="empty_rules"),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    },
+                    {
+                        "id": "b",
+                        "comparison": "AT_MOST",
+                        "threshold_c": 22,
+                        "action": "SETPOINT",
+                        "setpoint_c": 24,
+                    },
+                    {
+                        "id": "c",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 27,
+                        "action": "SETPOINT",
+                        "setpoint_c": 20,
+                    },
+                ]
+            },
+            id="three_conditions",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    }
+                ],
+                "priority": 1,
+            },
+            id="unknown_top_level_key",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {"id": "a", "comparison": "EQ", "threshold_c": 25, "action": "SETPOINT", "setpoint_c": 23}
+                ]
+            },
+            id="comparison_typo",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": "25",
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    }
+                ]
+            },
+            id="threshold_c_is_a_string",
+        ),
+        pytest.param({"rules": {"id": "a"}}, id="rules_is_an_object_not_an_array"),
+        pytest.param(
+            {"rules": [{"id": "a", "comparison": "AT_LEAST", "threshold_c": 25, "action": "SETPOINT"}]},
+            id="setpoint_missing_setpoint_c",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "OFF",
+                        "setpoint_c": 23,
+                    }
+                ]
+            },
+            id="off_has_a_setpoint_c",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 16,
+                    }
+                ]
+            },
+            id="setpoint_c_below_the_safe_range",
+        ),
+    ],
+)
+def test_rule_shape_rejects_malformed_rules(engine, rule: dict) -> None:
+    """실측(정본 문서 §3)에서 DB CHECK 가 거절한 여덟 가지 — 그대로 옮긴다."""
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, 1, time(23, 0), None, kind="RULE", rule=rule)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 25.5,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    }
+                ]
+            },
+            id="threshold_c_is_a_decimal",
+        ),
+        pytest.param(
+            {
+                "rules": [
+                    {
+                        "id": "a",
+                        "comparison": "AT_LEAST",
+                        "threshold_c": 22,
+                        "action": "SETPOINT",
+                        "setpoint_c": 23,
+                    },
+                    {
+                        "id": "b",
+                        "comparison": "AT_MOST",
+                        "threshold_c": 25,
+                        "action": "SETPOINT",
+                        "setpoint_c": 26,
+                    },
+                ]
+            },
+            id="at_most_reverses_over_at_least",
+        ),
+        pytest.param(
+            {"rules": [{"id": "a", "comparison": "AT_LEAST", "action": "SETPOINT", "setpoint_c": 23}]},
+            id="missing_threshold_c_key",
+        ),
+    ],
+)
+def test_rule_shape_lets_the_three_domain_only_cases_through(engine, rule: dict) -> None:
+    """DB 가 못 잡는 셋(실측, 정본 문서 §3) — 여기는 **통과한다.**
+
+    `threshold_c` 소수 · 하한(AT_MOST)이 상한(AT_LEAST) 이상으로 역전 · 조건 키 누락은
+    DB CHECK 를 그냥 지나간다. 도메인(`ZoneScheduleRule`)이 반드시 잡아야 하고, 그
+    테스트는 `tests/unit/test_zone_schedule_rule_value.py` 에 있다 — 이 테스트를 빠뜨리면
+    "DB 는 통과시키는데 도메인도 안 잡는" 구멍이 생긴다.
+    """
+    with engine.begin() as conn:
+        _insert(conn, 1, time(23, 0), None, kind="RULE", rule=rule)
 
 
 def test_kind_column_rejects_null(engine) -> None:
