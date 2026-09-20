@@ -43,6 +43,7 @@ from app.core.application.zone.schedule.save_zone_schedule_usecase import (
 from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import (
     DAY_START,
     MAX_MEMO_LENGTH,
@@ -296,6 +297,27 @@ def test_끄기_전환점이_None_으로_그대로_나온다(world, store_id):
     result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
 
     assert result.entries[0].setpoint_c is None
+
+
+# ---------------------------------------------------------------------------
+# kind — S2: `ZoneScheduleEntryResult` 가 엔티티의 계산 속성을 그대로 낸다
+# ---------------------------------------------------------------------------
+
+
+def test_설정온도_전환점의_kind는_SETPOINT다(world, store_id):
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert result.entries[0].kind is ScheduleKind.SETPOINT
+
+
+def test_끄기_전환점의_kind는_OFF다(world, store_id):
+    _save(world, store_id, [_create(MON, CLOSE, None)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert result.entries[0].kind is ScheduleKind.OFF
 
 
 # ---------------------------------------------------------------------------

@@ -157,6 +157,7 @@ from app.core.application.zone.result.zone_schedule_result import (
     ZoneScheduleResult,
 )
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
@@ -947,9 +948,15 @@ ZONE_SCHEDULE = ZoneScheduleResult(
     entries=[
         # 메모는 점주 앱이 적지만 시간표를 내는 유즈케이스가 하나라 이 갈래에도 실린다.
         ZoneScheduleEntryResult(
-            iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+            iso_weekday=1,
+            at=time(7, 0),
+            kind=ScheduleKind.SETPOINT,
+            setpoint_c=23,
+            memo="점심 손님 몰릴 때라 1도 낮춤",
         ),
-        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
+        ZoneScheduleEntryResult(
+            iso_weekday=1, at=time(20, 0), kind=ScheduleKind.OFF, setpoint_c=None, memo=None
+        ),
     ],
 )
 

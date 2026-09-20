@@ -83,6 +83,7 @@ from app.core.application.device.result.aircon_detail_result import AirconDetail
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
@@ -414,9 +415,15 @@ def test_wire_mobile_get_zone_schedule(wire_app, client):
             zone_id=ZONE_UUID,
             entries=[
                 ZoneScheduleEntryResult(
-                    iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+                    iso_weekday=1,
+                    at=time(7, 0),
+                    kind=ScheduleKind.SETPOINT,
+                    setpoint_c=23,
+                    memo="점심 손님 몰릴 때라 1도 낮춤",
                 ),
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
+                ZoneScheduleEntryResult(
+                    iso_weekday=1, at=time(20, 0), kind=ScheduleKind.OFF, setpoint_c=None, memo=None
+                ),
             ],
         ),
     )
@@ -435,9 +442,15 @@ def test_wire_mobile_save_zone_schedule(wire_app, client):
             zone_id=ZONE_UUID,
             entries=[
                 ZoneScheduleEntryResult(
-                    iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+                    iso_weekday=1,
+                    at=time(7, 0),
+                    kind=ScheduleKind.SETPOINT,
+                    setpoint_c=23,
+                    memo="점심 손님 몰릴 때라 1도 낮춤",
                 ),
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(15, 50), setpoint_c=24, memo=None),
+                ZoneScheduleEntryResult(
+                    iso_weekday=1, at=time(15, 50), kind=ScheduleKind.SETPOINT, setpoint_c=24, memo=None
+                ),
             ],
         ),
     )
@@ -553,8 +566,12 @@ def test_wire_mobile_expand_feedback(wire_app, client):
             group_id=GROUP_UUID,
             setpoint_c=24,
             entries=[
-                ZoneScheduleEntryResult(iso_weekday=2, at=time(7, 0), setpoint_c=24, memo=None),
-                ZoneScheduleEntryResult(iso_weekday=3, at=time(7, 0), setpoint_c=24, memo=None),
+                ZoneScheduleEntryResult(
+                    iso_weekday=2, at=time(7, 0), kind=ScheduleKind.SETPOINT, setpoint_c=24, memo=None
+                ),
+                ZoneScheduleEntryResult(
+                    iso_weekday=3, at=time(7, 0), kind=ScheduleKind.SETPOINT, setpoint_c=24, memo=None
+                ),
             ],
         ),
     )

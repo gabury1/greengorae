@@ -17,6 +17,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 
 
@@ -26,6 +27,11 @@ class ZoneScheduleEntryResult(BaseModel):
     필드 이름이 외부 계약이다 — 대시보드가 이 모양을 그대로 읽고 wire 스냅샷이 바이트로
     박제한다. `setpoint_c` 가 `null` 이면 **끄기**이고, 그것이 "값이 빠졌다" 와 같은 모양인
     것은 저장 모델 그대로다(별도 플래그를 두지 않는다).
+
+    **`kind` 는 늘 실린다**(S2) — 전환점의 종류를 `setpoint_c` 의 널 여부로 화면이 역추론하지
+    않게 한다. 값은 엔티티의 계산 속성(`ZoneSchedule.kind`)을 그대로 옮긴 것이고, 다음 판
+    (S3)에서 `RULE` 이 서면 `setpoint_c` 만으로는 구분이 안 되는 값이라 이 칸이 꺼짐 판정의
+    유일한 근거가 된다(정본 문서 "전환점은 `kind` 로 구분한다").
 
     **`memo` 는 두 화면에 함께 나간다.** 점주 앱의 온도 바꾸기 시트가 적는 칸이지만 시간표를
     내는 유즈케이스가 하나라, 대시보드 갈래에도 같은 칸이 실린다 — 운영자가 사장님이 왜 그
@@ -37,6 +43,7 @@ class ZoneScheduleEntryResult(BaseModel):
 
     iso_weekday: int  # 1=월 … 7=일. Postgres 의 `dow`(0=일)와 한 칸 어긋난다
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로다
+    kind: ScheduleKind  # 전환점 종류. 늘 실린다(S2)
     setpoint_c: int | None  # 설정 온도. None 이면 끄기
     memo: str | None  # 이 전환점에 적은 까닭. None 이면 안 적었다
 
@@ -46,6 +53,7 @@ class ZoneScheduleEntryResult(BaseModel):
         return cls(
             iso_weekday=schedule.iso_weekday,
             at=schedule.at,
+            kind=schedule.kind,
             setpoint_c=schedule.setpoint_c,
             memo=schedule.memo,
         )
