@@ -1037,6 +1037,39 @@ def test_규칙_전환점이_없으면_stopped_by_rule은_거짓이다():
     assert result.schedule.stopped_by_rule is False
 
 
+def test_규칙_경계_앞의_꺼짐은_last_at_뒤에_있어도_interrupted_by_off_run이_참이다():
+    """S5 검수 1번 — `last_at` 과 규칙 전환점 사이의 꺼짐이 감춰지던 결함.
+
+    07:00 SETPOINT 23 · 12:00 누름 · 14:30 OFF · 16:00 RULE · 20:00 SETPOINT. 이 배치에서
+    밀 수 있는 설정 온도 전환점이 하나도 없어(14:30 은 OFF, 16:00 은 RULE 이라 그 앞에서
+    멈춘다) `last_at` 이 누른 시각(12:00) 자체로 고정된다. 옛 구현은 `switch.at < last_at`
+    으로만 꺼짐을 셌으므로 14:30(> 12:00) 이 범위 밖으로 빠져 `interrupted_by_off_run` 이
+    거짓으로 나갔다 — 그런데 접수증은 `effective_until=16:00` 이라 "12시부터 16시까지 한
+    덩어리로 유효" 라고 말한다. 실제로는 12:00~14:30 만 조정이 살아 있고 14:30~16:00 은
+    꺼져 있으므로, 그 90분이 접수증에서 통째로 감춰지는 것이 이 결함이다.
+
+    올바른 기준은 접수증이 말하는 유효 구간(`effective_until`, 규칙 경계 포함) 안에 꺼짐이
+    있는지다 — `last_at` 이 아니라.
+    """
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
+            _rule_switch(time(16, 0), SAMPLE_RULE),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=24),
+        ]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.effective_until == time(16, 0)
+    assert result.schedule.interrupted_by_off_run is True, "14:30~16:00 이 꺼진 채로 감춰졌다"
+    assert result.schedule.stopped_by_rule is True
+
+
 def test_규칙_구간_피드백은_앱_문구와_같은_뜻의_outcome을_낸다():
     """문서 §2 #4 — `outcome` 문자열 자체가 앱이 읽는 계약이다."""
     schedules = FakeZoneScheduleRepository([_rule_switch(OPEN_AT, SAMPLE_RULE)])

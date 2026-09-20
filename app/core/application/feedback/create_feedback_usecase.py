@@ -378,8 +378,16 @@ class CreateFeedbackUsecase:
             # **꺼짐 전환점만** 센다 — 규칙 전환점(S4)은 안 든다(그 자리는 `stopped_by_rule`
             # 이 진다). 규칙 경계 앞(`pushable`)만 보는 것은 그 뒤의 꺼짐은 애초에 이
             # 조정과 무관해서다.
+            #
+            # 기준은 `last_at`(마지막으로 **민** 설정 온도 전환점)이 아니라 `effective_until`
+            # (접수증이 말하는 유효 구간의 끝, 규칙 경계 포함)이다 — 밀 설정 온도가 하나도
+            # 없어 `last_at` 이 누른 시각 자체로 고정돼도, 그 뒤 규칙 경계 앞까지는 여전히
+            # "지금부터 effective_until 까지 유효" 라고 접수증이 말하므로 그 구간 안의 꺼짐은
+            # 반드시 잡혀야 한다. `last_at` 기준이면 그 사이의 꺼짐이 통째로 감춰진다(S5 검수
+            # 1번 — 07:00 SETPOINT·12:00 누름·14:30 OFF·16:00 RULE·20:00 SETPOINT 배치가 실측).
             interrupted_by_off_run=any(
-                switch.kind is ScheduleKind.OFF and switch.at < last_at for switch in pushable
+                switch.kind is ScheduleKind.OFF and (effective_until is None or switch.at < effective_until)
+                for switch in pushable
             ),
             stopped_by_rule=rule_switch is not None,
         )
