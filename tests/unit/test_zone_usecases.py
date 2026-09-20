@@ -43,10 +43,15 @@ from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
+from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgementState
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
+from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_service import ZoneService
@@ -77,6 +82,7 @@ ADMIN = DashboardSession(
 # 판정은 포트를 안 드는 도메인 서비스다 — 창구도 대역도 같은 인스턴스를 쓴다.
 ZONE_MODE_SERVICE = ZoneModeService()
 ZONE_TEMPERATURE_SERVICE = ZoneTemperatureService()
+RULE_JUDGEMENT_SERVICE = RuleJudgementService()
 
 NOW = datetime(2026, 8, 14, 9, 0, 0, tzinfo=timezone.utc)
 LATER = datetime(2026, 8, 14, 10, 0, 0, tzinfo=timezone.utc)
@@ -180,6 +186,7 @@ class FakeZoneScheduleQueries(ZoneScheduleQueries):
                     kind=run.kind if run is not None else ScheduleKind.OFF,
                     setpoint_c=run.setpoint_c if run is not None else None,
                     next_switch_at=upcoming.at if upcoming is not None else None,
+                    rule=run.rule if run is not None else None,
                 )
             )
         return views
@@ -297,6 +304,7 @@ def _list(world, store_id, *, now=NOW):
         world["schedule_queries"],
         ZONE_MODE_SERVICE,
         ZONE_TEMPERATURE_SERVICE,
+        RULE_JUDGEMENT_SERVICE,
         clock=lambda: now,
     ).execute(store_id)
 
@@ -689,6 +697,32 @@ def _switch(zone_id, iso_weekday, at, setpoint_c):
     return ZoneSchedule.of_value(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
 
 
+def _rule_switch(zone_id, iso_weekday, at, rule: ZoneScheduleRule):
+    """규칙 전환점 하나(S4)."""
+    return ZoneSchedule.of_value(zone_id=zone_id, iso_weekday=iso_weekday, at=at, rule=rule)
+
+
+# 상한 25 이상 → 23도 · 하한 22 이하 → 26도. 정본 문서 §2 #1 의 예시와 같은 값이다.
+RULE_HIGH_LOW = ZoneScheduleRule(
+    rules=[
+        RuleCondition(
+            id="high-temp",
+            comparison=RuleComparison.AT_LEAST,
+            threshold_c=25,
+            action=RuleAction.SETPOINT,
+            setpoint_c=23,
+        ),
+        RuleCondition(
+            id="low-temp",
+            comparison=RuleComparison.AT_MOST,
+            threshold_c=22,
+            action=RuleAction.SETPOINT,
+            setpoint_c=26,
+        ),
+    ]
+)
+
+
 def test_지금_도는_구간의_설정값과_다음_전환_시각을_함께_낸다(world, store_id):
     zone = _open_zone(world, store_id)
     world["schedule_queries"].schedules[zone.id] = [
@@ -837,6 +871,80 @@ def test_점주_앱_한_줄이_schedule_kind를_싣고_대시보드_한_줄은_�
     assert folded.items[0].schedule_kind is ScheduleKind.SETPOINT
     dumped = listed.items[0].model_dump()
     assert "schedule_kind" not in dumped
+
+
+# ---------------------------------------------------------------------------
+# rule · rule_status — S4 C5: 규칙 구간의 지금 판정을 존 목록이 함께 낸다
+# ---------------------------------------------------------------------------
+
+
+def test_규칙이_아니면_rule과_rule_status가_모두_없다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.rule is None
+    assert item.rule_status is None
+
+
+def test_상한이_걸리면_rule_status가_FIRED다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _rule_switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), RULE_HIGH_LOW),
+    ]
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 25.0)]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.rule == RULE_HIGH_LOW
+    assert item.rule_status.state is RuleJudgementState.FIRED
+    assert item.rule_status.rule_id == "high-temp"
+    assert item.rule_status.setpoint_c == 23
+
+
+def test_사이면_rule_status가_IDLE이다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _rule_switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), RULE_HIGH_LOW),
+    ]
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 23.5)]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.rule_status.state is RuleJudgementState.IDLE
+    assert item.rule_status.rule_id is None
+    assert item.rule_status.setpoint_c is None
+
+
+def test_센서가_없으면_rule_status가_NO_READING이다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _rule_switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), RULE_HIGH_LOW),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert item.rule_status.state is RuleJudgementState.NO_READING
+
+
+def test_점주_앱_한_줄이_rule과_rule_status를_싣고_대시보드_한_줄은_안_싣는다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _rule_switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), RULE_HIGH_LOW),
+    ]
+    world["store_queries"].aircon_snapshots = [_reading(zone.id, 25.0)]
+
+    listed = _list(world, store_id)
+    folded = MobileZoneListResult.of(listed)
+
+    assert folded.items[0].rule == RULE_HIGH_LOW
+    assert folded.items[0].rule_status.state is RuleJudgementState.FIRED
+    dumped = listed.items[0].model_dump()
+    assert "rule" not in dumped
+    assert "rule_status" not in dumped
 
 
 # 구역에 안 걸린 에어컨 대수 — 목록 봉투가 *"구역에 없는 에어컨 2대"* 한 줄을 든다.

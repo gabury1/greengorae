@@ -29,6 +29,7 @@ from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 from app.core.domain.models.zone.zone import Zone
 
 
@@ -116,6 +117,12 @@ class ZoneScheduleRunView(BaseModel):
     # **`None` 은 "그 요일 끝까지 안 바뀜"** 이다. 자정을 넘겨 찾지 않는다 — 다음 날은
     # 그 날의 시간표가 연다(`ZoneSchedule` 모듈 docstring).
     next_switch_at: Optional[time] = None
+
+    # 지금 도는 구간의 규칙(S4) — `kind=RULE` 일 때만 값이 있다. 존 목록이 이 값을 조회
+    # 시점 실온으로 다시 판정해 `rule_status` 를 낸다(`RuleJudgementService.judge`) —
+    # 발사기와 같은 함수를 쓴다. `setpoint_c` 와 마찬가지로 신선도 판정의 정본은 도메인
+    # 이지 이 조회가 아니다.
+    rule: Optional[ZoneScheduleRule] = None
 
 
 class ZoneScheduleChangeView(BaseModel):

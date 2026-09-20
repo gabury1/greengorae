@@ -23,6 +23,7 @@ NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 �
 
 from __future__ import annotations
 
+import json
 from datetime import time
 from uuid import UUID
 
@@ -33,6 +34,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
     PostgresZoneScheduleQueries,
 )
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 
 from tests.integration.conftest import DB_URL, make_integration_engine
 
@@ -133,6 +135,20 @@ def _switch(engine, zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int |
         )
 
 
+def _rule_switch(engine, zone_id: UUID, iso_weekday: int, at: time, rule: dict) -> None:
+    """규칙 전환점 하나를 직접 심는다(S4) — `setpoint_c` 는 없고 `rule` jsonb 만 있다."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind, rule)
+                values (:zone_id, :iso_weekday, :at, NULL, 'RULE', CAST(:rule AS jsonb))
+                """
+            ),
+            {"zone_id": str(zone_id), "iso_weekday": iso_weekday, "at": at, "rule": json.dumps(rule)},
+        )
+
+
 def _runs(engine, *, iso_weekday: int = MONDAY, at: time) -> dict[UUID, tuple]:
     views = PostgresZoneScheduleQueries(sessionmaker(engine)).find_runs_by_store(
         store_id=STORE_ID, iso_weekday=iso_weekday, at=at
@@ -221,3 +237,41 @@ def test_지금_구간이_없는_존의_kind는_OFF다(engine):
     _switch(engine, HALL_ID, MONDAY, time(9, 0), 26)
 
     assert _kinds(engine, at=time(7, 0))[HALL_ID] == "OFF"
+
+
+def test_지금_구간의_rule이_저장값_그대로_나온다(engine):
+    """S4 C5 — `rule` 도 `kind`·`setpoint_c` 와 같은 문장에서 집는다."""
+    rule = {
+        "rules": [
+            {
+                "id": "high-temp",
+                "comparison": "AT_LEAST",
+                "threshold_c": 25,
+                "action": "SETPOINT",
+                "setpoint_c": 23,
+            }
+        ]
+    }
+    _rule_switch(engine, HALL_ID, MONDAY, time(7, 0), rule)
+
+    views = PostgresZoneScheduleQueries(sessionmaker(engine)).find_runs_by_store(
+        store_id=STORE_ID, iso_weekday=MONDAY, at=time(7, 30)
+    )
+    view = next(v for v in views if v.zone_id == HALL_ID)
+
+    assert view.kind is ScheduleKind.RULE
+    assert view.setpoint_c is None
+    assert view.rule is not None
+    assert view.rule.rules[0].id == "high-temp"
+    assert view.rule.rules[0].setpoint_c == 23
+
+
+def test_SETPOINT_구간은_rule이_없다(engine):
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+
+    views = PostgresZoneScheduleQueries(sessionmaker(engine)).find_runs_by_store(
+        store_id=STORE_ID, iso_weekday=MONDAY, at=time(7, 30)
+    )
+    view = next(v for v in views if v.zone_id == HALL_ID)
+
+    assert view.rule is None

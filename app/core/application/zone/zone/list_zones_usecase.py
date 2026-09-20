@@ -19,6 +19,9 @@ from app.core.application.zone.result.zone_detail_result import ZoneDetailResult
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
+from app.core.domain.models.zone.values.rule_judgement import RuleJudgement
+from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.zone import ZoneScheduleRunView, ZoneWithModeView
@@ -91,6 +94,15 @@ class ZoneListItemResult(BaseModel):
     # 않게 한다. 시간표가 빈 존도 `OFF` 다(`ZoneScheduleRunView.kind` 와 같은 뜻).
     # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
     schedule_kind: ScheduleKind = Field(default=ScheduleKind.OFF, exclude=True)
+    # 지금 도는 구간의 규칙(S4) — `schedule_kind` 가 `RULE` 일 때만 값이 있다.
+    # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
+    rule: ZoneScheduleRule | None = Field(default=None, exclude=True)
+    # 그 규칙을 **조회 시점 실온으로 다시 판정한 결과**(S4) — 발사기와 같은 함수
+    # (`RuleJudgementService.judge`)를 쓴다. 서버는 규칙이 마지막에 무엇을 보냈는지
+    # 저장하지 않으므로 `IDLE` 일 때는 에어컨이 지금 몇 도로 도는지 알려줄 수 없다
+    # (정본 문서 §2 #3). `rule` 이 없으면(규칙 구간이 아니면) 이 칸도 `None` 이다.
+    # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
+    rule_status: RuleJudgement | None = Field(default=None, exclude=True)
 
     @classmethod
     def of(
@@ -102,10 +114,12 @@ class ZoneListItemResult(BaseModel):
         setpoint_c: int | None,
         next_switch_at: time | None,
         schedule_kind: ScheduleKind,
+        rule: ZoneScheduleRule | None,
+        rule_status: RuleJudgement | None,
     ) -> "ZoneListItemResult":
-        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 넷을 한 줄로 합친다.
+        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 여섯을 한 줄로 합친다.
 
-        **값 넷은 키워드로 받는다** — 전부 `Optional` 이거나 여러 갈래 어휘라 위치로 세면
+        **값 여섯은 키워드로 받는다** — 전부 `Optional` 이거나 여러 갈래 어휘라 위치로 세면
         순서가 어긋나도 타입이 안 걸러 준다(온도와 설정값이 자리를 바꾸면 화면만 이상해진다).
         """
         return cls(
@@ -116,6 +130,8 @@ class ZoneListItemResult(BaseModel):
             setpoint_c=setpoint_c,
             next_switch_at=next_switch_at,
             schedule_kind=schedule_kind,
+            rule=rule,
+            rule_status=rule_status,
         )
 
 
@@ -209,6 +225,13 @@ class MobileZoneListItemResult(BaseModel):
     # **대시보드 한 줄에는 이 칸이 없다** — 그쪽 응답 계약을 안 건드리기로 한 자리다
     # (`ZoneListItemResult.schedule_kind` 의 `exclude`).
     schedule_kind: ScheduleKind = ScheduleKind.OFF
+    # 지금 도는 구간의 규칙(S4) — `schedule_kind` 가 `RULE` 일 때만 값이 있다.
+    # **대시보드 한 줄에는 이 칸이 없다**(`ZoneListItemResult.rule` 의 `exclude`).
+    rule: ZoneScheduleRule | None = None
+    # 그 규칙을 조회 시점 실온으로 다시 판정한 결과 — *"지금 규칙으로 23℃ 냉방 중이에요"*
+    # 가 이 값이다(정본 문서 §2 #3). `rule` 이 없으면 이 칸도 `None` 이다.
+    # **대시보드 한 줄에는 이 칸이 없다**(`ZoneListItemResult.rule_status` 의 `exclude`).
+    rule_status: RuleJudgement | None = None
 
     @classmethod
     def of(cls, item: ZoneListItemResult) -> "MobileZoneListItemResult":
@@ -223,6 +246,8 @@ class MobileZoneListItemResult(BaseModel):
             setpoint_c=item.setpoint_c,
             next_switch_at=item.next_switch_at,
             schedule_kind=item.schedule_kind,
+            rule=item.rule,
+            rule_status=item.rule_status,
         )
 
 
@@ -273,6 +298,7 @@ class ListZonesUsecase:
         zone_schedule_queries: ZoneScheduleQueries,
         zone_mode_service: ZoneModeService,
         zone_temperature_service: ZoneTemperatureService,
+        rule_judgement_service: RuleJudgementService,
         clock: Callable[[], datetime] = utc_now,
     ):
         # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
@@ -300,6 +326,9 @@ class ListZonesUsecase:
         # 써야 해서다(`ZoneTemperatureService` 모듈 docstring) — 두 벌이면 화면과 실제가
         # 갈린다.
         self.zone_temperature_service = zone_temperature_service
+        # 규칙 조건 판정(S4) — 발사기와 같은 인스턴스를 나눠 쓴다. `rule_status` 가 이
+        # 서비스로 매 조회마다 다시 낸 값이다(저장하지 않는다, 정본 문서 §2 #3).
+        self.rule_judgement_service = rule_judgement_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
         self.clock = clock
 
@@ -358,6 +387,17 @@ class ListZonesUsecase:
             # 시간표가 빈 존은 키가 없다 — 그 존의 답은 *"지금 꺼짐 · 다음 전환 없음"* 이라
             # 두 칸이 모두 빈 줄과 같다(그 계약은 `ZoneScheduleQueries` 가 든다).
             run = runs.get(view.zone.id)
+            # `rule` 은 `run.kind` 가 `RULE` 일 때만 값이 있다(`ZoneSchedule` 불변식) —
+            # 그렇지 않은 run(또는 run 자체가 없는 존)은 `None` 이다.
+            rule = run.rule if run is not None else None
+            # `rule_status` 는 **조회할 때마다 다시 낸다**(정본 문서 §2 #3) — 서버는 규칙이
+            # 마지막에 무엇을 보냈는지 저장하지 않는다. 발사기와 같은 함수를 쓴다
+            # (`RuleJudgementService.judge`).
+            rule_status = (
+                self.rule_judgement_service.judge(rule, temperatures.get(view.zone.id))
+                if rule is not None
+                else None
+            )
             items.append(
                 ZoneListItemResult.of(
                     ZoneDetailResult.of(view),
@@ -369,6 +409,8 @@ class ListZonesUsecase:
                     # 가 이미 그 뜻으로 채워 나오지만(포트 계약), 답 자체가 없는 존까지
                     # 그 계약을 지나 여기까지 오지 않으므로 여기서 같은 기본값을 짚는다.
                     schedule_kind=run.kind if run is not None else ScheduleKind.OFF,
+                    rule=rule,
+                    rule_status=rule_status,
                 )
             )
         return ZoneListResult(

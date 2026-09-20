@@ -835,6 +835,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_schedule_queries,
             zone_mode_service,
             zone_temperature_service,
+            rule_judgement_service,
         ),
         # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
         # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.
