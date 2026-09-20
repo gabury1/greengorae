@@ -137,6 +137,11 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         `updated_at` 은 엔티티에 없어 버려진다 — 그 컬럼은 "언제 저장됐나" 라는 저장
         메타이고, 업무 판정이 읽는 값이 아니다(전환점의 뜻은 좌표와 `setpoint_c`·`memo` 가
         전부다).
+
+        `row["kind"]` 도 안 읽는다 — 엔티티의 `kind` 는 `setpoint_c` 에서 계산되는 값이라
+        (`ZoneSchedule.kind`), 저장된 칼럼값을 다시 실어 나르면 두 자리가 같은 것을
+        중복으로 옮기는 셈이다. 그 칼럼이 실제로 `setpoint_c` 와 어긋난 행은
+        `ck_zone_schedules_kind_value` 가 애초에 막아 저장되지 못한다.
         """
         return ZoneSchedule(
             zone_id=row["zone_id"],
@@ -271,6 +276,10 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                         iso_weekday=schedule.iso_weekday,
                         at=schedule.at,
                         setpoint_c=schedule.setpoint_c,
+                        # 엔티티가 계산한 값을 그대로 싣는다 — 손으로 다시 안 잰다
+                        # (`ZoneSchedule.kind`, D25 이 상수의 정본이 도메인이라는 규약과
+                        # 같은 이유). NOT NULL 칼럼이라 빠지면 IntegrityError 로 곧장 터진다.
+                        kind=schedule.kind,
                         memo=schedule.memo,
                     )
                     .returning(*rows.c)
@@ -336,6 +345,10 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                         iso_weekday=entity.iso_weekday,
                         at=entity.at,
                         setpoint_c=entity.setpoint_c,
+                        # 콜백(`mutate`)이 옮긴 뒤의 엔티티에서 다시 계산된 값이다 — 콜백이
+                        # `setpoint_c` 하나만 대입해도 여기서 자동으로 맞는 값이 나온다
+                        # (`ZoneSchedule.kind` 가 계산 속성인 이유).
+                        kind=entity.kind,
                         memo=entity.memo,
                     )
                     .returning(*rows.c)

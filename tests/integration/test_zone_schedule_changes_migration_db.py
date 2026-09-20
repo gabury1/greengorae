@@ -464,8 +464,8 @@ def test_the_coordinate_is_a_copy_not_a_reference(engine) -> None:
         conn.execute(
             text(
                 """
-                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
-                values (:zone_id, :iso_weekday, :at, 23)
+                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind)
+                values (:zone_id, :iso_weekday, :at, 23, 'SETPOINT')
                 """
             ),
             {"zone_id": str(ZONE_ID), "iso_weekday": 1, "at": AT},

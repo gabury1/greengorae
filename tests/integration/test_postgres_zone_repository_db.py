@@ -492,8 +492,8 @@ def _seed_schedule(engine, zone_id: UUID) -> None:
         conn.execute(
             text(
                 """
-                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
-                values (:zone_id, 1, '07:00', 23), (:zone_id, 1, '20:00', null)
+                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind)
+                values (:zone_id, 1, '07:00', 23, 'SETPOINT'), (:zone_id, 1, '20:00', null, 'OFF')
                 """
             ),
             {"zone_id": str(zone_id)},

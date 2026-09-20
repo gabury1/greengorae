@@ -542,6 +542,9 @@ class TestEmittedStatementsMatchTheContract:
         assert params["iso_weekday"] == MONDAY
         assert params["at"] == AT
         assert params["setpoint_c"] == 23
+        # `kind` 는 엔티티가 계산한 값을 그대로 싣는다 — 손으로 다시 안 잰다. 빠지면
+        # NOT NULL 칼럼이라 INSERT 자체가 IntegrityError 로 터진다.
+        assert params["kind"] == "SETPOINT"
 
     def test_the_inserted_zone_axis_comes_from_the_argument_not_the_entity(self):
         """엔티티가 든 `zone_id` 를 쓰면 잠근 존 밖으로 행이 저장된다.
@@ -601,12 +604,15 @@ class TestEmittedStatementsMatchTheContract:
         updating = factory.statements[-1]
         assignment = updating.split(" WHERE ")[0]
         assert assignment.startswith("UPDATE zone_schedules SET")
-        for column in ("iso_weekday=", "at=", "setpoint_c="):
+        for column in ("iso_weekday=", "at=", "setpoint_c=", "kind="):
             assert column in assignment, f"SET 절에 `{column}` 이 없다 — {assignment}"
         params = factory.compiled[-1].params
         # SET 은 콜백이 옮긴 새 좌표, WHERE 는 잠근 옛 좌표다.
         assert (params["iso_weekday"], params["at"]) == (MONDAY, MOVED_AT)
         assert (params["iso_weekday_1"], params["at_1"]) == (MONDAY, AT)
+        # 좌표만 옮기고 온도는 그대로(23)라 kind 도 그대로 SETPOINT 다 — 계산값이 콜백이
+        # 옮긴 뒤의 엔티티에서 다시 나온다는 것을 이 값이 보여 준다.
+        assert params["kind"] == "SETPOINT"
 
     def test_update_targets_the_old_coordinate_in_its_where(self):
         """WHERE 가 새 좌표면 방금 잠근 행이 아니라 아무것도 안 겨눈다(0행 UPDATE)."""
@@ -624,6 +630,25 @@ class TestEmittedStatementsMatchTheContract:
         assert "zone_schedules.at = " in predicate
         params = factory.compiled[-1].params
         assert params["iso_weekday_1"] == MONDAY, "WHERE 가 옮긴 뒤 좌표를 겨눴다"
+
+    def test_update_flips_kind_when_the_callback_turns_the_switch_off(self):
+        """설정 온도 ↔ 끄기를 오가는 편집이 이 슬롯의 정상 경로다(`move_and_set`).
+
+        `kind` 가 독립 필드가 아니라 `setpoint_c` 에서 계산되므로, 콜백이 `setpoint_c` 하나만
+        `None` 으로 대입해도 SET 절의 `kind` 는 저절로 `'OFF'` 를 낸다 — 대입을 두 번 나눠
+        할 필요가 없다(C2 판단 근거).
+        """
+        repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23))
+        repo.update(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            iso_weekday=MONDAY,
+            at=AT,
+            mutate=lambda s: setattr(s, "setpoint_c", None),
+        )
+        params = factory.compiled[-1].params
+        assert params["setpoint_c"] is None
+        assert params["kind"] == "OFF"
 
     def test_update_returns_what_the_database_read_back(self):
         repo, _ = _repo_with_zone(locked_row=_row(MONDAY, AT, 23), read_back=_row(MONDAY, AT, 24))

@@ -108,13 +108,19 @@ def _seed_zones(engine) -> None:
 
 
 def _switch(engine, zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None) -> None:
-    """전환점 하나를 직접 심는다 — 저장소를 안 지난다(이 파일이 재는 것은 읽기다)."""
+    """전환점 하나를 직접 심는다 — 저장소를 안 지난다(이 파일이 재는 것은 읽기다).
+
+    `kind` 은 `20260920_0001` 이 세운 NOT NULL 칼럼이다 — 이 파일이 재는 것(존별 실행
+    조회)과 무관해 `setpoint_c` 에서 그대로 계산해서 채운다(`ZoneSchedule.kind` 와 같은
+    규칙).
+    """
+    kind = "OFF" if setpoint_c is None else "SETPOINT"
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
-                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
-                values (:zone_id, :iso_weekday, :at, :setpoint_c)
+                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind)
+                values (:zone_id, :iso_weekday, :at, :setpoint_c, :kind)
                 """
             ),
             {
@@ -122,6 +128,7 @@ def _switch(engine, zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int |
                 "iso_weekday": iso_weekday,
                 "at": at,
                 "setpoint_c": setpoint_c,
+                "kind": kind,
             },
         )
 

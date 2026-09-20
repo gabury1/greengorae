@@ -114,11 +114,14 @@ def _seed(engine) -> None:
 
 
 def _insert(conn, zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None) -> None:
+    # `kind` 은 `20260920_0001` 이 세운 NOT NULL 칼럼이다 — 이 파일이 재는 것(자정 백필)과
+    # 무관해 `setpoint_c` 에서 그대로 계산해서 채운다(`ZoneSchedule.kind` 와 같은 규칙).
+    kind = "OFF" if setpoint_c is None else "SETPOINT"
     conn.execute(
         text(
             """
-            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
-            values (:zone_id, :iso_weekday, :at, :setpoint_c)
+            insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind)
+            values (:zone_id, :iso_weekday, :at, :setpoint_c, :kind)
             """
         ),
         {
@@ -126,6 +129,7 @@ def _insert(conn, zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | N
             "iso_weekday": iso_weekday,
             "at": at,
             "setpoint_c": setpoint_c,
+            "kind": kind,
         },
     )
 
@@ -147,9 +151,18 @@ def _rows(conn, zone_id: UUID) -> list[tuple[int, time, int | None]]:
 
 @pytest.fixture()
 def backfilled(engine):
-    """마이그레이션 문장을 한 번 돌린 연결 — 판정이 끝나면 통째로 되감는다."""
+    """마이그레이션 문장을 한 번 돌린 연결 — 판정이 끝나면 통째로 되감는다.
+
+    `BACKFILL_SQL` 은 `kind` 가 아직 없던 `20260916_0001` 시점의 문장 그대로라 `kind` 를
+    안 싣는다(그 자리에 손대면 그 리비전에서 실제로 도는 문장이 달라진다 — 옛 마이그레이션은
+    안 고친다). 이 DB 는 이미 `20260920_0001` 을 지나 `kind` 가 NOT NULL 이므로, 재생하는
+    동안만 컬럼 기본값을 세운다 — 이 문장이 세우는 값은 언제나 `setpoint_c IS NULL`(자정
+    기본 끄기)이므로 `'OFF'` 가 정확한 값이다. 트랜잭션째 되감으므로 이 기본값도 함께
+    사라진다.
+    """
     with engine.connect() as conn:
         transaction = conn.begin()
+        conn.execute(text("ALTER TABLE zone_schedules ALTER COLUMN kind SET DEFAULT 'OFF'"))
         conn.execute(text(_backfill_sql()))
         yield conn
         transaction.rollback()
