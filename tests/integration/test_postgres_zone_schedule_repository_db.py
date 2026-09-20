@@ -554,6 +554,58 @@ def test_update_flipping_to_off_round_trips_the_stored_kind(engine):
     assert _kinds(engine, ZONE_ID) == [(1, time(7, 0), "OFF")]
 
 
+def test_update_changing_a_setpoint_switch_into_a_rule_round_trips_the_stored_kind_and_rule(engine):
+    """설정 온도로 서 있던 행을 규칙으로 바꾸는 왕복 — **C3-b·C4 의 UPDATE 갈래**.
+
+    C3-b·C4 가 실은 것은 `create` 경로였다(`test_a_rule_switch_round_trips_as_rule_not_off`).
+    이 판이 여는 것은 **기존 행을 규칙으로 바꾸는** 편집이라 다른 SQL 경로다 — `create`
+    는 INSERT 한 번이지만 `update` 는 옛 값을 지우고 새 값을 SET 절에 싣는다. `setpoint_c`
+    를 `NULL` 로 되돌리면서 동시에 `kind` 를 `RULE` 로, `rule` 을 값으로 채우는 SET 절
+    세 칸이 한 문장에서 함께 나가야 한다 — 하나라도 빠지면 `ck_zone_schedules_kind_value`
+    위반으로 번역 없는 `CheckViolation` 500 이 난다(반환 엔티티만 보면 그 위반은 안 보인다
+    — SET 절이 실제로 나갔는지는 되읽어야 안다).
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+    rule = ZoneScheduleRule.model_validate(
+        {
+            "rules": [
+                {
+                    "id": "high-temp",
+                    "comparison": "AT_LEAST",
+                    "threshold_c": 25,
+                    "action": "SETPOINT",
+                    "setpoint_c": 23,
+                }
+            ]
+        }
+    )
+
+    updated = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: _with(s, setpoint_c=None, rule=rule),
+    )
+
+    assert updated is not None
+    assert updated.kind is ScheduleKind.RULE
+    assert updated.setpoint_c is None
+    assert updated.rule == rule
+
+    # 반환 엔티티가 아니라 **되읽어서** 재확인한다 — SET 절 누락은 반환값만 보면 안 잡힌다.
+    reread = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+    assert len(reread) == 1
+    restored = reread[0]
+    assert restored.kind is ScheduleKind.RULE, (
+        f"UPDATE 뒤 kind 가 {restored.kind} 로 남았다 — SET 절에서 kind 갱신이 빠졌다"
+    )
+    assert restored.setpoint_c is None
+    assert restored.rule == rule
+    assert _kinds(engine, ZONE_ID) == [(1, time(7, 0), "RULE")]
+
+
 def test_update_moves_the_row_when_the_callback_moves_the_coordinate(engine):
     """콜백이 `at` 을 바꾸면 **행이 옮겨지고 PK 도 따라간다** — 옛 좌표는 사라진다.
 
