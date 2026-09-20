@@ -157,7 +157,10 @@ from app.core.application.zone.result.zone_schedule_result import (
     ZoneScheduleResult,
 )
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
@@ -971,6 +974,50 @@ def test_wire_dashboard_get_zone_schedule(wire_app, client):
     response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule")
 
     assert_wire("dashboard_get_zone_schedule", response)
+
+
+def test_wire_dashboard_get_zone_schedule_with_a_rule(wire_app, client):
+    """`rule` 이 `null` 이 아니라 실제 값으로 나가는 자리 — 기존 다섯 스냅샷은 전부
+    `"rule": null` 이라, 여기서 조건 목록이 그대로 실리는 것을 새 스냅샷으로 잡아 둔다
+    (기존 스냅샷은 덮지 않고 케이스를 하나 더한다)."""
+    stub(
+        wire_app,
+        get_zone_schedule_usecase,
+        ZoneScheduleResult(
+            zone_id=ZONE_UUID,
+            entries=[
+                ZoneScheduleEntryResult(
+                    iso_weekday=1,
+                    at=time(13, 0),
+                    kind=ScheduleKind.RULE,
+                    setpoint_c=None,
+                    rule=ZoneScheduleRule(
+                        rules=[
+                            RuleCondition(
+                                id="hot",
+                                comparison=RuleComparison.AT_LEAST,
+                                threshold_c=28,
+                                action=RuleAction.SETPOINT,
+                                setpoint_c=24,
+                            ),
+                            RuleCondition(
+                                id="cool-enough",
+                                comparison=RuleComparison.AT_MOST,
+                                threshold_c=26,
+                                action=RuleAction.OFF,
+                                setpoint_c=None,
+                            ),
+                        ]
+                    ),
+                    memo=None,
+                ),
+            ],
+        ),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule")
+
+    assert_wire("dashboard_get_zone_schedule_with_rule", response)
 
 
 def test_wire_dashboard_save_zone_schedule(wire_app, client):
