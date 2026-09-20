@@ -37,8 +37,11 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_
     PostgresZoneScheduleRepository,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
 
@@ -868,3 +871,57 @@ class TestTheReadSlotJoinsTheSurroundingTransaction:
         repo, factory = _repo()
         repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
         assert len(factory.opened) == 1, "경계 밖인데 세션을 안 열었다"
+
+
+# 상한 25 이상 → 23도. 복원 매핑을 재는 아래 클래스가 쓴다.
+_SAMPLE_RULE = ZoneScheduleRule(
+    rules=[
+        RuleCondition(
+            id="high-temp",
+            comparison=RuleComparison.AT_LEAST,
+            threshold_c=25,
+            action=RuleAction.SETPOINT,
+            setpoint_c=23,
+        )
+    ]
+)
+
+
+class TestScheduleRestorationReadsKindAndRule:
+    """S5 검수 3-가 — `_schedule(row)` 복원 매핑을 **unit** 으로 직접 잰다.
+
+    이 매핑을 재는 자리가 지금까지 통합 테스트 3건뿐이고 unit 이 0건이었다(SET 절을 재는
+    형제 자리 — `test_update_sets_the_coordinate_columns_too` 등 — 는 발행 SQL 만 보고
+    복원 자체는 대칭 SETPOINT 행으로만 우회해서 지난다). 로컬에서 `TEMPIO_REQUIRE_DB=1`
+    없이 돌리면 이 복원 회귀는 전량 초록으로 지나가는데, 이게 이 판에서 **결과가 가장
+    나쁜 회귀**다 — `RULE` 행이 `OFF` 로 복원되면 발사기가 규칙 구간마다 에어컨을 끈다.
+
+    `PostgresZoneScheduleRepository._schedule` 은 `@staticmethod` 라 세션이나 DB 없이
+    행 딕셔너리 하나로 직접 부를 수 있다 — 그 문 앞에서 잡는 것이 이 클래스의 요점이다.
+    """
+
+    def test_RULE_행이_RULE로_복원된다(self):
+        row = _row(MONDAY, AT, None, rule=_SAMPLE_RULE.model_dump(mode="json"))
+
+        restored = PostgresZoneScheduleRepository._schedule(row)
+
+        assert restored.kind is ScheduleKind.RULE, "RULE 행이 kind 를 잃으면 발사기가 그 구간을 끈다"
+        assert restored.setpoint_c is None
+        assert restored.rule == _SAMPLE_RULE
+
+    def test_OFF_행이_OFF로_복원된다(self):
+        row = _row(MONDAY, AT, None)
+
+        restored = PostgresZoneScheduleRepository._schedule(row)
+
+        assert restored.kind is ScheduleKind.OFF
+        assert restored.rule is None
+
+    def test_SETPOINT_행이_SETPOINT로_복원된다(self):
+        row = _row(MONDAY, AT, 23)
+
+        restored = PostgresZoneScheduleRepository._schedule(row)
+
+        assert restored.kind is ScheduleKind.SETPOINT
+        assert restored.setpoint_c == 23
+        assert restored.rule is None
