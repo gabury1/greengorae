@@ -128,6 +128,27 @@ class RecordingUnitOfWork:
         # 예외를 삼키지 않는다 — None 반환(실물과 같다).
 
 
+def _with(schedule: ZoneSchedule, **changes) -> ZoneSchedule:
+    """테스트 전용 새 인스턴스 헬퍼 — `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring)
+    `model_copy(update=...)` 로 대역을 세우면 검증을 건너뛴다(pydantic v2). `setpoint_c` 만
+    갈아 끼우고 `kind` 를 그대로 두면 `kind=SETPOINT` 인데 `setpoint_c=None` 인 것처럼
+    도메인도 DB 도 거절할 조합이 생길 수 있다 — 이 헬퍼는 `kind` 를 명시로 안 주면 바뀐
+    `setpoint_c`·`rule` 에서 다시 고른다(`ZoneSchedule.of_value` 와 같은 규칙). 같은 헬퍼가
+    `tests/unit/test_zone_schedule_repository_contract.py` ·
+    `tests/integration/test_postgres_zone_schedule_repository_db.py` 에도 있다.
+    """
+    merged = schedule.model_dump()
+    merged.update(changes)
+    if "kind" not in changes and ("setpoint_c" in changes or "rule" in changes):
+        if merged.get("rule") is not None:
+            merged["kind"] = ScheduleKind.RULE
+        elif merged.get("setpoint_c") is not None:
+            merged["kind"] = ScheduleKind.SETPOINT
+        else:
+            merged["kind"] = ScheduleKind.OFF
+    return ZoneSchedule(**merged)
+
+
 class LateEditedScheduleRepository(FakeZoneScheduleRepository):
     """지우는 슬롯이 **존 락을 잡는 순간** 남의 저장이 이미 끝나 있는 세상.
 
@@ -145,7 +166,7 @@ class LateEditedScheduleRepository(FakeZoneScheduleRepository):
         rows = self.schedules.get(zone_id, [])
         found = self._index_of(rows, iso_weekday, at)
         if found is not None:
-            rows[found] = rows[found].model_copy(update={"setpoint_c": self.late_setpoint_c})
+            rows[found] = _with(rows[found], setpoint_c=self.late_setpoint_c)
         return super().delete(store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at)
 
 
