@@ -513,6 +513,75 @@ class TestOperationMode:
         await bench.usecase.execute()
         assert bench.mode_repository.asked == [(ZONE_ID, NOW)]
 
+    @pytest.mark.asyncio
+    async def test_MANUAL_존이_섞인_매장에서_다른_존은_정상_발사된다(self):
+        """S5 검수 3-다 — 모드 게이트 순서를 재는 세 자리(발사기·지연 조회·존 목록) 중
+        발사기 쪽에 한 겹을 더한다. 존 하나가 `MANUAL` 이어도 **같은 매장의 다른 존**은
+        건너뛰지 않고 정상 발사돼야 한다 — 한 존의 게이트 판정이 옆 존으로 새면 그 매장
+        전체가 수동으로 묶인다. 모드 조회 호출 횟수(존마다 정확히 한 번)도 함께 잰다 —
+        건너뛴 존을 다시 묻거나 아예 안 물으면 그 사실이 숫자로 안 드러난다.
+        """
+        zone_auto = _zone(zone_id=ZONE_ID)
+        zone_manual_id = uuid4()
+        zone_manual = _zone(zone_id=zone_manual_id)
+        aircon_auto = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        aircon_manual = make_aircon(STORE_ID, zone_id=zone_manual_id)
+
+        zone_queries = FakeZoneQueries(
+            {
+                STORE_ID: [
+                    ZoneWithAirconsView(zone=zone_auto, aircons=[aircon_auto]),
+                    ZoneWithAirconsView(zone=zone_manual, aircons=[aircon_manual]),
+                ]
+            }
+        )
+        schedule_repository = FakeZoneScheduleRepository(
+            [
+                _switch(datetime(2026, 1, 1, 7, 0).time(), 23, zone_id=ZONE_ID),
+                _switch(datetime(2026, 1, 1, 7, 0).time(), 24, zone_id=zone_manual_id),
+            ]
+        )
+        mode_repository = FakeZoneOperationModeRepository(
+            {zone_manual_id: _mode_row(OperationMode.MANUAL, zone_id=zone_manual_id)}
+        )
+        command_queries = FakeDeviceCommandQueries(
+            {str(aircon_auto.id): _target(aircon_auto.id), str(aircon_manual.id): _target(aircon_manual.id)}
+        )
+        command_repository = FakeDeviceCommandRepository()
+        command_service = RecordingCommandService()
+
+        usecase = DispatchZoneScheduleUsecase(
+            FakeStoreRepository([_store()]),
+            zone_queries,
+            mode_repository,
+            ZoneModeService(),
+            ZoneScheduleService(schedule_repository),
+            command_queries,
+            command_repository,
+            command_service,
+            FakeStoreQueries(),
+            ZoneTemperatureService(),
+            RuleJudgementService(),
+            clock=lambda: NOW,
+        )
+
+        result = await usecase.execute()
+
+        assert result.zones_examined == 2
+        # AUTO 존만 발사되고 MANUAL 존은 건너뛴다 — 한쪽 게이트 판정이 다른 존으로 안 샌다.
+        assert result.zones_dispatched == 1
+        assert result.zones_skipped_manual == 1
+        assert len(command_service.sent) == 1
+        (hub_id, commands) = command_service.sent[0]
+        assert commands[0].payload == {"power": True, "temp": 23, "mode": 1}, (
+            "발사된 것이 AUTO 존(23도)이 아니라 MANUAL 존(24도)의 값이면 게이트가 존을 바꿔 짚은 것이다"
+        )
+        # 모드 조회는 존마다 **정확히 한 번**이다 — 건너뛴 존을 다시 묻거나 아예 안 물으면
+        # 이 길이가 갈린다.
+        assert mode_repository.asked == [(ZONE_ID, NOW), (zone_manual_id, NOW)]
+        # 존 조회는 매장당 한 번이다 — 존 축 반복이 이 슬롯까지 새지 않는다.
+        assert zone_queries.asked == [STORE_ID]
+
 
 class TestScope:
     @pytest.mark.asyncio
