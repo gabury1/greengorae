@@ -241,6 +241,16 @@ class DispatchZoneScheduleUsecase:
                             iso_weekday=tick_at.isoweekday(),
                         )
                     # `None` 이면 꺼짐 구간이고 그것도 쏠 값이다.
+                    #
+                    # NOTE ⚠️ **`kind=RULE` 전환점은 아직 여기서 끄기로 읽힌다 — 이 판(S3)
+                    # 은 `rule` 을 저장할 자리만 열었지, 이 발사기의 판정에는 아직 안 끼웠다
+                    # (S4 가 할 일).** `run.kind is RULE` 이면 `run.setpoint_c` 도 `None`
+                    # 이라(`ZoneSchedule` — `RULE`·`OFF` 둘 다 `setpoint_c` 가 비어 있다)
+                    # 위 줄이 `OFF` 와 구분 없이 끄기를 쏜다. **S3 만 배포되고 S4 가 같은
+                    # 브랜치에서 안 이어지면, 규칙 구간이 실제로는 5분마다 끄기 명령을
+                    # 받는다.** S4 가 `run.kind is RULE` 분기를 여기(또는 `_fire` 앞)에
+                    # 끼워 조건을 판정하고 값을 내는 순간 이 문단은 지워도 된다 — 그전까지는
+                    # 이 usecase 를 단독으로 배포하지 않는다.
                     setpoint_c = run.setpoint_c if run is not None else None
 
                     # 5 자동으로 도는 존인가. 지시가 하나도 없는 존의 답은 AUTO 다.
