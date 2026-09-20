@@ -143,8 +143,10 @@ class FakeZoneScheduleRepository:
         if self._at(schedule.iso_weekday, schedule.at) is not None:
             raise ValueError("그 좌표에 전환점이 이미 있습니다")
         # 세울 값은 콜백이 존 락 안에서 정한다 — 콜백이 예외를 내면 아무것도 안 세워진다.
+        # 콜백은 검증을 마친 **새 인스턴스**를 돌려준다(S3 — `frozen=True` 라 제자리 대입이
+        # 없다).
         if mutate is not None:
-            mutate(schedule)
+            schedule = mutate(schedule)
         # 좌표의 존 축은 인자가 정한다 — 실물과 같다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         self.schedules.append(stored)
@@ -165,10 +167,9 @@ class FakeZoneScheduleRepository:
         found = self._at(iso_weekday, at)
         if found is None:
             return None
-        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 엔티티가
-        # 그 자리에서 거절하고, 아래 문장은 발행되지 않는다.
-        draft = found.model_copy()
-        mutate(draft)
+        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 새
+        # 인스턴스 구성이 그 자리에서 거절하고(S3), 아래 문장은 발행되지 않는다.
+        draft = mutate(found.model_copy())
         moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
         if moved and self._at(draft.iso_weekday, draft.at) is not None:
             raise ValueError("옮긴 좌표에 전환점이 이미 있습니다")
@@ -549,10 +550,10 @@ LATER_AT = time(16, 0)
 def _weekday_schedules(open_c: int | None = 23) -> list[ZoneSchedule]:
     """본죽 평일 한 벌 — 07:00 켜기 · 14:30 끄기 · 16:00 켜기 · 20:00 끄기."""
     return [
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=open_c),
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=open_c),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
     ]
 
 
@@ -637,7 +638,8 @@ def test_a_press_on_an_existing_switch_moves_it_instead_of_planting_one():
     사장님이 500 을 본다. 세우기와 고치기 중 무엇을 하느냐는 그 좌표가 비었는지가 정한다.
     """
     schedules = FakeZoneScheduleRepository(
-        _weekday_schedules() + [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
+        _weekday_schedules()
+        + [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
     )
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
@@ -658,7 +660,8 @@ def test_a_press_lands_on_the_minute_even_when_the_wall_clock_carries_microsecon
     재현된다), 점주 편집 화면에 마이크로초짜리 전환점이 분 단위 전환점 사이에 선다.
     """
     schedules = FakeZoneScheduleRepository(
-        _weekday_schedules() + [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
+        _weekday_schedules()
+        + [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
     )
 
     usecase(
@@ -677,7 +680,7 @@ def test_a_press_lands_on_the_minute_even_when_the_wall_clock_carries_microsecon
 def test_a_press_with_nothing_left_today_plants_just_the_one_switch():
     """그날 남은 전환점이 0개면(밤늦게 누름) 새 전환점 하나만 선다."""
     schedules = FakeZoneScheduleRepository(
-        [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
+        [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
     )
 
     usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
@@ -709,8 +712,8 @@ def test_a_press_with_no_off_run_ahead_says_the_stretch_is_whole():
     """끄기가 안 끼면 **같은 끝 시각인데 끊김이 거짓**이다 — 화면이 그때만 시각을 말한다."""
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
         ]
     )
 
@@ -725,7 +728,7 @@ def test_a_press_with_no_off_run_ahead_says_the_stretch_is_whole():
 def test_a_press_with_nothing_left_today_has_no_end_to_say():
     """그날 남은 전환점이 0개면 **끝나는 시각이 없다** — 조정이 그 요일 끝까지 간다."""
     schedules = FakeZoneScheduleRepository(
-        [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
+        [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
     )
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
@@ -756,8 +759,12 @@ def test_자정을_넘기는_시각에도_KST_요일에_전환점이_선다():
     """
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23
+            ),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26
+            ),
         ]
     )
 
@@ -781,9 +788,13 @@ def test_자정을_넘기는_시각에_KST_요일의_이력이_남는다():
     changes = FakeZoneScheduleChangeRepository()
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=time(2, 0), setpoint_c=25),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23
+            ),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=time(2, 0), setpoint_c=25),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26
+            ),
         ]
     )
 
@@ -965,8 +976,8 @@ def test_one_switch_out_of_range_refuses_the_whole_press_and_says_which():
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=LATER_AT, setpoint_c=30),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=LATER_AT, setpoint_c=30),
         ]
     )
     changes = FakeZoneScheduleChangeRepository()

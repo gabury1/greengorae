@@ -161,9 +161,10 @@ class FakeZoneScheduleRepository:
             return None
         if self._at(schedule.iso_weekday, schedule.at) is not None:
             raise ValueError("그 좌표에 전환점이 이미 있습니다")
-        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 확장은 안 넘긴다.
+        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 확장은 안 넘긴다. 콜백은 검증을
+        # 마친 **새 인스턴스**를 돌려준다(S3 — `frozen=True` 라 제자리 대입이 없다).
         if mutate is not None:
-            mutate(schedule)
+            schedule = mutate(schedule)
         # 좌표의 존 축은 인자가 정한다 — 실물과 같다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         self.schedules.append(stored)
@@ -177,7 +178,7 @@ class FakeZoneScheduleRepository:
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-        mutate: Callable[[ZoneSchedule], None],
+        mutate: Callable[[ZoneSchedule], ZoneSchedule],
     ) -> ZoneSchedule | None:
         if self.on_lock is not None:
             # 존 락을 잡는 순간 — 그 앞의 저장은 이미 끝나 있다.
@@ -187,10 +188,9 @@ class FakeZoneScheduleRepository:
         index = self._index(iso_weekday, at)
         if index is None:
             return None
-        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 엔티티가
-        # 그 자리에서 거절하고, 아래 문장은 발행되지 않는다.
-        draft = self.schedules[index].model_copy()
-        mutate(draft)
+        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 새
+        # 인스턴스 구성이 그 자리에서 거절하고(S3), 아래 문장은 발행되지 않는다.
+        draft = mutate(self.schedules[index].model_copy())
         moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
         if moved and self._at(draft.iso_weekday, draft.at) is not None:
             raise ValueError("옮긴 좌표에 전환점이 이미 있습니다")
@@ -320,7 +320,7 @@ class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
 
 
 def _switch(iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:
-    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
 
 
 def _change(

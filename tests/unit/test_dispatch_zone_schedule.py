@@ -192,7 +192,9 @@ def _zone(status: ZoneStatus = ZoneStatus.ACTIVE, zone_id: UUID | None = None) -
 
 
 def _switch(at, setpoint_c, *, iso_weekday=TUESDAY, zone_id: UUID | None = None) -> ZoneSchedule:
-    return ZoneSchedule(zone_id=zone_id or ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule.of_value(
+        zone_id=zone_id or ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c
+    )
 
 
 def _target(aircon_id: UUID, **overrides) -> ManualControlTargetView:

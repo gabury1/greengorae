@@ -110,7 +110,7 @@ class ZoneScheduleRepository(Protocol):
         store_id: UUID,
         zone_id: UUID,
         schedule: ZoneSchedule,
-        mutate: Callable[[ZoneSchedule], None] | None = None,
+        mutate: Callable[[ZoneSchedule], ZoneSchedule] | None = None,
     ) -> ZoneSchedule | None:
         """없던 좌표에 전환점 하나를 세운다.
 
@@ -126,12 +126,17 @@ class ZoneScheduleRepository(Protocol):
         절대값이 INSERT 로 나간다(형제 슬롯 `update` 의 콜백과 같은 근거). 콜백이 예외를
         내면 INSERT 는 발행되지 않는다.
 
+        **콜백은 새 인스턴스를 돌려준다**(S3). `ZoneSchedule` 이 `frozen=True` 라(그 모듈
+        docstring) 콜백이 받은 엔티티를 제자리에서 못 고친다 — 검증을 마친 새
+        `ZoneSchedule` 을 만들어 반환하면 그것으로 INSERT 가 나간다.
+
         Args:
             store_id: 경계. `zones` 조인으로 걸린다 — 남의 매장 존이면 아무것도 안 저장된다.
             zone_id: 전환점이 매달릴 존.
-            schedule: 세울 전환점. 좌표(`iso_weekday`·`at`)와 값(`setpoint_c`)을 든다.
-            mutate: 존 락을 잡은 뒤, INSERT 전에 그 엔티티를 제자리에서 손보는 콜백.
-                반환값을 안 본다. 안 넘기면 받은 엔티티가 그대로 저장된다.
+            schedule: 세울 전환점. 좌표(`iso_weekday`·`at`)와 값(`setpoint_c`·`rule`)을 든다.
+            mutate: 존 락을 잡은 뒤, INSERT 전에 세울 값을 다시 정하는 콜백 — 받은
+                엔티티를 참고해 **새 인스턴스를 반환**한다. 안 넘기면 받은 엔티티가 그대로
+                저장된다.
 
         Returns:
             저장된 전환점 — 보낸 것이 아니라 저장소가 되읽어 준 것이다.
@@ -150,32 +155,41 @@ class ZoneScheduleRepository(Protocol):
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-        mutate: Callable[[ZoneSchedule], None],
+        mutate: Callable[[ZoneSchedule], ZoneSchedule],
     ) -> ZoneSchedule | None:
-        """대상 좌표를 잠그고 → 엔티티로 복원해 → `mutate` 를 먹이고 → 통짜로 되쓴다.
+        """대상 좌표를 잠그고 → 엔티티로 복원해 → `mutate` 로 갈아 끼우고 → 통짜로 되쓴다.
 
         5단계다(형제 포트들과 같은 모양):
           1. `SELECT … WHERE (zone_id, iso_weekday, at) = (…) FOR UPDATE` — 경계 술어는
              `zones` 조인이다. 0행이면 즉시 `None`.
           2. 잠근 행 → 엔티티 복원. **저장값 그대로** — 표시 판정 금지.
-          3. `mutate(entity)`.
+          3. `entity = mutate(entity)` — 콜백이 돌려준 새 인스턴스로 갈아 끼운다.
           4. 통짜 UPDATE. **좌표 컬럼까지 SET 한다** — 시각을 옮기는 편집이 이 슬롯을 탄다.
           5. 재구성해 반환.
 
-        **무엇이 옳은지는 엔티티가 판정한다.** 콜백이 `setpoint_c` 에 범위 밖 값을 대입하면
-        `ZoneSchedule` 의 필드 검증이 그 자리에서 거절하고(그 모델은 `validate_assignment`
-        가 켜져 있다), UPDATE 는 발행되지 않는다. 이 슬롯은 그 판정의 사본을 SET 절에 두지
-        않는다.
+        **무엇이 옳은지는 새 인스턴스 구성이 판정한다.** 콜백이 `setpoint_c` 에 범위 밖
+        값을 주거나 `kind`·`setpoint_c`·`rule` 짝이 어긋나면 `ZoneSchedule` 생성자가 그
+        자리에서 거절하고, UPDATE 는 발행되지 않는다. 이 슬롯은 그 판정의 사본을 SET 절에
+        두지 않는다.
 
-        **좌표를 바꾸는 콜백이 정상이다.** `lambda s: setattr(s, "at", time(6, 50))` 이
-        *"07:00 전환점을 06:50 으로 옮긴다"* 이고, 지우고 다시 세우는 것으로 대신하지
-        않는다 — 그러면 같은 사건이 이력 두 줄이 되어 추적 화면이 한 줄로 못 그린다.
+        **좌표를 바꾸는 콜백이 정상이다.** `lambda s: _with(s, at=time(6, 50))`(테스트
+        헬퍼 — 새 인스턴스를 구성해 돌려준다)가 *"07:00 전환점을 06:50 으로 옮긴다"* 이고,
+        지우고 다시 세우는 것으로 대신하지 않는다 — 그러면 같은 사건이 이력 두 줄이 되어
+        추적 화면이 한 줄로 못 그린다.
+
+        **왜 제자리 대입(`setattr`)이 아니라 새 인스턴스인가(S3).** `ZoneSchedule` 이
+        `frozen=True` 라 대입 통로 자체가 없다 — `kind`·`setpoint_c`·`rule` 세 칸의 짝을
+        지키는 교차 검증자가 `validate_assignment` 아래에서 돌면, 대입을 먼저 저장하고
+        나서 거절해 거절 뒤에도 인스턴스가 깨진 채 남을 수 있다(`ZoneSchedule` 모듈
+        docstring). 새 인스턴스 구성은 실패하면 그 인스턴스 자체가 존재하지 않아 그
+        창이 없다.
 
         Args:
             store_id: 경계.
-            zone_id, iso_weekday, at: **고칠 전환점의 지금 좌표.** 콜백이 좌표를 바꾸면
-                그 값이 새 좌표이고, 이 인자들은 어디를 잠글지를 말한다.
-            mutate: 잠근 엔티티를 제자리에서 고치는 콜백. 반환값을 안 본다.
+            zone_id, iso_weekday, at: **고칠 전환점의 지금 좌표.** 콜백이 반환한 새
+                인스턴스의 좌표가 다르면 그 값이 새 좌표이고, 이 인자들은 어디를 잠글지를
+                말한다.
+            mutate: 잠근 엔티티를 참고해 **새 인스턴스를 반환**하는 콜백.
 
         Returns:
             고쳐진 전환점 — 저장소가 되읽어 준 것이다. **그 좌표가 없거나 남의 매장 존이면

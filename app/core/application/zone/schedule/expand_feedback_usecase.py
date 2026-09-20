@@ -52,6 +52,7 @@ from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleEntryResult
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import Coordinate, ZoneScheduleChange
 from app.core.domain.services.zone.zone_schedule_write_service import (
@@ -307,7 +308,7 @@ class ExpandFeedbackUsecase:
         # 검증에 걸리게 하고, 실패하면 pydantic 의 에러를 채널 어휘(409)로 옮긴다. 하나면
         # 되는 것은 대상 전부가 `after_c` 를 나눠 쓰기 때문이다 — 값이 같으면 답도 같다.
         try:
-            ZoneSchedule(
+            ZoneSchedule.of_value(
                 zone_id=zone_id,
                 iso_weekday=targets[0].iso_weekday,
                 at=targets[0].at,
@@ -353,8 +354,9 @@ class ExpandFeedbackUsecase:
         """
         saved: list[ZoneSchedule] = []
 
-        def expand(schedule: ZoneSchedule) -> None:
-            """**존 락 안이다.** 이 칸이 아직 승인된 그 칸인지 묻고, 맞으면 값을 옮긴다.
+        def expand(schedule: ZoneSchedule) -> ZoneSchedule:
+            """**존 락 안이다.** 이 칸이 아직 승인된 그 칸인지 묻고, 맞으면 **새 인스턴스**로
+            갈아 끼운다.
 
             저장소가 대상 행을 잠근 뒤에만 불리고, 여기서 예외가 나가면 그 UPDATE 는 발행되지
             않는다. 이 레포에서 존 락 뒤에 서는 자리가 콜백 하나뿐이라 되물음도 여기 있다.
@@ -371,6 +373,11 @@ class ExpandFeedbackUsecase:
             NOTE **락 뒤에 새로 생긴 형제는 안 잡는다.** 그 칸은 사장님이 본 목록에 없었으므로
             승인의 범위 밖이고, 빠지는 쪽이 덮는 쪽보다 안전하다.
 
+            S3 — `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring) `schedule.setpoint_c
+            = plan.after_c` 같은 제자리 대입이 없다. 대상은 전부 `plan.base_c`(정수, `OFF`
+            가 아니다 — `_plan_expand` 가 `after_c is None` 이면 이미 거절했다)를 들고 있던
+            칸이라 종류는 늘 `SETPOINT` 로 남는다.
+
             Raises:
                 AppException: 그 뒤에 시간표가 또 바뀌었으면 ZONE_SCHEDULE_EXPAND_UNAVAILABLE.
             """
@@ -386,7 +393,15 @@ class ExpandFeedbackUsecase:
                     ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
                     detail="그 뒤에 시간표가 또 바뀌었습니다",
                 )
-            schedule.setpoint_c = plan.after_c
+            return ZoneSchedule(
+                zone_id=schedule.zone_id,
+                iso_weekday=schedule.iso_weekday,
+                at=schedule.at,
+                kind=ScheduleKind.SETPOINT,
+                setpoint_c=plan.after_c,
+                rule=None,
+                memo=schedule.memo,
+            )
 
         for target in plan.targets:
             updated = self.zone_schedule_write_service.update(

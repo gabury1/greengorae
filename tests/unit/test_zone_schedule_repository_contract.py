@@ -37,6 +37,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_
     PostgresZoneScheduleRepository,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
@@ -59,13 +60,23 @@ MOVED_AT = time(6, 50)
 STAMP = datetime(2026, 8, 24, 3, 0, tzinfo=timezone.utc)
 
 
-def _row(iso_weekday: int, at: time, setpoint_c: int | None, *, zone_id: UUID = ZONE_ID) -> dict:
-    """저장소가 되읽는 한 행의 대역 — `updated_at` 까지 실제 컬럼 모양 그대로다."""
+def _row(
+    iso_weekday: int, at: time, setpoint_c: int | None, *, zone_id: UUID = ZONE_ID, rule: dict | None = None
+) -> dict:
+    """저장소가 되읽는 한 행의 대역 — `updated_at` 까지 실제 컬럼 모양 그대로다.
+
+    `kind` 는 안 주면 `setpoint_c`·`rule` 에서 고른다(S3) — `_insert` 류 헬퍼와 같은 관례.
+    실물 저장소는 `row["kind"]` 를 그대로 읽으므로(계산이 아니다), 이 대역이 짝을 못 맞춘
+    행을 내면 `ZoneSchedule` 생성자가 그 자리에서 거절한다.
+    """
+    kind = "RULE" if rule is not None else ("OFF" if setpoint_c is None else "SETPOINT")
     return {
         "zone_id": zone_id,
         "iso_weekday": iso_weekday,
         "at": at,
         "setpoint_c": setpoint_c,
+        "kind": kind,
+        "rule": rule,
         # 메모 칸이 없으면 행 대역이 실제 컬럼 모양과 갈리고, 복원이 대역 밑에서만 선다.
         "memo": None,
         "updated_at": STAMP,
@@ -218,7 +229,27 @@ def _repo_with_zone(**scripted) -> tuple[PostgresZoneScheduleRepository, _Script
 
 
 def _schedule(iso_weekday: int, at: time, setpoint_c: int | None, *, zone_id: UUID = ZONE_ID):
-    return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule.of_value(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+
+
+def _with(schedule: ZoneSchedule, **changes) -> ZoneSchedule:
+    """테스트 전용 새 인스턴스 헬퍼 — `mutate` 콜백이 이제 이 모양으로 값을 갈아 끼운다(S3).
+
+    `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring) 이 파일의 옛 `setattr(s, ...)`
+    콜백들을 전부 이 헬퍼로 바꾼다. `kind` 를 명시로 안 주면 바뀐 `setpoint_c`·`rule` 에서
+    다시 고른다(`ZoneSchedule.of_value` 와 같은 규칙) — 그래야 *"설정 온도만 바꿨는데 kind
+    가 안 따라온다"* 류 실수를 이 헬퍼 하나가 막는다.
+    """
+    merged = schedule.model_dump()
+    merged.update(changes)
+    if "kind" not in changes and ("setpoint_c" in changes or "rule" in changes):
+        if merged.get("rule") is not None:
+            merged["kind"] = ScheduleKind.RULE
+        elif merged.get("setpoint_c") is not None:
+            merged["kind"] = ScheduleKind.SETPOINT
+        else:
+            merged["kind"] = ScheduleKind.OFF
+    return ZoneSchedule(**merged)
 
 
 def _call_create(repo: PostgresZoneScheduleRepository):
@@ -226,7 +257,7 @@ def _call_create(repo: PostgresZoneScheduleRepository):
 
 
 def _call_update(repo: PostgresZoneScheduleRepository):
-    return repo.update(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=MONDAY, at=AT, mutate=lambda s: None)
+    return repo.update(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=MONDAY, at=AT, mutate=lambda s: s)
 
 
 def _call_delete(repo: PostgresZoneScheduleRepository):
@@ -417,7 +448,11 @@ class TestAbsenceIsAValueNotAnException:
         seen: list[ZoneSchedule] = []
         repo, factory = _repo_with_zone(locked_row=None)
         result = repo.update(
-            store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=MONDAY, at=AT, mutate=seen.append
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            iso_weekday=MONDAY,
+            at=AT,
+            mutate=lambda s: seen.append(s) or s,
         )
         assert result is None
         assert seen == [], "없는 행을 두고 콜백이 불렸다 — 무엇을 먹였다는 말인가"
@@ -542,9 +577,10 @@ class TestEmittedStatementsMatchTheContract:
         assert params["iso_weekday"] == MONDAY
         assert params["at"] == AT
         assert params["setpoint_c"] == 23
-        # `kind` 는 엔티티가 계산한 값을 그대로 싣는다 — 손으로 다시 안 잰다. 빠지면
+        # `kind` 는 엔티티가 든 값을 그대로 싣는다 — 손으로 다시 안 잰다. 빠지면
         # NOT NULL 칼럼이라 INSERT 자체가 IntegrityError 로 터진다.
         assert params["kind"] == "SETPOINT"
+        assert params["rule"] is None
 
     def test_the_inserted_zone_axis_comes_from_the_argument_not_the_entity(self):
         """엔티티가 든 `zone_id` 를 쓰면 잠근 존 밖으로 행이 저장된다.
@@ -599,20 +635,21 @@ class TestEmittedStatementsMatchTheContract:
             zone_id=ZONE_ID,
             iso_weekday=MONDAY,
             at=AT,
-            mutate=lambda s: setattr(s, "at", MOVED_AT),
+            mutate=lambda s: _with(s, at=MOVED_AT),
         )
         updating = factory.statements[-1]
         assignment = updating.split(" WHERE ")[0]
         assert assignment.startswith("UPDATE zone_schedules SET")
-        for column in ("iso_weekday=", "at=", "setpoint_c=", "kind="):
+        for column in ("iso_weekday=", "at=", "setpoint_c=", "kind=", "rule="):
             assert column in assignment, f"SET 절에 `{column}` 이 없다 — {assignment}"
         params = factory.compiled[-1].params
         # SET 은 콜백이 옮긴 새 좌표, WHERE 는 잠근 옛 좌표다.
         assert (params["iso_weekday"], params["at"]) == (MONDAY, MOVED_AT)
         assert (params["iso_weekday_1"], params["at_1"]) == (MONDAY, AT)
-        # 좌표만 옮기고 온도는 그대로(23)라 kind 도 그대로 SETPOINT 다 — 계산값이 콜백이
-        # 옮긴 뒤의 엔티티에서 다시 나온다는 것을 이 값이 보여 준다.
+        # 좌표만 옮기고 온도는 그대로(23)라 kind 도 그대로 SETPOINT 다 — `_with` 가 새
+        # 인스턴스를 만들 때 명시로 안 바꾼 칸은 옛 값을 그대로 이어받는다(S3).
         assert params["kind"] == "SETPOINT"
+        assert params["rule"] is None
 
     def test_update_targets_the_old_coordinate_in_its_where(self):
         """WHERE 가 새 좌표면 방금 잠근 행이 아니라 아무것도 안 겨눈다(0행 UPDATE)."""
@@ -622,7 +659,7 @@ class TestEmittedStatementsMatchTheContract:
             zone_id=ZONE_ID,
             iso_weekday=MONDAY,
             at=AT,
-            mutate=lambda s: setattr(s, "iso_weekday", SATURDAY),
+            mutate=lambda s: _with(s, iso_weekday=SATURDAY),
         )
         predicate = factory.statements[-1].split(" WHERE ")[1]
         assert "zone_schedules.zone_id = " in predicate
@@ -631,12 +668,13 @@ class TestEmittedStatementsMatchTheContract:
         params = factory.compiled[-1].params
         assert params["iso_weekday_1"] == MONDAY, "WHERE 가 옮긴 뒤 좌표를 겨눴다"
 
-    def test_update_flips_kind_when_the_callback_turns_the_switch_off(self):
+    def test_update_carries_kind_from_the_replacement_instance_when_the_switch_turns_off(self):
         """설정 온도 ↔ 끄기를 오가는 편집이 이 슬롯의 정상 경로다(`move_and_set`).
 
-        `kind` 가 독립 필드가 아니라 `setpoint_c` 에서 계산되므로, 콜백이 `setpoint_c` 하나만
-        `None` 으로 대입해도 SET 절의 `kind` 는 저절로 `'OFF'` 를 낸다 — 대입을 두 번 나눠
-        할 필요가 없다(C2 판단 근거).
+        S3 — `kind` 가 독립 필드로 승격하고 `ZoneSchedule` 이 `frozen=True` 라, 콜백은
+        `setpoint_c` 하나만 바꾸는 대입을 못 한다(대입 통로 자체가 없다). 콜백이 돌려주는
+        **새 인스턴스**가 `kind=OFF`·`setpoint_c=None` 을 함께 들고 있어야 하고, 저장소는
+        그 인스턴스의 값을 손으로 다시 계산하지 않고 그대로 SET 절에 싣는다.
         """
         repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23))
         repo.update(
@@ -644,11 +682,14 @@ class TestEmittedStatementsMatchTheContract:
             zone_id=ZONE_ID,
             iso_weekday=MONDAY,
             at=AT,
-            mutate=lambda s: setattr(s, "setpoint_c", None),
+            # `_with` 가 `setpoint_c=None`·`rule=None` 조합에서 `kind=OFF` 를 스스로 고른다
+            # (`ZoneSchedule.of_value` 와 같은 규칙) — 저장소는 그 결과를 그대로 싣는다.
+            mutate=lambda s: _with(s, setpoint_c=None),
         )
         params = factory.compiled[-1].params
         assert params["setpoint_c"] is None
         assert params["kind"] == "OFF"
+        assert params["rule"] is None
 
     def test_update_returns_what_the_database_read_back(self):
         repo, _ = _repo_with_zone(locked_row=_row(MONDAY, AT, 23), read_back=_row(MONDAY, AT, 24))
@@ -657,7 +698,7 @@ class TestEmittedStatementsMatchTheContract:
             zone_id=ZONE_ID,
             iso_weekday=MONDAY,
             at=AT,
-            mutate=lambda s: setattr(s, "setpoint_c", 24),
+            mutate=lambda s: _with(s, setpoint_c=24),
         )
         assert updated == _schedule(MONDAY, AT, 24)
 
@@ -723,7 +764,7 @@ class TestCoordinateConflictsAreValueErrors:
                 zone_id=ZONE_ID,
                 iso_weekday=MONDAY,
                 at=AT,
-                mutate=lambda s: setattr(s, "at", MOVED_AT),
+                mutate=lambda s: _with(s, at=MOVED_AT),
             )
         assert type(caught.value) is ValueError
         assert not any(s.startswith("UPDATE") for s in factory.statements), (
@@ -742,7 +783,7 @@ class TestCoordinateConflictsAreValueErrors:
             zone_id=ZONE_ID,
             iso_weekday=MONDAY,
             at=AT,
-            mutate=lambda s: setattr(s, "setpoint_c", 24),
+            mutate=lambda s: _with(s, setpoint_c=24),
         )
         assert updated is not None
         assert len(factory.statements) == 3, f"제자리 편집에 선판정이 끼었다 — {factory.statements}"
@@ -759,21 +800,35 @@ class TestUpdateFeedsTheLockedValueToTheCallback:
     def test_the_callback_sees_the_stored_row(self):
         seen: list[ZoneSchedule] = []
         repo, _ = _repo_with_zone(locked_row=_row(MONDAY, AT, 23))
-        repo.update(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=MONDAY, at=AT, mutate=seen.append)
+        repo.update(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            iso_weekday=MONDAY,
+            at=AT,
+            mutate=lambda s: seen.append(s) or s,
+        )
         assert seen == [_schedule(MONDAY, AT, 23)], "콜백이 받은 것이 잠근 행이 아니다"
 
     def test_an_off_transition_reaches_the_callback_as_none(self):
         """`setpoint_c is None` 이 곧 "끄기" 다 — 표시 판정으로 접으면 끄기가 온도가 된다."""
         seen: list[ZoneSchedule] = []
         repo, _ = _repo_with_zone(locked_row=_row(SATURDAY, MOVED_AT, None))
-        repo.update(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=SATURDAY, at=MOVED_AT, mutate=seen.append)
+        repo.update(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            iso_weekday=SATURDAY,
+            at=MOVED_AT,
+            mutate=lambda s: seen.append(s) or s,
+        )
         assert seen[0].setpoint_c is None
 
     def test_a_callback_that_breaks_the_range_emits_no_update(self):
-        """무엇이 옳은지는 엔티티가 판정한다 — 거절이 대입 자리에서 나고 문장은 안 나간다.
+        """무엇이 옳은지는 새 인스턴스 구성이 판정한다 — 거절이 그 구성 자리에서 나고
+        문장은 안 나간다.
 
-        `ZoneSchedule` 이 `validate_assignment` 를 켜 뒀기 때문이다. 이 슬롯은 그 판정의
-        사본을 SET 절에 두지 않는다.
+        S3 — `ZoneSchedule` 이 `frozen=True` 라 제자리 대입이 없다. 콜백(`_with`)이 범위
+        밖 값으로 새 인스턴스를 만들려 하면 생성자가 그 자리에서 거절하고, 저장소는 그
+        판정의 사본을 SET 절에 두지 않는다.
         """
         repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23))
         with pytest.raises(ValidationError):
@@ -782,7 +837,7 @@ class TestUpdateFeedsTheLockedValueToTheCallback:
                 zone_id=ZONE_ID,
                 iso_weekday=MONDAY,
                 at=AT,
-                mutate=lambda s: setattr(s, "setpoint_c", 99),
+                mutate=lambda s: _with(s, setpoint_c=99),
             )
         assert not any(s.startswith("UPDATE") for s in factory.statements), (
             "범위 밖 값이 SET 절까지 갔다 — DB CHECK 가 막아도 그때는 트랜잭션이 죽는다"

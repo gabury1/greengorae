@@ -683,7 +683,7 @@ MIDNIGHT_CROSSING = datetime(2026, 8, 14, 15, 30, 0, tzinfo=timezone.utc)
 
 def _switch(zone_id, iso_weekday, at, setpoint_c):
     """전환점 하나 — 대역에 심을 재료다. 끄기는 `setpoint_c=None` 이다."""
-    return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule.of_value(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
 
 
 def test_지금_도는_구간의_설정값과_다음_전환_시각을_함께_낸다(world, store_id):

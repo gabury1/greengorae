@@ -38,6 +38,7 @@ from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
@@ -348,7 +349,33 @@ class CreateFeedbackUsecase:
                 `comfort_feedback` 에 남는 것도 없다.
         """
 
-        def press(schedule: ZoneSchedule) -> int | None:
+        def _stepped(schedule: ZoneSchedule, current_c: int, *, coordinate_label: str) -> ZoneSchedule:
+            """`current_c` 에서 한 걸음 옮긴 **새 인스턴스**를 만든다 — 좌표·메모는 그대로.
+
+            S3 — `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring) `schedule.setpoint_c
+            = ...` 같은 제자리 대입이 없다. `kind`·`rule` 은 명시로 `SETPOINT`·`None` 을
+            싣는다 — `press`·`follow` 는 `current_c` 가 있어야만(위 가드) 불리므로, 그
+            시각을 지배하던 전환점은 이미 `SETPOINT` 였다(규칙 구간은 `setpoint_c` 가
+            `None` 이라 이 가드에 먼저 걸린다 — RULE 구간 피드백은 S4 가 다룬다).
+            """
+            try:
+                new_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
+                return ZoneSchedule(
+                    zone_id=schedule.zone_id,
+                    iso_weekday=schedule.iso_weekday,
+                    at=schedule.at,
+                    kind=ScheduleKind.SETPOINT,
+                    setpoint_c=new_c,
+                    rule=None,
+                    memo=schedule.memo,
+                )
+            except ValidationError as error:
+                raise AppException(
+                    ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
+                    detail=f"{coordinate_label}: {error}",
+                ) from error
+
+        def press(schedule: ZoneSchedule) -> tuple[ZoneSchedule, int | None]:
             """누른 좌표 — 존 락 안이다. 연속 입력 제한을 재고 한 걸음 옮긴다.
 
             제한은 **여기서 한 번만** 잰다. 뒤 좌표에서 또 재면 이 트랜잭션이 방금 남긴 이력을
@@ -364,8 +391,11 @@ class CreateFeedbackUsecase:
             시각을 지배하는 앞선 전환점에 있고, 그 행은 이 요청이 잠그지 않는다.
 
             Returns:
-                조정 전 설정 온도. 세우는 갈래에서 이력의 `before_c` 가 되고, 확장이 *"같은
-                온도이던 다른 시간대"* 를 고를 때 쓰는 기준이 그것이다.
+                `(새 인스턴스, 조정 전 설정 온도)`. 세우는 갈래(`ZoneScheduleWriteService.create`)
+                에서 뒤엣것이 이력의 `before_c` 가 되고, 확장이 *"같은 온도이던 다른 시간대"* 를
+                고를 때 쓰는 기준이 그것이다. 고치는 갈래(`update`)는 새 인스턴스만 쓴다
+                (`lambda s: press(s)[0]`) — 그쪽 `before_c` 는 `capture_then_mutate` 가 이미
+                잠근 옛 엔티티에서 낚아챈다.
             """
             last_adjusted_at = self.zone_schedule_change_repository.find_last_feedback_adjusted_at(
                 zone_id=plan.zone_id
@@ -383,16 +413,10 @@ class CreateFeedbackUsecase:
                     ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
                     detail=f"{plan.iso_weekday}요일 {plan.at}: 그 사이에 이 구간이 꺼져 조정할 값이 없습니다",
                 )
-            try:
-                schedule.setpoint_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
-            except ValidationError as error:
-                raise AppException(
-                    ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
-                    detail=f"{plan.iso_weekday}요일 {plan.at}: {error}",
-                ) from error
-            return current_c
+            replacement = _stepped(schedule, current_c, coordinate_label=f"{plan.iso_weekday}요일 {plan.at}")
+            return replacement, current_c
 
-        def follow(schedule: ZoneSchedule) -> None:
+        def follow(schedule: ZoneSchedule) -> ZoneSchedule:
             """뒤따르는 전환점 — 존 락 안이다. 잠근 제 값에서 같은 폭으로 한 걸음 옮긴다.
 
             재료가 계획할 때 읽은 값이면 그 사이의 편집을 절대값으로 덮는다. 고르고 난 뒤에
@@ -408,13 +432,7 @@ class CreateFeedbackUsecase:
                     ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
                     detail=f"{schedule.iso_weekday}요일 {schedule.at}: 그 사이에 이 구간이 꺼져 조정할 값이 없습니다",
                 )
-            try:
-                schedule.setpoint_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
-            except ValidationError as error:
-                raise AppException(
-                    ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED,
-                    detail=f"{schedule.iso_weekday}요일 {schedule.at}: {error}",
-                ) from error
+            return _stepped(schedule, current_c, coordinate_label=f"{schedule.iso_weekday}요일 {schedule.at}")
 
         # 1 누른 좌표 — 비어 있으면 세우고, 이미 있으면 고친다. 두 갈래가 같은 콜백을 먹는다:
         #   재료가 "락 안에서 본 지금 설정값" 하나라, 갈래마다 다르면 같은 누름이 좌표에 따라
@@ -425,7 +443,10 @@ class CreateFeedbackUsecase:
                 zone_id=plan.zone_id,
                 iso_weekday=plan.iso_weekday,
                 at=plan.at,
-                mutate=press,
+                # `update` 는 새 인스턴스 하나만 받는다(S3) — `press` 의 `(새 인스턴스,
+                # before_c)` 짝 중 뒤엣것은 여기서 안 쓴다. 이력의 `before_c` 는
+                # `capture_then_mutate` 가 콜백 앞에서 이미 잠근 옛 엔티티를 낚아채 낸다.
+                mutate=lambda schedule: press(schedule)[0],
                 group_id=group_id,
                 cause=ScheduleChangeCause.FEEDBACK,
                 actor_member_id=member_id,

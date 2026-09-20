@@ -1171,7 +1171,7 @@ def test_모양_규칙_거절_문구는_사람이_읽을_한_문장이다(world,
     )
 
     message = response.json()["message"]
-    assert message == "DELETE 편집은 옮길 좌표나 설정 온도·메모를 싣지 않습니다"
+    assert message == "DELETE 편집은 옮길 좌표나 설정 온도·규칙·메모를 싣지 않습니다"
     assert "input_value" not in message and "pydantic" not in message
 
 

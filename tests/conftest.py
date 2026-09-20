@@ -660,8 +660,9 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
     그리로 옮기면 `ValueError` 다. 그 둘을 뭉개면 창구의 404/400 갈림이 대역 밑에서만
     성립하는 판정이 된다.
 
-    **행을 제자리에서 안 고친다.** `update` 는 사본에 콜백을 먹여 그것으로 원소를 갈아
-    끼운다 — 실물이 잠근 행을 복원해 통짜로 되쓰는 것과 같은 모양이고, 되감기 대역
+    **행을 제자리에서 안 고친다.** `update` 는 콜백이 돌려준 **새 인스턴스**로 원소를 갈아
+    끼운다(S3 — `ZoneSchedule` 이 `frozen=True` 라 대입 자체가 없다) — 실물이 잠근 행을
+    복원해 통짜로 되쓰는 것과 같은 모양이고, 되감기 대역
     (`test_zone_schedule_usecases.RecordingUnitOfWork`)이 뜬 스냅숏이 손에 쥔 옛 엔티티를
     그대로 지켜 준다.
 
@@ -692,9 +693,10 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
         rows = self.schedules.setdefault(zone_id, [])
         if self._index_of(rows, schedule.iso_weekday, schedule.at) is not None:
             raise ValueError(f"{schedule.iso_weekday}요일 {schedule.at} 에 전환점이 이미 있습니다")
-        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 시간표 편집은 안 넘긴다.
+        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 시간표 편집은 안 넘긴다. 콜백은
+        # 검증을 마친 **새 인스턴스**를 돌려준다(S3 — `frozen=True` 라 제자리 대입이 없다).
         if mutate is not None:
-            mutate(schedule)
+            schedule = mutate(schedule)
         # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 행이 저장된다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         rows.append(stored)
@@ -707,7 +709,7 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-        mutate: Callable[[ZoneSchedule], None],
+        mutate: Callable[[ZoneSchedule], ZoneSchedule],
     ) -> Optional[ZoneSchedule]:
         if not self._visible(store_id, zone_id):
             return None
@@ -715,10 +717,9 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
         locked = self._index_of(rows, iso_weekday, at)
         if locked is None:
             return None
-        draft = rows[locked].model_copy()
-        # 콜백이 값 규칙을 어기면 여기서 터진다(`validate_assignment`) — 실물도 UPDATE 를
-        # 발행하기 전이라 남는 것이 없다.
-        mutate(draft)
+        # 콜백이 값 규칙을 어기면 여기서 터진다(새 인스턴스 구성이 거절한다, S3) — 실물도
+        # UPDATE 를 발행하기 전이라 남는 것이 없다.
+        draft = mutate(rows[locked].model_copy())
         moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
         if moved and self._index_of(rows, draft.iso_weekday, draft.at) is not None:
             raise ValueError(f"{draft.iso_weekday}요일 {draft.at} 에 전환점이 이미 있습니다")

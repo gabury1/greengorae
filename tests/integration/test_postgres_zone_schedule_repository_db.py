@@ -44,6 +44,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
     PostgresZoneScheduleRepository,
 )
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 
 from tests.integration.conftest import DB_URL, make_integration_engine
@@ -147,7 +148,28 @@ def _schedule(
     zone_id: UUID = ZONE_ID,
     memo: str | None = None,
 ):
-    return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo)
+    return ZoneSchedule.of_value(
+        zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
+    )
+
+
+def _with(schedule: ZoneSchedule, **changes) -> ZoneSchedule:
+    """테스트 전용 새 인스턴스 헬퍼 — `mutate` 콜백이 이제 이 모양으로 값을 갈아 끼운다(S3).
+
+    `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring) 이 파일의 옛 `setattr(s, ...)`
+    콜백들을 전부 이 헬퍼로 바꾼다. `kind` 를 명시로 안 주면 바뀐 `setpoint_c`·`rule` 에서
+    다시 고른다(`ZoneSchedule.of_value` 와 같은 규칙).
+    """
+    merged = schedule.model_dump()
+    merged.update(changes)
+    if "kind" not in changes and ("setpoint_c" in changes or "rule" in changes):
+        if merged.get("rule") is not None:
+            merged["kind"] = ScheduleKind.RULE
+        elif merged.get("setpoint_c") is not None:
+            merged["kind"] = ScheduleKind.SETPOINT
+        else:
+            merged["kind"] = ScheduleKind.OFF
+    return ZoneSchedule(**merged)
 
 
 def _memos(engine, zone_id: UUID) -> list[tuple]:
@@ -190,10 +212,10 @@ def _rows(engine, zone_id: UUID) -> list[tuple]:
 def _kinds(engine, zone_id: UUID) -> list[tuple]:
     """저장된 `kind` 를 좌표와 함께 뜬다 — 엔티티를 안 거치고 행을 직접 본다.
 
-    반환 엔티티의 `kind` 는 `setpoint_c` 에서 계산하는 property 라(`ZoneSchedule.kind`)
-    저장소가 그 계산에 쓴 `setpoint_c` 만 틀리지 않으면 항상 "옳게" 보인다 — `UPDATE` 의
-    SET 절에서 `kind` 자체가 빠지는 회귀는 반환값만 보면 안 잡히고, 행을 직접 읽어야
-    갈린다(`_memos` 와 같은 근거).
+    S3 — `kind` 는 독립 필드라(`ZoneSchedule.kind`) 저장소가 계산으로 되짚지 않고 엔티티가
+    든 값을 그대로 싣는다. 그래도 반환 엔티티만 보면 `UPDATE` 의 SET 절에서 `kind` 자체가
+    빠지는 회귀(옛 값이 조용히 남는 것)는 안 잡힌다 — 되읽기(`RETURNING`)가 커밋된 행을
+    그대로 읽어서다. 행을 직접 읽어야 SET 절 누락이 갈린다(`_memos` 와 같은 근거).
     """
     with engine.connect() as conn:
         return [
@@ -328,7 +350,7 @@ def test_the_create_callback_decides_the_stored_value(engine):
         store_id=STORE_ID,
         zone_id=ZONE_ID,
         schedule=_schedule(1, time(7, 0), None),
-        mutate=lambda s: setattr(s, "setpoint_c", 24),
+        mutate=lambda s: _with(s, setpoint_c=24),
     )
 
     assert created.setpoint_c == 24
@@ -344,7 +366,7 @@ def test_a_create_callback_that_raises_stops_before_the_insert(engine):
             store_id=STORE_ID,
             zone_id=ZONE_ID,
             schedule=_schedule(1, time(7, 0), None),
-            mutate=lambda s: setattr(s, "setpoint_c", 99),
+            mutate=lambda s: _with(s, setpoint_c=99),
         )
 
     assert _rows(engine, ZONE_ID) == []
@@ -389,7 +411,7 @@ def test_editing_only_the_memo_leaves_the_setpoint_alone(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "memo", "손님이 춥다고 해서 그대로 둠"),
+        mutate=lambda s: _with(s, memo="손님이 춥다고 해서 그대로 둠"),
     )
 
     assert updated is not None
@@ -409,7 +431,7 @@ def test_clearing_the_memo_actually_empties_the_column(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "memo", None),
+        mutate=lambda s: _with(s, memo=None),
     )
 
     assert _memos(engine, ZONE_ID) == [(1, time(7, 0), None)]
@@ -425,7 +447,7 @@ def test_a_moved_switch_carries_its_memo(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "at", time(6, 50)),
+        mutate=lambda s: _with(s, at=time(6, 50)),
     )
 
     assert _memos(engine, ZONE_ID) == [(1, time(6, 50), "오픈 10분 전부터 돌림")]
@@ -446,7 +468,7 @@ def test_update_changes_the_value_in_place(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "setpoint_c", 26),
+        mutate=lambda s: _with(s, setpoint_c=26),
     )
 
     assert updated is not None
@@ -457,9 +479,10 @@ def test_update_changes_the_value_in_place(engine):
 def test_update_flipping_to_off_round_trips_the_stored_kind(engine):
     """설정 온도가 있던 전환점을 끄기로 바꾸는 왕복 — 반환 엔티티만 보면 안 잡힌다.
 
-    `kind` 는 계산 property 라 반환 엔티티는 `setpoint_c` 만 보고도 항상 "옳게" 보인다.
-    실제로 재야 하는 것은 `UPDATE` 의 SET 절에 `kind` 가 실제로 실렸는가다 — 빠지면
-    옛 값(`SETPOINT`)이 남아 새 행이 `kind='SETPOINT' AND setpoint_c IS NULL` 이 되고,
+    S3 — `kind` 는 독립 필드라 `_with` 가 `setpoint_c=None` 에서 `kind=OFF` 를 스스로
+    고른 새 인스턴스를 돌려준다(`ZoneSchedule.of_value` 와 같은 규칙). 실제로 재야 하는
+    것은 `UPDATE` 의 SET 절에 그 `kind` 가 실제로 실렸는가다 — 빠지면 옛 값(`SETPOINT`)이
+    남아 새 행이 `kind='SETPOINT' AND setpoint_c IS NULL` 이 되고,
     `ck_zone_schedules_kind_value` 위반으로 `CheckViolation` 500 이 난다.
     """
     repo = _repo(engine)
@@ -470,7 +493,7 @@ def test_update_flipping_to_off_round_trips_the_stored_kind(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "setpoint_c", None),
+        mutate=lambda s: _with(s, setpoint_c=None),
     )
 
     assert updated is not None
@@ -493,7 +516,7 @@ def test_update_moves_the_row_when_the_callback_moves_the_coordinate(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "at", time(6, 50)),
+        mutate=lambda s: _with(s, at=time(6, 50)),
     )
 
     assert moved is not None
@@ -511,7 +534,7 @@ def test_update_moves_across_the_weekday_axis_too(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "iso_weekday", 6),
+        mutate=lambda s: _with(s, iso_weekday=6),
     )
 
     assert moved is not None
@@ -532,7 +555,7 @@ def test_update_moving_onto_a_taken_coordinate_raises_value_error_and_writes_not
             zone_id=ZONE_ID,
             iso_weekday=1,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "at", time(14, 30)),
+            mutate=lambda s: _with(s, at=time(14, 30)),
         )
 
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23), (1, time(14, 30), 25)]
@@ -549,7 +572,7 @@ def test_update_on_a_missing_coordinate_returns_none(engine):
             zone_id=ZONE_ID,
             iso_weekday=2,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "setpoint_c", 26),
+            mutate=lambda s: _with(s, setpoint_c=26),
         )
         is None
     )
@@ -557,10 +580,12 @@ def test_update_on_a_missing_coordinate_returns_none(engine):
 
 
 def test_a_callback_that_breaks_the_value_rule_stops_before_the_update(engine):
-    """범위 밖 대입은 **엔티티가** 거절하고 UPDATE 는 발행되지 않는다.
+    """범위 밖 값은 **새 인스턴스 구성이** 거절하고 UPDATE 는 발행되지 않는다.
 
     저장소가 그 판정의 사본을 SET 절에 두지 않는다는 뜻이다 — 무엇이 옳은지는
-    `ZoneSchedule` 의 필드 검증 하나가 정한다(그 모델은 `validate_assignment` 가 켜져 있다).
+    `ZoneSchedule` 의 필드 검증 하나가 정한다. S3 부터 그 모델은 `frozen=True` 라 제자리
+    대입이 없고, 콜백(`_with`)이 범위 밖 값으로 새 인스턴스를 만들려 하면 생성자가 그
+    자리에서 거절한다.
     """
     repo = _repo(engine)
     _seed_switches(repo, _schedule(1, time(7, 0), 23))
@@ -571,7 +596,7 @@ def test_a_callback_that_breaks_the_value_rule_stops_before_the_update(engine):
             zone_id=ZONE_ID,
             iso_weekday=1,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "setpoint_c", 99),
+            mutate=lambda s: _with(s, setpoint_c=99),
         )
 
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
@@ -678,7 +703,7 @@ def test_update_on_a_foreign_zone_changes_nothing(engine):
             zone_id=FOREIGN_ZONE_ID,
             iso_weekday=1,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "setpoint_c", 30),
+            mutate=lambda s: _with(s, setpoint_c=30),
         )
         is None
     )
