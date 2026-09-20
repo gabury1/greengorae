@@ -907,6 +907,78 @@ def _create_holding_the_zone_lock():
     assert not failure, f"락을 쥔 쪽이 터졌다 — {failure[0]!r}"
 
 
+def _rule(rules_spec: list[dict]) -> ZoneScheduleRule:
+    """조건 목록 리터럴에서 `ZoneScheduleRule` 을 세운다 — 규칙 락 테스트 전용 축약."""
+    return ZoneScheduleRule.model_validate({"rules": rules_spec})
+
+
+# 규칙 락 테스트가 씨앗으로 심고 고치는 좌표. 다른 락 테스트의 `_HELD_SWITCH` 와 요일이
+# 갈려 있어(`create` 씨앗 좌표 `(1, 07:00)`과 안 겹친다) 두 테스트가 같은 파일 안에서
+# 서로의 좌표를 밟지 않는다.
+_HELD_RULE_SWITCH_COORDS = (1, time(23, 0))
+
+
+@contextmanager
+def _update_holding_the_zone_lock():
+    """`update` 를 **존 락을 쥔 지점에서 멈춰 세운 채** 본문을 돌린다 — 규칙 편집판.
+
+    `_create_holding_the_zone_lock` 과 지연 지점이 같다 — `create`·`update`·`delete` 셋 다
+    첫 단계가 `_lock_zone`(`FROM zones`)이라서다(모듈 docstring의 "쓰기 슬롯마다 하나다").
+    `RULE` 전용 지름길이 생겨 이 공통 첫 단계를 건너뛰면 여기서 지연이 안 걸려 이 파일이
+    바로 그것을 잡는다.
+
+    씨앗 행은 이미 `RULE` 이고(`test_it_still_serializes_a_concurrent_rule_edit_on_the_same_zone`
+    가 심는다), 홀더는 그 행을 **다른 규칙 값**으로 고쳐 커밋한다.
+    """
+    lag_engine = create_engine(DB_URL)
+    locked = threading.Event()
+    release = threading.Event()
+
+    @event.listens_for(lag_engine, "after_cursor_execute")
+    def _hold_after_the_zone_lock(conn, cursor, statement, params, context, executemany):
+        if "FROM zones" in statement:
+            locked.set()
+            release.wait(timeout=_HOLD_TIMEOUT_SECONDS)
+
+    failure: list[BaseException] = []
+    winning_rule = _rule(
+        [
+            {
+                "id": "holder-wins",
+                "comparison": "AT_LEAST",
+                "threshold_c": 25,
+                "action": "SETPOINT",
+                "setpoint_c": 23,
+            }
+        ]
+    )
+
+    def _run():
+        try:
+            PostgresZoneScheduleRepository(sessionmaker(lag_engine)).update(
+                store_id=STORE_ID,
+                zone_id=ZONE_ID,
+                iso_weekday=_HELD_RULE_SWITCH_COORDS[0],
+                at=_HELD_RULE_SWITCH_COORDS[1],
+                mutate=lambda entity: _with(entity, rule=winning_rule),
+            )
+        except BaseException as exc:  # noqa: BLE001 - 스레드 안에서 삼키면 원인이 사라진다
+            failure.append(exc)
+        finally:
+            locked.set()  # 락 SELECT 전에 터졌어도 본문이 영원히 기다리지 않게
+
+    holder = threading.Thread(target=_run)
+    holder.start()
+    assert locked.wait(timeout=_HOLD_TIMEOUT_SECONDS), "존 락을 잡는 SELECT 가 안 나갔다"
+    try:
+        yield winning_rule
+    finally:
+        release.set()
+        holder.join(timeout=_HOLD_TIMEOUT_SECONDS)
+        lag_engine.dispose()
+    assert not failure, f"락을 쥔 쪽이 터졌다 — {failure[0]!r}"
+
+
 @contextmanager
 def _probe_engine():
     """막히면 기다리지 않고 바로 에러를 내는 엔진 — "줄 섰나" 를 결정적으로 가른다."""
@@ -921,8 +993,12 @@ class TestTheZoneLockStrength:
     """`FOR NO KEY UPDATE` 가 무엇을 막고 무엇을 안 막는지 — 실 Postgres 로만 보이는 자리.
 
     단위 계약 테스트는 *"그 강도가 렌더된다"* 까지만 잰다. 강도를 바꾸는 변경이 안전한지는
-    행 락 충돌표가 정하고, 그 표를 여기서 실물로 확인한다. 셋 중 하나라도 뒤집히면 강도
+    행 락 충돌표가 정하고, 그 표를 여기서 실물로 확인한다. 앞 셋 중 하나라도 뒤집히면 강도
     선택의 근거(두 저장소 모듈 docstring 의 "락 강도" 절)가 거짓이 된다.
+
+    **넷째(`test_it_still_serializes_a_concurrent_rule_edit_on_the_same_zone`, S5)는
+    강도가 아니라 경로를 잰다** — `RULE`(S3~S4)도 `create`·`delete` 와 같은 `update` 슬롯을
+    지나 이 락을 공유하는지, 별도 지름길로 새지 않았는지를 확인한다.
     """
 
     def test_it_does_not_block_a_child_foreign_key_insert(self, engine):
@@ -979,4 +1055,70 @@ class TestTheZoneLockStrength:
         assert "lock timeout" in str(exc.value).lower(), f"막힌 것이 아니라 다른 이유로 터졌다 — {exc.value}"
         assert _rows(engine, ZONE_ID) == [_HELD_SWITCH], (
             "존이 지워졌거나 세움이 되감겼다 — 락을 쥔 쪽이 이겨야 한다"
+        )
+
+    def test_it_still_serializes_a_concurrent_rule_edit_on_the_same_zone(self, engine):
+        """**S5 C1** — 규칙 편집도 같은 존 락을 탄다. 동시에 들어온 두 규칙 편집이 줄을 선다.
+
+        위 두 검사는 `RULE`(S3~S4)이 서기 전에 `create` 하나로 직렬화를 쟀다 — 쓰기 셋이
+        `_lock_zone` 을 공유해서 그것으로 충분했다. 이 테스트는 그 공유 경로를 `RULE` 전용
+        `update` 편집으로 다시 잰다 — `RULE` 판정·조회에 별도 지름길이 생겨 이 공통 첫
+        단계를 건너뛰면, 좌표가 그대로인 두 규칙 편집 사이에 PK 충돌조차 없어(SET 절만
+        다시 쓰는 통짜 UPDATE 다) 뒤엣것이 앞엣것을 조용히 덮어써도 `IntegrityError` 조차
+        안 난다 — 아무도 못 챈다.
+        """
+        repo = _repo(engine)
+        seed = ZoneSchedule(
+            zone_id=ZONE_ID,
+            iso_weekday=_HELD_RULE_SWITCH_COORDS[0],
+            at=_HELD_RULE_SWITCH_COORDS[1],
+            kind=ScheduleKind.RULE,
+            setpoint_c=None,
+            rule=_rule(
+                [
+                    {
+                        "id": "seed",
+                        "comparison": "AT_MOST",
+                        "threshold_c": 22,
+                        "action": "OFF",
+                        "setpoint_c": None,
+                    }
+                ]
+            ),
+        )
+        repo.create(store_id=STORE_ID, zone_id=ZONE_ID, schedule=seed)
+        losing_rule = _rule(
+            [
+                {
+                    "id": "loser-must-not-land",
+                    "comparison": "AT_MOST",
+                    "threshold_c": 20,
+                    "action": "OFF",
+                    "setpoint_c": None,
+                }
+            ]
+        )
+
+        with _update_holding_the_zone_lock() as winning_rule:
+            with _probe_engine() as probe:
+                with pytest.raises(OperationalError) as exc:
+                    PostgresZoneScheduleRepository(sessionmaker(probe)).update(
+                        store_id=STORE_ID,
+                        zone_id=ZONE_ID,
+                        iso_weekday=_HELD_RULE_SWITCH_COORDS[0],
+                        at=_HELD_RULE_SWITCH_COORDS[1],
+                        mutate=lambda entity: _with(entity, rule=losing_rule),
+                    )
+        assert "lock timeout" in str(exc.value).lower(), (
+            f"줄을 선 것이 아니라 다른 이유로 터졌다 — {exc.value}"
+        )
+
+        # 뒤쳐진 편집은 존 락 SELECT 단계에서 막혀 UPDATE 문장 자체를 못 냈다 — 홀더가
+        # 커밋한 규칙이 그대로 남아야 한다. 두 규칙이 뒤섞이거나 뒤엣것이 이긴 어긋난
+        # 상태가 저장되지 않는다는 것이 이 테스트가 보이는 것이다.
+        listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+        assert len(listed) == 1
+        assert listed[0].kind is ScheduleKind.RULE
+        assert listed[0].rule == winning_rule, (
+            f"규칙 편집이 존 락을 안 거쳤다 — 저장된 값이 홀더의 것과 다르다: {listed[0].rule!r}"
         )
