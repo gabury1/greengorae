@@ -74,7 +74,8 @@ class PostgresZoneScheduleQueries(ZoneScheduleQueries):
         with self.session_factory() as session:
             # 지금 도는 구간 — 그 요일에서 `at` 보다 앞선(**같은 시각 포함**) 마지막 것.
             # `kind` 를 함께 집는다(S2) — `setpoint_c` 의 널 여부로 화면이 종류를 역추론하지
-            # 않게 저장값 그대로 낸다(다음 판 `RULE` 은 `setpoint_c` 만으로 못 가른다).
+            # 않게 저장값 그대로 낸다. `RULE` 은 `setpoint_c` 만으로 못 가르므로(S3) 아래에서
+            # `rule` 도 같은 재료(`current_rows`)에서 함께 집는다.
             current_rows = (
                 session.execute(
                     select(

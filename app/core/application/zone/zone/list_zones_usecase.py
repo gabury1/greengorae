@@ -84,7 +84,9 @@ class ZoneListItemResult(BaseModel):
     # 그쪽 계약이 바뀐다. 이 값을 그리는 화면은 점주 앱뿐이므로, 모바일 갈래가 속성으로
     # 읽어 자기 칸(`MobileZoneListItemResult.temperature_c`)에 옮겨 담는다.
     temperature_c: float | None = Field(default=None, exclude=True)
-    # 지금 도는 시간표 구간의 설정 온도(℃). `None` 은 *"지금은 냉방을 안 하는 구간"* 이다.
+    # 지금 도는 시간표 구간의 설정 온도(℃) — `schedule_kind` 가 `SETPOINT` 일 때만 값이
+    # 있다. **`None` 이 곧 "지금은 냉방을 안 하는 구간" 은 아니다**(S3) — `OFF` 구간과
+    # `RULE` 구간이 둘 다 이 칸을 비우고, 가르는 것은 `schedule_kind` 다.
     # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
     setpoint_c: int | None = Field(default=None, exclude=True)
     # 그 요일에 올 다음 전환점의 시각(매장 벽시계). `None` 은 *"그 요일 끝까지 안 바뀜"* 이다.
@@ -214,8 +216,10 @@ class MobileZoneListItemResult(BaseModel):
     # (`ZoneListItemResult.temperature_c` 의 `exclude`).
     temperature_c: float | None = None
     # 지금 도는 시간표 구간의 설정 온도(℃) — 홈 B 의 *"지금 26℃로 돌고 있어요"* 가 이 값이다.
-    # **`None` 은 "지금은 냉방을 안 하는 구간"** 이고, 앱은 그때 그 줄을 *"지금은 꺼져
-    # 있어요"* 로 바꿔 그린다. 아래 칸이 비는 것과 뜻이 다르다.
+    # `schedule_kind` 가 `SETPOINT` 일 때만 값이 있다. **`None` 이 곧 "지금은 냉방을 안
+    # 하는 구간" 은 아니다**(S3) — `OFF` 구간(앱이 *"지금은 꺼져 있어요"* 로 그린다)과
+    # `RULE` 구간이 둘 다 이 칸을 비운다. 가르는 것은 `schedule_kind` 이고, `RULE` 이면
+    # 앱은 `rule_status` 로 지금 실제 값을 읽는다. 아래 칸이 비는 것과도 뜻이 다르다.
     setpoint_c: int | None = None
     # 그 요일에 올 다음 전환점의 시각 — *"오후 10시에 꺼져요"* 가 이 값이다. 매장
     # 벽시계(KST)의 시각이고 날짜가 안 붙는다(전환점은 요일에 매인 값이다).
@@ -358,9 +362,11 @@ class ListZonesUsecase:
         대표 온도는 배정 에어컨의 **stale 아닌** 최신 리딩들의 산술 평균이고 소수 첫째
         자리에서 반올림한다. 셀 것이 하나도 없는 존은 `None` 이다 — 화면이 `--` 를 그린다.
 
-        설정값과 다음 전환은 **비는 뜻이 서로 다르다.** `setpoint_c` 가 비면 *"지금은 냉방을
-        안 하는 구간"* 이고, `next_switch_at` 이 비면 *"그 요일 끝까지 안 바뀜"* 이다 — 한
-        줄에서 둘 다 빌 수 있고 그것도 정상이다(시간표를 아직 안 짠 존).
+        설정값과 다음 전환은 **비는 뜻이 서로 다르다.** `setpoint_c` 가 비면 지금 구간이
+        설정 온도로 도는 중이 아니다 — `OFF`(냉방을 안 하는 구간)이거나 `RULE`(조건이
+        맡는 구간, S4)이고, 둘을 가르는 것은 `schedule_kind` 다. `next_switch_at` 이 비면
+        *"그 요일 끝까지 안 바뀜"* 이다 — 한 줄에서 둘 다 빌 수 있고 그것도 정상이다
+        (시간표를 아직 안 짠 존).
 
         구역 미배정 대수는 존 줄이 아니라 **봉투**에 실린다 — 어느 존에도 안 걸린 에어컨은
         그릴 줄이 없어서다. 배정이 다 끝난 매장은 0 이고, 그것도 정상이다.
