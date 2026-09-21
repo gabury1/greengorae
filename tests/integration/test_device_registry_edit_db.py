@@ -579,3 +579,88 @@ class TestDeleteVsAttachRace:
             conn.execute(text("delete from nodes where mac_address = :m"), {"m": mac})
             conn.execute(text("delete from devices where mac_address = :m"), {"m": mac})
         assert remaining == 1, "delete 가 물러났는데도 대장 줄이 사라졌다"
+
+    def test_delete_does_not_deadlock_when_attach_gap_falls_between_devices_and_nodes_locks(self, engine):
+        """attach 가 devices `FOR SHARE` 를 쥔 채 nodes `FOR UPDATE` 전에서 멈추는 틈에
+        뗀 노드(hub_id NULL) delete 가 끼어드는 AB-BA 순서 — 위 형제 테스트와 갈리는 지점.
+
+        위 테스트는 attach 가 devices 를 쥔 뒤 delete 를 들여보내지만, attach 는 그
+        직후 곧장 nodes `FOR UPDATE` 로 넘어가 delete 뒤에서 줄을 선다 — 두 잠금 요청이
+        겹치지 않는다. 여기서는 그 사이에 **틈**을 둬서 delete 가 자신의 nodes 잠금을
+        마저 잡게 한 뒤에야 attach 쪽이 nodes 를 요구하게 만든다 — delete 는
+        devices(attach 보유) 를 기다리고 attach 는 nodes(delete 보유) 를 기다리는
+        상호 대기, 즉 AB-BA 순환이 열리는 유일한 순서다.
+
+        devices 를 nodes 보다 먼저 잠그는 지금 코드는 delete 의 devices 잠금 요청이
+        이 틈보다 먼저 걸려 nodes 요청까지 못 가고 대기만 하므로 순환이 안 열린다 —
+        attach 가 nodes 를 잡고 hub_id 를 채워 커밋하면 delete 는 그제서야 devices 를
+        잡고 다시 읽은 nodes 행에서 배치를 보고 `DEVICE_DEPLOYED`(409)로 물러난다.
+        """
+        mac = "FD:00:00:00:00:EB"
+        node_id = uuid4()
+        with engine.begin() as conn:
+            conn.execute(
+                text("insert into devices (mac_address, device_type) values (:m, 'SENSOR_NODE')"), {"m": mac}
+            )
+            conn.execute(
+                text(
+                    """
+                    insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status,
+                                        created_at, updated_at)
+                    values (:id, null, :mac, 'SENSOR_NODE', '1.0.0', 'OFFLINE', now(), now())
+                    """
+                ),
+                {"id": str(node_id), "mac": mac},
+            )
+
+        delete_done = threading.Event()
+        delete_result: dict[str, object] = {}
+
+        def _delete():
+            try:
+                PostgresDeviceRepository(sessionmaker(engine)).delete(mac_address=MacAddress(value=mac))
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                delete_result["error"] = exc
+            finally:
+                delete_done.set()
+
+        attach_conn = engine.connect()
+        attach_tx = attach_conn.begin()
+        try:
+            attach_conn.execute(text("select 1 from devices where mac_address = :m for share"), {"m": mac})
+
+            deleter = threading.Thread(target=_delete)
+            deleter.start()
+            # delete 가 devices 뒤에서 기다리는 동안 nodes 잠금까지 먼저 요구하지는
+            # 않는다는 것이 이 틈의 전제다 — attach 가 nodes 를 잡기 전에 delete 가
+            # 끝나 버리면 순서가 안 갈리므로, 아직 안 끝났는지를 여기서 확인한다.
+            assert not delete_done.wait(timeout=1.5), "delete 가 devices 락을 안 기다렸다"
+
+            attach_conn.execute(text("select id from nodes where mac_address = :m for update"), {"m": mac})
+            attach_conn.execute(
+                text("update nodes set hub_id = :h where mac_address = :m"), {"h": str(HUB_ID), "m": mac}
+            )
+            attach_tx.commit()
+        except BaseException:
+            attach_tx.rollback()
+            raise
+        finally:
+            attach_conn.close()
+
+        deleter.join(timeout=15)
+        assert delete_done.is_set(), "delete 스레드가 끝나지 않았다"
+        error = delete_result.get("error")
+        assert isinstance(error, AppException), f"delete 가 DeadlockDetected 로 죽었다: {error!r}"
+        assert error.error_code is DeviceErrorCode.DEVICE_DEPLOYED
+
+        with engine.begin() as conn:
+            remaining_devices = conn.execute(
+                text("select count(*) from devices where mac_address = :m"), {"m": mac}
+            ).scalar_one()
+            remaining_nodes = conn.execute(
+                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+            conn.execute(text("delete from nodes where mac_address = :m"), {"m": mac})
+            conn.execute(text("delete from devices where mac_address = :m"), {"m": mac})
+        assert remaining_devices == 1, "delete 가 물러났는데도 대장 줄이 사라졌다"
+        assert remaining_nodes == 1, "delete 가 물러났는데도 배치된 노드 줄이 사라졌다"
