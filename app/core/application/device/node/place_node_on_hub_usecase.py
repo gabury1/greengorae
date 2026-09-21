@@ -88,7 +88,7 @@ class PlaceNodeOnHubUsecase:
             AppException: 허브가 없거나 남의 매장 것이면 HUB_NOT_FOUND(404). 그 밖은
                 `NodePlacementService.attach` 가 던지는 것을 그대로 올린다 —
                 DEVICE_NOT_REGISTERED(404) · DEVICE_RETIRED(409) · DEVICE_TYPE_MISMATCH
-                (409) · NODE_ASSIGNED_TO_OTHER_HUB(409) · HUB_NODE_LIMIT_EXCEEDED(409) ·
+                (409) · NODE_PLACED_ON_OTHER_HUB(409) · HUB_NODE_LIMIT_EXCEEDED(409) ·
                 NODE_PLACEMENT_CONFLICT(409).
         """
         # 1 매장 경계 — 그 허브가 그 매장 것인가.

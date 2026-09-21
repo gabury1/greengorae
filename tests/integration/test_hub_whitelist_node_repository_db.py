@@ -43,7 +43,12 @@ _MAC_PREFIX = "AA:11:00:00:01:"
 
 
 def _node_mac(i: int) -> str:
-    return f"{_MAC_PREFIX}{i:02x}"
+    # `:02X`(대문자) — canonical MAC 은 전부 대문자다(`MacAddress` 값객체). 소문자
+    # 접미(`:02x`)를 썼던 옛 버전은 `list_member_macs`/`attach` 의 `.upper()` 가 읽기에서
+    # 조용히 가려 준 덕에 통과했다 — 최종 검수로 그 방어적 재정규화를 걷어내면서(저장값이
+    # 이제 항상 canonical 이라는 불변식에 기대므로) 이 헬퍼 자체가 비canonical 값을 만들면
+    # 안 되는 것으로 드러났다.
+    return f"{_MAC_PREFIX}{i:02X}"
 
 
 @pytest.fixture()
@@ -166,7 +171,7 @@ def _decide_place_or_reject_other_hub(facts: NodeAttachFacts, *, hub_id: UUID, m
     """`NodePlacementService.attach` 의 실제 판정을 흉내낸다 — 다른 허브 소유는 거부."""
     if facts.existing is not None:
         if facts.existing.hub_id != hub_id:
-            raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)
+            raise AppException(DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB)
         return facts.existing
     return Node.place(hub_id=hub_id, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc))
 
@@ -261,12 +266,12 @@ class TestAttachPlacesANewNode:
         def _reject_other_hub(facts: NodeAttachFacts) -> Node:
             assert facts.existing is not None
             assert facts.existing.hub_id == HUB_A_ID
-            raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)
+            raise AppException(DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB)
 
         with pytest.raises(AppException) as exc:
             repo.attach(hub_id=HUB_B_ID, mac_address=mac, decide=_reject_other_hub)
 
-        assert exc.value.error_code is DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB
+        assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
         with engine.connect() as conn:
             row = (
                 conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)})
@@ -367,7 +372,7 @@ class TestAttachConcurrency:
         errored = results["t1"] if results["t1"][0] == "error" else results["t2"]
         assert errored[1] in (
             DeviceErrorCode.NODE_PLACEMENT_CONFLICT,
-            DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB,
+            DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB,
         )
         with engine.connect() as conn:
             count = conn.execute(

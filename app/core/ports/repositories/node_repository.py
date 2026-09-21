@@ -186,7 +186,7 @@ class NodeRepository(Protocol):
             AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT): 같은 MAC 을 두 허브가
                 동시에 배치해 이 트랜잭션의 INSERT 가 0행일 때(위 문단).
             그 밖: `decide` 가 던진 도메인 예외가 그대로 올라간다(예:
-                `NODE_ASSIGNED_TO_OTHER_HUB`·`HUB_NODE_LIMIT_EXCEEDED`).
+                `NODE_PLACED_ON_OTHER_HUB`·`HUB_NODE_LIMIT_EXCEEDED`).
         """
         ...
 

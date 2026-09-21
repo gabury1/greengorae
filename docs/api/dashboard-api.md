@@ -610,7 +610,7 @@ Response:
 | 404 | `DEVICE_NOT_REGISTERED` | 그 MAC 이 기기 대장에 없음 |
 | 409 | `DEVICE_RETIRED` | 폐기된 물건 |
 | 409 | `DEVICE_TYPE_MISMATCH` | 대장에 노드 종류로 안 적혀 있음 |
-| 409 | `NODE_ASSIGNED_TO_OTHER_HUB` | 이미 다른 허브 밑에 있음 |
+| 409 | `NODE_PLACED_ON_OTHER_HUB` | 이미 다른 허브 밑에 있음 |
 | 409 | `HUB_NODE_LIMIT_EXCEEDED` | 그 허브의 한도(기본 12, 허브가 보고한 capacity 로 좁혀짐)를 넘음 — 13번째 노드 등 |
 | 409 | `NODE_PLACEMENT_CONFLICT` | 같은 MAC 을 두 요청이 동시에 배치해 경합에 짐 |
 

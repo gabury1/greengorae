@@ -192,9 +192,13 @@ class TestAttachToAnotherHubsNode:
         with pytest.raises(AppException) as exc:
             service.attach(hub_id=target_hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
 
-        assert exc.value.error_code is DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB
+        assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
         # 원래 허브 소속이 그대로다 — 실패한 시도가 기존 배치를 흔들지 않는다.
         assert state.nodes[existing.id].hub_id == other_hub.id
+        # 검수 지적 #2(최종) — 설계 §12 "409 + 허브" 약속. 어느 허브·어느 노드인지가
+        # detail 에 실려야 화면이 "다른 허브에 있다"만이 아니라 "어디"까지 보여줄 수 있다.
+        assert str(other_hub.id) in exc.value.detail
+        assert str(existing.id) in exc.value.detail
 
 
 class TestAttachToTheSameHubIsIdempotent:

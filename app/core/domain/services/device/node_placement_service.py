@@ -66,10 +66,17 @@ class NodePlacementService:
             AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED
                 (게이트에서 걸리거나, 게이트 통과 뒤 원자 락 안에서 재확인돼 걸린다 —
                 검수 #2), 대장이 노드 종류가 아니면 DEVICE_TYPE_MISMATCH(이상
-                `require_in_registry`) · 다른 허브에 이미 있으면 NODE_ASSIGNED_TO_OTHER_HUB
+                `require_in_registry`) · 다른 허브에 이미 있으면 NODE_PLACED_ON_OTHER_HUB
                 · 허브의 활성 노드 수가 `limit` 에 닿았으면 HUB_NODE_LIMIT_EXCEEDED.
         """
         device = self.registry_gate.require_in_registry(mac_address, expected=_NODE_KINDS, role="node")
+        # 검수 정정 — 게이트가 돌려준 **정규형**(`device.mac_address.value`, canonical
+        # 대문자)을 아래로 넘긴다. 입력 `mac_address`(채널이 받은 그대로)를 그대로
+        # 내려보내면, 소문자로 들어온 요청이 devices·nodes 조회에서 빈손이 되고
+        # `Node.place` 의 INSERT 가 `fk_nodes_mac_address_devices`(대장은 대문자)에
+        # 걸려 번역 없는 IntegrityError(500)로 샜다. 대장의 PK 라 표기가 흔들리면 같은
+        # 물건이 두 줄로 갈리는 것과 같은 값의 문제다(`MacAddress` 값객체 docstring).
+        canonical_mac = device.mac_address.value
 
         def decide(facts: NodeAttachFacts) -> Node:
             # 원자가 대장 행을 다시 잠그고 읽은 값 — 게이트 통과 이후의 동시 폐기를 잡는다.
@@ -77,7 +84,13 @@ class NodePlacementService:
                 raise AppException(DeviceErrorCode.DEVICE_RETIRED)
             if facts.existing is not None:
                 if facts.existing.hub_id != hub_id:
-                    raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)
+                    raise AppException(
+                        DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB,
+                        detail=(
+                            f"이미 다른 허브({facts.existing.hub_id})에 배치된 노드입니다"
+                            f"(node_id={facts.existing.id})"
+                        ),
+                    )
                 return facts.existing  # 같은 허브 — 멱등, 그대로 돌려준다
             # 활성 노드 수 == addresses_of(members) 의 길이. 폐기 제외 규칙이 여기 말고
             # 다른 곳에 또 있으면 안 된다 — `HubWhitelistService.addresses_of` 가 그 규칙의
@@ -87,12 +100,12 @@ class NodePlacementService:
                 raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
             return Node.place(
                 hub_id=hub_id,
-                mac_address=mac_address,
+                mac_address=canonical_mac,
                 node_type=device.device_type.value,
                 now=now,
             )
 
-        return self.node_repository.attach(hub_id=hub_id, mac_address=mac_address, decide=decide)
+        return self.node_repository.attach(hub_id=hub_id, mac_address=canonical_mac, decide=decide)
 
     def unplace(self, *, hub_id: UUID, node_id: UUID, now: datetime) -> NodeUnplacement:
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 노드에 한해서만.**

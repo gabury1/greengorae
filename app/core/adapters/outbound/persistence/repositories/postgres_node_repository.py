@@ -186,6 +186,15 @@ class PostgresNodeRepository(NodeRepository):
 
         폐기 제외는 `HubWhitelistService.addresses_of` 한 곳에서만 한다(2단계 정리) —
         여기서는 `devices.retired_at` 을 조인해 `retired` 필드만 채우고 거르지 않는다.
+
+        NOTE **최종 검수 정정 — 읽을 때 `.upper()` 로 다시 접지 않는다.** `nodes.mac_address`
+        에 쓰는 자리는 이제 `attach`(아래, canonical 을 쓴다)와 `announce`(펌웨어 원문을
+        `canonical_mac()` 으로 정규화한 뒤 저장) 둘뿐이라 저장값이 이미 canonical
+        대문자다 — 읽을 때 또 접는 것은 그 불변식을 다시 강제하는 게 아니라 숨기는
+        것이고, `attach` 가 정규형을 안 쓰던 버전으로 저장된 소문자 행이 있었다면
+        오히려 그 사고를 조용히 감췄다(최종 검수 지적 — 소문자 INSERT 는 FK 위반으로
+        먼저 500 이 나서 실제로는 이 자리까지 안 왔지만, 읽기가 쓰기의 실수를 가리는
+        모양 자체가 문제였다).
         """
         nodes = NodeRow.__table__
         devices = DeviceRow.__table__
@@ -195,9 +204,7 @@ class PostgresNodeRepository(NodeRepository):
                 .select_from(nodes.join(devices, devices.c.mac_address == nodes.c.mac_address))
                 .where(nodes.c.hub_id == hub_id)
             ).all()
-        return tuple(
-            NodeMacView(mac_address=mac.upper(), retired=retired_at is not None) for mac, retired_at in rows
-        )
+        return tuple(NodeMacView(mac_address=mac, retired=retired_at is not None) for mac, retired_at in rows)
 
     def attach(
         self,
@@ -270,8 +277,10 @@ class PostgresNodeRepository(NodeRepository):
                 .select_from(nodes.join(devices, devices.c.mac_address == nodes.c.mac_address))
                 .where(nodes.c.hub_id == hub_id)
             ).all()
+            # `.upper()` 로 다시 안 접는다 — `list_member_macs` NOTE 와 같은 불변식
+            # (저장값은 이미 canonical 대문자다).
             members = tuple(
-                NodeMacView(mac_address=mac.upper(), retired=retired_at is not None)
+                NodeMacView(mac_address=mac, retired=retired_at is not None)
                 for mac, retired_at in member_rows
             )
 

@@ -91,7 +91,7 @@ class DeviceErrorCode(BaseErrorCode):
     # 찾았다. 옮기려면 먼저 그 허브에서 떼야 한다 — 한 노드가 동시에 두 허브 밑에 있을 수
     # 없다(허브 화이트리스트 설계 §3 D4). `NODE_ALREADY_PAIRED`(에어컨 페어링)와는 축이
     # 다르다 — 저쪽은 "노드-에어컨", 이쪽은 "노드-허브" 소속이다.
-    NODE_ASSIGNED_TO_OTHER_HUB = (HTTPStatus.CONFLICT, "다른 허브에 이미 배치된 노드입니다")
+    NODE_PLACED_ON_OTHER_HUB = (HTTPStatus.CONFLICT, "다른 허브에 이미 배치된 노드입니다")
     # 409: 허브가 보고한(또는 기본) capacity 한도를 넘겨 배치하려 했다 — 그 허브의
     # 폐기 안 된 노드 수가 이미 한도(`HubWhitelistService.limit_for`)에 닿았다
     # (허브 화이트리스트 설계 §3 D7). 관리자가 다른 노드를 먼저 빼야 한다.
@@ -104,7 +104,7 @@ class DeviceErrorCode(BaseErrorCode):
     # 409: 노드가 보고해 온 MAC 이 대장·게이트는 통과했지만, 배치 줄(`nodes`)의 주인이
     # **이미 다른 허브**다. `NodeRepository.announce` 가 이 경우 소속을 안 바꾸고 `None`을
     # 돌려주고(허브 화이트리스트 설계 §3 D8), `DeviceAssignmentService.upsert_node` 가 그
-    # `None` 을 이 코드로 번역한다. `NODE_ASSIGNED_TO_OTHER_HUB`(관리자가 배치를 시도할
+    # `None` 을 이 코드로 번역한다. `NODE_PLACED_ON_OTHER_HUB`(관리자가 배치를 시도할
     # 때)와 다른 코드인 이유는 창구가 다르기 때문이다 — 저쪽은 사람이 누른 배치 요청의
     # 거부, 이쪽은 기기가 스스로 보낸 보고가 조용히 버려진 것의 사후 신호다.
     NODE_HUB_MISMATCH = (HTTPStatus.CONFLICT, "다른 허브가 이미 주인인 노드입니다")

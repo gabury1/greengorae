@@ -182,7 +182,7 @@ class TestPlaceNodeOnHubUsecase:
         with pytest.raises(AppException) as exc:
             await place_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
 
-        assert exc.value.error_code is DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB
+        assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
 
     @pytest.mark.asyncio
     async def test_a_retired_device_is_409(self, place_usecase, hub_repository, ledger):

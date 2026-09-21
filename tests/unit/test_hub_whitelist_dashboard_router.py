@@ -74,7 +74,7 @@ _PLACE_ERROR_CASES = [
     (DeviceErrorCode.DEVICE_NOT_REGISTERED, 404),
     (DeviceErrorCode.DEVICE_RETIRED, 409),
     (DeviceErrorCode.DEVICE_TYPE_MISMATCH, 409),
-    (DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB, 409),
+    (DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB, 409),
     (DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED, 409),
     (DeviceErrorCode.NODE_PLACEMENT_CONFLICT, 409),
 ]
@@ -189,3 +189,83 @@ def test_missing_auth_is_401(method, path):
     )
 
     assert response.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# 최종 검수 정정 — MAC 정규화가 실제로 유즈케이스까지 이어지는가 + 409 detail
+# ---------------------------------------------------------------------------
+
+
+class _CapturingAsyncUsecase:
+    """호출 인자를 그대로 기록하는 대역 — "무엇이 넘어왔나" 를 재는 자리다."""
+
+    def __init__(self, result=None):
+        self.result = result
+        self.calls: list[dict] = []
+
+    async def execute(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.result
+
+
+def test_a_lowercase_mac_request_reaches_the_usecase_as_canonical_uppercase():
+    """`PlaceNodeOnHubRequest` 의 field_validator 가 DTO 단계에서 이미 canonical 로 접는다.
+
+    최종 검수 지적(높음) — 이 검증이 없던 버전은 소문자가 그대로 유즈케이스까지
+    내려가 원자에서 IntegrityError(500)로 샜다(실 DB 재현은
+    `tests/integration/test_hub_whitelist_mac_normalization_db.py`). 여기서는 라우터가
+    DTO 가 접은 값을 있는 그대로(변형 없이) 유즈케이스에 넘기는지만 잰다.
+    """
+    app = _authed_app()
+    usecase = _CapturingAsyncUsecase()
+    app.dependency_overrides[get_place_node_on_hub_usecase] = lambda: usecase
+
+    response = _client(app).post(
+        f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/nodes",
+        json={"mac_address": "aa:bb:cc:dd:ee:01"},
+    )
+
+    assert response.status_code == 200
+    assert len(usecase.calls) == 1
+    call = usecase.calls[0]
+    assert call["admin"] == ADMIN
+    assert str(call["store_id"]) == STORE_ID
+    assert str(call["hub_id"]) == HUB_ID
+    assert call["mac_address"] == "AA:BB:CC:DD:EE:01"
+
+
+def test_a_malformed_mac_request_is_422_before_reaching_the_usecase():
+    app = _authed_app()
+    usecase = _CapturingAsyncUsecase()
+    app.dependency_overrides[get_place_node_on_hub_usecase] = lambda: usecase
+
+    response = _client(app).post(
+        f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/nodes",
+        json={"mac_address": "not-a-mac"},
+    )
+
+    assert response.status_code == 422
+    assert usecase.calls == []  # 형식 오류는 유즈케이스에 안 닿는다
+
+
+def test_node_placed_on_other_hub_detail_carries_the_existing_hub_and_node():
+    """설계 §12 "409 + 허브" — 응답 본문에 어느 허브·어느 노드인지가 실려야 한다."""
+    other_hub_id = str(uuid4())
+    existing_node_id = str(uuid4())
+    app = _authed_app()
+    app.dependency_overrides[get_place_node_on_hub_usecase] = lambda: _AsyncRaisingUsecase(
+        AppException(
+            DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB,
+            detail=f"이미 다른 허브({other_hub_id})에 배치된 노드입니다(node_id={existing_node_id})",
+        )
+    )
+
+    response = _client(app).post(
+        f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/nodes",
+        json={"mac_address": "AA:BB:CC:DD:EE:01"},
+    )
+
+    assert response.status_code == 409
+    body = response.json()
+    assert other_hub_id in body["message"]
+    assert existing_node_id in body["message"]
