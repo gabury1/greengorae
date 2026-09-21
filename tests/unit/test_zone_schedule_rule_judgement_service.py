@@ -14,7 +14,9 @@ from app.core.domain.models.zone.enums.rule_action import RuleAction
 from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.domain.models.zone.values.rule_judgement import RuleJudgement, RuleJudgementState
-from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
+from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
+    ZoneScheduleRuleJudgementService,
+)
 
 HIGH = RuleCondition(
     id="high-temp",
@@ -40,7 +42,7 @@ def _rule(*conditions: RuleCondition) -> ZoneScheduleRule:
 
 
 def test_온도를_모르면_NO_READING이다():
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     result = service.judge(_rule(HIGH, LOW), None)
 
@@ -48,7 +50,7 @@ def test_온도를_모르면_NO_READING이다():
 
 
 def test_상한_이상이면_그_조건이_걸린다():
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     result = service.judge(_rule(HIGH, LOW), 25.0)
 
@@ -56,7 +58,7 @@ def test_상한_이상이면_그_조건이_걸린다():
 
 
 def test_상한보다_높아도_걸린다():
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     result = service.judge(_rule(HIGH, LOW), 29.0)
 
@@ -65,7 +67,7 @@ def test_상한보다_높아도_걸린다():
 
 
 def test_하한_이하이면_그_조건이_걸린다():
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     result = service.judge(_rule(HIGH, LOW), 22.0)
 
@@ -73,7 +75,7 @@ def test_하한_이하이면_그_조건이_걸린다():
 
 
 def test_사이면_IDLE이고_아무것도_안_싣는다():
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     result = service.judge(_rule(HIGH, LOW), 23.5)
 
@@ -82,14 +84,14 @@ def test_사이면_IDLE이고_아무것도_안_싣는다():
 
 def test_경계값_바로_안쪽은_IDLE이다():
     """24.9 는 25 미만이라 상한이 안 걸리고, 22.1 은 22 초과라 하한도 안 걸린다."""
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     assert service.judge(_rule(HIGH, LOW), 24.9).state is RuleJudgementState.IDLE
     assert service.judge(_rule(HIGH, LOW), 22.1).state is RuleJudgementState.IDLE
 
 
 def test_OFF_조건이_걸리면_FIRED이지만_setpoint_c는_없다():
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     result = service.judge(_rule(LOW_OFF), 20.0)
 
@@ -97,7 +99,7 @@ def test_OFF_조건이_걸리면_FIRED이지만_setpoint_c는_없다():
 
 
 def test_조건이_하나뿐이어도_걸리지_않으면_IDLE이다():
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
 
     result = service.judge(_rule(HIGH), 20.0)
 
@@ -111,7 +113,7 @@ def test_조건_순서를_뒤집어도_같은_실온에서_같은_판정이다()
     걸리는 입력이 없고, 그래서 `rules` 리스트에서 먼저 도는 조건이 무엇이든 결과가
     같아야 한다 — 이 테스트가 그것을 실제로 잰다(경계값 셋 모두).
     """
-    service = RuleJudgementService()
+    service = ZoneScheduleRuleJudgementService()
     forward = _rule(HIGH, LOW)
     reversed_order = _rule(LOW, HIGH)
 

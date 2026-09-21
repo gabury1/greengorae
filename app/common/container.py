@@ -81,7 +81,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_reading_series_quer
 )
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
-from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
+from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
+    ZoneScheduleRuleJudgementService,
+)
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_edit_service import ZoneScheduleEditService
@@ -520,7 +522,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 지고 있어 중복이었다(2026-09-21 검수로 걷어 냈다).
     # 실온 평균과 조건 판정도 도메인 서비스다 — 존 목록(`list_zones_usecase`)과 이 인스턴스를
     # 나눠 쓴다. 두 벌이면 화면과 실제가 갈린다(각 서비스 docstring).
-    rule_judgement_service = RuleJudgementService()
+    zone_schedule_rule_judgement_service = ZoneScheduleRuleJudgementService()
     # 페어링 판정의 정본. 포트를 안 든다 — 조회는 `NodeService` 가 하고 여기는 그 결과와
     # 요청 목록만 본다(그 서비스 docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에
     # 넘긴다: 단건 판정은 `NodeService` 가 조회와 엮어 부르고, 배치 판정은 창구가 직접 묻는다.
@@ -625,7 +627,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             command_service,
             store_queries,
             zone_temperature_service,
-            rule_judgement_service,
+            zone_schedule_rule_judgement_service,
         ),
         settings.zone_schedule_tick_seconds,
     )
@@ -835,7 +837,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_schedule_queries,
             zone_mode_service,
             zone_temperature_service,
-            rule_judgement_service,
+            zone_schedule_rule_judgement_service,
         ),
         # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
         # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.

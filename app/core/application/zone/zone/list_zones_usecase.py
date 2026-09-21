@@ -21,7 +21,9 @@ from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 from app.core.domain.models.zone.values.rule_judgement import RuleJudgement
-from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
+from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
+    ZoneScheduleRuleJudgementService,
+)
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.zone import ZoneScheduleRunView, ZoneWithModeView
@@ -100,7 +102,7 @@ class ZoneListItemResult(BaseModel):
     # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
     rule: ZoneScheduleRule | None = Field(default=None, exclude=True)
     # 그 규칙을 **조회 시점 실온으로 다시 판정한 결과**(S4) — 발사기와 같은 함수
-    # (`RuleJudgementService.judge`)를 쓴다. 서버는 규칙이 마지막에 무엇을 보냈는지
+    # (`ZoneScheduleRuleJudgementService.judge`)를 쓴다. 서버는 규칙이 마지막에 무엇을 보냈는지
     # 저장하지 않으므로 `IDLE` 일 때는 에어컨이 지금 몇 도로 도는지 알려줄 수 없다
     # (정본 문서 §2 #3). `rule` 이 없으면(규칙 구간이 아니면) 이 칸도 `None` 이다.
     # **운영 모드가 `MANUAL` 이어도 `None` 이다** — 발사기는 `AUTO` 인 존만 판정하므로
@@ -305,7 +307,7 @@ class ListZonesUsecase:
         zone_schedule_queries: ZoneScheduleQueries,
         zone_mode_service: ZoneModeService,
         zone_temperature_service: ZoneTemperatureService,
-        rule_judgement_service: RuleJudgementService,
+        zone_schedule_rule_judgement_service: ZoneScheduleRuleJudgementService,
         clock: Callable[[], datetime] = utc_now,
     ):
         # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
@@ -335,7 +337,7 @@ class ListZonesUsecase:
         self.zone_temperature_service = zone_temperature_service
         # 규칙 조건 판정(S4) — 발사기와 같은 인스턴스를 나눠 쓴다. `rule_status` 가 이
         # 서비스로 매 조회마다 다시 낸 값이다(저장하지 않는다, 정본 문서 §2 #3).
-        self.rule_judgement_service = rule_judgement_service
+        self.zone_schedule_rule_judgement_service = zone_schedule_rule_judgement_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
         self.clock = clock
 
@@ -402,7 +404,7 @@ class ListZonesUsecase:
             rule = run.rule if run is not None else None
             # `rule_status` 는 **조회할 때마다 다시 낸다**(정본 문서 §2 #3) — 서버는 규칙이
             # 마지막에 무엇을 보냈는지 저장하지 않는다. 발사기와 같은 함수를 쓴다
-            # (`RuleJudgementService.judge`).
+            # (`ZoneScheduleRuleJudgementService.judge`).
             #
             # ⚠️ **`MANUAL` 이거나 존이 `INACTIVE` 면 `None` 이다.** 발사기는 매장
             # `ACTIVE` → 존 `ACTIVE`(`Zone.is_controllable`) → 모드 `AUTO` 셋을 다 지나야
@@ -419,7 +421,7 @@ class ListZonesUsecase:
             # 하므로 이번 수선(존 축)과 범위를 분리했다. 매장 상태를 직접 들여다보는 호출
             # 경로가 생기면 이 자리에도 `Store.is_controllable()` 게이트를 더해야 한다.
             rule_status = (
-                self.rule_judgement_service.judge(rule, temperatures.get(view.zone.id))
+                self.zone_schedule_rule_judgement_service.judge(rule, temperatures.get(view.zone.id))
                 if rule is not None and badge.mode is OperationMode.AUTO and view.zone.is_controllable()
                 else None
             )

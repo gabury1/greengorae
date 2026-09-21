@@ -9,7 +9,7 @@ NOTE **규칙 구간(`kind=RULE`)은 다르다**(S4, 2026-09-21). 그 구간에�
 검수 전에는 이 포트만 위해 `ZoneReadingQueries`·`PostgresZoneReadingQueries` 를 따로 세워
 뒀는데, SQL 이 `aircons.zone_id IS NOT NULL` 조건 하나만 빼고 글자까지 같았고 그 조건은
 소비자(`ZoneTemperatureService`)가 이미 `zone_id is None` 을 걸러 내며 지고 있어 중복이었다
-— 걷어 냈다), 계산은 `ZoneTemperatureService`(대표 실온)·`RuleJudgementService`(조건
+— 걷어 냈다), 계산은 `ZoneTemperatureService`(대표 실온)·`ZoneScheduleRuleJudgementService`(조건
 판정)이고, 셋 다 존 목록과 같은 것을 쓴다. 이 usecase 가 직접 SQL 을 짜거나 평균을 내지
 않는다 — 그 계산은 도메인 서비스가 지고, 여기서는 그 결과를 받아 순서만 짠다.
 
@@ -19,7 +19,7 @@ NOTE **규칙 구간(`kind=RULE`)은 다르다**(S4, 2026-09-21). 그 구간에�
   `Zone.is_controllable`, 지금을 지배하는 전환점은 `ZoneScheduleService.run_of`,
   지금 모드는 `ZoneModeService.resolve_mode`, 규칙 구간의 실온은
   `ZoneTemperatureService.temperatures_by_zone`, 규칙 판정은
-  `RuleJudgementService.judge`, 보낼 수 있는 대상인지는 `DeviceCommand.why_unreachable`,
+  `ZoneScheduleRuleJudgementService.judge`, 보낼 수 있는 대상인지는 `DeviceCommand.why_unreachable`,
   명령의 유효성은 `Command.build_ir_command` 가 진다.
 - 트랜잭션을 열지 않는다 — 쓰기가 명령 원장 둘(생성·확정)뿐이고 그 사이에 외부 발행이
   있어 한 덩어리로 못 묶는다(`ManualControlUsecase` 와 같은 자리·같은 근거).
@@ -105,7 +105,9 @@ from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgementState
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.services.device.command_service import CommandService
-from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
+from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
+    ZoneScheduleRuleJudgementService,
+)
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
@@ -176,7 +178,7 @@ class DispatchZoneScheduleUsecase:
         command_service: CommandService,
         store_queries: StoreQueries,
         zone_temperature_service: ZoneTemperatureService,
-        rule_judgement_service: RuleJudgementService,
+        zone_schedule_rule_judgement_service: ZoneScheduleRuleJudgementService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.store_repository = store_repository
@@ -192,7 +194,7 @@ class DispatchZoneScheduleUsecase:
         # docstring의 2026-09-21 NOTE).
         self.store_queries = store_queries
         self.zone_temperature_service = zone_temperature_service
-        self.rule_judgement_service = rule_judgement_service
+        self.zone_schedule_rule_judgement_service = zone_schedule_rule_judgement_service
         self.clock = clock
 
     async def execute(self) -> ZoneScheduleDispatchResult:
@@ -207,7 +209,7 @@ class DispatchZoneScheduleUsecase:
            안 나오면 그 존은 불변식이 깨진 것이라 관측 로그를 한 줄 낸다(아래 NOTE).
         5. 그 존의 운영 모드를 묻는다. `AUTO` 가 아니면 건너뛴다.
         5.5. **전환점이 `kind=RULE` 이면**(S4) 그 매장의 존별 대표 실온을 (매장당 한
-           번만) 읽어 조건을 판정한다(`RuleJudgementService.judge`). `NO_READING` 이면
+           번만) 읽어 조건을 판정한다(`ZoneScheduleRuleJudgementService.judge`). `NO_READING` 이면
            아무것도 안 쏘고 `rule_no_reading` 을 센다, `IDLE` 이면 직전 결정을 유지하고
            아무것도 안 쏜다, `FIRED` 면 걸린 조건의 값을 쏘고 구조화 로그
            (`zone_rule_fired`)를 남긴다. 그렇지 않으면 전환점의 값을 그대로 쓴다.
@@ -316,7 +318,7 @@ class DispatchZoneScheduleUsecase:
                             snapshots = self.store_queries.list_store_aircon_snapshots(str(store.id))
                             temperatures = self.zone_temperature_service.temperatures_by_zone(snapshots, now)
                         temperature_c = temperatures.get(zone.id)
-                        judgement = self.rule_judgement_service.judge(run.rule, temperature_c)
+                        judgement = self.zone_schedule_rule_judgement_service.judge(run.rule, temperature_c)
                         if judgement.state is RuleJudgementState.NO_READING:
                             rule_no_reading += 1
                             # 어느 존인지를 남긴다 — 틱 단위 카운트(`rule_no_reading`)만으로는

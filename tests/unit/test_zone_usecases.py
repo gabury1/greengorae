@@ -51,7 +51,9 @@ from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
-from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
+from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
+    ZoneScheduleRuleJudgementService,
+)
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_service import ZoneService
@@ -82,7 +84,7 @@ ADMIN = DashboardSession(
 # 판정은 포트를 안 드는 도메인 서비스다 — 창구도 대역도 같은 인스턴스를 쓴다.
 ZONE_MODE_SERVICE = ZoneModeService()
 ZONE_TEMPERATURE_SERVICE = ZoneTemperatureService()
-RULE_JUDGEMENT_SERVICE = RuleJudgementService()
+RULE_JUDGEMENT_SERVICE = ZoneScheduleRuleJudgementService()
 
 NOW = datetime(2026, 8, 14, 9, 0, 0, tzinfo=timezone.utc)
 LATER = datetime(2026, 8, 14, 10, 0, 0, tzinfo=timezone.utc)
