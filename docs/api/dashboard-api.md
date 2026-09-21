@@ -603,7 +603,7 @@ Response(신규 배치 — 같은 허브에 있었거나 없던 노드):
     "moved_from_whitelist": null,
     "whitelist": { "revision": 1758434561, "request_id": 1758434561, "published": true }
   },
-  "message": "OK"
+  "message": null
 }
 ```
 
@@ -623,7 +623,7 @@ Response(이동 — 대상 MAC 이 같은 매장의 다른 허브에, 또는 어
     "moved_from_whitelist": { "revision": 1758434561, "request_id": 1758434561, "published": true },
     "whitelist": { "revision": 1758434565, "request_id": 1758434565, "published": true }
   },
-  "message": "OK"
+  "message": null
 }
 ```
 
@@ -679,7 +679,7 @@ Response:
     "unpaired_aircon_id": "uuid",
     "whitelist": { "revision": 1758434599, "request_id": 1758434599, "published": true }
   },
-  "message": "OK"
+  "message": null
 }
 ```
 `unpaired_aircon_id` 는 그 노드가 에어컨에 페어링돼 있었을 때만 값이 있고, 아니면 `null`.
@@ -704,9 +704,20 @@ Response:
     "hub_id": "uuid",
     "whitelist": { "revision": 1758434700, "request_id": 1758434700, "published": true }
   },
-  "message": "OK"
+  "message": null
 }
 ```
+
+`whitelist.published` 가 `false` 면 브로커로 내보내는 것 자체가 실패했다는 뜻이다(예:
+MQTT 연결 끊김) — 목록 계산·한도 검증은 이미 통과했고 실려 나가지 못한 것뿐이다. 이
+창구는 커밋이 없어 한도 초과는 발행 자체가 안 되고 409 로 올라가므로(`published=false`
+가 아니라), `published=false` 는 항상 브로커 실패만 가리킨다.
+
+**서버 응답의 `published:true` 는 브로커에게 전달했다는 뜻일 뿐, 허브가 그것을 받아
+적용했다는 뜻이 아니다.** 허브가 교체 요청 하나를 처리하는 동안(최대 약 10초) 도착한
+다른 교체 요청은 허브가 Busy 로 거절한다 — 그 거절은 서버 응답에 안 실린다(서버는
+브로커 전달까지만 본다). 배치·해제·동기화 뒤에는 `GET .../whitelist` 로 `in_sync` 를
+확인하고, 안 맞으면 이 창구로 다시 보낸다.
 
 에러:
 | status | 코드 | 조건 |
@@ -731,11 +742,11 @@ Response:
       "phase": "applied_saved",
       "applied_addresses": ["44:b1:76:17:0d:2a"],
       "capacity": 12,
-      "observed_at": "2026-09-21T12:00:00+00:00"
+      "observed_at": "2026-09-21T12:00:00Z"
     },
     "in_sync": true
   },
-  "message": "OK"
+  "message": null
 }
 ```
 허브가 한 번도 보고하지 않았으면 `reported`가 `null`이고 `in_sync`는 `false`다.

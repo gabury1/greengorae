@@ -99,8 +99,11 @@ class HubWhitelistService:
         """발행 메시지를 조립한다. 개수가 한도를 넘으면 발행 자체를 거절한다.
 
         `revision`·`request_id` 는 저장하지 않고 **발행하는 순간의 Unix 초**를 그대로 쓴다
-        — 그래서 둘은 항상 같은 값이다. 같은 초 안에 서로 다른 목록으로 두 번 발행하면
-        허브가 두 번째를 conflict 로 거절할 수 있다 — 이 서비스는 그 재시도를 책임지지 않는다.
+        — 그래서 둘은 항상 같은 값이다. **이 호출이 돌려주는 `published=true` 는 브로커에게
+        전달했다는 뜻일 뿐, 허브가 받아 적용했다는 뜻이 아니다** — 허브가 교체 요청 하나를
+        처리하는 동안(최대 약 10초) 도착한 다른 교체 요청은 허브가 Busy 로 거절하고, 그
+        거절은 이 서비스에 안 보인다(브로커 전달까지만 본다). 실제 적용 여부는 호출부가
+        `HubWhitelistService.is_in_sync` 로 따로 확인해야 한다.
 
         Raises:
             AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED): `len(addresses) > limit`.
