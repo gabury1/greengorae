@@ -225,7 +225,7 @@ def test_a_lowercase_mac_request_reaches_the_usecase_as_canonical_uppercase():
     assert response.status_code == 200
     assert len(usecase.calls) == 1
     call = usecase.calls[0]
-    assert call["admin"] == ADMIN
+    assert call["actor_member_id"] == ADMIN.member_id
     assert str(call["store_id"]) == STORE_ID
     assert str(call["hub_id"]) == HUB_ID
     assert call["mac_address"] == "AA:BB:CC:DD:EE:01"

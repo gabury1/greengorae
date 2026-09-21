@@ -1,4 +1,4 @@
-"""application · Helper — 노드-에어컨 매핑 변경의 감사 발행."""
+"""application · Helper — 노드-에어컨 매핑 변경과 허브 배치·되돌리기의 감사 발행."""
 
 import logging
 from uuid import UUID
@@ -45,7 +45,7 @@ def emit_node_placement_audit(
     *,
     event: str,
     message: str,
-    admin: DashboardSession,
+    actor_member_id: str,
     hub_id: UUID,
     node_id: UUID,
     **detail: object,
@@ -58,9 +58,11 @@ def emit_node_placement_audit(
     Args:
         event: `node_placed_on_hub` · `node_unplaced_from_hub`.
         message: 사람이 읽을 한 줄.
-        admin: 그 일을 시킨 관리자. `member_id` 가 이 감사의 존재 이유다.
+        actor_member_id: 그 일을 시킨 사람. 이 감사의 존재 이유다.
         hub_id, node_id: 어느 배치가 움직였나.
-        detail: 사건마다 다른 것 — 배치면 `mac_address`, 되돌리기면 `unpaired_aircon_id`.
+        detail: 사건마다 다른 것 — `mac_address`(공통), `store_id`·`hub_mac`·`revision`·
+            `published`(그 발행 결과), 배치가 이동이었으면 `moved_from_hub_id` 등
+            옛 허브 쪽 같은 필드, 되돌리기면 `unpaired_aircon_id`.
     """
     logger.info(
         message,
@@ -69,7 +71,7 @@ def emit_node_placement_audit(
                 "event": event,
                 "log_group": "audit",
                 "payload": {
-                    "member_id": admin.member_id,
+                    "member_id": actor_member_id,
                     "hub_id": str(hub_id),
                     "node_id": str(node_id),
                     **detail,

@@ -157,7 +157,7 @@ class TestNodeAttachFactsAndNodeUnplacementAreDataOnly:
         assert facts.members == ()
 
     def test_node_unplacement_defaults_to_no_unpaired_aircon(self):
-        unplacement = NodeUnplacement(node_id=uuid4())
+        unplacement = NodeUnplacement(node_id=uuid4(), mac_address="AA:BB:CC:DD:EE:01")
 
         assert unplacement.unpaired_aircon_id is None
 

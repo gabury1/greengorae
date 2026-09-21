@@ -50,7 +50,7 @@ class UnassignHubUsecase:
         emit_hub_audit(
             event="hub_unregistered",
             message="허브 해제",
-            admin=admin,
+            actor_member_id=admin.member_id,
             store_id=store_id,
             hub_id=hub_id,
             hub_mac=unassigned.hub_mac,

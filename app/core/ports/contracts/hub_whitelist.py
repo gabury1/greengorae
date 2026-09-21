@@ -141,4 +141,5 @@ class NodeUnplacement(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     node_id: UUID
+    mac_address: str
     unpaired_aircon_id: Optional[UUID] = None

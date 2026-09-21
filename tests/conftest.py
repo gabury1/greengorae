@@ -347,9 +347,10 @@ class FakeNodeRepository(NodeRepository):
         if node is None or node.hub_id != hub_id:
             raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
         old_aircon_id = node.aircon_id
+        mac_address = node.mac_address
         result = decide(node)
         self.nodes[node_id] = result
-        return NodeUnplacement(node_id=result.id, unpaired_aircon_id=old_aircon_id)
+        return NodeUnplacement(node_id=result.id, mac_address=mac_address, unpaired_aircon_id=old_aircon_id)
 
     def unpair_all(self, *, hub_id: UUID) -> int:
         # `aircon_id is not None` 술어 — rowcount 가 곧 응답 본문의 unpaired_nodes 다.

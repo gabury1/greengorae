@@ -805,7 +805,9 @@ async def place_node_on_hub(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: PlaceNodeOnHubUsecase = Depends(get_place_node_on_hub_usecase),
 ):
-    result = await usecase.execute(admin=admin, store_id=store_id, hub_id=hub_id, mac_address=req.mac_address)
+    result = await usecase.execute(
+        actor_member_id=admin.member_id, store_id=store_id, hub_id=hub_id, mac_address=req.mac_address
+    )
     return success(result)
 
 
@@ -817,7 +819,9 @@ async def unplace_node_from_hub(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UnplaceNodeFromHubUsecase = Depends(get_unplace_node_from_hub_usecase),
 ):
-    result = await usecase.execute(admin=admin, store_id=store_id, hub_id=hub_id, node_id=node_id)
+    result = await usecase.execute(
+        actor_member_id=admin.member_id, store_id=store_id, hub_id=hub_id, node_id=node_id
+    )
     return success(result)
 
 
@@ -828,7 +832,7 @@ async def sync_hub_whitelist(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SyncHubWhitelistUsecase = Depends(get_sync_hub_whitelist_usecase),
 ):
-    result = await usecase.execute(admin=admin, store_id=store_id, hub_id=hub_id)
+    result = await usecase.execute(actor_member_id=admin.member_id, store_id=store_id, hub_id=hub_id)
     return success(result)
 
 

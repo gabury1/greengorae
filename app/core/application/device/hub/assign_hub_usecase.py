@@ -53,7 +53,7 @@ class AssignHubUsecase:
         emit_hub_audit(
             event="hub_registered",
             message="허브 등록",
-            admin=admin,
+            actor_member_id=admin.member_id,
             store_id=store_id,
             hub_id=hub.id,
             hub_mac=hub.mac_address,

@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.node.node_audit import emit_node_placement_audit
-from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
@@ -42,7 +41,7 @@ class UnplaceNodeFromHubUsecase:
         self.clock = clock
 
     async def execute(
-        self, *, admin: DashboardSession, store_id: UUID, hub_id: UUID, node_id: UUID
+        self, *, actor_member_id: str, store_id: UUID, hub_id: UUID, node_id: UUID
     ) -> UnplaceNodeFromHubResult:
         """그 허브 밑 노드 하나를 뗀다 — 행은 남고 허브 소속·에어컨 페어링이 비워진다.
 
@@ -53,7 +52,8 @@ class UnplaceNodeFromHubUsecase:
         5. 화면 모양으로 옮긴다.
 
         Args:
-            admin: 되돌리는 관리자. `member_id` 가 감사에 실린다.
+            actor_member_id: 되돌리는 사람. 감사에 실린다. 세션 자체가 아니라
+                식별자만 받는다 — 라우터가 세션에서 풀어 넘긴다.
             store_id: 그 허브가 속해야 하는 매장 — 경계.
             hub_id: 대상 허브.
             node_id: 뗄 노드.
@@ -83,13 +83,19 @@ class UnplaceNodeFromHubUsecase:
         # 같은 안전장치를 든다.
         whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
 
-        # 4 감사 — 되돌린 뒤여야 "뗐다" 가 거짓이 되지 않는다.
+        # 4 감사 — 되돌린 뒤여야 "뗐다" 가 거짓이 되지 않는다. sync·배치와 같은 발행
+        #   필드(store_id·hub_mac·revision·published)를 함께 싣는다.
         emit_node_placement_audit(
             event="node_unplaced_from_hub",
             message="노드를 허브에서 되돌림",
-            admin=admin,
+            actor_member_id=actor_member_id,
             hub_id=hub.id,
             node_id=unplacement.node_id,
+            mac_address=unplacement.mac_address,
+            store_id=str(store_id),
+            hub_mac=hub.mac_address,
+            revision=whitelist.revision,
+            published=whitelist.published,
             unpaired_aircon_id=(
                 str(unplacement.unpaired_aircon_id) if unplacement.unpaired_aircon_id is not None else None
             ),

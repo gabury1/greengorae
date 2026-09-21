@@ -126,7 +126,7 @@ class TestPlaceNodeOnHubUsecase:
         _register_node_device(ledger)
 
         result = await place_usecase.execute(
-            admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
         )
 
         assert result.node.hub_id == hub.id
@@ -140,7 +140,9 @@ class TestPlaceNodeOnHubUsecase:
         _register_node_device(ledger)
 
         with pytest.raises(AppException) as exc:
-            await place_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
+            await place_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+            )
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
 
@@ -157,7 +159,9 @@ class TestPlaceNodeOnHubUsecase:
         _register_node_device(ledger)  # 13번째 후보
 
         with pytest.raises(AppException) as exc:
-            await place_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
+            await place_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+            )
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
@@ -172,7 +176,9 @@ class TestPlaceNodeOnHubUsecase:
         node_repository.nodes[existing.id] = existing
 
         with pytest.raises(AppException) as exc:
-            await place_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
+            await place_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+            )
 
         assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
 
@@ -188,7 +194,7 @@ class TestPlaceNodeOnHubUsecase:
         node_repository.nodes[existing.id] = existing
 
         result = await place_usecase.execute(
-            admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
         )
 
         assert result.moved_from_hub_id == hub_a.id
@@ -220,7 +226,7 @@ class TestPlaceNodeOnHubUsecase:
         node_repository.nodes[existing.id] = existing
 
         result = await place_usecase.execute(
-            admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
         )
 
         assert result.moved_from_hub_id == hub_a.id
@@ -244,7 +250,9 @@ class TestPlaceNodeOnHubUsecase:
         service = HubWhitelistService(node_repository, hub_repository, publisher)
         usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
 
-        result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
+        result = await usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+        )
 
         assert result.whitelist.published is True  # 새 허브는 성공
         assert result.moved_from_whitelist is not None
@@ -263,7 +271,9 @@ class TestPlaceNodeOnHubUsecase:
         service = HubWhitelistService(node_repository, hub_repository, publisher)
         usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
 
-        result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
+        result = await usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+        )
 
         assert result.whitelist.published is False  # 새 허브가 실패
         assert result.moved_from_whitelist is not None
@@ -293,7 +303,9 @@ class TestPlaceNodeOnHubUsecase:
             capacity_zero_for_hub_a, service, node_placement_service, clock=lambda: _NOW
         )
 
-        result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
+        result = await usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+        )
 
         assert result.whitelist.published is True  # 새 허브(hub_b)는 capacity 제한이 없다
         assert result.moved_from_whitelist is not None
@@ -311,7 +323,7 @@ class TestPlaceNodeOnHubUsecase:
         node_repository.nodes[existing.id] = existing
 
         result = await place_usecase.execute(
-            admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
         )
 
         assert result.moved_from_hub_id == vanished_hub_id
@@ -325,7 +337,9 @@ class TestPlaceNodeOnHubUsecase:
         _register_node_device(ledger, retired_at=_NOW)
 
         with pytest.raises(AppException) as exc:
-            await place_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
+            await place_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+            )
 
         assert exc.value.error_code is DeviceErrorCode.DEVICE_RETIRED
 
@@ -337,11 +351,11 @@ class TestPlaceNodeOnHubUsecase:
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
         first = await place_usecase.execute(
-            admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
         )
 
         second = await place_usecase.execute(
-            admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
         )
 
         assert second.node.id == first.node.id  # 멱등 — 같은 행
@@ -359,7 +373,9 @@ class TestPlaceNodeOnHubUsecase:
         service = HubWhitelistService(node_repository, hub_repository, failing_publisher)
         usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
 
-        result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
+        result = await usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+        )
 
         assert result.whitelist.published is False
         assert node_repository.nodes  # 배치는 그대로 남았다
@@ -384,7 +400,9 @@ class TestPlaceNodeOnHubUsecase:
         service = HubWhitelistService(node_repository, shrinking_repo, _FakePublisher())
         usecase = PlaceNodeOnHubUsecase(shrinking_repo, service, node_placement_service, clock=lambda: _NOW)
 
-        result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
+        result = await usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+        )
 
         assert result.whitelist.published is False
         assert node_repository.nodes  # 배치는 그대로 남았다 — 발행 실패가 되돌리지 않는다
@@ -459,7 +477,9 @@ class TestUnplaceNodeFromHubUsecase:
         node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=None)
         node_repository.nodes[node.id] = node
 
-        result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
+        result = await unplace_usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, node_id=node.id
+        )
 
         assert result.node_id == node.id
         assert node_repository.nodes[node.id].hub_id is None
@@ -475,7 +495,9 @@ class TestUnplaceNodeFromHubUsecase:
         node_repository.nodes[node.id] = node
 
         with pytest.raises(AppException) as exc:
-            await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
+            await unplace_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, node_id=node.id
+            )
 
         assert exc.value.error_code is DeviceErrorCode.NODE_NOT_CONNECTED
 
@@ -487,7 +509,9 @@ class TestUnplaceNodeFromHubUsecase:
         node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=_NOW)  # 보고했다
         node_repository.nodes[node.id] = node
 
-        result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
+        result = await unplace_usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, node_id=node.id
+        )
 
         assert result.node_id == node.id
         assert node_repository.nodes[node.id].hub_id is None  # 행은 남고 소속만 빠진다
@@ -502,7 +526,9 @@ class TestUnplaceNodeFromHubUsecase:
         node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=None, aircon_id=aircon_id)
         node_repository.nodes[node.id] = node
 
-        result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
+        result = await unplace_usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, node_id=node.id
+        )
 
         assert result.unpaired_aircon_id == aircon_id
 
@@ -526,7 +552,9 @@ class TestUnplaceNodeFromHubUsecase:
         node_repository.nodes[staying.id] = staying
         hub_repository.record_whitelist_report(hub_id=hub.id, report={"capacity": 0}, observed_at=_NOW)
 
-        result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
+        result = await unplace_usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, node_id=node.id
+        )
 
         assert result.whitelist.published is False  # 남은 1명이 capacity(0)를 넘는다
         assert node_repository.nodes[node.id].hub_id is None  # 되돌리기 자체는 그대로 커밋됐다
@@ -541,8 +569,8 @@ class TestSyncHubWhitelistUsecase:
         node = make_node(hub.id, mac_address=NODE_MAC)
         node_repository.nodes[node.id] = node
 
-        first = await sync_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id)
-        second = await sync_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id)
+        first = await sync_usecase.execute(actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id)
+        second = await sync_usecase.execute(actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id)
 
         assert first.whitelist.published is True
         assert second.whitelist.published is True
@@ -553,7 +581,7 @@ class TestSyncHubWhitelistUsecase:
         hub = _seeded_hub(hub_repository, store_id=uuid4())
 
         with pytest.raises(AppException) as exc:
-            await sync_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id)
+            await sync_usecase.execute(actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
 

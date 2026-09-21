@@ -400,7 +400,9 @@ class PostgresNodeRepository(NodeRepository):
                 .where(nodes.c.id == node_id)
                 .values(hub_id=result.hub_id, aircon_id=result.aircon_id, updated_at=func.now())
             )
-        return NodeUnplacement(node_id=node.id, unpaired_aircon_id=node.aircon_id)
+        return NodeUnplacement(
+            node_id=node.id, mac_address=node.mac_address, unpaired_aircon_id=node.aircon_id
+        )
 
     def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         """슬롯 점유 — 선점자 축출 + 신규 점유를 한 트랜잭션으로, 경계 술어를 쓰는 문장 안에.

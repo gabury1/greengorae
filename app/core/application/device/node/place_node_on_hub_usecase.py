@@ -10,7 +10,6 @@ from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.node.node_audit import emit_node_placement_audit
 from app.core.application.device.result.node_detail_result import NodeDetailResult
-from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
@@ -47,7 +46,7 @@ class PlaceNodeOnHubUsecase:
         self.clock = clock
 
     async def execute(
-        self, *, admin: DashboardSession, store_id: UUID, hub_id: UUID, mac_address: str
+        self, *, actor_member_id: str, store_id: UUID, hub_id: UUID, mac_address: str
     ) -> PlaceNodeOnHubResult:
         """대장의 `mac_address` 를 그 허브 밑에 배치한다.
 
@@ -57,6 +56,10 @@ class PlaceNodeOnHubUsecase:
         4. 커밋 뒤 항상 발행 — 이동이었으면 옛 허브에도.
         5. 감사.
         6. 화면 모양으로 옮긴다.
+
+        Args:
+            actor_member_id: 배치를 시킨 사람. 감사에 실린다. 세션 자체가 아니라
+                식별자만 받는다 — 라우터가 세션에서 풀어 넘긴다.
 
         Raises:
             AppException: HUB_NOT_FOUND(404), 그 밖은 `NodePlacementService.attach` 가 던진 것.
@@ -81,10 +84,12 @@ class PlaceNodeOnHubUsecase:
         whitelist = await self.hub_whitelist_service.publish(hub=hub, now=now, after_commit=True)
 
         moved_from_whitelist: Optional[HubWhitelistPublication] = None
+        moved_from_hub_mac: Optional[str] = None
         if outcome.moved_from_hub_id is not None:
             # 옛 허브는 매장에서 떨어져 있을 수 있어 매장 조건 없이 찾는다.
             old_hub = self.hub_repository.find(store_id=ANY_STORE, hub_id=outcome.moved_from_hub_id)
             if old_hub is not None:
+                moved_from_hub_mac = old_hub.mac_address
                 moved_from_whitelist = await self.hub_whitelist_service.publish(
                     hub=old_hub, now=now, after_commit=True
                 )
@@ -98,16 +103,26 @@ class PlaceNodeOnHubUsecase:
                     reason="OLD_HUB_NOT_FOUND",
                 )
 
-        # 5 감사
+        # 5 감사 — sync 와 같은 발행 필드(store_id·hub_mac·revision·published)를 싣는다.
+        #   이동이었으면 옛 허브 쪽 같은 필드도 `moved_from_` 접두로 함께 싣는다.
         emit_node_placement_audit(
             event="node_placed_on_hub",
             message="노드를 허브에 배치",
-            admin=admin,
+            actor_member_id=actor_member_id,
             hub_id=hub.id,
             node_id=node.id,
             mac_address=node.mac_address,
+            store_id=str(store_id),
+            hub_mac=hub.mac_address,
+            revision=whitelist.revision,
+            published=whitelist.published,
             moved_from_hub_id=(
                 str(outcome.moved_from_hub_id) if outcome.moved_from_hub_id is not None else None
+            ),
+            moved_from_hub_mac=moved_from_hub_mac,
+            moved_from_revision=(moved_from_whitelist.revision if moved_from_whitelist is not None else None),
+            moved_from_published=(
+                moved_from_whitelist.published if moved_from_whitelist is not None else None
             ),
         )
 
