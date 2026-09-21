@@ -10,16 +10,18 @@ from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
 from app.core.domain.models.device.values.mac_address import MacAddress
-from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeMacView, WhitelistReplaceMessage
+from app.core.ports.contracts.hub_whitelist import (
+    UINT32_MAX,
+    WHITELIST_HARD_LIMIT,
+    NodeMacView,
+    WhitelistReplaceMessage,
+)
 from app.core.ports.external.message_broker import HubWhitelistPublisher
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 
 logger = logging.getLogger(__name__)
 
-# 계약(mqtt-transport.md) — "The app maximum is 12 addresses". 실제 한도는
-# `min(HARD_LIMIT, capacity)`.
-_HARD_LIMIT = 12
 _APPLIED_PHASE = "applied_saved"
 
 
@@ -58,14 +60,14 @@ class HubWhitelistService:
     def limit_for(self, report: HubWhitelistReport | None) -> int:
         """capacity 규칙 — 이 한 곳에서만 판정한다.
 
-        보고 자체가 없거나 `capacity` 를 안 실었으면 12(기본 상한). 값이 있으면
-        `min(12, capacity)`. `capacity=0` 이면 한도도 0 이라 빈 목록만 발행 가능하다 —
-        `max(0, …)` 이 음수 capacity(있을 수 없지만 원문을 강제로 검증하지 않으므로
-        방어) 를 0 으로 접는다.
+        보고 자체가 없거나 `capacity` 를 안 실었으면 `WHITELIST_HARD_LIMIT`(기본 상한).
+        값이 있으면 `min(WHITELIST_HARD_LIMIT, capacity)`. `capacity=0` 이면 한도도 0
+        이라 빈 목록만 발행 가능하다 — `max(0, …)` 이 음수 capacity(있을 수 없지만
+        원문을 강제로 검증하지 않으므로 방어) 를 0 으로 접는다.
         """
         if report is None or report.capacity is None:
-            return _HARD_LIMIT
-        return min(_HARD_LIMIT, max(0, report.capacity))
+            return WHITELIST_HARD_LIMIT
+        return min(WHITELIST_HARD_LIMIT, max(0, report.capacity))
 
     def build_publish(
         self,

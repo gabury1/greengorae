@@ -13,11 +13,12 @@ from app.core.domain.models.device.node import Node
 # 계약(mqtt-transport.md)이 요구하는 정수 범위 — "1 through UINT32_MAX", wrap 없음.
 UINT32_MAX = 4294967295
 
-# 계약(mqtt-transport.md) — "The app maximum is 12 addresses". 이 상수는 이 타입 자신의
-# 불변식(생성 시점 검증)이고, 실제 한도(`min(12, capacity)`)를 재는 정본은
-# `HubWhitelistService.limit_for` 다 — 둘은 같은 숫자를 다른 이유로 쓴다: 여기는 "이 타입이
-# 절대 못 넘는 절대 상한", 그쪽은 "지금 이 허브에 허용된 한도"다.
-_HARD_LIMIT = 12
+# 계약(mqtt-transport.md) — "The app maximum is 12 addresses". 이 값은 이 타입 자신의
+# 불변식(생성 시점 검증)이자, 실제 한도(`min(WHITELIST_HARD_LIMIT, capacity)`)를 재는
+# `HubWhitelistService.limit_for` 가 쓰는 절대 상한이다 — 두 자리가 같은 숫자를 다른
+# 이유로 쓰므로 공개 상수 하나로 묶는다: 여기는 "이 타입이 절대 못 넘는 절대 상한",
+# 그쪽은 "지금 이 허브에 허용된 한도".
+WHITELIST_HARD_LIMIT = 12
 
 # canonical 소문자 MAC 하나 — `AA:BB:CC:DD:EE:FF` 이 아니라 `aa:bb:cc:dd:ee:ff` 형식이다.
 # `MacAddress` 값객체(도메인)는 **대문자**를 canonical 로 삼는데, 이 타입은 **소문자**를
@@ -53,8 +54,10 @@ class WhitelistReplaceMessage(BaseModel):
 
     @model_validator(mode="after")
     def _addresses_are_sorted_unique_and_within_the_hard_limit(self) -> "WhitelistReplaceMessage":
-        if len(self.addresses) > _HARD_LIMIT:
-            raise ValueError(f"주소가 {len(self.addresses)}개다 — 계약 상한 {_HARD_LIMIT}개를 넘는다")
+        if len(self.addresses) > WHITELIST_HARD_LIMIT:
+            raise ValueError(
+                f"주소가 {len(self.addresses)}개다 — 계약 상한 {WHITELIST_HARD_LIMIT}개를 넘는다"
+            )
         if len(set(self.addresses)) != len(self.addresses):
             raise ValueError(f"중복된 주소가 있다: {self.addresses}")
         if list(self.addresses) != sorted(self.addresses):
