@@ -233,6 +233,10 @@ Response:
 | DELETE | `/dashboard/stores/{store_id}/hubs/{hub_id}` | 허브 삭제 (매장에서 제거, 미등록 상태로) |
 | GET | `/dashboard/stores/{store_id}/nodes/unassigned` | 미배정 노드 목록 (해당 매장 허브 소속) |
 | GET | `/dashboard/hubs/unregistered` | 매장 미등록 허브 목록 |
+| POST | `/dashboard/stores/{store_id}/hubs/{hub_id}/nodes` | 허브 화이트리스트 — 노드를 허브 밑에 배치(BLE 선연결) |
+| DELETE | `/dashboard/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}` | 허브 화이트리스트 — 배치 실수 되돌리기(미보고 노드만) |
+| POST | `/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync` | 허브 화이트리스트 — 지금 목록을 허브에 무조건 다시 발행 |
+| GET | `/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist` | 허브 화이트리스트 — 계산된 목록과 허브 보고 원문 조회 |
 
 ### GET /dashboard/stores/{store_id}/aircons
 ```json
@@ -554,6 +558,143 @@ Response:
   "message": "OK"
 }
 ```
+
+### 허브 BLE 화이트리스트 (노드 선배치)
+
+관리자가 대장(`devices`)에 등록된 노드를 허브 밑에 미리 배치해 두면, 서버가 그 허브 밑의
+활성(폐기 안 된) 노드 MAC 목록을 계산해 MQTT `Replace` 메시지로 허브에 발행한다. 허브는
+그 목록에 실린 MAC만 BLE 로 연결한다(모르는 MAC 이 근처에 있어도 안 붙는다). 목록은
+저장하지 않고 매번 `nodes.hub_id` 로 계산한다 — 정본은 팀 메모리
+`desk/euns/greengorae/허브 화이트리스트 설계.md`(2판).
+
+같은 허브에 다시 배치해도 200 이고, **매번 다시 발행한다**(멱등이라 노드 행은 안 바뀌어도
+재발행 손잡이가 "같은 것 다시 배치"뿐이라서다). `revision`·`request_id` 는 저장하지
+않는다 — 그 호출 순간의 Unix 초를 그대로 쓴다.
+
+#### POST /dashboard/stores/{store_id}/hubs/{hub_id}/nodes
+대장의 노드 한 대를 그 허브 밑에 배치한다.
+
+Request:
+```json
+{ "mac_address": "E8:3D:C1:95:58:86" }
+```
+
+Response:
+```json
+{
+  "status": 200,
+  "data": {
+    "node": {
+      "id": "uuid",
+      "hub_id": "uuid",
+      "mac_address": "e8:3d:c1:95:58:86",
+      "node_type": "SENSOR_NODE",
+      "status": "PROVISIONING",
+      "last_seen_at": null,
+      "...": "…나머지는 노드 상세와 같은 필드"
+    },
+    "whitelist": { "revision": 1758434561, "request_id": 1758434561, "published": true }
+  },
+  "message": "OK"
+}
+```
+
+`whitelist.published` 가 `false` 면 배치 자체는 커밋됐지만(허브 밑에 붙었지만) MQTT 발행이
+브로커 장애 등으로 실패했다는 뜻이다 — 노드 행은 그대로 남고, `POST .../whitelist/sync` 로
+다시 보낼 수 있다.
+
+에러:
+| status | 코드 | 조건 |
+|--------|------|------|
+| 404 | `HUB_NOT_FOUND` | 허브가 없거나 그 매장 것이 아님 |
+| 404 | `DEVICE_NOT_REGISTERED` | 그 MAC 이 기기 대장에 없음 |
+| 409 | `DEVICE_RETIRED` | 폐기된 물건 |
+| 409 | `DEVICE_TYPE_MISMATCH` | 대장에 노드 종류로 안 적혀 있음 |
+| 409 | `NODE_ASSIGNED_TO_OTHER_HUB` | 이미 다른 허브 밑에 있음 |
+| 409 | `HUB_NODE_LIMIT_EXCEEDED` | 그 허브의 한도(기본 12, 허브가 보고한 capacity 로 좁혀짐)를 넘음 — 13번째 노드 등 |
+| 409 | `NODE_PLACEMENT_CONFLICT` | 같은 MAC 을 두 요청이 동시에 배치해 경합에 짐 |
+
+#### DELETE /dashboard/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}
+배치 실수를 되돌린다. **한 번이라도 보고했거나 측정·명령 이력이 있는 노드는 못 뗀다** —
+`nodes.hub_id` 를 NOT NULL 로 유지하는 이 판의 결정이 낳은 제약이다.
+
+Response:
+```json
+{
+  "status": 200,
+  "data": {
+    "node_id": "uuid",
+    "unpaired_aircon_id": "uuid",
+    "whitelist": { "revision": 1758434599, "request_id": 1758434599, "published": true }
+  },
+  "message": "OK"
+}
+```
+`unpaired_aircon_id` 는 그 노드가 에어컨에 페어링돼 있었을 때만 값이 있고, 아니면 `null`.
+
+에러:
+| status | 코드 | 조건 |
+|--------|------|------|
+| 404 | `HUB_NOT_FOUND` | 허브가 없거나 그 매장 것이 아님 |
+| 404 | `NODE_NOT_CONNECTED` | 그 허브의 노드가 아님 |
+| 409 | `NODE_ALREADY_REPORTED` | 한 번이라도 보고했거나 이력이 있음 |
+
+#### POST /dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync
+지금 계산한 목록을 무조건 다시 발행한다. 목록이 이전과 같아도 발행한다 — 하트비트 유실이
+의심될 때 관리자가 누르는 수동 재전송 손잡이다.
+
+Response:
+```json
+{
+  "status": 200,
+  "data": {
+    "hub_id": "uuid",
+    "whitelist": { "revision": 1758434700, "request_id": 1758434700, "published": true }
+  },
+  "message": "OK"
+}
+```
+
+에러:
+| status | 코드 | 조건 |
+|--------|------|------|
+| 404 | `HUB_NOT_FOUND` | 허브가 없거나 그 매장 것이 아님 |
+| 409 | `HUB_NODE_LIMIT_EXCEEDED` | 계산한 목록이 한도를 넘음(허브 보고 capacity 가 활성 노드 수보다 작아진 경우 등) |
+
+#### GET /dashboard/stores/{store_id}/hubs/{hub_id}/whitelist
+계산된 목록(`desired`)과 허브가 마지막으로 보낸 원문(`reported`)을 나란히 보여준다.
+**서버가 "맞다/안 맞다"를 판정해 이름표를 붙이지 않는다** — `desired.addresses` 와
+`reported.applied_addresses`(그리고 `reported.phase`)를 사람이 눈으로 맞춰 보는 것이
+기본이지만, 응답에 `in_sync`(참고용 요약 판정)를 함께 얹는다.
+
+Response:
+```json
+{
+  "status": 200,
+  "data": {
+    "hub_id": "uuid",
+    "desired": { "addresses": ["44:b1:76:17:0d:2a"], "count": 1, "limit": 12 },
+    "reported": {
+      "phase": "applied_saved",
+      "applied_addresses": ["44:b1:76:17:0d:2a"],
+      "capacity": 12,
+      "observed_at": "2026-09-21T12:00:00+00:00"
+    },
+    "in_sync": true
+  },
+  "message": "OK"
+}
+```
+허브가 한 번도 보고하지 않았으면 `reported`가 `null`이고 `in_sync`는 `false`다.
+`reported`는 `hubs.whitelist_report` 원문에 `observed_at`(← `whitelist_reported_at`)을
+얹어 그대로 옮긴 것이다 — 계약에 없는 phase(`rejected`·`busy_commands`·
+`recovery_required` 등)가 와도 강한 스키마로 재포장하지 않고 그대로 보인다. 이 창구는
+**발행하지 않는다**(조회 전용).
+
+에러:
+| status | 코드 | 조건 |
+|--------|------|------|
+| 404 | `HUB_NOT_FOUND` | 허브가 없거나 그 매장 것이 아님 |
 
 ---
 

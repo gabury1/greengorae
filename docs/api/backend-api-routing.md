@@ -243,7 +243,16 @@ GET  /api/v1/dashboard/work-orders
 GET  /api/v1/dashboard/work-orders/{work_order_id}
 POST /api/v1/dashboard/work-orders/{work_order_id}/complete
 POST /api/v1/dashboard/work-orders/{work_order_id}/cancel
+POST /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/nodes
+DELETE /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}
+POST /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync
+GET  /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist
 ```
+
+허브 BLE 화이트리스트(노드 선배치, TG-265 이후 슬라이스): 관리자가 대장의 노드를 허브 밑에
+배치하면 서버가 그 허브의 활성 노드 MAC 목록을 계산해 MQTT 로 발행한다. 상세 요청/응답·
+에러 코드는 `docs/api/dashboard-api.md`의 "허브 BLE 화이트리스트" 절, 설계 정본은 팀 메모리
+`desk/euns/greengorae/허브 화이트리스트 설계.md` 를 본다.
 
 설치 작업(work order, TG-192): 설치 SOP 2단계에서 운영이 생성(설치기사 자유텍스트 +
 장치 묶음 스냅샷), 3단계에서 수동 "완료" 처리. complete는 매장 `ONBOARDING→ACTIVE`
