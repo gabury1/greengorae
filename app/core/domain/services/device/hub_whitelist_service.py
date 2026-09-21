@@ -106,7 +106,18 @@ class HubWhitelistService:
 
         보고 자체가 없으면(허브가 한 번도 알려오지 않음) 무조건 `False` 다 — "아직 모른다"를
         "맞다"로 접으면 실제로는 안 맞는 허브가 화면에서 맞는 것처럼 보인다.
+
+        NOTE **최종 검수 정정(D) — 비교할 때만 소문자·정렬로 접는다.** `report.applied_addresses`
+        는 허브가 보낸 원문 그대로다(`HubWhitelistReport.from_raw` 가 강한 스키마로
+        재포장하지 않는다) — 계약(§2.1)은 소문자 정규화를 요구하지만, 실제 허브(펌웨어
+        버그·옛 버전)가 대소문자를 안 지켜 보낼 수 있다. `addresses`(이 서비스가 계산한
+        `desired`)는 이미 `addresses_of` 가 소문자·정렬로 접었으므로, 그 값과 그대로
+        비교하면 표기만 다른데 "안 맞다"로 잘못 판정한다. `reported` 원문(GET 응답)은 이
+        정규화를 안 거친다 — 그건 관측 그대로를 보여주는 자리라서다(§3 D3).
         """
         if report is None:
             return False
-        return report.phase == _APPLIED_PHASE and report.applied_addresses == addresses
+        if report.applied_addresses is None:
+            return False
+        normalized_applied = tuple(sorted(addr.lower() for addr in report.applied_addresses))
+        return report.phase == _APPLIED_PHASE and normalized_applied == addresses

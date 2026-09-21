@@ -182,3 +182,23 @@ class TestIsInSync:
         report = HubWhitelistReport(phase="applied_saved", applied_addresses=())
 
         assert service.is_in_sync((), report) is True
+
+    def test_a_hub_reporting_uppercase_addresses_still_matches(self, service):
+        """최종 검수 정정(D) — 허브 원문의 대소문자 표기가 `desired`(소문자)와 달라도 맞는다."""
+        report = HubWhitelistReport(phase="applied_saved", applied_addresses=("AA:BB:CC:DD:EE:01",))
+
+        assert service.is_in_sync(("aa:bb:cc:dd:ee:01",), report) is True
+
+    def test_a_hub_reporting_a_different_order_still_matches(self, service):
+        """`desired` 는 정렬돼 오지만, 허브 원문은 정렬 순서를 안 지킬 수 있다."""
+        report = HubWhitelistReport(
+            phase="applied_saved", applied_addresses=("aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:01")
+        )
+
+        assert service.is_in_sync(("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"), report) is True
+
+    def test_a_report_with_no_applied_addresses_field_is_not_in_sync(self, service):
+        """`from_raw` 가 `applied_addresses` 를 못 읽었으면(`None`) 맞다고 말할 근거가 없다."""
+        report = HubWhitelistReport(phase="applied_saved", applied_addresses=None)
+
+        assert service.is_in_sync((), report) is False
