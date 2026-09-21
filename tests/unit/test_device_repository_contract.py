@@ -319,21 +319,81 @@ class TestEmittedStatementsMatchTheContract:
         joined = " ".join(factory.statements)
         assert "hubs" not in joined
 
-    def test_delete_checks_for_a_detached_node_before_deleting_the_device(self):
-        """뗀 노드(hub_id NULL) 존재를 먼저 SELECT 로 확인한 뒤에야 devices 를 지운다.
+    def test_delete_locks_devices_then_nodes_before_deleting_the_device(self):
+        """devices 를 먼저 잠그고, 그 MAC 의 뗀 노드 존재를 다시 SELECT 로 확인한
+        뒤에야 devices 를 지운다 — `NodePlacementService.attach` 와 같은 순서
+        (devices → nodes)라야 반대 순서와 AB-BA 로 안 물린다.
 
-        `_Result` 가 항상 "행 없음"을 돌려주는 대역이라(모듈 docstring), 여기서는 그
-        노드 확인 SELECT 가 devices DELETE **보다 먼저** 발행되는지만 잰다 — 역할이
-        갈리는 순서를 재는 것이지 판정 결과(있다/없다)를 재는 것이 아니다.
+        `_repo()` 의 공용 `_Result` 는 모든 SELECT 를 "행 없음"으로 접어 devices 락에서
+        바로 DEVICE_NOT_FOUND 로 끝나 버리므로(뒤 문장이 하나도 안 나간다), 이
+        테스트만 devices 락이 행을 찾은 것으로 만드는 전용 대역을 쓴다 — 재는 것은
+        판정 결과가 아니라 **문장이 나가는 순서**다.
         """
-        repo, factory = _repo()
+
+        class _FoundThenEmptyResult:
+            rowcount = 0
+
+            def __init__(self, *, devices_found: bool):
+                self._devices_found = devices_found
+
+            def mappings(self) -> "_FoundThenEmptyResult":
+                return self
+
+            def one_or_none(self):
+                return None
+
+            def scalar_one_or_none(self):
+                return MAC.value if self._devices_found else None
+
+            def first(self):
+                return None
+
+            def all(self) -> list:
+                return []
+
+        class _Session:
+            def __init__(self, statements: list[str]) -> None:
+                self.statements = statements
+
+            def execute(self, statement, params=None):
+                text = " ".join(str(statement).split())
+                self.statements.append(text)
+                return _FoundThenEmptyResult(devices_found=text.startswith("SELECT devices.mac_address"))
+
+            def commit(self) -> None:
+                pass
+
+            def rollback(self) -> None:
+                pass
+
+            def __enter__(self) -> "_Session":
+                return self
+
+            def __exit__(self, *exc) -> bool:
+                return False
+
+        class _Factory:
+            def __init__(self) -> None:
+                self.statements: list[str] = []
+
+            def __call__(self) -> _Session:
+                return _Session(self.statements)
+
+        factory = _Factory()
+        repo = PostgresDeviceRepository(factory)
+
         with pytest.raises(AppException) as exc:
             repo.delete(mac_address=MAC)
+
+        # devices 락은 행을 찾았고(위 대역), 그다음 nodes 재확인도 0행이라 뗀 노드가
+        # 아니다(멀쩡한 배치도 아니다) — 그대로 devices DELETE 로 가서 0행이라 NOT_FOUND.
         assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_FOUND
-        assert len(factory.statements) == 2
-        assert factory.statements[0].startswith("SELECT")
-        assert "nodes" in factory.statements[0]
-        assert factory.statements[1].startswith("DELETE FROM devices")
+        assert len(factory.statements) == 3
+        assert factory.statements[0].startswith("SELECT devices.mac_address")
+        assert "FOR UPDATE" in factory.statements[0]
+        assert factory.statements[1].startswith("SELECT")
+        assert "nodes" in factory.statements[1]
+        assert factory.statements[2].startswith("DELETE FROM devices")
 
 
 class TestReadsJoinTheAmbientTransaction:
