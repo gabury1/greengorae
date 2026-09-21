@@ -231,6 +231,39 @@ def test_a_lowercase_mac_request_reaches_the_usecase_as_canonical_uppercase():
     assert call["mac_address"] == "AA:BB:CC:DD:EE:01"
 
 
+def test_unplace_node_from_hub_passes_the_actor_member_id():
+    """되돌리기도 배치와 같은 감사 재료(`actor_member_id`)를 유즈케이스에 넘긴다."""
+    app = _authed_app()
+    usecase = _CapturingAsyncUsecase()
+    app.dependency_overrides[get_unplace_node_from_hub_usecase] = lambda: usecase
+
+    response = _client(app).delete(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/nodes/{NODE_ID}")
+
+    assert response.status_code == 200
+    assert len(usecase.calls) == 1
+    call = usecase.calls[0]
+    assert call["actor_member_id"] == ADMIN.member_id
+    assert str(call["store_id"]) == STORE_ID
+    assert str(call["hub_id"]) == HUB_ID
+    assert str(call["node_id"]) == NODE_ID
+
+
+def test_sync_hub_whitelist_passes_the_actor_member_id():
+    """동기화도 같은 감사 재료(`actor_member_id`)를 유즈케이스에 넘긴다."""
+    app = _authed_app()
+    usecase = _CapturingAsyncUsecase()
+    app.dependency_overrides[get_sync_hub_whitelist_usecase] = lambda: usecase
+
+    response = _client(app).post(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/whitelist/sync")
+
+    assert response.status_code == 200
+    assert len(usecase.calls) == 1
+    call = usecase.calls[0]
+    assert call["actor_member_id"] == ADMIN.member_id
+    assert str(call["store_id"]) == STORE_ID
+    assert str(call["hub_id"]) == HUB_ID
+
+
 def test_a_malformed_mac_request_is_422_before_reaching_the_usecase():
     app = _authed_app()
     usecase = _CapturingAsyncUsecase()

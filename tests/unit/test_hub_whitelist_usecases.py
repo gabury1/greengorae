@@ -626,6 +626,89 @@ class TestSyncHubWhitelistUsecase:
         assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
 
 
+def _audit_records(caplog, event: str) -> list:
+    return [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == event]
+
+
+class TestHubWhitelistAudit:
+    """배치·되돌리기·동기화 세 감사가 공통 발행 필드와 각자의 고유 필드를 싣는지 잰다."""
+
+    @pytest.mark.asyncio
+    async def test_place_unplace_sync_audits_carry_the_expected_payload(
+        self,
+        place_usecase,
+        unplace_usecase,
+        sync_usecase,
+        hub_repository,
+        node_repository,
+        ledger,
+        caplog,
+    ):
+        hub_a = _seeded_hub(hub_repository)
+        hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
+        _register_node_device(ledger)
+
+        with caplog.at_level("INFO"):
+            place_result = await place_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_a.id, mac_address=NODE_MAC
+            )
+        place_records = _audit_records(caplog, "node_placed_on_hub")
+        assert len(place_records) == 1
+        place_payload = place_records[0]._obs["payload"]
+        assert place_payload["member_id"] == ADMIN.member_id
+        assert place_payload["store_id"] == str(STORE_ID)
+        assert place_payload["hub_mac"] == hub_a.mac_address
+        assert place_payload["revision"] == place_result.whitelist.revision
+        assert place_payload["published"] == place_result.whitelist.published
+        assert place_payload["moved_from_hub_id"] is None  # 신규 배치라 이동이 아니다
+
+        caplog.clear()
+        # 같은 매장의 다른 허브로 옮긴다 — moved_from_* 를 잰다.
+        with caplog.at_level("INFO"):
+            move_result = await place_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+            )
+        move_records = _audit_records(caplog, "node_placed_on_hub")
+        assert len(move_records) == 1
+        move_payload = move_records[0]._obs["payload"]
+        assert move_payload["moved_from_hub_id"] == str(hub_a.id)
+        assert move_payload["moved_from_hub_mac"] == hub_a.mac_address
+        assert move_payload["moved_from_revision"] == move_result.moved_from_whitelist.revision
+        assert move_payload["moved_from_published"] == move_result.moved_from_whitelist.published
+
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            unplace_result = await unplace_usecase.execute(
+                actor_member_id=ADMIN.member_id,
+                store_id=STORE_ID,
+                hub_id=hub_b.id,
+                node_id=move_result.node.id,
+            )
+        unplace_records = _audit_records(caplog, "node_unplaced_from_hub")
+        assert len(unplace_records) == 1
+        unplace_payload = unplace_records[0]._obs["payload"]
+        assert unplace_payload["member_id"] == ADMIN.member_id
+        assert unplace_payload["store_id"] == str(STORE_ID)
+        assert unplace_payload["hub_mac"] == hub_b.mac_address
+        assert unplace_payload["revision"] == unplace_result.whitelist.revision
+        assert unplace_payload["published"] == unplace_result.whitelist.published
+        assert unplace_payload["mac_address"] == NODE_MAC
+
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            sync_result = await sync_usecase.execute(
+                actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id
+            )
+        sync_records = _audit_records(caplog, "hub_whitelist_sync_requested")
+        assert len(sync_records) == 1
+        sync_payload = sync_records[0]._obs["payload"]
+        assert sync_payload["member_id"] == ADMIN.member_id
+        assert sync_payload["store_id"] == str(STORE_ID)
+        assert sync_payload["hub_mac"] == hub_b.mac_address
+        assert sync_payload["revision"] == sync_result.whitelist.revision
+        assert sync_payload["published"] == sync_result.whitelist.published
+
+
 class TestGetHubWhitelistUsecase:
     def test_no_report_yet_is_null_and_not_in_sync(self, get_usecase, hub_repository, node_repository):
         hub = _seeded_hub(hub_repository)
