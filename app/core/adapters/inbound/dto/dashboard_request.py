@@ -198,6 +198,14 @@ class PlaceNodeOnHubRequest(BaseModel):
     @field_validator("mac_address", mode="before")
     @classmethod
     def validate_mac_address(cls, v: Any) -> Any:
+        # NOTE 최종 검수 지적(중간, 4번, 2026-09-21) — 현장 표기 중 하이픈 구분
+        # (`AA-BB-CC-DD-EE-FF`)이 섞여 들어온다. `common/mac.py` 의 전역 정규화
+        # (`canonical_mac`)는 콜론만 벗기고 하이픈은 모른다 — 거기를 고치면
+        # `RegisterDeviceRequest` 등 이 함수를 공유하는 다른 채널의 규칙까지 바뀐다.
+        # 그래서 **이 DTO 하나에서만** 하이픈을 콜론으로 바꾼 뒤 공용 판정
+        # (`_validate_mac`)에 넘긴다 — 판정 규칙 자체는 여전히 한 곳(`MacAddress`)이다.
+        if isinstance(v, str):
+            v = v.replace("-", ":")
         return _validate_mac(v)
 
 
