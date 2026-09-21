@@ -381,3 +381,30 @@ class PostgresHubRepository(HubRepository):
                 .where(hubs.c.id == hub_id)
                 .values(whitelist_report=report, whitelist_reported_at=observed_at)
             )
+
+    def get_whitelist_report(self, *, hub_id: UUID) -> tuple[Optional[dict], Optional[datetime]]:
+        """`record_whitelist_report` 가 써 둔 원문과 관측 시각을 그대로 읽는다.
+
+        `record_whitelist_report` 와 같은 이유로 `_hubs_whitelist_columns`(가벼운 Core
+        표현)를 쓴다 — `HubRow.__table__` 이 아니라서 1:1 래칫과 무관하고, 단순 `select`
+        라 raw `text()` 도 필요 없다.
+
+        **읽기라 `session_factory()` 를 직접 연다**(`write_tx` 가 아니다) — 이 파일의
+        R 슬롯이 전부 그렇듯 이 슬롯도 `UnitOfWork` 의 주변 세션에 합류하지 않는다.
+
+        Returns:
+            `(report, observed_at)`. 허브가 한 번도 보고하지 않았거나(둘 다 NULL) `hub_id`
+            가 없으면(0행) `(None, None)` — 이 슬롯은 U 짝처럼 부재를 예외로 승격하지 않는다.
+        """
+        hubs = _hubs_whitelist_columns
+        with self.session_factory() as session:
+            row = (
+                session.execute(
+                    select(hubs.c.whitelist_report, hubs.c.whitelist_reported_at).where(hubs.c.id == hub_id)
+                )
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            return None, None
+        return row["whitelist_report"], row["whitelist_reported_at"]

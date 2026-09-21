@@ -1911,7 +1911,13 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # (포트·어댑터 둘 다) — 위 NOTE "위치 인자로 받으면 여기 안 걸린다" 가 그 자리다.
 # 2026-09-21(D2): 62 → 63. `PostgresHubRepository.record_whitelist_report` 구현이 서서
 # 포트 선언과 짝을 이룬다(+1).
-_EXPECTED_BOUNDARY_SLOTS = 63
+# 2026-09-21(G1 선행): 63 → 65. `HubRepository.get_whitelist_report`(포트 선언 +
+# `PostgresHubRepository` 구현)가 `record_whitelist_report` 의 R 짝으로 선다. `Hub`
+# 엔티티가 이 값을 필드로 안 가져(§3 D3) `find`/`find_by` 로 못 읽으므로, 3단계
+# `HubWhitelistPublishService`(발행 전 capacity 확인)와 `GetHubWhitelistUsecase`
+# (조회 응답의 `reported`)가 이 R 짝으로 읽는다. `hub_id` 가 맨 앞이다 — 남의 허브의
+# 관측 칸을 읽으면 안 되기 때문이다.
+_EXPECTED_BOUNDARY_SLOTS = 65
 
 
 def test_the_boundary_argument_comes_first() -> None:

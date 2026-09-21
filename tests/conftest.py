@@ -446,6 +446,14 @@ class FakeHubRepository(HubRepository):
         """
         self.state.hub_whitelist_reports[hub_id] = (report, observed_at)
 
+    def get_whitelist_report(self, *, hub_id: UUID) -> tuple[Optional[dict], Optional[datetime]]:
+        """`record_whitelist_report` 가 써 둔 원문과 관측 시각을 그대로 읽는다.
+
+        `hubs` 딕셔너리가 아니라 같은 별도 저장소(`state.hub_whitelist_reports`)를 본다 —
+        `Hub` 엔티티가 이 값을 안 갖는 것과 같은 이유(§4.1).
+        """
+        return self.state.hub_whitelist_reports.get(hub_id, (None, None))
+
     # -- R --
 
     def find(

@@ -46,6 +46,12 @@ class TestFakesStillSatisfyTheExpandedPorts:
     def test_fake_hub_repository_has_record_whitelist_report(self):
         assert hasattr(FakeHubRepository(FakeDeviceRepository()), "record_whitelist_report")
 
+    def test_fake_hub_repository_has_get_whitelist_report(self):
+        """`get_whitelist_report` — `record_whitelist_report` 의 R 짝(3단계 G1 선행)."""
+        fake = FakeHubRepository(FakeDeviceRepository())
+        assert hasattr(fake, "get_whitelist_report")
+        assert fake.get_whitelist_report(hub_id=uuid4()) == (None, None)
+
 
 class TestWhitelistReplaceMessageKeepsTheWireInvariants:
     """계약(mqtt-transport.md): "exact integers from 1 through UINT32_MAX", 소문자 정렬 최대 12개."""

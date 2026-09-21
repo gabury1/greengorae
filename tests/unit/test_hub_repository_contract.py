@@ -158,7 +158,8 @@ class TestAdapterActuallyImplementsEverySlot:
     """
 
     @pytest.mark.parametrize(
-        "slot", ["announce", "find", "find_by", "find_all", "update", "record_whitelist_report"]
+        "slot",
+        ["announce", "find", "find_by", "find_all", "update", "record_whitelist_report", "get_whitelist_report"],
     )
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresHubRepository.__dict__, (

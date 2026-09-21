@@ -132,3 +132,34 @@ def test_a_nonexistent_hub_is_a_silent_no_op(engine):
 
     # 실제 허브 행은 안 건드려졌다.
     assert _stored(engine)["whitelist_report"] is None
+
+
+class TestGetWhitelistReport:
+    """`get_whitelist_report` — `record_whitelist_report` 의 R 짝(3단계 G1 선행)."""
+
+    def test_reads_back_what_was_just_recorded(self, engine):
+        repo = _repo(engine)
+        observed_at = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
+        report = {"phase": "applied_saved", "capacity": 12, "applied_addresses": ["44:b1:76:17:0d:2a"]}
+        repo.record_whitelist_report(hub_id=HUB_ID, report=report, observed_at=observed_at)
+
+        got_report, got_observed_at = repo.get_whitelist_report(hub_id=HUB_ID)
+
+        assert got_report == report
+        assert got_observed_at == observed_at
+
+    def test_a_hub_that_never_reported_returns_none_none(self, engine):
+        repo = _repo(engine)
+
+        got_report, got_observed_at = repo.get_whitelist_report(hub_id=HUB_ID)
+
+        assert (got_report, got_observed_at) == (None, None)
+
+    def test_a_nonexistent_hub_returns_none_none(self, engine):
+        repo = _repo(engine)
+
+        got_report, got_observed_at = repo.get_whitelist_report(
+            hub_id=UUID("00000000-0000-0000-0000-000000000000")
+        )
+
+        assert (got_report, got_observed_at) == (None, None)

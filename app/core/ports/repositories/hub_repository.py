@@ -312,3 +312,22 @@ class HubRepository(Protocol):
             observed_at: 이 보고를 받은 시각.
         """
         ...
+
+    def get_whitelist_report(self, *, hub_id: UUID) -> tuple[Optional[dict], Optional[datetime]]:
+        """`record_whitelist_report` 가 써 둔 원문과 관측 시각을 그대로 읽는다.
+
+        NOTE **3단계에서 새로 연 R 짝이다.** `Hub` 엔티티가 이 값을 필드로 안 가지므로
+        (§3 D3 — 정본이 아니라 관측) `find`/`find_by` 로는 이 값을 못 읽는다. 쓰기 전용
+        원자(`record_whitelist_report`)를 열 때 그 읽기 짝을 같이 안 열어서 생긴 구멍을
+        `HubWhitelistPublishService`(발행 전 capacity 확인)와 `GetHubWhitelistUsecase`
+        (조회 응답의 `reported`)가 메운다.
+
+        **판정하지 않는다** — `record_whitelist_report` 와 같은 원칙이다. 원문(dict)을
+        그대로 돌려주고, 도메인이 필요한 필드만 `HubWhitelistReport.from_raw` 로 그
+        자리에서 느슨하게 복원한다.
+
+        Returns:
+            `(report, observed_at)`. 허브가 한 번도 보고하지 않았거나 `hub_id` 가
+            없으면 `(None, None)` — 이 슬롯은 U 짝처럼 부재를 예외로 승격하지 않는다.
+        """
+        ...
