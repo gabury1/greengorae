@@ -75,7 +75,7 @@ class NodePlacementService:
             nonlocal moved_from_hub_id
             if facts.device_retired:
                 raise AppException(DeviceErrorCode.DEVICE_RETIRED)
-            if facts.existing is not None and facts.existing.hub_id == hub_id:
+            if facts.existing is not None and facts.existing.belongs_to_hub(hub_id):
                 return facts.existing
             if facts.existing is not None:
                 if facts.existing_hub_store_id is not None and facts.existing_hub_store_id != store_id:
