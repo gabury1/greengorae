@@ -1,22 +1,4 @@
-"""domain · Service — 세션·가입 토큰을 **발급한다**.
-
-목적: 허용된 컨텍스트에 세션 토큰쌍을 내주고, 소속이 아직 없는 회원에게는 가입 토큰을 준다.
-핵심 책임: 클레임을 세우고 refresh 행을 갈아 끼운 뒤 서명한다.
-경계: **트랜잭션을 열지 않는다**(Service 부품 §8). 폐기+삽입을 한 덩어리로 묶는 일은 저장
-      불변식이라 저장소가 진다(`RefreshTokenRepository.replace_active`).
-주요 협력자: RefreshTokenRepository(정본) · TokenIssuer(서명). 둘 다 포트라 JWT 도 DB 도
-      모른다. 게이트는 `SessionGateService`(동레이어 서비스)가 진다.
-
-**클래스인 이유**는 포트를 주입받기 때문이다(Service 부품 §1: *"포트를 주입받아야 하면
-클래스로 둔다. 주입 대상은 생성자에서 받는다"*). 저장소·발급기·TTL 셋·id 팩토리는 이
-서비스의 정책이라 생성자가 지고, 호출부는 그 배관을 들고 다니지 않는다.
-
-판정(게이트)은 짝인 `SessionGateService` 가 진다 — 성질이 달라 파일을 가른다.
-
-**왜 발급까지 도메인인가.** "소속이 없으면 세션 대신 가입 토큰"은 사업 규칙이다. 다만 사업
-규칙이냐가 층을 가르지는 않는다 — 응용도 절차를 담는다. 여기 두는 진짜 이유는 **찾는 자리를
-하나로 만들기 위해서다**(은수 결정).
-"""
+"""domain · Service — 세션·가입 토큰을 **발급한다**."""
 
 from collections.abc import Callable
 from datetime import datetime, timedelta

@@ -1,11 +1,4 @@
-"""`comfort_feedback` declarative 모델.
-
-- FK: `store_id → stores.id`는 `orm/store.py`가 매핑한다 — 크로스파일이지만 같은
-  `Base.metadata` 공유로 해소된다. `zone_id → zones.id`(`orm/zone.py`)도 같은 모양이다.
-- JSONB 컬럼 없음. (다른 orm 모듈의 "`MutableDict` 안 씀" 규약은 여기선 해당 사항 없다.)
-- DB CHECK 제약·인덱스를 `__table_args__`에 미러링한다(D25 — ORM이 스키마 진실원).
-- `relationship()` 없음.
-"""
+"""`comfort_feedback` declarative 모델."""
 
 from __future__ import annotations
 

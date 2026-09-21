@@ -1,16 +1,4 @@
-"""`store_invitations` declarative 모델 — 매장 연결키(초대코드) 해시.
-
-- member 소유 테이블 — `store_invitations` 쓰기의 프로덕션 소비자는 postgres_member_repository.py다.
-  (auth 저장소는 이 테이블을 만지지 않는다.)
-- FK: `StoreInvitationRow.created_by_member_id → members.id`는 orm/member.py가 members를,
-  `StoreInvitationRow.store_id → stores.id`는 orm/store.py가 StoreRow를 매핑한 뒤에야 붙는다 —
-  세 파일이 orm/base.py의 공통 `Base` 하나를 공유하므로 크로스파일 FK가 해소된다. 문자열
-  FK 대상은 지연 해석이라 import 순서는 무관하지만, sorted_tables 정렬 시점엔 대상 테이블이
-  같은 Base.metadata에 등록돼 있어야 NoReferencedTableError를 피한다 — 배럴(orm/__init__.py)이
-  전 엔티티 전량 등록을 보장한다.
-- DB CHECK/UNIQUE/부분 UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이
-  스키마 진실원).
-"""
+"""`store_invitations` declarative 모델 — 매장 연결키(초대코드) 해시."""
 
 from __future__ import annotations
 

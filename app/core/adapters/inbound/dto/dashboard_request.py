@@ -1,14 +1,4 @@
-"""대시보드/설치/제어 인바운드 REST 요청 DTO 모음.
-
-목적: FastAPI 라우터가 받는 JSON 본문을 Pydantic 모델로 파싱·검증해 유스케이스에 넘길
-안전한 입력을 만든다. 핵심 책임은 (1) 형식·길이·범위 검증, (2) 문자열 정규화(trim/lower),
-(3) PATCH류의 omitted vs explicit-null 구분(model_fields_set), (4) 로그 인젝션 방지용
-제어문자 차단이다.
-
-주요 협력자: pydantic(BaseModel/validator), 도메인 모델 StoreSchedule(스케줄 요청의
-스키마 SoT로 그대로 재사용). 실제 사용처인 라우터·유스케이스는 이 파일이 알지 못한다
-(입력 계약만 정의, 조율은 상위 레이어 몫).
-"""
+"""대시보드/설치/제어 인바운드 REST 요청 DTO 모음."""
 
 from datetime import date, time
 from decimal import Decimal

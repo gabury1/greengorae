@@ -1,46 +1,4 @@
-"""ports · Repository — 존(zones)의 영속 계약.
-
-존 한 엔티티의 영속 계약이 이 파일 하나에 모인다. 몸통은 비어 있다 — 실제 SQL 은 구현
-어댑터 `PostgresZoneRepository`(outbound) 가 진다. 표준 CRUD 슬롯은 엔티티당 한 세트라
-`AirconRepository` 와 같은 이유로 파일이 갈린다(한 포트에 두 엔티티를 담으면 `find`/`update`
-이름이 부딪혀 슬롯화 자체가 성립하지 않는다).
-
-- 여는 슬롯은 create · find · find_all · update · delete 다섯이다.
-- **에어컨 배정은 이 포트에 없다.** 존↔에어컨은 1:N 이고 그 관계를 지는 것은
-  `aircons.zone_id` 컬럼 하나라(관계 테이블이 없다), 배정은 그 테이블 정본
-  (`AirconRepository.update`)의 통짜 UPDATE 한 문장으로 끝난다 — 문장이 하나면 그 자체로
-  원자적이라 여기에 원자 슬롯을 둘 이유가 없고, 두면 존 저장소가 남의 테이블을 쓰기
-  경로로 만지게 된다. `delete` 가 그 컬럼을 푸는 것은 예외이고 근거는 그 슬롯 docstring
-  이다(FK 가 NO ACTION 이라 해제와 행 삭제를 가르면 그 사이가 깨진다).
-- **`find_by` 는 안 연다.** 자연키로 보이는 `(store_id, lower(name))` 은 **부분** UNIQUE 다
-  (`uq_zones_store_id_name`, `WHERE status = 'ACTIVE'`) — 접힌 존은 같은 이름으로 여럿
-  공존하므로 그 키로 단건을 주장할 수 없다. 그 판정은 산문이 아니라
-  `tests/unit/test_orm_conventions.py` 의 `_CONDITIONAL_UNIQUE_INDEXES` 에 등록돼 있다.
-- **점유자 없는 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다. D 슬롯이 지금
-  몇 자리인지 인용하기 전에 소스에서 다시 재라:
-
-      grep -rn "^    def delete" app/core/ports/repositories/
-
-**부재를 예외가 아니라 `None`/`False` 로 말한다 — 이 층의 계약이다.** 형제 포트
-(`AirconRepository.update`)는 같은 자리에서 `AppException(…_NOT_FOUND)` 를 던지고 반환형이
-`Optional` 이 아니다. 여기가 그 모양을 안 따르는 이유는 **어휘가 없어서가 아니다** —
-`ZoneErrorCode` 는 창구 슬라이스에서 섰고 다섯 멤버 전부 운영에서 쓰인다. 부재를 그 어휘로
-옮기는 자리를 **한 층 위(유즈케이스)** 로 골랐기 때문이다: 포트가 던지기 · 라우터가 던지기 ·
-창구가 던지기 셋 중 마지막을 골랐고, 근거의 정본은
-`application/zone/get_zone_detail_usecase.py` 모듈 docstring 이다. 그 선택을 붙잡아 두는
-래칫은 `tests/unit/test_zone_repository_contract.py` 의 `TestAbsenceIsAValueNotAnException`
-이다. **이 슬롯들을 형제 포트 모양으로 접는 일은 오늘 안 한다** — 접으려면 슬롯 다섯 ·
-어댑터 · conftest 대역 · 그 계약 테스트를 한 판에 뒤집어야 하고, 그 대가로 사는 것이 없다.
-
-같은 이유로 **`IntegrityError` 도 번역하지 않는다.** 이름 충돌
-(`uq_zones_store_id_name`)이 지금 그대로 올라가 무번역 500 이 되는 것은 알고 남긴 자리다.
-**그 경로에 호출자가 이미 있다** — 존 창구 라우트 일곱이 라이브고 `create`·`update` 를 타는
-유즈케이스가 그 앞에 선다. 흔한 충돌이 500 으로 안 나가는 것은 이 층이 아니라 창구의
-**선판정** 덕이다: `ZoneService.is_name_taken` 을 `CreateZoneUsecase`·`UpdateZoneUsecase` 가
-불러 `ZoneErrorCode.ZONE_NAME_TAKEN`(409)으로 접는다. 남는 것은 그 선판정과 저장 사이의
-경쟁이고, 그 창은 좁지만 **안 닫혔다** — 닫는 것은 여전히 DB 제약이며 그때 나가는 응답이
-무번역 500 이다.
-"""
+"""ports · Repository — 존(zones)의 영속 계약."""
 
 from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID

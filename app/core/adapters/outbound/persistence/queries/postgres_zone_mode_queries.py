@@ -1,29 +1,4 @@
-"""adapters/outbound · PostgresRepository — `ZoneModeQueries` 의 Postgres 구현.
-
-존 목록 한 벌과 지시 표 두 벌을 읽어 존별 투영을 세운다. 정본 구현
-(`PostgresZoneOperationModeRepository`)과 **파일이 갈려 있다** — import-linter 독립성
-계약이 파일 단위라 서로 import 하지 않는다(`PostgresZoneQueries` ↔
-`PostgresZoneRepository` 가 같은 자리·같은 근거).
-
-## `DISTINCT ON` — 존마다 한 행만 남긴다
-
-*"존별로 앞선 마지막 살아 있는 지시"* 는 존 수만큼의 `LIMIT 1` 이다. 존마다 문장을 내면
-N+1 이고, 그 N 은 화면이 그리는 존 수 그대로다. Postgres 의 `DISTINCT ON (zone_id) …
-ORDER BY zone_id, effective_at DESC` 가 그것을 문장 하나로 접는다 — 정렬 선두가
-`zone_id` 여야 하고 그 다음 키가 곧 *"어느 것을 남기나"* 라, 이 두 줄은 짝이다. 방향을
-뒤집으면 가장 **이른** 지시가 남아 화면이 어제의 모드를 그린다.
-
-같은 장치를 미래 축에 한 번 더 쓴다(`ORDER BY zone_id, effective_at` 오름차순) — 그쪽은
-*"다음 전환"* 이라 가장 이른 것이 답이다. 두 문장의 정렬 방향이 반대인 것이 실수가 아니다.
-
-**엔티티를 안 세운다.** 이 슬롯이 내는 것은 존별 투영이라 지시 행을 통째로 복원할 일이
-없고, 그래서 `support/*_row_converters` 에 공유 변환기를 두지 않았다(정본 어댑터의 `_mode`
-docstring 이 짝이다).
-
-**`AUTO` 기본값을 여기서도 쓴다.** 지시가 하나도 없는 존은 목록에서 빠지지 않고 `AUTO` 로
-뜬다 — 그 규칙의 정본은 도메인(`ZoneModeService.resolve_mode`)이고 여기는 조인 바깥쪽
-(존 전량)을 주어로 삼는 것으로 같은 답을 낸다.
-"""
+"""adapters/outbound · PostgresRepository — `ZoneModeQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 

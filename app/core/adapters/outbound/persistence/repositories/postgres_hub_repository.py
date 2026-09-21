@@ -1,24 +1,4 @@
-"""adapters/outbound · PostgresRepository — `HubRepository` 의 Postgres 구현.
-
-`hubs` 한 행을 MAC 자연키로 upsert 하고(`announce`), 매장 경계 안/밖에서 되찾고
-(`find`·`find_by`·`find_all`), 잠가서 전이시킨다(`update`). 돌려주는 것은 `Hub`
-**엔티티**이고, 화면이 쓰는 조인 투영은 이 파일이 아니라 조회 구현이 진다.
-
-- `HubRepository`(`ports/repositories/hub_repository.py`)의 유일한 구현이다.
-- **업무 판정을 하지 않는다.** 규칙은 위층이 이미 걸었고 여기는 Row ↔ 엔티티 변환과
-  왕복만 한다. 예외처럼 보이는 lazy 오프라인 판정도 규칙 자체는 도메인
-  `ReportingDevice` 가 소유하고, 이 파일은 그것을 표시 갈래에만 태운다
-  (`_displayed_hub`).
-- 주요 협력자: container 소유의 단일 `sessionmaker`(주입) · `Hub`
-  (오프라인 임계의 기본값과 판정 규칙 소유 — 이 어댑터는 임계 초 수만 주입받아 운영
-  튜닝을 연다) · `device_row_converters`(Row → 엔티티) · `HubRow`/`NodeRow`(저장 매핑).
-
-NOTE **R 슬롯은 `read_tx()` 로 합류하지 않는다.** 읽기는 `session_factory()` 를 직접
-열므로 주변 `UnitOfWork` 세션 밖에서 돈다 — 그래서 `find`/`find_by` 의
-`for_update=True` 는 그 세션이 닫히며 락이 풀려 **오늘은 아무것도 안 잠근다**(포트
-docstring 의 NOTE). 실제로 잠그려면 이 배선부터 바꿔야 하고, 그것은 "어느 헬퍼를
-쓰는지가 곧 읽기/쓰기 구분" 이라는 아래 규율과 함께 판단할 일이다.
-"""
+"""adapters/outbound · PostgresRepository — `HubRepository` 의 Postgres 구현."""
 
 from __future__ import annotations
 

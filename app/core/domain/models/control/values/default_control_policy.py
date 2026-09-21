@@ -1,18 +1,4 @@
-"""domain — 신규 매장의 기본 제어정책 상수.
-
-정본 C `StoreRepository.create`(매장 생성)가 매장 행과 같은 트랜잭션으로 써야 하는 최초
-제어정책 값이다. 그 원자적 쓰기 자체는 저장소(postgres_store_repository.py)가
-진다 — 매장 행과 정책 행이 한 커밋으로 함께 존재해야 한다는 요구가 있어
-별도 저장소로 쪼개면 두 커밋이 갈린다. 하지만 "무엇을 기본값으로 삼는가"는
-저장 기술이 아니라 업무 규칙이므로, 그 값의 정본은 여기(도메인)가 쥐고
-저장소는 참조만 한다.
-
-- 냉방 목표 범위 24.00~26.00℃·기본 25.00℃·데드밴드 0.50℃는 TemperatureRange의
-  물리 안전 한계(16.0~30.0℃, MIN/MAX_SAFE_TARGET_TEMP_C)보다 좁은, 신규 매장의
-  "운영 시작 기본값"이다 — 안전 한계 자체를 바꾸지 않는다.
-- min_command_interval_seconds(최소 명령 간격)·business_hours_only(영업시간 내에서만
-  자동 명령)도 같은 성격의 초기값이다.
-"""
+"""domain — 신규 매장의 기본 제어정책 상수."""
 
 from decimal import Decimal
 

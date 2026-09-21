@@ -1,7 +1,4 @@
-"""application · Result — 회원 한 명의 **상세**가 채널로 나가는 모양.
-
-돌려주는 usecase 넷: 단건 조회 · 수정 · 정지 · 목록(항목으로).
-"""
+"""application · Result — 회원 한 명의 **상세**가 채널로 나가는 모양."""
 
 from datetime import datetime
 from uuid import UUID

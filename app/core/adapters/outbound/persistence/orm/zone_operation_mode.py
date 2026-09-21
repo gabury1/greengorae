@@ -1,39 +1,4 @@
-"""`zone_operation_modes` declarative 모델 — 존 운영 모드 지시 한 행.
-
-*"이 존을 언제부터 자동/수동으로 돌린다"* 하나를 담는다. 컬럼·인덱스·제약을 스키마와 1:1로
-지고, 그 밖의 것은 아무것도 지지 않는다 — 취소 전이와 값 규칙은 도메인
-(`ZoneOperationMode`)이, *"지금 어느 모드인가"* 판정은 `ZoneModeService.resolve_mode` 가,
-조회 조립은 저장소 어댑터가 진다.
-
-- 도메인 `ZoneOperationMode` 와 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은
-  스키마가 바뀔 때 바뀐다 — `mode` 가 저쪽에서는 `OperationMode` 고 여기서는 `Text` 다.
-- **채번 `id` 를 둔다.** 형제 표(`zone_schedules`)와 갈리는 자리다: 저쪽은 좌표 하나에 값
-  하나뿐이라 자연키가 서지만, 이쪽은 같은 존에 같은 뜻의 행이 여러 번 쌓이고(수동 → 자동
-  → 수동) 취소가 **그 행 하나**를 지목해야 한다. 지목할 이름이 없으면 취소가 시각 술어로
-  행을 고르게 되고, 그 술어가 형제 행까지 접는다.
-- **`effective_at` 과 `created_at` 은 다른 축이라 칸이 둘이다.** 앞은 *언제부터 효력인가*
-  (판정이 읽는다), 뒤는 *언제 지시했나*(감사가 읽는다). `created_at` 은 늘 과거라 그 칸
-  하나로는 복귀 예약을 담을 수 없다.
-- **`cancelled_at IS NULL` 이 곧 "살아 있는 지시" 다** — 별도 상태 컬럼을 두지 않는다.
-  이 레포는 *예정된 것의 취소*를 전부 소프트로 한다(`WorkOrder.canceled_at` ·
-  `ControlOverride.status`).
-- FK: `ZoneOperationModeRow.zone_id → zones.id`(orm/zone.py)는 대상 테이블이 같은
-  Base.metadata 에 매핑된 뒤에야 붙는다 — 문자열 대상이라 import 순서는 무관하고,
-  배럴(orm/__init__.py)이 전 엔티티 전량 등록을 보장한다.
-- **NO ACTION 이다.** 형제 표(`zone_schedules`)의 CASCADE 와 갈리는 자리다: 시간표는 DB 에
-  맡겨도 되지만 이 표는 존 삭제 슬롯(`PostgresZoneRepository.delete`)이 **자기 트랜잭션
-  안에서 명시적으로** 정리해야 존 DELETE 가 나간다. 그 슬롯이 고른 정리 방식은 **행
-  삭제**다 — `zone_id` 가 이 표의 유일한 귀속 축이라(`store_id` 칸이 없다) 비운 행은 어느
-  매장 것인지도 말하지 못하고, 읽는 술어가 전부 `zone_id` 로 시작해 아무도 못 읽는다.
-  *"그때 사장님이 수동으로 돌렸다"* 를 사람이 읽는 자리는 창구가 `store_id` 와 함께 남기는
-  감사 이벤트(`zone_operation_mode_set`)다. 근거의 정본은 그 슬롯 docstring 이며,
-  `comfort_feedback.zone_id` 가 **해제**로 갈리는 이유도 거기 적혀 있다.
-- `actor_member_id` 에 FK 를 걸지 않는다. *누가 눌렀나* 를 남기는 스탬프 칸이고 이 칸으로
-  회원을 조인하는 질의가 아직 없다 — 이력 표(`zone_schedule_changes`)가 `members(id)` 를
-  가리키는 것과 갈리는 자리이며, 스키마 정본은 마이그레이션 `20260821_0002` 다.
-- DB CHECK 제약·인덱스를 `__table_args__` 에 미러링한다(D25 — ORM 이 스키마 진실원).
-- `relationship()` 없음 — 존+모드 조회는 명시 join 유지(레포 전역 0개).
-"""
+"""`zone_operation_modes` declarative 모델 — 존 운영 모드 지시 한 행."""
 
 from __future__ import annotations
 

@@ -1,32 +1,4 @@
-"""adapters/outbound · PostgresRepository — `NodeRepository` 포트의 Postgres 구현.
-
-노드 행을 읽고 쓴다. 업무 판정은 하지 않는다 — 규칙은 위층(usecase·도메인 서비스)이 이미
-걸었고 여기가 지는 것은 Row 와 경계 타입 사이의 변환, 그리고 한 메서드가 한 원자라는
-약속뿐이다. 질의는 전부 SQLAlchemy Core 표현식(`select`/`insert`/`update`, upsert 는
-Postgres dialect `pg_insert().on_conflict_do_update()`)이고 손으로 쓴 `text()` 는 없다.
-
-주요 협력자:
-
-- `session_factory` — container 소유의 단일 `sessionmaker`. 쓰기는 `write_tx()` 로 열어
-  정상 종료 시 커밋하고, 읽기는 `session_factory()` 를 직접 연다. **어느 헬퍼를 쓰는지가
-  곧 그 메서드의 읽기/쓰기 구분이다.**
-- `offline_threshold_seconds` — 오프라인 표시 판정의 임계. 운영 튜닝용 주입값이고,
-  기본값과 판정 규칙 자체는 도메인 `Node` 엔티티가 소유한다. 노드=센서 리포트
-  주기라 허브 임계(`hub_offline_threshold_seconds`)는 **받지 않는다** — 여기서 세우는
-  엔티티는 `Node` 뿐이다. 안 쓰는 인자를 계속 받으면 조립기가 그걸 넘기다 TypeError 로
-  터진다(`PostgresStoreRepository` 선례).
-
-이 파일에서만 참인 것:
-
-- **`HubRow`·`AirconRow` 는 읽기용으로만 쓴다** — `find_all` 의 매장 경계 조인,
-  `claim_slot` 의 경계 술어와 락 SELECT. 두 테이블에 쓰는 문장은 여기 없다(락은 쓰기가
-  아니다). ORM 테이블은 독립성 계약 노드가 아니라 저장소끼리는 여전히 서로 모른다.
-- NOTE **락 순서 `aircons → hubs → nodes` 의 정본은 `claim_slot` docstring 이다.**
-  셋을 다 잡는 자리가 거기 하나뿐이다.
-- R 슬롯은 `session_factory()` 를 직접 열어 **`UnitOfWork` 의 주변 세션에 합류하지
-  않는다.** `for_update=True` 로 잡은 락이 슬롯 밖으로 못 넘어가는 이유이며, 포트
-  `find` docstring 이 그 계약을 진다.
-"""
+"""adapters/outbound · PostgresRepository — `NodeRepository` 포트의 Postgres 구현."""
 
 from __future__ import annotations
 

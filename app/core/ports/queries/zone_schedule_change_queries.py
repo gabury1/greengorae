@@ -1,24 +1,4 @@
-"""시간표 변경 이력 조회 포트(질의 계약) — 한 매장의 이력에 존 이름·회원 이름을 붙여 낸다.
-
-정본 포트(`ports.repositories.zone_schedule_change_repository`)가 이력 엔티티를 묶음 단위로
-주고받는 자리라면, 여기는 **운영자 추적 창구가 읽는 목록**이 온다. 엔티티 목록으로는 답할 수
-없다 — 화면 한 줄이 *"홀 · 월 07:00 · 23→24℃ · 더워요 · 김사장"* 이라 존과 회원 두 표를
-얹어야 하고, 그 이름을 엔티티가 품게 만들면 이력이 다른 테이블을 알게 된다.
-
-**기존 `ZoneQueries` 에 얹지 않는다.** 그 파일이 적어 뒀다 — *"import-linter 독립성 계약이
-파일 단위"* 다. 축을 얹으면 계약 노드 하나가 존 조회와 이력 조회를 함께 뜻하게 되고, 둘 중
-하나가 남의 어댑터를 import 해도 계약이 그것을 교차로 못 본다. 파일이 갈려 있어야 그 검사가
-성립한다(형제 조회 포트 `ZoneModeQueries` 가 같은 자리·같은 근거).
-
-- 구현체는 `PostgresZoneScheduleChangeQueries`(outbound 어댑터) — 정본 구현
-  (`PostgresZoneScheduleChangeRepository`)과 **파일이 갈려 있다.** 서로 import 하지 않는다.
-- 반환 read model 은 `app.core.ports.contracts.zone` 에 있다.
-
-**경계 인자가 키워드 전용이다.** 형제 조회 포트(`ZoneQueries`)는 위치 인자를 유지하는데
-(조회 갈래 전체를 함께 옮기는 것은 별건이다), 이 포트는 `FeedbackQueries.
-list_recent_event_sources` 쪽 철자를 따른다 — 인자가 셋이고 그중 둘이 페이지를 정하는 축이라
-위치로 세면 순서가 곧 의미가 된다.
-"""
+"""시간표 변경 이력 조회 포트(질의 계약) — 한 매장의 이력에 존 이름·회원 이름을 붙여 낸다."""
 
 from datetime import datetime
 from typing import Protocol, runtime_checkable

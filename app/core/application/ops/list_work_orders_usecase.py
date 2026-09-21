@@ -1,18 +1,4 @@
-"""application · Usecase — 설치 작업서 전역 목록 조회.
-
-상태·매장 필터와 상한을 받아 요약 목록을 낸다. 판정도 가공도 없다 — 필터를 그대로 조회
-포트에 넘기고, 돌아온 투영을 채널 밖 모양으로 옮겨 담는 것이 전부다.
-
-- 반환 모양(`WorkOrderSummaryResult`)이 이 파일에 함께 사는 것은 **돌려주는 usecase 가
-  하나뿐**이기 때문이다. 둘째가 생기면 `result/` 로 뺀다.
-- HACK **`limit` 으로 자르기만 하고 "더 있다"를 안 알려준다.** 이 레포의 목록은 셋 중
-  하나인데(커서 `{items, next_cursor}` · 총계 `{items, total}` · 전량 생 `list[...]`),
-  이 슬롯만 `limit` 을 받으면서 봉투가 없다 — 50건을 받은 클라이언트는 그게 전부인지
-  잘린 것인지 모른다. 로그성으로 쌓이는 목록이라 제 모양은 커서 쪽이다.
-  **지금 두는 이유**: 프로덕션 작업서가 0행이라 잘릴 것이 없다. 감싸려면 wire 가 배열에서
-  객체로 바뀌어 대시보드 FE 두 자리(`lib/api/index.ts` 의 `BeWorkOrderSummary[]`)를 함께
-  고쳐야 한다. 한 매장 작업서가 `limit` 에 닿기 시작하면 그때 커서로 붙인다.
-"""
+"""application · Usecase — 설치 작업서 전역 목록 조회."""
 
 from datetime import date, datetime
 from typing import Optional

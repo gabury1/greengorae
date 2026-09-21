@@ -1,17 +1,4 @@
-"""common · Config — 환경에서 오는 값의 단일 진실원.
-
-`TEMPIO_*` 환경변수와 `.env` 를 기동 시 한 번 읽어 타입이 굳은 `Settings` 로 만든다. 배선
-지점(`main`·`container`)이 이 값을 어댑터에 주입하고, 코드 어디도 환경을 직접 읽지 않는다 —
-읽는 자리가 둘이 되면 어느 쪽이 실제로 쓰였는지 알 수 없다. 이 파일은 아무 레이어도 import
-하지 않는 잎 모듈이고, 도메인은 이 타입을 알지 않는다(알면 도메인 순수성이 깨진다).
-
-- 새 값은 여기 더하고 주입받는다. 곳곳에서 직접 env 를 읽으면 진실원이 둘이 된다.
-- **비밀값이 섞여 있다** — `database_url`·`jwt_secret_key`·`invite_code_hash_secret`·
-  `apple_private_key`·`supabase_anon_key`. 설정 객체를 통째로 로그·에러에 싣지 않는다.
-- 임계·창 셋(`device_offline_threshold_seconds`·`hub_offline_threshold_seconds`·
-  `dashboard_command_ack_ttl_seconds`)은 **조회 시 표시에만** 쓰인다. 바꿔도 저장된
-  행은 그대로다.
-"""
+"""common · Config — 환경에서 오는 값의 단일 진실원."""
 
 from pydantic_settings import BaseSettings
 

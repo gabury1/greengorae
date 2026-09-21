@@ -1,16 +1,4 @@
-"""application · Usecase — 사장님이 보낸 영업시간을 검증해 매장에 저장한다.
-
-형식·무결성을 재고 통과분만 정본 U 슬롯으로 쓴다.
-
-- 밟는 순서: 정규화·검증 → U 슬롯으로 저장(콜백 `Store.change_business_hours`) →
-  부재 코드 되번역 → 감사 로그 → Result 조립
-- 규칙을 맡기는 도메인 서비스: 없다. 검증이 여기 있는 것은 `stores.business_hours` 가
-  스키마 없는 JSONB 라 값 규칙을 질 값객체가 없기 때문이다(아래 FIXME 가 그 뿌리다)
-- 트랜잭션 경계: U 슬롯 안이다 — 이 유즈케이스가 따로 열지 않는다
-- 부작용: `stores.business_hours` 를 쓴다. 되돌릴 수 없다
-- NOTE 부재 코드를 되번역한다. U 슬롯은 `STORE_NOT_FOUND` 를 올리는데 이 채널의 wire
-  계약은 `MOBILE_SETTINGS_NOT_FOUND` 다 — 걷으면 응답 코드가 조용히 바뀐다.
-"""
+"""application · Usecase — 사장님이 보낸 영업시간을 검증해 매장에 저장한다."""
 
 import logging
 import re

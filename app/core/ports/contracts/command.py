@@ -1,18 +1,4 @@
-"""ports · Contract — 허브로 내보내는 명령의 발행 계약(Command·CommandEnvelope).
-
-명령 발행 포트가 받는 입력 형태를 규정한다. Command는 에어컨으로 나갈 단일 명령이고
-CommandEnvelope는 허브 단위 전송 묶음이다. build_ir_command 팩토리에 펌웨어 IR 계약
-(payload의 bool/uint 타입, temp clamp, mode/fan 매핑)을 고정해, 자동·수동 두 호출부가
-문자열 dict를 손으로 조립하지 못하게 막는다. 실제 전송·재시도·ACK 추적은 어댑터 몫이다.
-
-- payload 타입은 펌웨어와의 약속이다: power/swing은 JSON bool, mode/fan은 uint,
-  temp는 16~30 정수. 값이 바뀌면 여기와 펌웨어(protocol.h)를 동시에 고쳐야 한다.
-- IR 명령을 만들 땐 반드시 build_ir_command를 경유한다 — 직접 payload를 짜면
-  문자열 "ON"이 펌웨어에서 falsy로 읽혀 명령이 통째로 씹힌다(TG-140).
-
-NOTE **무엇이 유효한 IR 명령인지도 여기가 진다.** 목록의 정본은 아래 매핑이므로 검증도
-같은 자리에 둔다 — 자동·수동 두 호출부가 함께 덮인다.
-"""
+"""ports · Contract — 허브로 내보내는 명령의 발행 계약(Command·CommandEnvelope)."""
 
 from typing import ClassVar
 

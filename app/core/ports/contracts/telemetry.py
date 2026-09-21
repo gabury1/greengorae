@@ -1,21 +1,4 @@
-"""ports · View — 센서 시계열 조회 투영. 둘이 산다: 원측정 한 줄과 버킷 평균 한 표본.
-
-경계: `저장소·조회 → 응용`. `SensorReadingLogView` 는
-`TelemetryRepository.get_sensor_reading_logs` 가 만들고 `SensorReadingLogResult` 가 받으며,
-`ZoneReadingBucketView` 는 `ReadingSeriesQueries.find_zone_reading_buckets` 가 만들고
-`ZoneReadingSampleResult` 가 받는다. 한 파일에 두는 근거는 재료가 같은 표(`sensor_readings`)
-라서다 — 그 표에 칼럼이 하나 늘면 두 투영을 한 곳에서 함께 보게 된다.
-
-들어오는 방향(노드가 보고하는 계측)은 `sensor_report.py` 소관이다 — **같은 데이터의
-반대 방향이라 타입도 파일도 따로다.** 이쪽은 저장된 뒤 다시 읽는 모양이고, 그쪽은
-아직 저장되지 않은 수신 페이로드다.
-
-- 순수 투영이다. 검증기를 두지 않는다 — 저장된 옛 값을 그대로 받아야 한다.
-- **시각의 타입이 둘에서 갈린다.** 원측정 한 줄은 저장된 값을 그대로 되비추는 투영이라
-  이미 문자열로 직렬화된 상태로 담기고(응답 표현에 가까워서), 버킷 표본의 `at` 은 질의가
-  **계산해 낸 눈금**이라 `datetime` 그대로 든다 — 문자열로 접으면 부르는 쪽이 눈금 간격을
-  다시 파싱해야 알 수 있다.
-"""
+"""ports · View — 센서 시계열 조회 투영. 둘이 산다: 원측정 한 줄과 버킷 평균 한 표본."""
 
 from datetime import datetime
 from typing import Optional

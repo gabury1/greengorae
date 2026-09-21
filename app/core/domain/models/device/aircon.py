@@ -1,13 +1,4 @@
-"""domain · Entity — 에어컨.
-
-매장에 설치된 에어컨 유닛. 식별자로 추적되고 가동 상태가 전이하므로 엔티티다.
-
-**응답으로 곧장 나가지는 않는다 — 사이에 DTO 가 있다.** 채널이 읽는 것은
-`AirconDetailResult`(등록·수정 응답)·`AirconWithNodesResult`(상세·목록)이고, 그 조립은
-`AirconDetailResult.of()` 가 **필드를 하나씩 골라 담는다.** 그래서 여기 필드를 더해도
-응답에는 안 나간다 — 실제로 이 판이 더한 `zone_id` 가 그 자리에 없다. 반대로 여기 있는
-필드의 이름 변경·삭제는 그 `of()` 를 함께 안 고치면 즉시 터진다(격자 §2).
-"""
+"""domain · Entity — 에어컨."""
 
 from __future__ import annotations
 

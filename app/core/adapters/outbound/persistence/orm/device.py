@@ -1,21 +1,4 @@
-"""`devices`/`aircons`/`hubs`/`nodes` declarative 모델.
-
-- FK: `NodeRow.aircon_id → aircons.id`, `NodeRow.hub_id → hubs.id` 유지(AirconRow/HubRow 둘 다
-  이 파일 안에서 함께 매핑돼 같은 Base.metadata에서 즉시 해소). `AirconRow.store_id →
-  stores.id`·`HubRow.store_id → stores.id`도 D25로 ORM에 선언한다(orm/store.py가 StoreRow를
-  매핑한 뒤에야 해소되는 크로스파일 FK — 문자열 대상이라 import 순서 무관, sorted_tables
-  정렬 시점엔 배럴이 전 엔티티 등록을 보장).
-  `HubRow.mac_address`·`NodeRow.mac_address → devices.mac_address`(20260813_0001)도 같은
-  이유로 여기 산다 — **대장 `DeviceRow` 가 같은 파일에 있어 그 자리에서 해소된다.**
-- DB CHECK/부분 UNIQUE/UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이
-  스키마 진실원).
-- `relationship()` 없음 — device graph read는 raw 유지.
-
-TODO(분리) 한 파일에 네 테이블은 많다. 쪼갠다면 경계는 **물건(`devices`) ↔ 배치(`hubs`/
-`nodes`) ↔ 에어컨(`aircons`)** 이고, 옮기는 쪽이 지는 대가는 위 FK 들이 크로스파일이 되는
-것뿐이다(문자열 대상이라 import 순서는 여전히 무관하고 배럴이 전량 등록을 보장한다).
-지금 한 파일에 두는 이유는 FK 해소가 한 자리에서 끝나서다 — 쪼개는 판은 따로 잡는다.
-"""
+"""`devices`/`aircons`/`hubs`/`nodes` declarative 모델."""
 
 from __future__ import annotations
 

@@ -1,20 +1,4 @@
-"""명령 발행(outbound) 포트 정의.
-
-목적: 애플리케이션 유스케이스가 에어컨 제어 명령을 외부 메시지 브로커로 내보낼 때
-의존할 추상 계약을 제공한다. 여기엔 "어떻게" 보내는지(MQTT 토픽·QoS·재연결)는 없고
-"무엇을 할 수 있는가"만 있다.
-
-핵심 책임:
-- connect/disconnect: 브로커 세션 수명주기 계약.
-- publish_commands: CommandEnvelope 한 건을 발행하는 계약.
-- publish_hub_whitelist(`HubWhitelistPublisher`): 화이트리스트 Replace 메시지 한 건을
-  발행하는 계약.
-
-주요 협력자:
-- app.core.ports.contracts.command.CommandEnvelope — 발행 페이로드 값객체(포트 계약의 입력 타입).
-- app.core.ports.contracts.hub_whitelist.WhitelistReplaceMessage — 화이트리스트 발행 페이로드.
-- 이 ABC의 실제 구현체는 outbound 어댑터(MQTT 등)가 담당한다.
-"""
+"""명령 발행(outbound) 포트 정의."""
 
 from abc import ABC, abstractmethod
 from typing import Protocol, runtime_checkable

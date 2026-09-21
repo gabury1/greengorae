@@ -1,34 +1,4 @@
-"""application · Usecase — 모바일 홈 화면 한 장을 만든다.
-
-조회 셋(매장 스냅샷·에어컨별 리딩·절감 입력)을 모아 `MobileHomeResult` 로 낸다.
-
-- 밟는 순서: 스냅샷 조회 → 부재 승격 → 에어컨 리딩 조회 → 시각 한 번 읽기 →
-  화면 규칙 판정 넷 → 절감 조각 → Result 조립
-- 규칙을 맡기는 자리: 제어 대상은 `StoreStatus.is_controllable`, 리딩 끊김은
-  `SensorReading.judge_stale`, 절감 수치는 `SavingsEstimateService`. 여기 남은 판정
-  넷은 화면 규칙이다("지연 배너를 언제 띄우나" — 도메인이 아니다)
-- 트랜잭션 경계: 열지 않는다(읽기만)
-- NOTE 조회 셋이 각자 트랜잭션을 연다 — 한 응답 안에서 서로 다른 순간을 볼 수 있다.
-  쟀고 안 고쳤다: `InsightsQueries` 가 다른 어댑터라 세션 공유가 선행 조건이다
-- NOTE **모바일 홈 전용이다.** 다른 채널이 이걸 부르면 안 된다 — 판정에 한국어 화면
-  문구가 붙어 나온다(`"자동제어 비활성"` · `"쾌적함을 유지하며 운영 중입니다"`).
-
-- NOTE **판정 넷이 비공개라 밖에서 못 부른다. 지금은 그게 맞다.** 08 문서 D4 에서 가르는
-  안을 검토했고 **안 가르기로 했다** — 실측으로 수요가 0이다:
-  같은 판정의 사본 0 · 소비자 1(이 라우트) · 대시보드에 자동제어·쾌적 화면 없음.
-  `Helper.md` §1 이 그 자리를 막는다("여러 usecase 가 나눠 쓸 때만 뽑는다. 미리 빼면
-  쓰는 곳 없는 공유물이 된다").
-
-  **가를 조건과 모양**(생기면 그때 한다):
-    조건 — 다른 소비자가 실제로 이 판정을 필요로 할 때
-    모양 — 판정은 **도메인 서비스**로(`Helper.md` §2 가 헬퍼에 규칙을 금지한다),
-           한국어 문구는 **여기 남긴다**(화면 계약은 usecase 몫 · `Usecase.md` §2).
-           어휘 셋(`AutomationStatus`·`FreshnessStatus`·`ComfortStatus`)이 이미
-           `Literal` 로 서 있어 StrEnum 으로 올리기 좋다.
-
-  수요를 다시 재는 법 — 판정에 쓰이는 입력이 이 파일 밖에서도 읽히는지 본다:
-  `grep -rn "active_policy_exists" app/core --include=*.py`
-"""
+"""application · Usecase — 모바일 홈 화면 한 장을 만든다."""
 
 from collections.abc import Callable
 from datetime import datetime, timedelta

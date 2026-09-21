@@ -1,22 +1,4 @@
-"""common · Container — 조립된 그래프를 라우터에게 꺼내 주는 배선 표면.
-
-`container.py` 가 기동 때 만들어 둔 것을 `request.app.state.container` 에서 꺼내
-`Depends(...)` 가 받을 수 있는 모양으로 돌려준다. 여기서 객체를 만들지 않는다 — 조립은
-저쪽, 꺼내 주는 일만 이쪽이다. 그렇게 갈라야 기동 조립이 프레임워크를 모른 채로 남는다.
-provider 말고 인증 게이트(bearer 토큰 파싱·세션 해석·API 키 검증)도 여기 산다: 라우트
-선언에 걸리는 것이라 같은 `Depends` 표면을 탄다.
-
-- **fastapi 결합이 여기서 끝난다.** 프레임워크를 아는 배선은 이 파일까지고, 안쪽으로
-  새지 않는다.
-- outbound 어댑터 구현을 직접 import 하지 않는다. 구체는 컨테이너 경유로만 해석한다 —
-  여기서 또 만들면 배선이 두 벌이 된다.
-- API 키 게이트가 두 벌이고 **뜻이 다르다** — `get_api_key_verifier` 는 키 미설정 시
-  통과시키고(fail-open), `get_required_api_key_verifier` 는 거부한다(fail-closed).
-  보안이 켜져야 하는 자리에 앞엣것을 걸면 무방비로 열린다.
-
-주요 협력자: `AppContainer`(배선된 것 전부) · app.core.application 유스케이스 ·
-app.core.ports.DashboardSession(계약 타입) · `AppException`+`AuthErrorCode`(인증 실패 봉투).
-"""
+"""common · Container — 조립된 그래프를 라우터에게 꺼내 주는 배선 표면."""
 
 import hmac
 

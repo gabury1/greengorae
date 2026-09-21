@@ -1,13 +1,4 @@
-"""domain · Vo — 목표 온도 범위.
-
-자동제어가 겨눌 수 있는 온도의 아래·위를 한 쌍으로 표현한다. 정체성이 없고 두 값이 같으면
-같은 범위라 값객체다. `control_policies.min_target_temp`/`max_target_temp` 컬럼의 부분집합이라
-control 도메인에 둔다.
-
-- 불변식 셋을 생성 시점에 한 번 검증한다: 두 값이 유한할 것 · `min_c <= max_c`(역전 금지) ·
-  물리 안전 한계(`MIN/MAX_SAFE_TARGET_TEMP_C`) 안일 것. 어기면 `ValueError` 가 오른다.
-- 안전 한계 상수는 이 파일이 소유한다 — 범위 판정과 같은 자리에 있어야 둘이 갈리지 않는다.
-"""
+"""domain · Vo — 목표 온도 범위."""
 
 import math
 from pydantic import BaseModel, model_validator

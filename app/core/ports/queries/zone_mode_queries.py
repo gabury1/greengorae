@@ -1,26 +1,4 @@
-"""존 모드 조회 포트(질의 계약) — 매장의 존 전부와 그 존이 지금 도는 모드.
-
-정본 포트(`ports.repositories.zone_operation_mode_repository`)가 지시 엔티티를 하나씩
-주고받는 자리라면, 여기는 **존 N개의 현재 모드를 한 번에** 내는 조인 투영이 온다. 존마다
-*"앞선 마지막 살아 있는 지시"* 를 골라야 하므로 정본으로는 안 된다 — 존 목록을 읽고 존마다
-`find_effective` 를 부르면 N+1 이고, 그 N 은 화면이 그리는 존 수 그대로다.
-
-**기존 `ZoneQueries` 에 얹지 않는다.** 그 파일이 적어 뒀다 — *"import-linter 독립성 계약이
-파일 단위"* 다. 축을 얹으면 그 계약 노드 하나가 존 조회와 모드 조회를 함께 뜻하게 되고,
-둘 중 하나가 남의 어댑터를 import 해도 계약이 그것을 교차로 못 본다. 파일이 갈려 있어야
-그 검사가 성립한다.
-
-- 구현체는 `PostgresZoneModeQueries`(outbound 어댑터) — 정본 구현
-  (`PostgresZoneOperationModeRepository`)과 **파일이 갈려 있다.** 서로 import 하지 않는다
-  (`PostgresZoneQueries` ↔ `PostgresZoneRepository` 가 같은 자리·같은 근거).
-- 반환 read model 은 `app.core.ports.contracts.zone` 에 있다.
-
-**경계 인자가 키워드 전용이다.** 형제 조회 포트(`ZoneQueries`)는 위치 인자를 유지하는데
-(그 파일 docstring 의 "경계 인자가 위치 인자다" 절 — 조회 갈래 전체를 함께 옮기는 것은
-별건이다), 이 포트는 `FeedbackQueries.list_recent_event_sources` 쪽 철자를 따른다. 인자가
-둘이고 **둘 다 조회 결과를 바꾸는 축**이라(`now` 가 판정 시각이다) 위치로 세면 순서가 곧
-의미가 되고, 그 둘을 바꿔 부르는 것이 문법적으로 가능해진다.
-"""
+"""존 모드 조회 포트(질의 계약) — 매장의 존 전부와 그 존이 지금 도는 모드."""
 
 from datetime import datetime
 from typing import Protocol, runtime_checkable

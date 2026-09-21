@@ -1,22 +1,4 @@
-"""common · Exception — zone 도메인(매장 안의 공간) 실패의 에러코드 카탈로그.
-
-존의 존재·이름 유일성·에어컨 배정·시간표 값·모드 예약처럼 zone 도메인이 소유하는 업무
-규칙의 실패를 (HTTPStatus, 한국어 메시지) 쌍으로 모은다. 파일명이 채널(`dashboard`)이 아니라
-도메인을 따르는 것은 R4 다 — 같은 존 업무면 어느 채널이 불러도 같은 실패가 난다.
-
-- 매장 존재 판정(`STORE_NOT_FOUND`)은 여기 없다. 존만의 실패가 아니라 여러 호출자가
-  공유하므로 `store_error_code.StoreErrorCode` 하나로 모여 있다(`DeviceErrorCode` 와 같은
-  자리·같은 근거).
-- **이 카탈로그가 서기 전까지 존 갈래는 부재를 값으로 말했다.** 저장소 포트
-  (`ports/repositories/zone_repository.py`)가 `None`/`False` 를 돌려주고 아무도 번역하지
-  않았는데, 그건 존 전용 어휘가 없어서였다 — 남의 도메인 코드를 빌리면 응답 `code` 에
-  매장·장비 어휘가 실려 나간다(`error_handler.py` 가 enum 멤버 이름을 그대로 싣는다).
-  이제 그 번역은 **창구(유즈케이스)** 가 진다. 포트는 여전히 값으로 말한다 — 어느 쪽이
-  번역을 지는지의 근거는 `application/zone/get_zone_detail_usecase.py` 모듈 docstring.
-- `ZONE_NAME_TAKEN` 은 저장 제약 `uq_zones_store_id_name`(`lower(name)` · `ACTIVE` 만)과
-  짝이다. 제약의 술어를 손대면 그것을 선판정하는 `ZoneService.is_name_taken` 도 함께 봐야
-  한다 — 둘이 갈리면 "여기선 되는데 저장이 거부" 가 원인 없는 실패로 보인다.
-"""
+"""common · Exception — zone 도메인(매장 안의 공간) 실패의 에러코드 카탈로그."""
 
 from http import HTTPStatus
 

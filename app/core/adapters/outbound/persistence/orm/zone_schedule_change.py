@@ -1,36 +1,4 @@
-"""`zone_schedule_changes` declarative 모델 — 시간표 전환점이 바뀐 이력 한 행.
-
-*"이 좌표의 값이 언제 무엇에서 무엇으로 왜 바뀌었나"* 하나를 담는다. 컬럼·인덱스·제약을
-스키마와 1:1로 지고, 그 밖의 것은 아무것도 지지 않는다 — 값 규칙은 도메인
-(`ZoneScheduleChange`)이, 확장할 수 있나 없나 판정은 확장 창구가, 조회 조립은 저장소·
-조회 어댑터가 진다.
-
-- 도메인 `ZoneScheduleChange` 와 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은
-  스키마가 바뀔 때 바뀐다 — `kind`·`cause` 가 저쪽에서는 enum 이고 여기서는 `Text` 다.
-- **좌표가 FK 가 아니라 값 복사다.** `iso_weekday`·`at` 은 `zone_schedules` 를 가리키는
-  참조가 아니라 그 시점 좌표를 그대로 베낀 값이다 — 전환점은 하드 삭제되고 좌표째 옮겨
-  다녀서, 참조로 걸면 지운 전환점의 이력이 함께 사라지거나 그 삭제 자체가 막힌다.
-  `WorkOrderDeviceRow` 가 같은 스냅샷 패턴이다. 스키마 정본은 `20260821_0003`.
-- **채번 `id` 를 둔다.** 형제 표(`zone_schedules`)와 갈리는 자리다: 같은 좌표가 여러 번
-  바뀌므로(23 → 24 → 23) 좌표로는 행 하나를 못 고르고, 추적 목록의 커서가 같은 시각
-  행들을 가를 동점 키로 이 칸을 쓴다.
-- **`group_id` 에 FK 가 없다.** 가리키는 표가 없어서다 — 묶음은 별도 실체가 아니라 *같은
-  값을 든 형제 행들* 이고, 묶음 표를 세우면 행 하나짜리 묶음마다 빈 부모가 하나씩 는다.
-- FK: `store_id → stores.id`(CASCADE) · `zone_id → zones.id`(NO ACTION) ·
-  `actor_member_id → members.id`(NO ACTION). 대상 테이블들이 같은 Base.metadata 에 매핑된
-  뒤에야 붙는다 — 문자열 대상이라 import 순서는 무관하고, 배럴(orm/__init__.py)이 전
-  엔티티 전량 등록을 보장한다.
-- **`actor_member_id` 에 FK 가 있다** — 형제 표(`zone_operation_mode.py`)와 갈리는
-  자리다. 그쪽은 *누가 눌렀나* 를 남기는 스탬프 칸이라 조인하는 질의가 없지만, 이 표는
-  추적 창구가 이 칸으로 `members` 를 조인해 **이름을 함께 낸다.** 조인하는 칸에 FK 가
-  없으면 없는 회원을 가리키는 값이 저장돼 그 조인이 조용히 빈 이름을 낸다.
-- **`before_c`·`after_c` 에 범위 CHECK 가 없다.** `ZoneScheduleRow.setpoint_c` 와 갈리는
-  자리다 — 안전 범위(18~30)가 나중에 좁아지면 범위 밖 옛 값을 든 이력이 통째로 못 읽히게
-  되고, 그때 잃는 것은 되돌릴 값 그 자체다. 도메인 엔티티도 같은 근거로 그 두 칸에만
-  범위를 안 건다.
-- DB CHECK 제약·인덱스를 `__table_args__` 에 미러링한다(D25 — ORM 이 스키마 진실원).
-- `relationship()` 없음 — 이력+존+회원 조회는 명시 join 유지(레포 전역 0개).
-"""
+"""`zone_schedule_changes` declarative 모델 — 시간표 전환점이 바뀐 이력 한 행."""
 
 from __future__ import annotations
 

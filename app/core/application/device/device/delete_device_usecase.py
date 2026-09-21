@@ -1,15 +1,4 @@
-"""application · Usecase — 관리자가 잘못 올린 대장 한 줄을 지운다.
-
-**폐기(`retire`)와 다르다.** 폐기는 *"있었던 물건이 수명을 다했다"* 라 이력이 남아야 하고
-되돌릴 수 있어야 하지만, 삭제는 *"애초에 잘못 적었다"* 라 남을 이력이 없다. 특히 MAC 은
-PK 라 고칠 수 없으므로, **오타 등록을 회수하는 유일한 길이 이 창구다** — 오타 기기는
-announce 가 실제 MAC 으로 오기 때문에 언제나 미배치라 이 삭제가 막히지 않는다.
-
-- 밟는 순서: 대상 확인(404) → 배치 줄 확인(409) → 삭제 → 감사.
-- 규칙을 맡기는 협력자: `DeviceQueries.find_device_placement`(배치 판정) ·
-  `DeviceRepository`(정본 R·D).
-- 트랜잭션을 열지 않는다 — 쓰기가 `DeviceRepository.delete` 호출 하나다.
-"""
+"""application · Usecase — 관리자가 잘못 올린 대장 한 줄을 지운다."""
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.device.placement_conflict import ensure_not_deployed

@@ -1,18 +1,4 @@
-"""MAC 주소 정규화 유틸.
-
-목적: 서로 다른 MAC 표기 사이의 무손실 변환을 한곳에 모아, 식별자 형식 불일치가
-코드 곳곳에 번지지 않게 한다.
-핵심책임:
-  - canonical_mac: 외부/펌웨어에서 들어온 잡다한 표기 → 서버 canonical('AA:..:FF')
-  - topic_hub_id: canonical → 펌웨어 MQTT 토픽용 hub_id('aabbccddeeff')
-협력자: 순수 표준 re만 사용(외부 I/O·포트·도메인 의존 없음). 아래 펌웨어 계약이 근거.
-
-실펌웨어 MQTT 계약 근거:
-  - hub_id.cpp: hub_id = MAC 콜론 제거 + 소문자  "aabbccddeeff"  → 토픽 tempio/aabbccddeeff/report
-  - ble_data.cpp: node_id = BLE MAC 소문자 + 콜론  "aa:bb:cc:dd:ee:ff"
-
-서버 내부·DB에서는 canonical 형식(대문자 + 콜론 "AA:BB:CC:DD:EE:FF")을 사용한다.
-"""
+"""MAC 주소 정규화 유틸."""
 
 import re
 

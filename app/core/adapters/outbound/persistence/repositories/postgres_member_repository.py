@@ -1,27 +1,4 @@
-"""MemberRepository 포트의 Postgres 어댑터 — 회원 한 사람.
-
-`MemberRepository` 계약의 유일한 구현이다 — `members` 행을 엔티티로 되살리고 되쓰는 방법은
-이 파일 하나뿐이다. 업무 판정은 하지 않는다: 무엇이 옳은지는 엔티티가, 여러 행에 걸친 규칙은
-`_ensure_save_invariants` 가 같은 트랜잭션에서 검사하고, 나머지는 행↔엔티티 변환과 왕복이다.
-
-주요 협력자
-  · `session_factory` — container 소유의 단일 `sessionmaker`.
-  · `membership_rules_service` — "마지막 owner" 판정의 정본. 조회는 아래 헬퍼가, 판정은 이
-    서비스가 진다. 이 저장소가 인스턴스를 쥐고 헬퍼에 넘긴다(헬퍼는 상태를 안 쥔다).
-  · `MemberRow` — `members` 저장 매핑. 이 파일 밖으로 나가지 않는다.
-  · `membership_helpers` — 소속 조회·"마지막 owner" 방어. 멤버십 SQL 을 복제하지 않으려고
-    같은 트랜잭션(session) 안에서 그쪽 함수를 쓴다. 저장소끼리는 서로 모른다(독립성 계약).
-
-메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기는 `write_tx()`, 읽기는
-`read_tx()`/`session_factory()` 를 연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기
-구분이다(`read_tx` 는 커밋하지 않는다). R 슬롯 `find` 만 `read_tx()` 인 이유는 그 슬롯
-docstring 에 있다 — `UnitOfWork` 블록 안에서 불리는 유일한 읽기라 커넥션을 두 번째로 잡지
-않아야 한다.
-
-이메일 중복은 `AppException(MemberErrorCode.*)` 를 이 저장소가 직접 던진다(전용 도메인
-예외 타입을 거치지 않는다) — member 도메인이 소유하는 실패라 저장소가 직접 실어도 무방하다.
-HTTP 로의 번역은 어댑터 경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
-"""
+"""MemberRepository 포트의 Postgres 어댑터 — 회원 한 사람."""
 
 from typing import Callable, Optional
 from uuid import UUID

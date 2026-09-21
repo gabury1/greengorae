@@ -1,13 +1,4 @@
-"""인증/세션 HTTP 인바운드 어댑터 (/auth/*).
-
-목적: 소셜 로그인·개발용 토큰 발급·매장 조인·토큰 리프레시·로그아웃·세션 조회를
-HTTP 요청으로 받아 해당 유스케이스 호출로 번역한다.
-핵심 책임: 라우팅·요청 파싱만 담당한다. 유스케이스가 낸 SessionIssuedResult·
-StoreJoinRequiredResult 같은 타입 결과를 응답 페이로드 모양으로 선언해 통과시키며,
-업무 판정은 하나도 지지 않는다.
-주요 협력자: app.core.application 의 인증 유스케이스, inbound DTO
-(dto.auth_request/dto.auth_response), app.common.dependencies 의 DI 팩토리.
-"""
+"""인증/세션 HTTP 인바운드 어댑터 (/auth/*)."""
 
 from fastapi import APIRouter, Depends
 

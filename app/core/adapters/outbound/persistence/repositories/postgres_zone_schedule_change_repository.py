@@ -1,44 +1,4 @@
-"""`ZoneScheduleChangeRepository` 포트의 Postgres 구현.
-
-바뀐 전환점 한 묶음을 남기고, 묶음 하나와 쿨다운이 볼 시각 하나를 찾아 읽는다. 업무 판정은
-지지 않는다 — 좌표·
-어휘 규칙은 엔티티가, *"이 묶음을 아직 확장할 수 있나"* 는 확장 창구가 이미 말했고, 여기는
-행과 엔티티 사이를 오가며 문장을 발행할 뿐이다.
-
-- **raw `text()` 가 없다.** 조회도 쓰기도 `orm/*` 매핑(`__table__`)에 SQLAlchemy Core
-  표현식을 얹어 짠다.
-- **`zones` 도 `members` 도 안 읽는다.** 이 파일이 아는 표는 `zone_schedule_changes` 하나다
-  — 이름을 얹는 조인은 조회 갈래(`PostgresZoneScheduleChangeQueries`)의 일이고, 정본은
-  엔티티를 주고받는 자리라 이름을 실을 칸이 없다.
-- **에러 번역이 없다.** 부재는 예외가 아니라 빈 목록이고 `IntegrityError` 는 무번역으로
-  나간다. 번역을 지는 자리를 한 층 위(유즈케이스)로 골랐기 때문이며, 근거의 정본은 포트
-  docstring 이다.
-
-## 다건 INSERT — 묶음이 한 문장이다
-
-같은 `group_id` 를 든 행들이 목록 하나로 와서 문장 하나로 저장된다. 행마다 INSERT 를 돌면
-확장 한 번이 여러 번의 왕복이 되고, 중간에 터졌을 때 **묶음이 반쯤 남는다** — 그때
-추적 화면이 그 저장을 반쪽만 그린다. 이 레포에서 다건 `.values([…])`
-를 쓰는 자리가 여기라, 발행 문장을 계약 테스트가 문자열로 못박는다
-(`tests/unit/test_zone_schedule_change_repository_contract.py`).
-
-## 락을 잡지 않는다 — 이 표에는 잡을 것이 없다
-
-형제 저장소 둘(`postgres_zone_schedule_repository` · `postgres_zone_operation_mode_repository`)
-은 `zones` 를 먼저 잠근다. 여기는 안 잡는다: 그쪽 락은 *"같은 존을 동시에 고치는 둘"* 을
-줄 세우는 장치인데, 이 표는 **저장되기만 하고 안 바뀌는 행**이라 줄 세울 경합이 없다. 이력을
-남기는 호출은 시간표를 고치는 트랜잭션 안에서 일어나고(그 트랜잭션이 이미 존을 잠갔다),
-`write_tx` 가 **주변 트랜잭션에 합류**하므로 이 슬롯의 INSERT 도 그 락 안에서 난다.
-
-NOTE 그래서 **락 순서 사슬이 늘지 않는다.** `zones → …` 사슬(정본은
-`postgres_zone_repository` 모듈 docstring)에 이 표가 새 잎으로 붙는 것은 합류한 트랜잭션
-쪽이고, 이 파일이 스스로 여는 순서는 없다. 여기서 `zones` 를 따로 잠그기 시작하면 같은
-사슬을 두 파일이 각자 그리게 된다.
-
-주요 협력자:
-- `session_factory` — container 소유의 단일 `sessionmaker`. 저장소가 자기 세션을 만들지
-  않는다(엔진 주입이 아닌 것은 형제 저장소들과 동형).
-"""
+"""`ZoneScheduleChangeRepository` 포트의 Postgres 구현."""
 
 from __future__ import annotations
 

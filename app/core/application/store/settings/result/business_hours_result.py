@@ -1,12 +1,4 @@
-"""application · Result — 사장님이 보는 영업시간.
-
-`GetStoreSettingsUsecase`(조회)가 설정 봉투에 품어 내고, `UpdateStoreBusinessHoursUsecase`
-(저장)가 저장 결과 봉투에 품어 낸다. 돌려주는 usecase 가 둘이라 `result/` 에 산다.
-
-조회 투영 `BusinessHoursView` 에서 옮겨 담는다 — 투영을 통째로 품지 않는다. 저장 쪽은
-자기가 정규화해 만든 dict 에서 담는다(그 경로는 아직 dict 를 거친다 — `stores.business_hours`
-가 스키마 없는 JSONB 라, 쓰기 정규화의 정본이 유즈케이스 안에 있다).
-"""
+"""application · Result — 사장님이 보는 영업시간."""
 
 from typing import Any, Optional
 

@@ -1,26 +1,4 @@
-"""PostgresDeviceCommandRepository — DeviceCommandRepository 포트의 Postgres 구현.
-
-device_commands 갱신·조회와 대시보드 수동 제어(레코드 생성→ACK/실패 마킹) 흐름만
-진다. 업무 판정은 하지 않는다 — 규칙은 usecase가 이미 적용한 뒤 이 저장소를
-부르므로, 여기서는 변환과 왕복만 한다. 수동 제어 대상 조회 투영은 여기 없다 —
-postgres_device_command_queries.py 소관이며 그쪽과는 파일 단위로 남남이다
-(import-linter 독립성 계약).
-
-- 질의는 SQLAlchemy Core `select()`/`insert()`/`update()` 표현식(ORM 엔티티
-  `__table__`)으로 짠다 — 손으로 쓴 질의문 없음.
-- Row 매핑은 postgres_telemetry_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
-  (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
-- 명령 INSERT 전에 대상을 재조회하지 않는다. 엔티티가 들고 온 node_id·hub_id 를 그대로
-  넣고, 낡은 값이면 FK 제약이 걸려 도메인 예외가 된다 — 잘못된 대상으로의 조용한
-  재라우팅 대신 시끄러운 거절이다.
-
-주요 협력자:
-  · session_factory — 주입받은 세션 공급자. 쓰기 슬롯은 write_tx 로 주변 UnitOfWork 에
-    합류하고, 읽기 슬롯은 자기 세션을 연다.
-  · command_ack_ttl_seconds — create 가 expires_at = now() + TTL 로 쓸 때의 폭. 그 now()
-    는 **DB 시계**다(clock 규약 §6): 만료 판정의 비교 상대가 DB 시계라 발행도 같은
-    시계로 찍는다.
-"""
+"""PostgresDeviceCommandRepository — DeviceCommandRepository 포트의 Postgres 구현."""
 
 from __future__ import annotations
 

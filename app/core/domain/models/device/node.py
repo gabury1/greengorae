@@ -1,15 +1,4 @@
-"""domain · Entity — 노드.
-
-센서/액추에이터 단위. 특정 에어컨·허브에 매여 존별 온도 제어의 말단이 된다.
-식별자로 추적되고 연결 상태·에어컨 귀속이 전이하므로 엔티티다.
-
-**에어컨 하나에 살아있는 노드는 타입별 하나다** — `uq_nodes_active_aircon_type`
-(부분 UNIQUE). 여러 행에 걸치고 경쟁 조건이라 DB 가 진다. 그 위반을 앱이 서술하지 않으면
-500 으로 새어 나가므로, 저장소가 `AIRCON_NODE_SLOT_TAKEN` 으로 번역한다(격자 G-2).
-
-**DTO 없이 응답으로 나간다** — `setpoint_offset`·`install_note` 같은 내부 필드까지
-함께. 필드를 더하는 것은 안전하지만 이름 변경·삭제는 API 파괴다(격자 §2).
-"""
+"""domain · Entity — 노드."""
 
 from __future__ import annotations
 

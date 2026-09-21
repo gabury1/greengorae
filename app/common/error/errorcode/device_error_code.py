@@ -1,18 +1,4 @@
-"""common · Exception — device 도메인(허브·노드·에어컨·장치명령) 실패의 에러코드 카탈로그.
-
-허브/노드/에어컨의 존재·페어링·이름 유일성·제어 대상 가용성처럼 device 도메인이 소유하는
-업무 규칙의 실패를 (HTTPStatus, 한국어 메시지) 쌍으로 모은다. 어느 채널이 호출했는지와
-무관하다 — 같은 device 업무면 같은 실패가 난다. HTTP 로의 실제 번역은 인바운드 어댑터의
-예외 핸들러 몫이다.
-
-- 매장 존재 판정(`STORE_NOT_FOUND`)은 여기 없다. device 만의 실패가 아니라 여러
-  application/domain 호출자가 공유하므로 `store_error_code.StoreErrorCode` 하나로 모았다.
-- NOTE **`DASHBOARD_` 접두가 붙은 이름이 남아 있다.** 이름이 곧 응답 `code` 값이라
-  (`error_handler.py` 가 enum 멤버 이름을 그대로 싣는다) 접두를 떼는 것은 API 계약
-  변경이고, 이 카탈로그가 그 멤버를 소유하는 것과는 별개 판단이다.
-- 상당수 멤버가 DB 제약과 짝이다(`ck_device_commands_*`·`uq_nodes_active_aircon_type`).
-  제약을 손대면 그 코드를 내는 자리도 함께 봐야 한다.
-"""
+"""common · Exception — device 도메인(허브·노드·에어컨·장치명령) 실패의 에러코드 카탈로그."""
 
 from http import HTTPStatus
 

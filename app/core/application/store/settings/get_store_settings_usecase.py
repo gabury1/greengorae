@@ -1,13 +1,4 @@
-"""application · Usecase — 사장님 설정 화면(온도범위·영업시간)을 한 번에 답한다.
-
-조회 투영을 `StoreSettingsResult` 로 옮겨 담는다.
-
-- 밟는 순서: `StoreQueries.get_settings` 조회 → 부재 승격 → Result 조립
-- 규칙을 맡기는 도메인 서비스: 없다(판정이 부재 승격 하나뿐이다)
-- 트랜잭션 경계: 열지 않는다(읽기 한 번)
-- NOTE 요일 일곱을 채우는 정규화가 `BusinessHoursResult.of` 에서 일어난다. 저장값에
-  요일이 하나만 있어도 응답은 일곱이다 — 그 보장이 없으면 화면이 요일을 잃는다.
-"""
+"""application · Usecase — 사장님 설정 화면(온도범위·영업시간)을 한 번에 답한다."""
 
 from typing import Optional
 

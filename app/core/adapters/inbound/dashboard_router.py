@@ -1,13 +1,4 @@
-"""대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*).
-
-목적: 관리자 콘솔이 쓰는 회원·매장·존·에어컨·허브·노드·설치작업·스케줄·제어 상태
-API 를 받아 해당 유스케이스 호출로 번역한다.
-핵심 책임: 라우팅·요청 파싱·경로 파라미터 형식 검증만 담당한다. 유스케이스가
-낸 Result 를 응답 모양으로 선언해 통과시키며, 업무 판정은 하나도 지지 않는다.
-주요 협력자: app.core.application 의 대시보드 유스케이스 전반, inbound DTO
-(dto.dashboard_request/dto.dashboard_response), app.common.dependencies 의
-DI 팩토리, DashboardSession(관리자 인가).
-"""
+"""대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*)."""
 
 from typing import Literal, Optional
 from uuid import UUID

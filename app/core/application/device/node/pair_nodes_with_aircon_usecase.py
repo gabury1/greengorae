@@ -1,16 +1,4 @@
-"""application · Usecase — 노드 여러 개를 한 에어컨의 슬롯에 붙인다.
-
-대시보드가 고른 노드들을 한 에어컨에 배정하고, 붙인 것마다 누가 붙였는지 남긴다.
-
-- 배치 규칙을 `PairingService.validate_batch` 로 먼저 거르고, 노드마다 검증 → 배정 →
-  감사를 돌린다.
-- 규칙을 짓지 않는다. 배치 규칙(빈 요청 거부·같은 타입 중복 거부)은 `PairingService`,
-  개별 검증·배정은 `NodeService` 가 쥔다.
-- 트랜잭션을 열지 않는다. 노드마다 `NodeService.pair`(원자 `claim_slot`) 한 호출에 맡긴다.
-- `clock` 은 도메인으로 내려가지만 `nodes.updated_at` 에는 닿지 않는다 — 그 컬럼은
-  리포트 경로(`announce`)와 같은 DB 시계를 유지한다
-  (`ports/repositories/node_repository.py` 의 `claim_slot`·`update` docstring).
-"""
+"""application · Usecase — 노드 여러 개를 한 에어컨의 슬롯에 붙인다."""
 
 from datetime import datetime
 from typing import Callable

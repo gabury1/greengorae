@@ -1,23 +1,4 @@
-"""domain · Vo — 매장 스케줄(언제·몇 도로 운영하나).
-
-매장 에어컨 제어가 참조하는 운영 일정을 표현한다. 정체성이 없고 값이 같으면 같은 것이라
-값객체다 — 바꾸려면 새로 만들어 통째로 교체한다(`Store.change_schedule`). 각 모델이
-자기 층의 불변식을 pydantic `model_validator` 로 생성 시점에 한 번 강제하고, 이 타입을
-들고 있다는 사실이 곧 유효하다는 증명이 된다.
-
-- 층이 진다. **자식은 자기 안의 규칙만, 부모는 자식들 *사이*의 관계 규칙을 진다** —
-  `OperatingHourGroup`/`PeakPeriod` 는 자기 구간의 포맷·역전을, `OperatingSchedule`/
-  `TemperatureSchedule` 은 구간 겹침과 특정일 날짜 중복을 본다. 자식은 형제를 못 본다.
-- **저장 쪽에 겹이 없다.** 이 트리는 `stores.schedule` JSONB 에 통째로 들어가는데 JSONB
-  내부는 CHECK 로 못 걸고, `stores` 의 CHECK 는 status·floor_area_m2·aircon_count
-  셋뿐이다(2026-07-22 `pg_constraint` 실조회). 규칙을 여기서 늦추면 막는 곳이 없다.
-- 일곱 모델을 한 파일에 둔다 — 한 합성 트리(StoreSchedule → OperatingSchedule/
-  TemperatureSchedule → OperatingHourGroup/SpecialDay/PeakPeriod)라, 쪼개면 "부모가
-  자식들 사이 겹침을 검사"하는 구조가 흩어진다.
-- 이 파일은 포트도 어댑터도 모른다. 로드·저장하는 아웃바운드 어댑터와 조회·저장 창구
-  둘(`GetStoreScheduleUsecase`·`SaveStoreScheduleUsecase`)이 바깥에서 이쪽을 import 한다.
-  값을 조합해 "지금 시점의 목표온도"를 내던 도메인 서비스는 2026-08-25 에 걷혔다.
-"""
+"""domain · Vo — 매장 스케줄(언제·몇 도로 운영하나)."""
 
 from collections import Counter, defaultdict
 from datetime import date as date_type

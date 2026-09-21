@@ -1,20 +1,4 @@
-"""application · Usecase — 제출된 refresh 토큰을 회전해 새 세션 토큰쌍을 낸다.
-
-이 파일이 지는 것은 **어느 실패에 무엇을 던지고 무엇을 남기나**의 순서다. 발급도 저장도
-여기 없다 — 회전 자체는 발급 서비스가, 폐기와 삽입을 한 덩어리로 묶는 일은 저장소가 진다.
-
-- 검증 → 대조 → 폐기·만료 갈래 → 소속 조회 → 회전 위임.
-- 판정은 짓지 않는다. 위조 대조는 `RefreshToken.matches`, 폐기·만료는 그 엔티티의 술어,
-  세션 허용은 `SessionTokenService` 가 부르는 게이트가 진다.
-- 트랜잭션을 열지 않는다. 폐기+삽입은 저장 불변식이라 `RefreshTokenRepository.rotate_active` 가 진다.
-- NOTE **폐기와 만료를 `is_usable(now)` 하나로 접지 마라.** 폐기는 탈취 정황이라 security
-  로그를 남기고 `AUTH_REFRESH_TOKEN_REVOKED` 를, 만료는 그냥 `AUTH_TOKEN_EXPIRED` 를 준다.
-  접으면 재사용 탐지 로그가 사라진다.
-- NOTE **사전 검사는 저장소의 거절과 두 벌이 아니다.** 여기 `is_revoked()` 는 순차 재사용을
-  잡아 **로그를 남기려고** 있고, 저장소의 `revoke_for_rotation` 은 동시 경쟁을 잡는다.
-  둘의 사정거리가 다르다 — 앞의 것만 있으면 경쟁에서 새고, 뒤의 것만 있으면 탈취가 로그에
-  안 남는다.
-"""
+"""application · Usecase — 제출된 refresh 토큰을 회전해 새 세션 토큰쌍을 낸다."""
 
 import logging
 from datetime import datetime

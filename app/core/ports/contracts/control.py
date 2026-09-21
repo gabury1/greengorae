@@ -1,11 +1,4 @@
-"""ports · View — 제어 화면이 읽는 조회 투영.
-
-경계: `저장소 → 응용`. 두 엔티티에서 한 필드씩 뽑아 붙이므로 `Aircon` 리스트로도
-`SensorReading` 리스트로도 답할 수 없는 모양이다.
-
-  AirconTemperatureView    에어컨별 최신 온도 — 제어 화면이 읽는다
-  ManualControlTargetView  수동제어 한 건을 쏘는 데 필요한 식별자 묶음
-"""
+"""ports · View — 제어 화면이 읽는 조회 투영."""
 
 from datetime import datetime
 from typing import Optional

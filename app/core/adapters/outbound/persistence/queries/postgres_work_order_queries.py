@@ -1,18 +1,4 @@
-"""adapters/outbound · PostgresRepository — `WorkOrderQueries` 의 Postgres 구현.
-
-작업서 본체만으로는 답할 수 없는 투영 — 매장명 조인, 장치 목록 조인, 장치 수 집계 —
-만 SQLAlchemy Core 문장으로 조립해 올린다(손으로 쓴 질의문을 쓰지 않는다). 쓰기는 없다.
-
-**업무 판정을 하지 않는다.** 필터 값도 상태 어휘도 위에서 정해져 내려오고, 여기는 그것을
-술어로 옮겨 걸고 행을 View 로 옮겨 담는 일만 한다.
-
-핵심 책임:
-- 목록: 상관 서브쿼리로 작업서별 장치 수를 세고 매장명을 조인해 요약(Summary)으로
-- 상세: 장치 스냅샷(mac/name) + 라이브 상태(live_status/node_type) 조인
-
-주요 협력자: 조회 투영(View — WorkOrderDetailView/SummaryView), 공유 투영 조립
-(work_order_projections.py), 외부 인프라(SQLAlchemy sessionmaker).
-"""
+"""adapters/outbound · PostgresRepository — `WorkOrderQueries` 의 Postgres 구현."""
 
 from typing import Optional
 from uuid import UUID

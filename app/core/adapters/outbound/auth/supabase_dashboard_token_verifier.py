@@ -1,5 +1,4 @@
-"""Supabase Auth(/auth/v1/user)와 JWT 클레임 검증으로 대시보드 access_token을 확인해
-DashboardTokenClaims로 번역하는 outbound 어댑터."""
+"""adapters · ExternalAdapter — Supabase Auth 와 JWT 클레임으로 대시보드 access_token 을 확인해 DashboardTokenClaims 로 번역한다."""
 
 from __future__ import annotations
 

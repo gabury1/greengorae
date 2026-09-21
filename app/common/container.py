@@ -1,23 +1,4 @@
-"""common · Container — 프로세스 기동 시 앱 객체 그래프를 한 번 조립하는 루트.
-
-구체 어댑터·도메인 서비스·유스케이스를 생성해 서로에게 주입하고, 결과를 불변
-`AppContainer` 로 넘긴다. MQTT 인바운드 콜백을 도메인 서비스 핸들러에 잇는 것도 여기다.
-라우터·구독자는 이미 배선된 것만 꺼내 쓰고 어떻게 조립됐는지는 묻지 않는다. 업무 판정은
-지지 않는다 — 무엇을 무엇에 꽂는가만 안다.
-
-- **구체는 여기서만 안다.** 받는 쪽은 포트 타입으로 선언되고(`store_repo` 는
-  `StoreRepository` 자리에 `PostgresStoreRepository` 를 받는다), 그 자리에 무엇이 꽂혔는지는
-  이 파일만 안다. 이것이 전 레이어를 import 해도 되는 근거다.
-- **DB 엔진은 프로세스당 하나다.** 이 파일이 만들어 소유하고 `AppContainer.engine` 으로
-  노출하며, `PostgresSchemaReadiness` 를 비롯한 모든 저장소가 엔진(또는 그 위의
-  sessionmaker)을 주입받아 재사용한다. lifespan 이 종료할 때 그 필드로 `dispose()` 해
-  커넥션 풀을 회수한다 — 소유는 만들 뿐 아니라 들고 있어야 성립한다.
-- 초대코드 해싱 시크릿처럼 **여러 자리가 같은 값을 받아야 하는 설정**이 있다. 갈리면
-  무증상으로 어긋나므로 배선을 한 곳에 모아 둔다.
-
-주요 협력자: app.core.adapters(구체 구현) · app.core.application(유스케이스) ·
-app.core.domain.services(도메인 서비스) · app.core.ports(계약 타입) · `Settings`.
-"""
+"""common · Container — 프로세스 기동 시 앱 객체 그래프를 한 번 조립하는 루트."""
 
 import logging
 from dataclasses import dataclass

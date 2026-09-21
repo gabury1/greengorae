@@ -1,15 +1,4 @@
-"""ports · View — 설치 작업서(work order) 조회 투영.
-
-작업서 본체와 목록·상세 뷰, 작업서에 배정된 장치 1건을 규정한다. outbound 어댑터가
-채워 반환하고 application usecase가 읽어 Result로 옮겨 담는다. 상태 문자열을 담기만
-할 뿐 상태전이를 판정하지 않으며, 전이 값 WorkOrderStatus(StrEnum)는
-domain.models.ops.enums.work_order_status에 있다.
-
-- 장치 뷰는 스냅샷과 라이브가 섞인다: mac_address/name은 배정 시점 스냅샷이라 장치가
-  삭제돼도 남고, node_type/device_status는 조회 시 라이브 조인이라 삭제되면 None이다.
-- NOTE `WorkOrderCloseResultView` 는 여기 없다 — 저장소가 채우는 투영이 아니라 usecase가
-  조립하는 응답 본문이라 `application/ops/result/work_order_close_result.py` 에 있다.
-"""
+"""ports · View — 설치 작업서(work order) 조회 투영."""
 
 from datetime import date, datetime
 from typing import Literal, Optional

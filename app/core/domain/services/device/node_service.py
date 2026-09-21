@@ -1,28 +1,4 @@
-"""domain · Service — 어느 노드를 어느 에어컨에 붙여도 되는가, 그리고 무엇을 떼는가.
-
-센서·제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 자리다. 판정에 노드·에어컨·허브
-**세 엔티티**가 함께 필요해서(노드→에어컨 역참조로 매장을 알아내고, 그 매장으로 허브를 다시
-조회해 경계를 친다) 어느 하나에 담기지 않는다. 순수 판정 규칙 자체는 `PairingService` 가
-소유하고, 여기서는 조회(I/O)와 그 조회↔판정의 **순서**를 진다.
-
-- validate_for_pairing: 노드 존재 → 타입 일치 → 에어컨 존재 → 같은 매장 소속 → 중복 페어링.
-  순서가 계약이다 — 앞 단계를 통과해야 다음 조회가 성립한다.
-- pair / unpair: 노드-에어컨 매핑을 포트 경유로 바꾼다. 최종 판정은 잠근 행 위에서 다시
-  걸린다(각 메서드 본문 참조). **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은
-  세션을 모른다(응용의 `node_audit` 이 진다).
-- resolve_node_on_hub: 명령을 보내기 전 "그 노드가 그 허브 것인가"를 묻는 게이트.
-- 일괄 해제는 여기 없다 — 에어컨 폐기 시의 해제는 `AirconRepository.delete`(정본 D) 안에,
-  슬롯 비우기는 원자 `NodeRepository.claim_slot` 안에 있다. 조회·해제·점유가 갈리면 그 틈이
-  각각 FK 사고 창과 TOCTOU 창이 된다.
-
-주요 협력자
-- `NodeRepository`(포트): 노드 조회 및 노드-에어컨 매핑 갱신(`claim_slot`·`update`).
-- `AirconRepository`(포트): 페어링 대상 에어컨 존재 확인.
-- `HubRepository`(포트): 같은 매장 소속 확인, 허브 식별자 해석.
-- `PairingService`(동레이어 서비스): 순수 판정 규칙의 정본.
-- `Node` / `Hub`(엔티티): 소속·타입·페어링 여부 판정의 정본(`is_paired_with`·
-  `belongs_to_hub`·`is_assigned`).
-"""
+"""domain · Service — 어느 노드를 어느 에어컨에 붙여도 되는가, 그리고 무엇을 떼는가."""
 
 import logging
 from datetime import datetime

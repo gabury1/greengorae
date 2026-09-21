@@ -1,40 +1,4 @@
-"""MQTT 인바운드 어댑터 — 허브(ESP32)가 발행한 report 메시지의 유일한 수신 창구.
-
-데이터 흐름:
-    허브 펌웨어 ──publish──> Mosquitto 브로커 ──push──> 이 subscriber
-    (tempio/<hub_id>/report)                     (와일드카드 구독)
-
-- 허브는 자기 MAC을 토픽에 박아 발행한다: `tempio/<hub_id>/report`
-  (펌웨어 mqtt_handler.cpp — topicReport). 서버는 `tempio/+/report`
-  와일드카드 하나로 모든 허브를 커버하므로, 허브가 늘어나도 구독 변경이 없다.
-- pull이 아니라 push: 서버가 폴링하지 않는다. 브로커에 구독만 걸어두면
-  메시지가 도착할 때마다 async for 루프가 깨어난다.
-- 발신자 식별은 payload가 아니라 **토픽**으로 한다. 봉투 겉면(토픽)의
-  가운데 세그먼트가 hub_id라서 JSON을 열기 전에 이미 누가 보냈는지 안다.
-
-payload 라우팅 (전부 같은 토픽, JSON의 "type" 필드로 구분 — 펌웨어가 3종을
-한 토픽에 실어 보낸다):
-    type == "hub_status"  → 허브 자체 상태 스냅샷(5분 주기 heartbeat). Loki 로깅 후
-                            hub_status_callback으로 위임 → 허브 last_seen_at 갱신.
-                            **그 뒤 `whitelist` 객체가 있으면** 별도로
-                            hub_whitelist_report_callback 에 원문 그대로 위임한다 —
-                            판정·재발행 없이 저장만 한다. 설정 응답·관측이 바뀔 때만
-                            붙고 정기 하트비트에는 없다.
-    type == "cmd_ack"     → 명령 수행 결과. ack_callback으로 위임 (명령 상태 갱신).
-    그 외 (node_id 있음)   → 센서 리포트. SensorReport로 파싱 후 report_callback으로
-                            위임 → report_service → DB 저장 + last_seen_at 갱신.
-
-헥사고날 경계: 이 어댑터는 "받아서 파싱해 콜백에 넘기기"까지만 한다.
-저장·비즈니스 로직은 콜백 너머(application/domain 레이어)에 있고, 콜백 조립은
-container.py(build_app_container)가 담당한다.
-
-주요 협력자: 콜백 4개(on_report/on_ack/on_hub_status/on_hub_whitelist_report)는
-생성 시점엔 비어 있고 container.py가 조립 단계에서 꽂는다 — subscriber는 저장
-로직을 몰라야 하므로. hub_status 콜백의 반환형을 `object`로 둔 것도 같은 이유다 —
-실제 배선은 `device_assignment.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인
-모델(`Hub`)을 import하지 않으면서 반환값 있는 함수도 받으려면 `None` 대신
-`object`여야 한다(`Callable` 반환형은 공변이라 `Hub`도 허용된다).
-"""
+"""MQTT 인바운드 어댑터 — 허브(ESP32)가 발행한 report 메시지의 유일한 수신 창구."""
 
 import asyncio
 import json

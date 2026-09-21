@@ -1,15 +1,4 @@
-"""기기 명령 조회 포트 — 엔티티 하나로 답할 수 없는 투영만 진다.
-
-목적: 대시보드 수동 제어의 "쏠 수 있는 대상"을 에어컨·IR 노드·허브 조인으로 한 덩이로 내는 계약 정의.
-핵심책임: 정본 포트(`ports.repositories.device_command_repository.DeviceCommandRepository`)가
-          device_commands 레코드의 생성·상태 마킹을 지는 자리라면, 여기는 device_commands
-          한 행으로는 답할 수 없는 것만 진다 — 에어컨+IR 노드+허브를 조인한 대상 투영.
-주요 협력자:
-  · 구현체 PostgresDeviceCommandQueries(outbound 어댑터) — 정본 구현
-    (PostgresDeviceCommandRepository)과 파일이 갈려 있다 — import-linter 독립성 계약이
-    파일 단위라 서로 import 하지 않는다. 대상 조회 본문은 조회 구현 안에 있다.
-  · ManualControlUsecase — 대상 조회 → 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름 중 대상 조회.
-"""
+"""기기 명령 조회 포트 — 엔티티 하나로 답할 수 없는 투영만 진다."""
 
 from typing import Optional, Protocol, runtime_checkable
 

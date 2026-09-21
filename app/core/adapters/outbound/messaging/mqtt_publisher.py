@@ -1,19 +1,4 @@
-"""허브로 에어컨 제어 명령·화이트리스트를 내보내는 MQTT 발행 어댑터.
-
-목적: `CommandPublisher`·`HubWhitelistPublisher` 두 포트의 MQTT 구현체.
-`CommandEnvelope`(대상 허브 + 명령 목록)와 `WhitelistReplaceMessage`(허브 화이트리스트
-Replace 메시지)를 받아 펌웨어가 구독하는 **같은** 토픽으로 QoS1 발행한다 — 계약이 "같은
-메시지에 `commands`·`whitelist` 가 같이 있으면 전체가 거절된다"고 못박아서, 봉투 키만
-갈라 각자 다른 메시지로 보낸다.
-핵심책임: (1) aiomqtt 클라이언트 생명주기(connect/disconnect/재연결) 관리,
-(2) canonical MAC → 펌웨어 토픽 변환 및 payload 직렬화, (3) 미연결·죽은 세션에 대한
-자가 복구(재연결 후 1회 재시도)와 그마저 실패 시 인프라 예외 전파 — 이 본체
-(`_publish_with_retry`)를 명령·화이트리스트 두 발행 메서드가 공유한다.
-주요 협력자: app.core.ports.external.message_broker.CommandPublisher·HubWhitelistPublisher
-(구현 대상 포트), app.core.ports.contracts.command.CommandEnvelope ·
-app.core.ports.contracts.hub_whitelist.WhitelistReplaceMessage(입력 값객체),
-app.common(토픽 템플릿·MAC 변환·AppException/InfraErrorCode), 외부 aiomqtt(MQTT 브로커).
-"""
+"""허브로 에어컨 제어 명령·화이트리스트를 내보내는 MQTT 발행 어댑터."""
 
 import json
 import logging

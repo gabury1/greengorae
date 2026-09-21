@@ -1,4 +1,4 @@
-"""domain · Service — "이 허브에 무엇을 보낼까"를 소유한다. 순수 함수 셋 + 판정 하나로, 저장소를 안 쥔다."""
+"""domain · Service — "이 허브에 무엇을 보낼까"를 소유한다."""
 
 from __future__ import annotations
 

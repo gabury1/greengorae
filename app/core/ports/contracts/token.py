@@ -1,13 +1,4 @@
-"""ports · Contract — access/refresh/join-store 토큰이 담는 클레임 계약.
-
-토큰 발급 포트와 그 구현(JWT 어댑터)이 주고받는 세 가지 클레임 묶음을 규정한다.
-어떤 토큰에 무엇이 실리는지만 정의하고, 서명·인코딩·만료 판정은 하지 않는다 —
-그건 어댑터와 유스케이스의 몫이다.
-
-- 토큰 종류별로 실리는 필드가 다르다는 사실 자체가 계약이다: 액세스는 신원+권한,
-  리프레시는 회전 추적용 token_id, 가입 초대는 member_id뿐.
-- 세 클래스 모두 frozen dataclass — 발급 후 클레임을 바꿔 끼우지 못한다.
-"""
+"""ports · Contract — access/refresh/join-store 토큰이 담는 클레임 계약."""
 
 from dataclasses import dataclass
 from datetime import datetime
