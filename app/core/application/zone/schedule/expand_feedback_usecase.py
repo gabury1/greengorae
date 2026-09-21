@@ -55,8 +55,8 @@ from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChan
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import Coordinate, ZoneScheduleChange
-from app.core.domain.services.zone.zone_schedule_write_service import (
-    ZoneScheduleWriteService,
+from app.core.domain.services.zone.zone_schedule_edit_service import (
+    ZoneScheduleEditService,
 )
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
@@ -130,14 +130,14 @@ class ExpandFeedbackUsecase:
         feedback_repository: FeedbackRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
         feedback_guard_service: FeedbackGuardService,
-        zone_schedule_write_service: ZoneScheduleWriteService,
+        zone_schedule_edit_service: ZoneScheduleEditService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.feedback_repository = feedback_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
         self.feedback_guard_service = feedback_guard_service
-        self.zone_schedule_write_service = zone_schedule_write_service
+        self.zone_schedule_edit_service = zone_schedule_edit_service
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -336,7 +336,7 @@ class ExpandFeedbackUsecase:
         """번진 값을 저장하고 그 조정들을 이력으로 남긴다. **경계 안에서만 부른다.**
 
         대상 하나가 한 번의 변경이고, 편집마다 시간표와 이력이 한 덩어리로 저장된다
-        (`ZoneScheduleWriteService`). 편집들이 서로에게도 한 덩어리인 것은 이 메서드를 감싼
+        (`ZoneScheduleEditService`). 편집들이 서로에게도 한 덩어리인 것은 이 메서드를 감싼
         창구의 경계가 진다 — 안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring).
 
         `group_id` 는 원래 조정 것을 그대로 든다 — 한 번의 승인이 추적 화면에서 한 줄기다.
@@ -404,7 +404,7 @@ class ExpandFeedbackUsecase:
             )
 
         for target in plan.targets:
-            updated = self.zone_schedule_write_service.update(
+            updated = self.zone_schedule_edit_service.update(
                 store_id=plan.store_id,
                 zone_id=plan.zone_id,
                 iso_weekday=target.iso_weekday,

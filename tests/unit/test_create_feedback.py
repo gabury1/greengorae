@@ -44,8 +44,8 @@ from app.core.ports.repositories.zone_schedule_change_repository import FEEDBACK
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
-from app.core.domain.services.zone.zone_schedule_write_service import (
-    ZoneScheduleWriteService,
+from app.core.domain.services.zone.zone_schedule_edit_service import (
+    ZoneScheduleEditService,
 )
 from app.core.domain.models.zone.zone import Zone
 
@@ -246,7 +246,7 @@ class RewindingUnitOfWork:
     뜻이다.
 
     NOTE **중첩을 거절하지 않는다** — 2026-08-24 저장 모델 교체로 안쪽에서 경계를 여는 층이
-    생겼다(`ZoneScheduleWriteService` 가 전환점 하나와 이력 한 줄을 자기 경계로 묶는다).
+    생겼다(`ZoneScheduleEditService` 가 전환점 하나와 이력 한 줄을 자기 경계로 묶는다).
     포트 계약이 *"이미 열려 있으면 그 경계에 합류하고, 커밋도 롤백도 가장 바깥이 한다"* 라
     대역도 그렇게 답한다. 거절하는 대역으로 두면 실물이 정상으로 도는 배선에서 시험만
     빨개진다. 대신 `joined` 를 세어 **안쪽이 자기 경계를 새로 열지 않았다**를 잰다.
@@ -398,7 +398,7 @@ def usecase(
         ZoneScheduleService(schedules),
         FeedbackAdjustService(),
         FeedbackGuardService(schedules),
-        ZoneScheduleWriteService(schedules, changes, uow),
+        ZoneScheduleEditService(schedules, changes, uow),
         uow,
         clock=lambda: now,
     )

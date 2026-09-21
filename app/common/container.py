@@ -84,7 +84,7 @@ from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardSe
 from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
-from app.core.domain.services.zone.zone_schedule_write_service import ZoneScheduleWriteService
+from app.core.domain.services.zone.zone_schedule_edit_service import ZoneScheduleEditService
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository import (
     PostgresZoneScheduleChangeRepository,
@@ -494,7 +494,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 확장·시간표 편집 — 편집은 운영자와 점주가 함께 쓴다)이 이 하나를 나눠 쓴다 — 그
     # 원자성의 소유자가 셋으로 갈리면 그중 하나가 빠뜨리는 날 시간표만 바뀌고 이력이 없는
     # 상태가 남는다.
-    zone_schedule_write_service = ZoneScheduleWriteService(
+    zone_schedule_edit_service = ZoneScheduleEditService(
         zone_schedule_repo, zone_schedule_change_repo, unit_of_work
     )
     # 읽는 쪽 판정 둘도 같은 포트를 든다 — *"지금 도는 구간"* 과 *"같은 값이던 형제 구간"* 은
@@ -691,7 +691,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 판정 둘과 이력 저장소·UoW 는
         # *"더워요·추워요"* 가 지금 구간의 설정 온도를 1도 조정하는 경로가 쓴다 —
         # `comfort_feedback` 한 줄과 시간표·이력이 한 트랜잭션이라야 설명할 수 없는 변경이
-        # 안 생긴다. 시간표와 이력을 묶는 것은 `zone_schedule_write_service` 가 진다.
+        # 안 생긴다. 시간표와 이력을 묶는 것은 `zone_schedule_edit_service` 가 진다.
         # 시간표 저장소는 **직접 안 받는다** — 지금 구간을 찾는 것은 `zone_schedule_service`,
         # 쿨다운은 `feedback_guard_service` 가 지고 그 둘이 포트를 대신 든다.
         create_feedback_usecase=CreateFeedbackUsecase(
@@ -701,7 +701,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_schedule_service,
             feedback_adjust_service,
             feedback_guard_service,
-            zone_schedule_write_service,
+            zone_schedule_edit_service,
             unit_of_work,
         ),
         get_recent_events_usecase=GetRecentEventsUsecase(feedback_queries),
@@ -806,7 +806,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         save_zone_schedule_usecase=SaveZoneScheduleUsecase(
             zone_repo,
             zone_schedule_repo,
-            zone_schedule_write_service,
+            zone_schedule_edit_service,
             unit_of_work,
         ),
         # 확장은 **존 저장소를 안 받는다** — 존 실재 확인이 필요 없어서다: 피드백 행이
@@ -817,7 +817,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             feedback_repository,
             zone_schedule_change_repo,
             feedback_guard_service,
-            zone_schedule_write_service,
+            zone_schedule_edit_service,
             unit_of_work,
         ),
         # 추적 창구는 조회 포트 하나만 받는다 — 읽기뿐이라 쓰기 경계가 없다.
