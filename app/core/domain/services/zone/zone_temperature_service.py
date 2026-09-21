@@ -15,7 +15,7 @@ class ZoneTemperatureService:
     """존별 대표 실온 — 배정 에어컨들의 stale 아닌 최신 리딩 평균.
 
     `ListZonesUsecase._temperatures` 였던 것을 승격했다(S4 C1) — 발사기의 규칙 판정
-    (`RuleJudgementService`)이 존 목록과 **같은 계산**을 써야 화면과 실제가 갈리지 않는다.
+    (`ZoneScheduleRuleJudgementService`)이 존 목록과 **같은 계산**을 써야 화면과 실제가 갈리지 않는다.
 
     ⚠️ **단위는 센서가 아니라 에어컨이다.** 재료(`StoreAirconSnapshotView`)가 에어컨별
     최신 리딩 한 건씩이라, 이 평균은 정확히는 "그 존에 배정된 에어컨들의 최신 리딩 평균"

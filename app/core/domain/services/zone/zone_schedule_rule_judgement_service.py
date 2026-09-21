@@ -7,7 +7,7 @@ from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 from app.core.domain.models.zone.values.rule_judgement import RuleJudgement
 
 
-class RuleJudgementService:
+class ZoneScheduleRuleJudgementService:
     """규칙 조건 목록을 지금 실온 하나에 맞춰 `FIRED`·`IDLE`·`NO_READING` 으로 가른다.
 
     발사기(`DispatchZoneScheduleUsecase`)와 존 목록(`ListZonesUsecase`)이 이 하나를

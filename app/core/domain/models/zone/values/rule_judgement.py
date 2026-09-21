@@ -1,4 +1,4 @@
-"""domain · Vo — `RuleJudgementService.judge` 가 내는 판정 결과(S4).
+"""domain · Vo — `ZoneScheduleRuleJudgementService.judge` 가 내는 판정 결과(S4).
 
 발사기와 존 목록이 이 값을 함께 쓴다(정본 문서 §2 #3·§4) — 판정을 낸 도메인 서비스
 아래에 둘 자리가 없어(레이어 바닥) 여기로 올라온다(`부품 카탈로그` §3의 "업무가 부르는

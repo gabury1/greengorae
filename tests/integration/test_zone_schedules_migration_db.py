@@ -439,7 +439,7 @@ def test_rule_shape_accepts_a_high_and_low_pair(engine) -> None:
         # S5 검수 3-나 — `rule ?& array['rules']` 절에 안전망이 0 이었다. 그 절이 지워지면
         # AND 사슬이 `rule - 'rules'` 부터 NULL 이 되어 CHECK 전체가 통과로 읽히고,
         # `kind='RULE'`·`rule='{}'` 인 행이 DB 를 그냥 지난다 — 읽는 순간 존 목록 전체가
-        # 500 이 된다(`RuleJudgementService.judge` 가 `rule.rules` 를 반드시 가정한다).
+        # 500 이 된다(`ZoneScheduleRuleJudgementService.judge` 가 `rule.rules` 를 반드시 가정한다).
         # `alembic check` 는 CHECK 표현식을 비교하지 않으므로 이 자리를 지키는 것은
         # 사람 말고 이 테스트뿐이다.
         pytest.param({}, id="rules_key_missing"),

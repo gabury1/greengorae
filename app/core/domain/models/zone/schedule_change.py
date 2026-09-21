@@ -57,7 +57,7 @@ Coordinate = tuple[int, time]
 def kind_of(before: Coordinate | None, after: Coordinate | None) -> ScheduleChangeKind:
     """좌표 두 벌이 말하는 어휘. 두 소비처가 같은 잣대를 쓰게 하는 자리다.
 
-    `ZoneScheduleWriteService` 가 자기가 방금 한 일의 좌표로 새 행의 `kind` 를 정하고,
+    `ZoneScheduleEditService` 가 자기가 방금 한 일의 좌표로 새 행의 `kind` 를 정하고,
         `ZoneScheduleChange` 의 검증기가 넘어온 `kind` 를 같은 잣대로 대조한다. 두 자리가 갈리면
         추적 목록이 실제로 일어난 일과 다른 이름을 싣는다.
 

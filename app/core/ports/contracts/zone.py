@@ -121,7 +121,7 @@ class ZoneScheduleRunView(BaseModel):
     next_switch_at: Optional[time] = None
 
     # 지금 도는 구간의 규칙(S4) — `kind=RULE` 일 때만 값이 있다. 존 목록이 이 값을 조회
-    # 시점 실온으로 다시 판정해 `rule_status` 를 낸다(`RuleJudgementService.judge`) —
+    # 시점 실온으로 다시 판정해 `rule_status` 를 낸다(`ZoneScheduleRuleJudgementService.judge`) —
     # 발사기와 같은 함수를 쓴다. `setpoint_c` 와 마찬가지로 신선도 판정의 정본은 도메인
     # 이지 이 조회가 아니다.
     rule: Optional[ZoneScheduleRule] = None

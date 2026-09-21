@@ -23,7 +23,7 @@
 
 - 밟는 순서: 존 실재 확인 → 편집마다 적용 → 감사 → 봉투.
 - **쓰기는 한 경계 안이다** — 편집 하나하나는 도메인 서비스가 시간표와 이력을 묶어 저장하고
-  (`ZoneScheduleWriteService`), 편집들끼리도 한 덩어리인 것은 이 창구의 경계가 진다.
+  (`ZoneScheduleEditService`), 편집들끼리도 한 덩어리인 것은 이 창구의 경계가 진다.
   안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring). 갈리면 절반만 저장된 편집이 남고,
   추적 화면은 그 절반을 *"한 번의 저장"* 으로 못 그린다.
 - 부작용: 편집이 가리킨 `zone_schedules` 행만 바뀐다. 무엇이 어떻게 바뀌었는지는
@@ -44,8 +44,8 @@ from app.core.application.zone.result.zone_schedule_result import ZoneScheduleRe
 from app.core.application.zone.zone_audit import emit_zone_audit
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.schedule import DAY_START, ZoneSchedule
-from app.core.domain.services.zone.zone_schedule_write_service import (
-    ZoneScheduleWriteService,
+from app.core.domain.services.zone.zone_schedule_edit_service import (
+    ZoneScheduleEditService,
 )
 from app.core.ports.repositories.zone_repository import ZoneRepository
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
@@ -185,7 +185,7 @@ class SaveZoneScheduleUsecase:
         self,
         zone_repository: ZoneRepository,
         zone_schedule_repository: ZoneScheduleRepository,
-        zone_schedule_write_service: ZoneScheduleWriteService,
+        zone_schedule_edit_service: ZoneScheduleEditService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
@@ -193,7 +193,7 @@ class SaveZoneScheduleUsecase:
         # (`app/common/clock.py` 규약 §2).
         self.zone_repository = zone_repository
         self.zone_schedule_repository = zone_schedule_repository
-        self.zone_schedule_write_service = zone_schedule_write_service
+        self.zone_schedule_edit_service = zone_schedule_edit_service
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -325,15 +325,15 @@ class SaveZoneScheduleUsecase:
                     detail=f"{op.iso_weekday}요일 {op.at}",
                 )
             # 좌표만 넘긴다 — 지워진 값(`before_c`)은 지우는 문장이 존 락 안에서 되읽어 준다
-            # (`ZoneScheduleWriteService.delete`). 여기서 미리 읽으면 그 읽기가 락 앞이다.
-            if not self.zone_schedule_write_service.delete(iso_weekday=op.iso_weekday, at=op.at, **common):
+            # (`ZoneScheduleEditService.delete`). 여기서 미리 읽으면 그 읽기가 락 앞이다.
+            if not self.zone_schedule_edit_service.delete(iso_weekday=op.iso_weekday, at=op.at, **common):
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND)
             return
 
         if op.op is ScheduleOpKind.CREATE:
             schedule = self._to_schedule(zone_id, op.iso_weekday, op.at, op.setpoint_c, op.rule, op.memo)
             try:
-                created = self.zone_schedule_write_service.create(schedule=schedule, **common)
+                created = self.zone_schedule_edit_service.create(schedule=schedule, **common)
             except ValueError as error:
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
             if created is None:
@@ -367,7 +367,7 @@ class SaveZoneScheduleUsecase:
             return moved
 
         try:
-            updated = self.zone_schedule_write_service.update(
+            updated = self.zone_schedule_edit_service.update(
                 iso_weekday=op.iso_weekday, at=op.at, mutate=move_and_set, **common
             )
         except ValueError as error:

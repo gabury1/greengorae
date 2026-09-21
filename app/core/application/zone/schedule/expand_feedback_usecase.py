@@ -18,8 +18,8 @@
   또 조정하는 것"* 인데 확장은 새 조정이 아니라 **같은 조정의 적용 범위**다.
 - **하드리밋은 잰다.** 값 자체는 이미 저장된 값이라 오늘 걸릴 일이 없지만, 재는 자리를
   빼면 안전 범위의 소유자가 경로마다 갈린다(R10 — 판정은 도메인이 진다).
-- 값 규칙은 짓지 않는다 — *"같은 값이던 다른 구간"* 은 `feedback_guard_service.
-  expandable_runs` 가 낸다. **그 기준값은 이력 행의 `before_c`**(조정 전 값)이고, 지금
+- 값 규칙은 짓지 않는다 — *"같은 값이던 다른 구간"* 은 `zone_schedule_feedback_service.
+  expandable_runs`(§2) 가 낸다. **그 기준값은 이력 행의 `before_c`**(조정 전 값)이고, 지금
   목록에서 읽으면 조정 후 값이라 형제가 하나도 안 잡힌다. 이 파일이 하는 일은 순서를 짜고
   거절을 채널 어휘로 옮기는 것이다.
 - **고르는 것은 경계 밖, 확정은 존 락 안이다.** 번질 대상을 고르는 읽기는 `with` 앞이지만,
@@ -55,10 +55,10 @@ from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChan
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import Coordinate, ZoneScheduleChange
-from app.core.domain.services.zone.zone_schedule_write_service import (
-    ZoneScheduleWriteService,
+from app.core.domain.services.zone.zone_schedule_edit_service import (
+    ZoneScheduleEditService,
 )
-from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
@@ -129,15 +129,15 @@ class ExpandFeedbackUsecase:
         self,
         feedback_repository: FeedbackRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
-        feedback_guard_service: FeedbackGuardService,
-        zone_schedule_write_service: ZoneScheduleWriteService,
+        zone_schedule_feedback_service: ZoneScheduleFeedbackService,
+        zone_schedule_edit_service: ZoneScheduleEditService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.feedback_repository = feedback_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
-        self.feedback_guard_service = feedback_guard_service
-        self.zone_schedule_write_service = zone_schedule_write_service
+        self.zone_schedule_feedback_service = zone_schedule_feedback_service
+        self.zone_schedule_edit_service = zone_schedule_edit_service
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -279,7 +279,7 @@ class ExpandFeedbackUsecase:
         # **기준은 조정 전 값**(`origin.before_c`)이다. 지금 시간표에서 그 구간의 값을 읽으면
         # 조정 후 값이 나오고 형제 구간들은 아직 옛 값이라 하나도 안 잡힌다 — 이전 모양을
         # 통째로 재구성할 필요는 없다. 누른 좌표가 무엇이던 값인지를 이력이 든다.
-        runs = self.feedback_guard_service.expandable_runs(
+        runs = self.zone_schedule_feedback_service.expandable_runs(
             store_id=store_id, zone_id=zone_id, setpoint_c=origin.before_c, origin=origin_coordinate
         )
         # **이 묶음이 이미 조정한 좌표는 다시 안 민다.** 한 번 누름이 누른 좌표와 그 요일에
@@ -304,7 +304,7 @@ class ExpandFeedbackUsecase:
                 detail="끄기로 바뀐 구간은 함께 바꿀 수 없습니다",
             )
         # 범위 검증은 여기서 다시 하지 않는다 — `ZoneSchedule` 생성자가 그 규칙의 유일한
-        # 소유자다(`feedback_guard_service` 모듈 docstring). 조정 후 전환점을 하나 만들어 그
+        # 소유자다(`zone_schedule_feedback_service` 모듈 docstring). 조정 후 전환점을 하나 만들어 그
         # 검증에 걸리게 하고, 실패하면 pydantic 의 에러를 채널 어휘(409)로 옮긴다. 하나면
         # 되는 것은 대상 전부가 `after_c` 를 나눠 쓰기 때문이다 — 값이 같으면 답도 같다.
         try:
@@ -336,7 +336,7 @@ class ExpandFeedbackUsecase:
         """번진 값을 저장하고 그 조정들을 이력으로 남긴다. **경계 안에서만 부른다.**
 
         대상 하나가 한 번의 변경이고, 편집마다 시간표와 이력이 한 덩어리로 저장된다
-        (`ZoneScheduleWriteService`). 편집들이 서로에게도 한 덩어리인 것은 이 메서드를 감싼
+        (`ZoneScheduleEditService`). 편집들이 서로에게도 한 덩어리인 것은 이 메서드를 감싼
         창구의 경계가 진다 — 안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring).
 
         `group_id` 는 원래 조정 것을 그대로 든다 — 한 번의 승인이 추적 화면에서 한 줄기다.
@@ -404,7 +404,7 @@ class ExpandFeedbackUsecase:
             )
 
         for target in plan.targets:
-            updated = self.zone_schedule_write_service.update(
+            updated = self.zone_schedule_edit_service.update(
                 store_id=plan.store_id,
                 zone_id=plan.zone_id,
                 iso_weekday=target.iso_weekday,

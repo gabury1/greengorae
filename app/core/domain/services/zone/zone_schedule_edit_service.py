@@ -56,7 +56,7 @@ from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRep
 from app.core.ports.unit_of_work import UnitOfWork
 
 
-class ZoneScheduleWriteService:
+class ZoneScheduleEditService:
     """전환점 하나의 변경과 그 이력을 **한 트랜잭션**으로 진다."""
 
     def __init__(

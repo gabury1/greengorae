@@ -6,10 +6,9 @@
 고치면 조정이 거기서 끊긴다.
 
 - 밟는 순서: 존 소속 확인 → 조정 대상 고르기(읽기) → 한 경계 안에서 저장 → 감사.
-- 값 규칙은 남이 진다 — 조정 폭과 방향은 `FeedbackAdjustService`, 안전 범위는
-  `ZoneSchedule`, 연속 입력 제한은 `FeedbackGuardService`, 지금 구간과 그 뒤에 남은
-  전환점을 찾는 것은 `ZoneScheduleService` 다. 이 파일은 그들이 낸 실패를 채널 어휘로
-  옮기고 호출 순서를 정한다.
+- 값 규칙은 남이 진다 — 조정 폭과 방향, 연속 입력 제한은 둘 다 `ZoneScheduleFeedbackService`
+  (§1·§2)가 지고, 안전 범위는 `ZoneSchedule`, 지금 구간과 그 뒤에 남은 전환점을 찾는 것은
+  `ZoneScheduleService` 다. 이 파일은 그들이 낸 실패를 채널 어휘로 옮기고 호출 순서를 정한다.
 - **`comfort_feedback`·시간표·이력이 한 트랜잭션이다.** 전환점 N+1 개를 건드려도 전부
   아니면 전무이고, 그 전부가 한 묶음(`group_id`)이다. 거절된 누름은 아무 행도 안 남긴다.
 - ⚠️ 꺼진 구간에서 누르면 전환점을 안 찍는다. 그 판정이 제일 먼저다 — 안 하면 영업이
@@ -43,11 +42,10 @@ from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
-from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
-from app.core.domain.services.zone.zone_schedule_write_service import (
-    ZoneScheduleWriteService,
+from app.core.domain.services.zone.zone_schedule_edit_service import (
+    ZoneScheduleEditService,
 )
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
@@ -190,9 +188,8 @@ class CreateFeedbackUsecase:
         zone_repository: ZoneRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
         zone_schedule_service: ZoneScheduleService,
-        feedback_adjust_service: FeedbackAdjustService,
-        feedback_guard_service: FeedbackGuardService,
-        zone_schedule_write_service: ZoneScheduleWriteService,
+        zone_schedule_feedback_service: ZoneScheduleFeedbackService,
+        zone_schedule_edit_service: ZoneScheduleEditService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
@@ -200,9 +197,8 @@ class CreateFeedbackUsecase:
         self.zone_repository = zone_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
         self.zone_schedule_service = zone_schedule_service
-        self.feedback_adjust_service = feedback_adjust_service
-        self.feedback_guard_service = feedback_guard_service
-        self.zone_schedule_write_service = zone_schedule_write_service
+        self.zone_schedule_feedback_service = zone_schedule_feedback_service
+        self.zone_schedule_edit_service = zone_schedule_edit_service
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -404,7 +400,7 @@ class CreateFeedbackUsecase:
         """누른 좌표를 세우거나 고치고, 그 뒤 전환점들을 민다. 트랜잭션 안에서만 부른다.
 
         건드리는 것은 누른 좌표 하나와 그 요일에 남은 전환점 전부다. 좌표마다 시간표와
-        이력이 한 덩어리로 저장되는 것은 도메인 서비스가 지고(`ZoneScheduleWriteService`),
+        이력이 한 덩어리로 저장되는 것은 도메인 서비스가 지고(`ZoneScheduleEditService`),
         그 편집들이 서로에게도 한 덩어리인 것은 이 메서드를 감싼 창구의 경계가 진다.
 
         값을 정하는 콜백 둘이 이 본문 안에 산다. 쓰기 슬롯이 존 락을 잡은 뒤에 부르는
@@ -438,7 +434,7 @@ class CreateFeedbackUsecase:
             `None` 이라 이 가드에 먼저 걸린다 — RULE 구간 피드백은 S4 가 다룬다).
             """
             try:
-                new_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
+                new_c = self.zone_schedule_feedback_service.adjusted_setpoint(current_c, feedback_type)
                 return ZoneSchedule(
                     zone_id=schedule.zone_id,
                     iso_weekday=schedule.iso_weekday,
@@ -470,7 +466,7 @@ class CreateFeedbackUsecase:
             시각을 지배하는 앞선 전환점에 있고, 그 행은 이 요청이 잠그지 않는다.
 
             Returns:
-                `(새 인스턴스, 조정 전 설정 온도)`. 세우는 갈래(`ZoneScheduleWriteService.create`)
+                `(새 인스턴스, 조정 전 설정 온도)`. 세우는 갈래(`ZoneScheduleEditService.create`)
                 에서 뒤엣것이 이력의 `before_c` 가 되고, 확장이 *"같은 온도이던 다른 시간대"* 를
                 고를 때 쓰는 기준이 그것이다. 고치는 갈래(`update`)는 새 인스턴스만 쓴다
                 (`lambda s: press(s)[0]`) — 그쪽 `before_c` 는 `capture_then_mutate` 가 이미
@@ -480,7 +476,7 @@ class CreateFeedbackUsecase:
                 zone_id=plan.zone_id
             )
             try:
-                self.feedback_guard_service.ensure_cooldown_passed(last_adjusted_at, now)
+                self.zone_schedule_feedback_service.ensure_cooldown_passed(last_adjusted_at, now)
             except ValueError as error:
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
             run = self.zone_schedule_service.run_of(
@@ -524,7 +520,7 @@ class CreateFeedbackUsecase:
         #   재료가 "락 안에서 본 지금 설정값" 하나라, 갈래마다 다르면 같은 누름이 좌표에 따라
         #   다른 폭으로 움직인다. 세울 값도 이력에 실을 조정 전 값도 콜백이 락 안에서 정한다.
         if plan.pressed is not None:
-            pressed = self.zone_schedule_write_service.update(
+            pressed = self.zone_schedule_edit_service.update(
                 store_id=plan.store_id,
                 zone_id=plan.zone_id,
                 iso_weekday=plan.iso_weekday,
@@ -540,7 +536,7 @@ class CreateFeedbackUsecase:
             )
         else:
             try:
-                pressed = self.zone_schedule_write_service.create(
+                pressed = self.zone_schedule_edit_service.create(
                     store_id=plan.store_id,
                     zone_id=plan.zone_id,
                     schedule=ZoneSchedule(zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at),
@@ -559,7 +555,7 @@ class CreateFeedbackUsecase:
         # 2 그 뒤에 오는 전환점들을 같은 폭으로 민다. 하나라도 사라졌으면 전부 거절이다.
         saved = [pressed]
         for target in plan.later:
-            moved = self.zone_schedule_write_service.update(
+            moved = self.zone_schedule_edit_service.update(
                 store_id=plan.store_id,
                 zone_id=plan.zone_id,
                 iso_weekday=target.iso_weekday,

@@ -9,7 +9,7 @@
 때문이다 — 확장은 피드백이 이미 조정한 **뒤**에 오므로 지금 목록에서 물으면 형제가 하나도
 안 잡힌다.
 
-**여기서 안 재는 것**: 쓰기 한 편집의 원자성(`ZoneScheduleWriteService` 자기 테스트),
+**여기서 안 재는 것**: 쓰기 한 편집의 원자성(`ZoneScheduleEditService` 자기 테스트),
 발행 SQL·락 순서(`test_zone_schedule_change_repository_contract.py`), 응답 바이트
 (`tests/wire/`), 시간표 편집 창구 자체(`test_zone_schedule_usecases.py`).
 
@@ -46,11 +46,10 @@ from app.core.domain.models.zone.schedule_change import (
     ZoneScheduleChange,
     kind_of,
 )
-from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
-from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
-from app.core.domain.services.zone.zone_schedule_write_service import (
-    ZoneScheduleWriteService,
+from app.core.domain.services.zone.zone_schedule_edit_service import (
+    ZoneScheduleEditService,
 )
 from tests.conftest import FakeZoneScheduleChangeRepository
 
@@ -235,7 +234,7 @@ class RewindingUnitOfWork:
     라 되감기가 없으면 쓰기를 블록 밖으로 도로 빼도 초록으로 남는다.
 
     NOTE **중첩을 거절하지 않는다.** 2026-08-24 저장 모델 교체로 안쪽에서 경계를 여는 층이
-    생겼다 — `ZoneScheduleWriteService` 가 전환점 하나와 이력 한 줄을 자기 경계로 묶고, 그
+    생겼다 — `ZoneScheduleEditService` 가 전환점 하나와 이력 한 줄을 자기 경계로 묶고, 그
     편집 여럿이 한 덩어리인 것은 창구의 경계가 진다. 포트 계약이 *"이미 열려 있으면 그
     경계에 합류하고, 커밋도 롤백도 가장 바깥이 한다"* 라 대역도 그렇게 답한다. 거절하는
     대역으로 두면 실물이 정상으로 도는 배선에서 시험만 빨개진다. 대신 `joined` 를 세어
@@ -310,7 +309,7 @@ class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
     쓰기에 닿기 전에 404 로 접힌다.
 
     NOTE **갈아끼우는 자리가 쓰기 서비스다.** 이력을 남기는 것은 이제 창구가 아니라
-    `ZoneScheduleWriteService` 라, 창구의 참조만 바꾸면 읽기만 터지고 쓰기는 멀쩡히 저장된다.
+    `ZoneScheduleEditService` 라, 창구의 참조만 바꾸면 읽기만 터지고 쓰기는 멀쩡히 저장된다.
     """
 
     class Boom(RuntimeError):
@@ -402,14 +401,14 @@ def _wiring(schedules: FakeZoneScheduleRepository) -> dict:
     **같은 쓰기 서비스를 나눠 든다** — 실물 배선과 같다. 편집 하나가 시간표와 이력을 한
     덩어리로 저장하는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
 
-    확장 창구는 시간표 저장소를 직접 안 든다 — 번질 대상을 고르는 `FeedbackGuardService`
+    확장 창구는 시간표 저장소를 직접 안 든다 — 번질 대상을 고르는 `ZoneScheduleFeedbackService`
     가 같은 대역을 대신 든다. 갈라 주면 고르는 세상과 저장되는 세상이 달라진다.
     """
     changes = FakeZoneScheduleChangeRepository()
     feedbacks = FakeFeedbackRepository()
     unit_of_work = RewindingUnitOfWork(schedules)
     zones = FakeZoneLookup({ZONE_ID})
-    write = ZoneScheduleWriteService(schedules, changes, unit_of_work)
+    write = ZoneScheduleEditService(schedules, changes, unit_of_work)
     return {
         "feedbacks": feedbacks,
         "zones": zones,
@@ -422,8 +421,7 @@ def _wiring(schedules: FakeZoneScheduleRepository) -> dict:
             zones,
             changes,
             ZoneScheduleService(schedules),
-            FeedbackAdjustService(),
-            FeedbackGuardService(schedules),
+            ZoneScheduleFeedbackService(schedules),
             write,
             unit_of_work,
             clock=lambda: NOW,
@@ -431,7 +429,7 @@ def _wiring(schedules: FakeZoneScheduleRepository) -> dict:
         "expand": ExpandFeedbackUsecase(
             feedbacks,
             changes,
-            FeedbackGuardService(schedules),
+            ZoneScheduleFeedbackService(schedules),
             write,
             unit_of_work,
             clock=lambda: NOW,

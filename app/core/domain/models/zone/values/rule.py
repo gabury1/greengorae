@@ -2,7 +2,7 @@
 
 *"실온이 N도 이상·이하면 이렇게"* 를 한둘 담는다. 순수 룰 베이스라 서버는 아무것도
 계산하지 않고 사람이 적은 값을 그대로 따른다(정본 문서 §1). 판정(발사기)은
-`RuleJudgementService`·`DispatchZoneScheduleUsecase`(S4)가 지고, 이 파일은 **저장할 모양과
+`ZoneScheduleRuleJudgementService`·`DispatchZoneScheduleUsecase`(S4)가 지고, 이 파일은 **저장할 모양과
 값 규칙**만 진다.
 
 - **조건은 1~2개, `AT_LEAST` 최대 1개·`AT_MOST` 최대 1개다**(정본 문서 §3). 셋 이상을

@@ -178,7 +178,7 @@ class ZoneScheduleChangeRepository(Protocol):
         연속 입력 제한(쿨다운)의 재료 하나다. 세는 까닭은 `FEEDBACK_CAUSES` 가 든다 —
         사장님이 누른 것과 그 승인으로 함께 번진 것 둘이고, 편집 창구가 고친 것
         (`OPERATOR`·`OWNER`)과 이관(`MIGRATION`)은 안 센다. 쿨다운이 막는 것은 *"설정을 1℃
-        옮긴 결과가 실내에 나타나기 전의 재조작"* 인데(`FeedbackGuardService` 모듈
+        옮긴 결과가 실내에 나타나기 전의 재조작"* 인데(`ZoneScheduleFeedbackService` 모듈
         docstring), 사장님이 누른 적 없는 변경에는 기다릴 근거가 없다.
 
         **묶음이 아니라 시각을 낸다.** 부르는 쪽이 필요한 것이 시각 하나라 그만큼만 연다.

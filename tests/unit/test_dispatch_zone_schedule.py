@@ -51,7 +51,9 @@ from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.domain.models.zone.zone import Zone
-from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
+from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
+    ZoneScheduleRuleJudgementService,
+)
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
@@ -342,7 +344,7 @@ class _Bench:
             self.command_service,
             self.reading_queries,
             ZoneTemperatureService(),
-            RuleJudgementService(),
+            ZoneScheduleRuleJudgementService(),
             clock=lambda: now,
         )
 
@@ -561,7 +563,7 @@ class TestOperationMode:
             command_service,
             FakeStoreQueries(),
             ZoneTemperatureService(),
-            RuleJudgementService(),
+            ZoneScheduleRuleJudgementService(),
             clock=lambda: NOW,
         )
 
@@ -767,7 +769,7 @@ class TestIsolation:
 
 class TestRule:
     """규칙 구간(`kind=RULE`) — S4 의 본체. 발사기와 존 목록이 같은 판정 함수를 쓴다는
-    전제를 여기서 실측한다(`RuleJudgementService`·`ZoneTemperatureService`).
+    전제를 여기서 실측한다(`ZoneScheduleRuleJudgementService`·`ZoneTemperatureService`).
 
     좌표는 화요일 07:00 로 고정한다(`RULE_TIME`) — `NOW` 는 KST 화요일 07:05 라 그 전환점이
     지금을 지배한다(TestTickMoment 의 좌표와 같다).

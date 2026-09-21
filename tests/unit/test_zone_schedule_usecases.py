@@ -12,7 +12,7 @@
 
 **여기서 안 재는 것**: 발행 SQL·락 순서(`tests/unit/test_zone_schedule_repository_contract.py` ·
 `tests/integration/test_postgres_zone_schedule_repository_db.py`)와 응답 바이트(`tests/wire/`),
-그리고 시간표 한 행과 이력 한 줄을 묶는 규칙 자체(`ZoneScheduleWriteService` 의 제 테스트) —
+그리고 시간표 한 행과 이력 한 줄을 묶는 규칙 자체(`ZoneScheduleEditService` 의 제 테스트) —
 여기서 재는 것은 창구가 그 슬롯들을 **부르고 한 묶음으로 저장하는가**다.
 
 NOTE `FakeZoneScheduleRepository` 는 2026-09-16 에 `tests/conftest.py` 로 올라갔다 —
@@ -50,8 +50,8 @@ from app.core.domain.models.zone.schedule import (
     MAX_SETPOINT_C,
     ZoneSchedule,
 )
-from app.core.domain.services.zone.zone_schedule_write_service import (
-    ZoneScheduleWriteService,
+from app.core.domain.services.zone.zone_schedule_edit_service import (
+    ZoneScheduleEditService,
 )
 from app.core.domain.services.zone.zone_service import ZoneService
 from tests.conftest import (
@@ -85,7 +85,7 @@ class RecordingUnitOfWork:
 
     `tests/conftest.py` 의 `FakeUnitOfWork` 를 안 쓴다. 근거가 둘이다. 하나, 그쪽은 중첩을
     거절하는데 이 판의 쓰기는 **반드시 중첩**이다 — 창구가 편집 전체를 한 경계로 열고 그
-    안에서 `ZoneScheduleWriteService` 가 편집마다 자기 경계를 연다(포트의 `__enter__` 가
+    안에서 `ZoneScheduleEditService` 가 편집마다 자기 경계를 연다(포트의 `__enter__` 가
     *"이미 열려 있으면 합류한다"* 고 적었다). 둘, 그쪽은 되감기를 일부러 흉내내지 않는데
     (그 클래스 docstring) 이 판이 재려는 문장이 바로 *"이력이 못 저장되면 시간표도 안 남는다"*
     라, 되감기가 없으면 `record` 를 블록 밖으로 도로 빼도 초록으로 남는다.
@@ -200,7 +200,7 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
     schedules = FakeZoneScheduleRepository(fake_zone_repo)
     changes = FakeZoneScheduleChangeRepository()
     unit_of_work = RecordingUnitOfWork(schedules)
-    write_service = ZoneScheduleWriteService(schedules, changes, unit_of_work)
+    edit_service = ZoneScheduleEditService(schedules, changes, unit_of_work)
     # **시간표가 빈 존을 세운다** — `CreateZoneUsecase` 를 안 쓰고 도메인 서비스로 바로
     # 만드는 것은 그 창구가 이레의 `00:00` 전환점을 함께 세우기 때문이다. 이 파일이 재는
     # 것은 저장 창구가 **받은 편집을 어떻게 다루나**라, 배경에 일곱 행이 깔리면 모든 표가
@@ -211,12 +211,12 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
         "zone_repo": fake_zone_repo,
         "schedule_repo": schedules,
         "change_repo": changes,
-        "write_service": write_service,
+        "edit_service": edit_service,
         "unit_of_work": unit_of_work,
         "zone_id": zone.id,
         "get": GetZoneScheduleUsecase(fake_zone_repo, schedules),
         "save": SaveZoneScheduleUsecase(
-            fake_zone_repo, schedules, write_service, unit_of_work, clock=lambda: NOW
+            fake_zone_repo, schedules, edit_service, unit_of_work, clock=lambda: NOW
         ),
     }
 
@@ -1011,7 +1011,7 @@ def test_지우는_편집의_이력은_락_안에서_지워진_값을_싣는다(
     save = SaveZoneScheduleUsecase(
         world["zone_repo"],
         schedules,
-        ZoneScheduleWriteService(schedules, changes, unit_of_work),
+        ZoneScheduleEditService(schedules, changes, unit_of_work),
         unit_of_work,
         clock=lambda: NOW,
     )
@@ -1078,7 +1078,7 @@ def test_이력_기록이_실패하면_시간표도_안_남는다(world, store_i
     _save(world, store_id, [_create(MON, OPEN, 23)])
     before = _stored(world)
 
-    world["write_service"].zone_schedule_change_repository = ExplodingChangeRepository()
+    world["edit_service"].zone_schedule_change_repository = ExplodingChangeRepository()
 
     with pytest.raises(ExplodingChangeRepository.Boom):
         _save(world, store_id, [_update(MON, OPEN, setpoint_c=26)])
