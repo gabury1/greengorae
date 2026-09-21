@@ -22,11 +22,15 @@ class PlaceNodeOnHubResult(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    node: NodeDetailResult
+    node: NodeDetailResult  # 배치된(또는 이동된) 노드의 화면 모양.
+    # 새 허브(target)에 대한 발행 접수증. `published=False` 는 두 경우 — 브로커
+    # 발행 실패, 또는 목록이 그새 한도를 넘어 커밋 뒤 처음 드러난
+    # HUB_NODE_LIMIT_EXCEEDED 를 삼킨 경우(`publish` 의 `after_commit=True` 갈래).
     whitelist: HubWhitelistPublication
     # 다른 허브에서 옮겨왔을 때만 값이 있다. 새 배치·같은 허브 재배치면 None.
     moved_from_hub_id: Optional[UUID] = None
-    # 옛 허브 발행 결과. 이게 실패하면 옛 허브에 노드가 남는다.
+    # 옛 허브 발행 결과. 이게 실패하면 옛 허브에 노드가 남는다. `whitelist` 와 같은 두
+    # 경우에 더해, 옛 허브 자체를 재조회에서 못 찾은 경우(`skip_publish`)도 여기 온다.
     moved_from_whitelist: Optional[HubWhitelistPublication] = None
 
 

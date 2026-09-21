@@ -16,8 +16,10 @@ class HubWhitelistDesired(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    addresses: tuple[str, ...]
-    count: int
+    addresses: tuple[str, ...]  # `HubWhitelistService.addresses_of` 가 계산한, 지금 보내야 할 목록
+    count: int  # len(addresses) — 응답에서 바로 보이도록 별도 필드로 낸다
+    # `HubWhitelistService.limit_of` 가 마지막 보고에서 잰 한도. 보고가 없거나
+    # capacity 를 안 실었으면 12(기본 상한), 실었으면 min(12, capacity)
     limit: int
 
 
@@ -52,7 +54,8 @@ class GetHubWhitelistUsecase:
         """그 허브의 지금 상태를 조회한다. **발행 0회.**
 
         1. 매장 경계.
-        2. `list_member_macs` + `HubWhitelistService.addresses_of` 로 `desired` 계산.
+        2. `list_member_macs` + `HubWhitelistService.addresses_of` 로 주소 목록을,
+           `limit_of` 로 한도를 계산해 `desired` 재료를 만든다.
         3. `hubs.whitelist_report`/`whitelist_reported_at` 원문을 `reported` 로 그대로 얹는다.
         4. `HubWhitelistService.is_in_sync` 하나로 `in_sync` 를 잰다 — 재현하지 않는다.
         5. Result.
@@ -68,27 +71,30 @@ class GetHubWhitelistUsecase:
         Raises:
             AppException(DeviceErrorCode.HUB_NOT_FOUND): 허브가 없거나 남의 매장 것이면.
         """
+        # 1 매장 경계.
         hub = self.hub_repository.find(store_id=store_id, hub_id=hub_id)
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
+        # 2 desired 재료 — 주소 목록과 한도.
         members = self.node_repository.list_member_macs(hub.id)
         addresses = self.hub_whitelist_service.addresses_of(members)
+        limit = self.hub_whitelist_service.limit_of(hub.id)
 
+        # 3 허브 원문 보고를 `reported` 로 그대로 얹는다.
         raw_report, observed_at = self.hub_repository.get_whitelist_report(hub_id=hub.id)
         # `is_in_sync` 의 "보고 자체가 없다" 갈래는 `report is None` 으로 구분한다 — 허브가
         # 한 번도 보고하지 않았으면 `from_raw` 로 접지 않고 그대로 `None` 을 넘긴다.
         report = HubWhitelistReport.from_raw(raw_report) if raw_report is not None else None
-        # 한도 조립은 `limit_of` 하나다 — "보고 없음"과 "capacity 없음"을 안 가른다.
-        limit = self.hub_whitelist_service.limit_of(hub.id)
-
         reported = None
         if raw_report is not None:
             # 원문 + observed_at 을 그대로 옮긴다 — 필드를 골라 재포장하지 않는다.
             reported = {**raw_report, "observed_at": observed_at}
 
+        # 4 in_sync.
         in_sync = self.hub_whitelist_service.is_in_sync(addresses, report)
 
+        # 5 Result.
         return GetHubWhitelistResult(
             hub_id=hub.id,
             desired=HubWhitelistDesired(addresses=addresses, count=len(addresses), limit=limit),

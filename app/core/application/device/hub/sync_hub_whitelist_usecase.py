@@ -19,7 +19,9 @@ class SyncHubWhitelistResult(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    hub_id: UUID
+    hub_id: UUID  # 동기화 대상 허브.
+    # 이 발행의 접수증. `published=False` 는 브로커 발행 실패 하나뿐이다 — 한도
+    # 초과(409)는 `publish` 가 예외로 올려 이 Result 자체가 안 만들어진다.
     whitelist: HubWhitelistPublication
 
 

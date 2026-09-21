@@ -20,8 +20,11 @@ class UnplaceNodeFromHubResult(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    node_id: UUID
-    unpaired_aircon_id: Optional[UUID] = None
+    node_id: UUID  # 뗀 노드.
+    unpaired_aircon_id: Optional[UUID] = None  # 함께 끊긴 에어컨 페어링. 없었으면 None
+    # 되돌리기가 커밋된 뒤 트리거한 발행 접수증. `published=False` 는 두 경우 —
+    # 브로커 발행 실패, 또는 목록이 그새 한도를 넘어 커밋 뒤 처음 드러난
+    # HUB_NODE_LIMIT_EXCEEDED 를 삼킨 경우(`publish` 의 `after_commit=True` 갈래).
     whitelist: HubWhitelistPublication
 
 
