@@ -189,7 +189,7 @@ class PostgresNodeRepository(NodeRepository):
 
         순서(포트 docstring): 대상 MAC 의 기존 `nodes.hub_id` 를 **잠금 없이** 엿본다
         (어느 허브(들)를 잠글지 결정하려는 것뿐이다) → target `hub_id`(와 다르면 그
-        엿본 다른 허브도 함께) `id` 오름차순 `FOR UPDATE`(target 이 `store_id` 까지
+        엿본 다른 허브도 함께) `id` 오름차순 `FOR NO KEY UPDATE`(target 이 `store_id` 까지
         안 맞으면 `HUB_NOT_FOUND`) → 그 MAC 의 `devices` 행 `FOR SHARE`(재판정) → 그
         MAC 의 `nodes` 행 `FOR UPDATE`(있으면, 이때 실제 소속을 다시 확인 — 엿본
         값과 다르면 `NODE_PLACEMENT_CONFLICT`) → 이 허브 밑 멤버 전체(대장 조인,
@@ -242,6 +242,9 @@ class PostgresNodeRepository(NodeRepository):
         `NodePlacementService.attach` 의 `decide` 콜백이 진다. `FOR SHARE` 는 폐기의
         `FOR UPDATE` 와 충돌해 줄을 세우지만, 서로 다른 MAC 을 배치하는 흔한 경로
         끼리는 충돌하지 않는다(SHARE × SHARE 는 양립).
+
+        NOTE 노드 announce(새 MAC INSERT)는 한도 직렬화 밖이다 — 한도를 넘으면 발행이
+        published=False 로 접힌다.
         """
         hubs = HubRow.__table__
         nodes = NodeRow.__table__

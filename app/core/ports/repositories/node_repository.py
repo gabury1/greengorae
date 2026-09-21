@@ -108,7 +108,7 @@ class NodeRepository(Protocol):
         docstring 이 진다.
 
         구현 순서: 대상 MAC 의 기존 `hub_id` 를 잠금 없이 엿본다 → target(과 다르면
-        엿본 허브도) `id` 오름차순 `FOR UPDATE`(`id`·`store_id` 술어) → 대장 존재 확인
+        엿본 허브도) `id` 오름차순 `FOR NO KEY UPDATE`(`id`·`store_id` 술어) → 대장 존재 확인
         → 그 MAC 의 `devices` 행 `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes` 행
         `FOR UPDATE` → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**) →
         `decide(facts)` → 그 결과로 멱등이면 무시, 이동이면 `UPDATE`, 신규면
