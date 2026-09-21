@@ -593,6 +593,7 @@ Response:
       "last_seen_at": null,
       "...": "…나머지는 노드 상세와 같은 필드"
     },
+    "moved_from_hub_id": null,
     "whitelist": { "revision": 1758434561, "request_id": 1758434561, "published": true }
   },
   "message": "OK"
@@ -601,7 +602,16 @@ Response:
 
 `whitelist.published` 가 `false` 면 배치 자체는 커밋됐지만(허브 밑에 붙었지만) MQTT 발행이
 브로커 장애 등으로 실패했다는 뜻이다 — 노드 행은 그대로 남고, `POST .../whitelist/sync` 로
-다시 보낼 수 있다.
+다시 보낼 수 있다. 커밋 뒤 재검증한 한도 초과(`HUB_NODE_LIMIT_EXCEEDED`)로 발행이 막힌
+경우도 이 값이 `false` 로만 나타난다 — 노드 행은 이미 커밋됐으므로 이 시점부터는 409 로
+실패시키지 않는다(최종 검수 결정 A).
+
+**NOTE 최종 검수 결정(C, 2026-09-21).** 대상 MAC 이 **같은 매장의 다른 허브**에 이미 있으면,
+이 호출은 409 로 거절하지 않고 그 노드를 이 허브로 **옮긴다** — 행(과 이력·에어컨 페어링)은
+그대로 두고 `hub_id` 만 바꾼다. 이때 응답의 `moved_from_hub_id` 에 옛 허브 id 가 실리고
+(옮기지 않았으면 `null`), **옛 허브와 새 허브 양쪽 모두 발행**된다(옛 허브는 목록에서 빠지고
+새 허브는 목록에 더해진다 — 옛 허브 쪽은 한도 검사를 하지 않는다, 목록이 줄어들 뿐이라서).
+대상 MAC 이 **다른 매장**의 허브에 있으면 지금처럼 409 `NODE_PLACED_ON_OTHER_HUB` 다.
 
 에러:
 | status | 코드 | 조건 |
@@ -610,7 +620,7 @@ Response:
 | 404 | `DEVICE_NOT_REGISTERED` | 그 MAC 이 기기 대장에 없음 |
 | 409 | `DEVICE_RETIRED` | 폐기된 물건 |
 | 409 | `DEVICE_TYPE_MISMATCH` | 대장에 노드 종류로 안 적혀 있음 |
-| 409 | `NODE_PLACED_ON_OTHER_HUB` | 이미 다른 허브 밑에 있음 |
+| 409 | `NODE_PLACED_ON_OTHER_HUB` | **다른 매장**의 허브에 이미 있음(같은 매장이면 409 대신 이동 — 위 NOTE). `message` 에 기존 `hub_id`·`node_id` 가 실린다 |
 | 409 | `HUB_NODE_LIMIT_EXCEEDED` | 그 허브의 한도(기본 12, 허브가 보고한 capacity 로 좁혀짐)를 넘음 — 13번째 노드 등 |
 | 409 | `NODE_PLACEMENT_CONFLICT` | 같은 MAC 을 두 요청이 동시에 배치해 경합에 짐 |
 
