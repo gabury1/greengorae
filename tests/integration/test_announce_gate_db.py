@@ -34,6 +34,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_node_repositor
     PostgresNodeRepository,
 )
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
+from app.core.domain.services.device.registry_gate import RegistryGate
 
 from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
 
@@ -75,7 +76,7 @@ def service():
         DeviceAssignmentService(
             PostgresHubRepository(session_factory),
             PostgresNodeRepository(session_factory),
-            PostgresDeviceRepository(session_factory),
+            RegistryGate(PostgresDeviceRepository(session_factory)),
         ),
         engine,
     )

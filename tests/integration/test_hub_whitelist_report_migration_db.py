@@ -19,7 +19,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -68,6 +70,88 @@ def _insert_hub(conn, *, whitelist_report: dict | None = None) -> None:
             "report": json.dumps(whitelist_report) if whitelist_report is not None else None,
         },
     )
+
+
+def _migration_module():
+    """`20260921_0003` 모듈을 경로로 불러온다 — 숫자로 시작해 `import` 문으로는 못 부른다.
+
+    (`test_zone_schedule_day_start_migration_db.py` 와 같은 기법) 칼럼·제약 이름을 여기
+    베껴 적지 않는 이유는, 베끼면 마이그레이션이 이름을 바꿔도 이 테스트가 옛 이름을
+    쥔 채 계속 초록이기 때문이다 — 상수를 직접 읽어야 이름이 갈리는 순간 이 테스트도
+    같이 깨진다.
+    """
+    path = Path(__file__).resolve().parents[2] / "migrations" / "versions"
+    path = path / "20260921_0003_add_hub_whitelist_report.py"
+    spec = importlib.util.spec_from_file_location("migration_20260921_0003", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _hub_columns(conn) -> set[str]:
+    return {
+        row.column_name
+        for row in conn.execute(
+            text(
+                """
+                select column_name from information_schema.columns
+                where table_schema = 'public' and table_name = 'hubs'
+                """
+            )
+        )
+    }
+
+
+def test_up_down_up_round_trip_does_not_lose_the_columns(engine) -> None:
+    """마이그레이션의 downgrade → upgrade DDL 을 실제로 왕복시킨다(검수 지적 #9).
+
+    `alembic downgrade -1` / `upgrade head` 를 CLI 로 직접 돌리는 것은 이 파일이 공유하는
+    로컬 통합 DB 의 스키마를 **전역으로** 바꾼다 — 같은 순간 다른 프로세스가 돌리는 형제
+    통합 테스트가 "칼럼이 없다"로 거짓 실패한다(`tests/integration/conftest.py` 의 DB_URL
+    주석 — 병렬의 실제 경계가 이 DB 다). 그래서 여기서는 **트랜잭션 하나 안에서** 마이그레이션
+    모듈의 DDL 을 그대로 재생하고 끝에 롤백한다 — Postgres 의 DDL 은 트랜잭션에 걸리므로
+    커밋 전까지는 다른 세션에서 안 보이고, 롤백하면 흔적 없이 사라진다.
+    """
+    module = _migration_module()
+
+    with engine.connect() as conn:
+        transaction = conn.begin()
+        try:
+            before = _hub_columns(conn)
+            assert module._REPORT_COLUMN in before
+            assert module._OBSERVED_AT_COLUMN in before
+
+            # downgrade 순서 그대로: CHECK 드롭 → 칼럼 둘 드롭.
+            conn.execute(text(f"ALTER TABLE {module._TABLE} DROP CONSTRAINT {module._SHAPE_CONSTRAINT}"))
+            conn.execute(text(f"ALTER TABLE {module._TABLE} DROP COLUMN {module._OBSERVED_AT_COLUMN}"))
+            conn.execute(text(f"ALTER TABLE {module._TABLE} DROP COLUMN {module._REPORT_COLUMN}"))
+
+            after_down = _hub_columns(conn)
+            assert module._REPORT_COLUMN not in after_down
+            assert module._OBSERVED_AT_COLUMN not in after_down
+
+            # upgrade 순서 그대로: 칼럼 둘 추가 → CHECK 재생성.
+            conn.execute(text(f"ALTER TABLE {module._TABLE} ADD COLUMN {module._REPORT_COLUMN} jsonb"))
+            conn.execute(
+                text(f"ALTER TABLE {module._TABLE} ADD COLUMN {module._OBSERVED_AT_COLUMN} timestamptz")
+            )
+            conn.execute(
+                text(
+                    f"ALTER TABLE {module._TABLE} ADD CONSTRAINT {module._SHAPE_CONSTRAINT} "
+                    f"CHECK ({module._REPORT_COLUMN} IS NULL OR "
+                    f"jsonb_typeof({module._REPORT_COLUMN}) = 'object')"
+                )
+            )
+
+            after_up = _hub_columns(conn)
+            assert after_up == before
+        finally:
+            transaction.rollback()
+
+    # 롤백 뒤 — 다른 트랜잭션(=다른 커넥션)에서도 원래 스키마 그대로다.
+    with engine.connect() as conn:
+        assert _hub_columns(conn) == before
 
 
 def test_existing_hub_row_survives_with_both_columns_null(engine) -> None:

@@ -9,7 +9,8 @@ import pytest
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
-from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService, NodeMacView
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
+from app.core.ports.contracts.hub_whitelist import NodeMacView
 
 _NOW = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -20,12 +21,21 @@ def service() -> HubWhitelistService:
 
 
 class TestAddressesOf:
-    """목록 규칙: 폐기 제외 · 정렬 · 소문자 · 다른 허브 노드 안 섞임."""
+    """목록 규칙: 폐기 제외 · 정렬 · 소문자.
+
+    NOTE **"다른 허브 노드 안 섞임"은 여기서 안 잰다**(검수 지적 #6, 2026-09-21).
+    `addresses_of` 는 `hub_id` 를 아예 모르는 순수 함수라 "허브가 섞이지 않는다"는
+    이 함수의 계약이 아니라 **호출자가 한 허브 몫만 건넨다**는 상위 계약이다. 그 상위
+    계약을 실제로 재는 자리는 `NodeRepository.list_member_macs` 의 실 DB 통합 테스트
+    (`tests/integration/test_postgres_device_repositories_db.py` — 두 허브 밑에 노드를
+    각각 심고 한쪽만 돌아오는지)다. 여기 남기는 것은 "이 함수는 준 것만 본다"는
+    더 좁고 정확한 사실뿐이다.
+    """
 
     def test_excludes_retired_members(self, service):
         members = (
-            NodeMacView(mac_address="AA:BB:CC:DD:EE:01", is_retired=False),
-            NodeMacView(mac_address="AA:BB:CC:DD:EE:02", is_retired=True),
+            NodeMacView(mac_address="AA:BB:CC:DD:EE:01", retired=False),
+            NodeMacView(mac_address="AA:BB:CC:DD:EE:02", retired=True),
         )
 
         assert service.addresses_of(members) == ("aa:bb:cc:dd:ee:01",)
@@ -46,10 +56,13 @@ class TestAddressesOf:
     def test_empty_members_yields_an_empty_tuple(self, service):
         assert service.addresses_of(()) == ()
 
-    def test_only_sees_what_it_is_given(self, service):
-        """`addresses_of` 는 hub_id 를 모른다 — 호출자가 한 허브 몫만 건네야 다른 허브가
-        안 섞인다. 이 테스트는 함수가 입력을 그대로(아무 전역 상태도 안 섞고) 반영한다는
-        것으로 그 계약을 확인한다."""
+    def test_result_depends_only_on_the_given_members_not_on_any_hidden_state(self, service):
+        """순수 함수라는 것만 잰다 — 입력 밖의 전역 상태를 안 본다.
+
+        (개명, 검수 지적 #6) 옛 이름 `test_only_sees_what_it_is_given` 은 "다른 허브 노드
+        안 섞임"을 재는 것처럼 들렸지만, 이 함수는 `hub_id` 자체를 모르므로 그 주장을
+        할 수 없다 — 위 클래스 docstring 참조.
+        """
         only_this_hub = (NodeMacView(mac_address="AA:BB:CC:DD:EE:01"),)
 
         assert service.addresses_of(only_this_hub) == ("aa:bb:cc:dd:ee:01",)

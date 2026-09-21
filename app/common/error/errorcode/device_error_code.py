@@ -101,6 +101,18 @@ class DeviceErrorCode(BaseErrorCode):
     # 리딩·명령 이력의 매장 귀속이 사라진다(허브 화이트리스트 설계 §3 D4). 이미 보고한
     # 노드를 다른 허브로 옮기는 것은 이번 판의 범위 밖이다.
     NODE_ALREADY_REPORTED = (HTTPStatus.CONFLICT, "이미 보고한 적 있는 노드는 뗄 수 없습니다")
+    # 409: 노드가 보고해 온 MAC 이 대장·게이트는 통과했지만, 배치 줄(`nodes`)의 주인이
+    # **이미 다른 허브**다. `NodeRepository.announce` 가 이 경우 소속을 안 바꾸고 `None`을
+    # 돌려주고(허브 화이트리스트 설계 §3 D8), `DeviceAssignmentService.upsert_node` 가 그
+    # `None` 을 이 코드로 번역한다. `NODE_ASSIGNED_TO_OTHER_HUB`(관리자가 배치를 시도할
+    # 때)와 다른 코드인 이유는 창구가 다르기 때문이다 — 저쪽은 사람이 누른 배치 요청의
+    # 거부, 이쪽은 기기가 스스로 보낸 보고가 조용히 버려진 것의 사후 신호다.
+    NODE_HUB_MISMATCH = (HTTPStatus.CONFLICT, "다른 허브가 이미 주인인 노드입니다")
+    # 409: `NodeRepository.attach` 의 `INSERT ... ON CONFLICT (mac_address) DO NOTHING` 이
+    # 0행일 때 — 같은 MAC 을 두 트랜잭션이 동시에 "아직 없다"고 보고 각자 새 배치를
+    # 넣으려다 진 쪽이다(허브 화이트리스트 설계 §12 "동시 배치 경합"). 다시 시도하면
+    # 이긴 쪽이 이미 만든 행을 `existing` 으로 보고 정상 판정(멱등/다른 허브)으로 간다.
+    NODE_PLACEMENT_CONFLICT = (HTTPStatus.CONFLICT, "같은 노드가 동시에 배치되었습니다 — 다시 시도하세요")
     # 정본 U(`DeviceCommandRepository.update`)의 대상 부재. U 규약이 `-> E` 고정이라
     # 없는 행을 0행 갱신으로 삼키지 못하고 도메인 예외로 말한다.
     COMMAND_NOT_FOUND = (HTTPStatus.NOT_FOUND, "명령을 찾을 수 없습니다")

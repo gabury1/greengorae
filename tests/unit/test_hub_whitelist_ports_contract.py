@@ -6,8 +6,9 @@
 - 새 슬롯이 기존 계약 테스트(`test_node_repository_contract.py`::`test_fake_satisfies_the_port`
   등)를 깨지 않는다 — `@runtime_checkable Protocol` 의 isinstance 는 이름만 보므로,
   Fake 가 그 이름을 하나라도 안 가지면 조용히 깨진다.
-- `WhitelistReplaceMessage` 가 계약(mqtt-transport.md)의 정수 범위(1..UINT32_MAX)를
-  스스로 지킨다.
+- `WhitelistReplaceMessage` 가 계약(mqtt-transport.md)의 불변식(정수 범위 1..UINT32_MAX ·
+  canonical 소문자 · 정렬 · 중복 없음 · 최대 12개)을 **스스로** 지킨다 — 이 타입을 들고
+  있다는 사실 자체가 그 계약을 만족한다는 증명이어야 한다(검수 지적 #3, 2026-09-21).
 - `HubWhitelistPublisher` 가 `CommandPublisher` 와 별개의 계약이다(같은 발행자가 둘 다
   구조적으로 만족할 수 있다 — 상속 없이).
 """
@@ -20,6 +21,7 @@ from pydantic import ValidationError
 from app.core.ports.contracts.hub_whitelist import (
     UINT32_MAX,
     NodeAttachFacts,
+    NodeMacView,
     NodeUnplacement,
     WhitelistReplaceMessage,
 )
@@ -38,7 +40,7 @@ class TestFakesStillSatisfyTheExpandedPorts:
 
     def test_fake_node_repository_has_the_three_new_slots(self):
         fake = FakeNodeRepository(FakeDeviceRepository())
-        for slot in ("list_active_macs", "attach", "delete_if_unreported"):
+        for slot in ("list_member_macs", "attach", "delete_if_unreported"):
             assert hasattr(fake, slot), f"`{slot}` 이 없다 — isinstance 는 통과해도 호출은 못 한다"
 
     def test_fake_hub_repository_has_record_whitelist_report(self):
@@ -46,7 +48,7 @@ class TestFakesStillSatisfyTheExpandedPorts:
 
 
 class TestWhitelistReplaceMessageKeepsTheWireInvariants:
-    """계약(mqtt-transport.md): "exact integers from 1 through UINT32_MAX"."""
+    """계약(mqtt-transport.md): "exact integers from 1 through UINT32_MAX", 소문자 정렬 최대 12개."""
 
     def test_op_and_address_type_default_to_the_fixed_constants(self):
         message = WhitelistReplaceMessage(request_id=1, revision=1, addresses=())
@@ -75,13 +77,68 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
         with pytest.raises(ValidationError):
             message.revision = 2
 
+    def test_a_valid_sorted_lowercase_list_is_accepted(self):
+        message = WhitelistReplaceMessage(
+            request_id=1, revision=1, addresses=("aa:bb:cc:dd:ee:01", "ff:ee:dd:cc:bb:aa")
+        )
+
+        assert message.addresses == ("aa:bb:cc:dd:ee:01", "ff:ee:dd:cc:bb:aa")
+
+    @pytest.mark.parametrize(
+        "addresses",
+        [
+            pytest.param(("ZZ", "aa"), id="malformed_not_a_mac"),
+            pytest.param(("AA:BB:CC:DD:EE:01",), id="uppercase_not_canonical"),
+            pytest.param(("aabbccddee01",), id="missing_colons"),
+        ],
+    )
+    def test_a_malformed_address_is_rejected(self, addresses):
+        with pytest.raises(ValidationError):
+            WhitelistReplaceMessage(request_id=1, revision=1, addresses=addresses)
+
+    def test_an_unsorted_list_is_rejected(self):
+        """생성자를 직접 불러도 정렬 규칙을 우회할 수 없다 — `addresses_of` 밖의 호출부라도."""
+        with pytest.raises(ValidationError):
+            WhitelistReplaceMessage(
+                request_id=1, revision=1, addresses=("ff:ee:dd:cc:bb:aa", "aa:bb:cc:dd:ee:01")
+            )
+
+    def test_a_duplicate_address_is_rejected(self):
+        with pytest.raises(ValidationError):
+            WhitelistReplaceMessage(
+                request_id=1, revision=1, addresses=("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:01")
+            )
+
+    def test_thirteen_addresses_is_rejected(self):
+        thirteen = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(13))
+
+        with pytest.raises(ValidationError):
+            WhitelistReplaceMessage(request_id=1, revision=1, addresses=thirteen)
+
+    def test_exactly_twelve_addresses_is_accepted(self):
+        twelve = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(12))
+
+        message = WhitelistReplaceMessage(request_id=1, revision=1, addresses=twelve)
+
+        assert len(message.addresses) == 12
+
+
+class TestNodeMacViewIsAPlainProjection:
+    """View 부품 — 검증 없이 있는 그대로 나른다(포트 부품 §2 "검증기를 두지 않는다")."""
+
+    def test_defaults_to_not_retired(self):
+        assert NodeMacView(mac_address="AA:BB:CC:DD:EE:01").retired is False
+
+    def test_retired_flag_round_trips(self):
+        assert NodeMacView(mac_address="AA:BB:CC:DD:EE:01", retired=True).retired is True
+
 
 class TestNodeAttachFactsAndNodeUnplacementAreDataOnly:
-    def test_node_attach_facts_defaults_to_no_existing_row_and_zero_count(self):
+    def test_node_attach_facts_defaults_to_no_existing_row_and_no_members(self):
         facts = NodeAttachFacts()
 
         assert facts.existing is None
-        assert facts.active_node_count == 0
+        assert facts.members == ()
 
     def test_node_unplacement_defaults_to_no_unpaired_aircon(self):
         unplacement = NodeUnplacement(node_id=uuid4())

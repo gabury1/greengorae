@@ -10,8 +10,11 @@
 허브 화이트리스트 설계(2판) §5.4 가 정본이다.
 
 - `attach`: 저장소의 원자 `NodeRepository.attach` 에 판정 콜백을 넘긴다. 대장 게이트
-  (`registry_gate.require_in_registry`)가 이 서비스보다 먼저 서서 미등록·폐기·종류불일치를
-  거른다 — 그 뒤에야 원자가 락 안에서 모은 사실(기존 행·허브 노드 수)로 배치를 판정한다.
+  (`RegistryGate.require_in_registry`)가 이 서비스보다 먼저 서서 미등록·폐기·종류불일치를
+  거른다 — 그 뒤에야 원자가 락 안에서 모은 사실(기존 행·허브 멤버 목록)로 배치를 판정한다.
+  **"몇 명이 활성인가"는 `HubWhitelistService.addresses_of` 의 길이로만 잰다** — 셈법이
+  포트와 도메인 두 곳에 갈리지 않게 하려는 2단계 정리다(2026-09-21). `NodeAttachFacts` 가
+  전체 멤버(폐기 포함)를 그대로 나르고, 이 서비스가 그 자리에서 걸러 센다.
 - `unplace`: 그 허브 노드가 맞는지 먼저 확인하고, 저장소의 원자 `delete_if_unreported` 에
   넘긴다. **한 번이라도 보고했으면 못 뗀다**(§3 D4) — `nodes.hub_id` 를 NOT NULL 로
   유지하기로 한 이 판의 결정이 낳은 제약이다.
@@ -25,9 +28,9 @@ from uuid import UUID
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.node import Node
-from app.core.domain.services.device.registry_gate import require_in_registry
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
+from app.core.domain.services.device.registry_gate import RegistryGate
 from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeUnplacement
-from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 
 # 배치 API 는 노드 종류를 구체적으로 지정받지 않는다 — 대장(`devices`)이 이미 아는 값을
@@ -38,9 +41,15 @@ _NODE_KINDS = frozenset({DeviceType.SENSOR_NODE, DeviceType.IR_NODE})
 class NodePlacementService:
     """사람이 만드는 노드-허브 배치·되돌리기의 판정."""
 
-    def __init__(self, node_repository: NodeRepository, device_repository: DeviceRepository):
+    def __init__(
+        self,
+        node_repository: NodeRepository,
+        registry_gate: RegistryGate,
+        hub_whitelist_service: HubWhitelistService,
+    ):
         self.node_repository = node_repository
-        self.device_repository = device_repository
+        self.registry_gate = registry_gate
+        self.hub_whitelist_service = hub_whitelist_service
 
     def attach(self, *, hub_id: UUID, mac_address: str, limit: int, now: datetime) -> Node:
         """노드를 허브 밑에 붙인다. 대장 게이트를 지난 뒤 저장소 원자에 판정을 맡긴다.
@@ -51,17 +60,21 @@ class NodePlacementService:
         Raises:
             AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED,
                 대장이 노드 종류가 아니면 DEVICE_TYPE_MISMATCH(이상 `require_in_registry`) ·
-                다른 허브에 이미 있으면 NODE_ASSIGNED_TO_OTHER_HUB · 허브의 노드 수가
+                다른 허브에 이미 있으면 NODE_ASSIGNED_TO_OTHER_HUB · 허브의 활성 노드 수가
                 `limit` 에 닿았으면 HUB_NODE_LIMIT_EXCEEDED.
         """
-        device = require_in_registry(self.device_repository, mac_address, expected=_NODE_KINDS, role="node")
+        device = self.registry_gate.require_in_registry(mac_address, expected=_NODE_KINDS, role="node")
 
         def decide(facts: NodeAttachFacts) -> Node:
             if facts.existing is not None:
                 if facts.existing.hub_id != hub_id:
                     raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)
                 return facts.existing  # 같은 허브 — 멱등, 그대로 돌려준다
-            if facts.active_node_count >= limit:
+            # 활성 노드 수 == addresses_of(members) 의 길이. 폐기 제외 규칙이 여기 말고
+            # 다른 곳에 또 있으면 안 된다 — `HubWhitelistService.addresses_of` 가 그 규칙의
+            # 유일한 정본이다(포트 `NodeAttachFacts` docstring).
+            active = self.hub_whitelist_service.addresses_of(facts.members)
+            if len(active) >= limit:
                 raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
             return Node.place(
                 hub_id=hub_id,

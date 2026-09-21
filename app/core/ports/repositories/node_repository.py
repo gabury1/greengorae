@@ -6,7 +6,7 @@
 한 세트라, 셋이 한 클래스에 있으면 이름이 충돌해 슬롯화 자체가 성립하지 않는다.
 
 여는 자리는 원자 다섯(`announce`·`claim_slot`·`unpair_all`·`attach`·
-`delete_if_unreported`), R 넷(`find`·`find_by`·`find_all`·`list_active_macs`), U
+`delete_if_unreported`), R 넷(`find`·`find_by`·`find_all`·`list_member_macs`), U
 하나다. `create`·`delete` 슬롯은 없다:
 
 - **C 없음** — 노드 행은 사람이 만들지 않는다. 현장 장비가 스스로 리포트할 때
@@ -56,7 +56,7 @@ from uuid import UUID
 
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
-from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeUnplacement
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
@@ -135,21 +135,30 @@ class NodeRepository(Protocol):
     ) -> Node:
         """관리자가 노드를 이 허브 밑에 배치한다 — 판정은 콜백에 맡기는 원자.
 
-        **왜 원자인가.** 배치는 세 사실을 락 안에서 함께 봐야 한다 — 그 MAC 의 기존
-        행(있다면 어느 허브 것인지), 그리고 이 허브 밑 노드 수. 조회와 판정을 갈라
+        **왜 원자인가.** 배치는 사실을 락 안에서 함께 봐야 한다 — 그 MAC 의 기존
+        행(있다면 어느 허브 것인지), 그리고 이 허브 밑 멤버 전체. 조회와 판정을 갈라
         두 왕복으로 하면 그 사이에 다른 배치가 끼어 한도를 두 배로 넘길 수 있다
         (허브 화이트리스트 설계 §12 "동시 배치 경합").
 
-        구현 순서(설계 §6): `hubs FOR UPDATE` → 대장 존재 확인 → 그 MAC 의 `nodes` 행
-        `FOR UPDATE` → 이 허브 밑 노드 수 → `decide(facts)` → 그 결과로 INSERT 또는
-        UPDATE. **판정은 이 포트가 안 진다** — `decide` 콜백(정본은
-        `NodePlacementService.attach`)이 사실을 보고 반환할 `Node` 를 정하거나 도메인
-        예외를 던진다. 이 슬롯은 그 결정을 그대로 저장할 뿐이다.
+        구현 순서(설계 §6, 2단계 정리): `hubs FOR UPDATE` → 대장 존재 확인 → 그 MAC 의
+        `nodes` 행 `FOR UPDATE` → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**)
+        → `decide(facts)` → 그 결과로 `INSERT … ON CONFLICT (mac_address) DO NOTHING`.
+        **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService.attach`)이
+        사실을 보고 반환할 `Node` 를 정하거나 도메인 예외를 던진다. "몇 명이 활성인가"도
+        이 포트가 안 센다 — `HubWhitelistService.addresses_of(facts.members)` 의 길이가
+        유일한 셈법이고, 그 계산은 `decide` 콜백 쪽(도메인)에 산다(포트 `NodeAttachFacts`
+        docstring — 셈법이 포트와 도메인 두 곳에 갈리지 않게 하는 2단계 정리).
+
+        **`ON CONFLICT DO NOTHING` 이고 0행이면 `NODE_PLACEMENT_CONFLICT` 다.** 그 MAC 이
+        아직 어디에도 없다고 두 트랜잭션이 동시에 판단해 각자 새 행을 `INSERT` 하려는
+        경합(0행 락 반증 — 없는 키를 잠가도 잠기지 않는다는 것이 포트 전반의 실측이다)을
+        `uq_nodes_mac_address` 가 막고, 진 쪽의 INSERT 는 조용히 0행이 된다. 그 0행을
+        번역하는 것은 이 슬롯이다 — 도메인은 "경합에서 졌다"만 알면 된다.
 
         Args:
             hub_id: 배치 대상 허브.
             mac_address: 배치할 노드의 MAC(대장 표기 그대로).
-            decide: `NodeAttachFacts` (기존 행·현재 노드 수)를 보고 저장할 `Node` 를
+            decide: `NodeAttachFacts` (기존 행·허브 멤버 전체)를 보고 저장할 `Node` 를
                 정하는 콜백. 도메인 예외를 던지면 이 원자는 아무것도 안 쓰고 롤백한다.
 
         Returns:
@@ -157,6 +166,11 @@ class NodeRepository(Protocol):
             돌아온 기존 행(멱등)이다.
 
         Raises:
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않으면(1단계
+                락이 0행) — 정상 경로에서는 호출측 usecase 가 먼저 확인하므로 실질적으로
+                도달하지 않는다.
+            AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT): 같은 MAC 을 두 허브가
+                동시에 배치해 이 트랜잭션의 INSERT 가 0행일 때(위 문단).
             그 밖: `decide` 가 던진 도메인 예외가 그대로 올라간다(예:
                 `NODE_ASSIGNED_TO_OTHER_HUB`·`HUB_NODE_LIMIT_EXCEEDED`).
         """
@@ -183,14 +197,17 @@ class NodeRepository(Protocol):
         """
         ...
 
-    def list_active_macs(self, hub_id: UUID) -> tuple[str, ...]:
-        """이 허브 밑의 폐기 안 된 노드 MAC — canonical 대문자, 정렬.
+    def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
+        """이 허브 밑의 노드 전체 — MAC 과 폐기 여부(대장 조인). **판정하지 않는다.**
 
-        "폐기 안 된"은 `devices.retired_at IS NULL` 이다(대장 조인) — 배치 줄
-        (`nodes`)만 보면 이미 폐기된 물건이 화이트리스트에 계속 낀다. 정렬·대소문자는
-        여기서 정본으로 못박지 않는다 — 이 값을 실어 보내는
-        `HubWhitelistService.addresses_of` 가 소문자로 다시 펴고 정렬하므로, 이 슬롯은
-        "무엇을 보낼까"가 아니라 "지금 이 허브 밑에 뭐가 있나"만 답한다.
+        NOTE **2026-09-21 정정 — 폐기 제외를 여기서 하지 않는다.** 처음엔 이 슬롯이
+        `devices.retired_at IS NULL` 로 미리 걸러 `tuple[str, ...]` 을 돌려주게 했는데,
+        그러면 "폐기 제외" 규칙이 이 SQL 과 `HubWhitelistService.addresses_of` 두 곳에
+        갈린다 — 한쪽만 고치는 사고가 나는 자리다(`registry_gate` 가 이미 겪은 것과 같은
+        모양). 그래서 이 슬롯은 **원문 그대로**(폐기 포함) `NodeMacView` 로 돌려주고,
+        폐기 제외·canonical 소문자·정렬은 전부 `addresses_of` 한 곳에서만 한다. 대장
+        조인은 여전히 필요하다 — `retired` 필드를 채우려면 `devices.retired_at` 을 봐야
+        하기 때문이다.
         """
         ...
 

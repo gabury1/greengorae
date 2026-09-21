@@ -11,7 +11,9 @@ import pytest
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
+from app.core.domain.services.device.registry_gate import RegistryGate
 from tests.conftest import (
     FakeDeviceLedgerRepository,
     FakeDeviceRepository,
@@ -43,7 +45,7 @@ def ledger() -> FakeDeviceLedgerRepository:
 
 @pytest.fixture()
 def service(node_repository, ledger) -> NodePlacementService:
-    return NodePlacementService(node_repository, ledger)
+    return NodePlacementService(node_repository, RegistryGate(ledger), HubWhitelistService())
 
 
 def _register_node(ledger, mac: str = NODE_MAC, device_type: str = "SENSOR_NODE", **overrides):

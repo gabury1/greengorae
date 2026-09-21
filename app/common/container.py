@@ -229,6 +229,7 @@ from app.core.application.device import (
     SetProtocolUsecase,
 )
 from app.core.domain.services.device.pairing_service import PairingService
+from app.core.domain.services.device.registry_gate import RegistryGate
 from app.core.domain.services.auth.session_gate_service import SessionGateService
 from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.domain.services import (
@@ -449,9 +450,13 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 올리면 컨테이너 밖에 소비자가 있는 것처럼 읽힌다.
     savings_estimate_service = SavingsEstimateService()
     feedback_repository = PostgresFeedbackRepository(session_factory)
-    # `device_repo`(대장)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기 전에
-    # "대장에 있는 물건인가"를 묻는다. 읽기 전용이다(그 서비스의 R 슬롯 하나만 쓴다).
-    device_assignment = DeviceAssignmentService(hub_repo, node_repo, device_repo)
+    # `RegistryGate`(대장 게이트)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기
+    # 전에 "대장에 있는 물건인가"를 묻는다. `device_repo` 는 읽기 전용이다(게이트의 R
+    # 슬롯 하나만 쓴다). 이 인스턴스는 사람이 노드를 허브에 배치하는 창구
+    # (`NodePlacementService`, 다음 슬라이스)와 공유한다 — 판정이 창구마다 갈리는 것을
+    # 막으려는 게이트 자체의 존재 이유다.
+    registry_gate = RegistryGate(device_repo)
+    device_assignment = DeviceAssignmentService(hub_repo, node_repo, registry_gate)
     # 대장 등록 서비스. 이름이 배치 서비스에서 넘어온 자리다(설계 결정 D5) —
     # `register`(대장) / `assign`(배치) 를 가르면서 위 줄이 전 이름을 내줬다.
     device_registration = DeviceRegistrationService(device_repo)

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.contracts.sensor_report import SensorReport
@@ -203,6 +204,33 @@ def test_registration_failure_still_logs_the_raw_report(caplog):
 
     assert _payload(caplog)["hub_id"] == "AA:BB:CC:DD:EE:01"
     assert repo.readings == []
+
+
+def test_node_hub_mismatch_does_not_kill_the_mqtt_receive_loop(caplog):
+    """`upsert_node` 가 `NODE_HUB_MISMATCH` 를 던져도 리포트 수신 파이프라인은 안 죽는다.
+
+    이 시나리오는 다른 허브가 이미 주인인 MAC 이 재보고했을 때다
+    (`DeviceAssignmentService.upsert_node`, 허브 화이트리스트 설계 §3 D8·§8.4). 기존
+    게이트 거부와 같은 `except Exception` 이 삼키므로, 이 예외도 `RuntimeError` 와 똑같이
+    파이프라인을 멈추지 않아야 한다 — node 만 `None` 이 되어 리딩이 스킵될 뿐, 수신 원본은
+    로그로 남는다.
+    """
+
+    class _MismatchingRegistration:
+        def upsert_hub(self, mac, *, now):
+            return None
+
+        def upsert_node(self, hub_mac, node_mac, node_type, *, now):
+            raise AppException(DeviceErrorCode.NODE_HUB_MISMATCH)
+
+    repo = FakeRepo()
+    service = ReportService(telemetry_repository=repo, device_assignment=_MismatchingRegistration())
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report())  # 죽지 않아야 한다
+
+    assert _payload(caplog)["hub_id"] == "AA:BB:CC:DD:EE:01"
+    assert repo.readings == []  # node 를 못 얻었으니 리딩은 스킵
 
 
 def test_seq_and_reset_anomaly_stored_in_extra():

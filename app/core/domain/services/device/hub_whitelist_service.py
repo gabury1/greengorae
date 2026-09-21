@@ -19,34 +19,15 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
-
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
 from app.core.domain.models.device.values.mac_address import MacAddress
-from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
+from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeMacView, WhitelistReplaceMessage
 
 # 계약(mqtt-transport.md) — "The app maximum is 12 addresses". 실제 한도는
 # `min(HARD_LIMIT, capacity)`(§3 D7).
 _HARD_LIMIT = 12
 _APPLIED_PHASE = "applied_saved"
-
-
-class NodeMacView(BaseModel):
-    """`addresses_of` 가 받는 노드 한 대의 최소 투영 — MAC 과 폐기 여부만 안다.
-
-    `NodeRepository` 가 이미 폐기 안 된 노드만 canonical 대문자로 걸러 돌려주므로
-    (`list_active_macs`), 운영 경로에서는 이 뷰가 전부 `is_retired=False` 로 채워진다.
-    그래도 이 판정 함수 자체는 폐기 여부를 **다시 재는 순수 함수로 둔다** — 그래야 이
-    서비스 하나만으로 "폐기 제외" 규칙을 단위 테스트로 잴 수 있고(포트 뒤 SQL 을 다시
-    빌릴 필요가 없다), 목록 계산 경로가 늘어나도(예: 캐시를 하나 더 두는 날) 이 규칙이
-    새 경로마다 또 살아 있어야 한다.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    mac_address: str
-    is_retired: bool = False
 
 
 class HubWhitelistService:
@@ -55,11 +36,15 @@ class HubWhitelistService:
     def addresses_of(self, members: tuple[NodeMacView, ...]) -> tuple[str, ...]:
         """이 허브에 보낼 주소 목록 — 폐기 안 된 것만 · canonical 소문자 · 정렬.
 
+        **폐기 제외 판정이 사는 유일한 자리다.** 저장소(`NodeRepository.list_member_macs`)는
+        폐기 여부를 안 거르고 원문 그대로(`NodeMacView.retired`) 돌려준다 — 판정이 SQL 과
+        도메인 두 곳에 갈리는 것을 막으려는 2단계 정리다(2026-09-21).
+
         표기가 어긋난 값(대문자·소문자 혼용, 콜론 없음)이 섞여 들어와도 `MacAddress` 가
         canonical 로 접은 뒤 소문자로 다시 편다 — 계약(§2.1)이 "소문자로 정규화한 뒤
         정렬·중복검사·저장을 한다"고 못박아서다.
         """
-        alive = (m for m in members if not m.is_retired)
+        alive = (m for m in members if not m.retired)
         lowered = {MacAddress(value=m.mac_address).value.lower() for m in alive}
         return tuple(sorted(lowered))
 
@@ -91,10 +76,20 @@ class HubWhitelistService:
 
         Raises:
             AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED): `len(addresses) > limit`.
+            ValueError: `now` 의 Unix 초가 계약 범위(1..UINT32_MAX) 밖이면. 시계가
+                1970-01-01 이전으로 고장 났거나(음수·0) 2106-02-07 을 넘겼을 때다 —
+                둘 다 "허브가 거절할 값을 만들었다"는 프로그램 결함이지 사업 규칙
+                거부가 아니라서 `AppException`(HTTP 코드가 있는 도메인 실패)이 아니라
+                `ValueError` 로 못박는다(`MacAddress` 등 이 레포의 값 불변식과 같은 결).
+                `WhitelistReplaceMessage` 자신도 같은 범위를 다시 재므로(그 타입
+                docstring) 이 확인이 없어도 결국 막히지만, 여기서 먼저 재는 이유는
+                실패 사유를 "revision 계산 자체가 틀렸다"로 명확히 남기기 위해서다.
         """
         if len(addresses) > limit:
             raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
         revision = int(now.timestamp())
+        if not (1 <= revision <= UINT32_MAX):
+            raise ValueError(f"발행 시각의 Unix 초가 계약 범위(1..{UINT32_MAX}) 밖이다: {revision} ({now!r})")
         return WhitelistReplaceMessage(request_id=revision, revision=revision, addresses=addresses)
 
     def is_in_sync(self, addresses: tuple[str, ...], report: HubWhitelistReport | None) -> bool:

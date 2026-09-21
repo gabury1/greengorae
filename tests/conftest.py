@@ -13,7 +13,7 @@ from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
-from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeUnplacement
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -34,6 +34,9 @@ from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
+from app.core.domain.services.device.node_placement_service import NodePlacementService
+from app.core.domain.services.device.registry_gate import RegistryGate
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +207,7 @@ class FakeNodeRepository(NodeRepository):
 
     # -- 원자 --
 
-    def announce(self, node: Node) -> Node:
+    def announce(self, node: Node) -> Optional[Node]:
         # 시각 셋은 엔티티 값이 아니라 저장소 시계다(실 어댑터의 `now()` 자리).
         now = datetime.now(timezone.utc)
         # mac 자연키로 get-or-create — 실 어댑터의 `ON CONFLICT (mac_address)` 자리다.
@@ -212,6 +215,11 @@ class FakeNodeRepository(NodeRepository):
         #    하트비트가 덮으면 안 된다(실 어댑터 `set_` 과 같은 키만 둔다).
         for existing in self.nodes.values():
             if existing.mac_address == node.mac_address:
+                # 계약 변경(§3 D8) — 기존 행의 허브가 다르면 소속을 안 바꾸고 `None`.
+                # 존재 보장이 소속까지 덮으면 관리자가 배치한 노드를 옛 허브의 재보고가
+                # 조용히 훔쳐 간다.
+                if existing.hub_id != node.hub_id:
+                    return None
                 updated = existing.model_copy(
                     update={
                         "hub_id": node.hub_id,
@@ -254,32 +262,37 @@ class FakeNodeRepository(NodeRepository):
         self.nodes[node_id] = claimed
         return claimed
 
-    def list_active_macs(self, hub_id: UUID) -> tuple[str, ...]:
-        """그 허브의 폐기 안 된 노드 MAC(대문자 canonical), 정렬.
+    def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
+        """그 허브 밑 노드 전체 — MAC 과 폐기 여부. **판정하지 않는다**(포트 docstring).
 
-        `retired_node_macs` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) — 실
-        어댑터는 `devices.retired_at` 을 조인해서 잰다.
+        폐기 제외는 이 슬롯이 안 한다 — `HubWhitelistService.addresses_of` 한 곳에서만
+        한다(2단계 정리). `retired_node_macs` 는 이 fake 전용 표시(위
+        `FakeDeviceRepository` 참조) — 실 어댑터는 `devices.retired_at` 을 조인해서 잰다.
         """
-        macs = {
-            node.mac_address.upper()
+        return tuple(
+            NodeMacView(
+                mac_address=node.mac_address.upper(),
+                retired=node.mac_address in self.state.retired_node_macs,
+            )
             for node in self.nodes.values()
-            if node.hub_id == hub_id and node.mac_address not in self.state.retired_node_macs
-        }
-        return tuple(sorted(macs))
+            if node.hub_id == hub_id
+        )
 
     def attach(self, *, hub_id: UUID, mac_address: str, decide) -> Node:
-        """허브 노드 수를 세어 판정 콜백에 넘기고, 그 결과를 그대로 저장한다.
+        """허브 멤버 전체를 모아 판정 콜백에 넘기고, 그 결과를 그대로 저장한다.
 
-        실 어댑터는 hubs 행 락 → 그 MAC 의 nodes 행 락 → 카운트 순으로 원자로 묶는다
+        실 어댑터는 hubs 행 락 → 그 MAC 의 nodes 행 락 → 멤버 조회 순으로 원자로 묶는다
         (포트 docstring). fake 에는 경합이 없으므로 그 순서를 딕셔너리 조회로 대신한다.
+
+        **허브가 없으면 `HUB_NOT_FOUND` 다** — 실 DB 는 `hubs FOR UPDATE` 가 0행이라
+        여기서도 같은 실패 형태를 낸다(실 DB 라면 `nodes.hub_id` FK 가 어차피 막지만,
+        그건 번역 없는 `IntegrityError` 라 이 슬롯이 먼저 걸러 도메인 에러로 말한다).
         """
+        if hub_id not in self.state.hubs:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         existing = next((n for n in self.nodes.values() if n.mac_address == mac_address), None)
-        active_count = sum(
-            1
-            for n in self.nodes.values()
-            if n.hub_id == hub_id and n.mac_address not in self.state.retired_node_macs
-        )
-        result = decide(NodeAttachFacts(existing=existing, active_node_count=active_count))
+        members = self.list_member_macs(hub_id)
+        result = decide(NodeAttachFacts(existing=existing, members=members))
         self.nodes[result.id] = result
         return result
 
@@ -1045,11 +1058,30 @@ def fake_device_ledger() -> FakeDeviceLedgerRepository:
 
 
 @pytest.fixture
-def device_assignment_service(fake_node_repo, fake_hub_repo, fake_device_ledger) -> DeviceAssignmentService:
+def registry_gate(fake_device_ledger) -> RegistryGate:
+    return RegistryGate(fake_device_ledger)
+
+
+@pytest.fixture
+def device_assignment_service(fake_node_repo, fake_hub_repo, registry_gate) -> DeviceAssignmentService:
     return DeviceAssignmentService(
         hub_repository=fake_hub_repo,
         node_repository=fake_node_repo,
-        device_repository=fake_device_ledger,
+        registry_gate=registry_gate,
+    )
+
+
+@pytest.fixture
+def hub_whitelist_service() -> HubWhitelistService:
+    return HubWhitelistService()
+
+
+@pytest.fixture
+def node_placement_service(fake_node_repo, registry_gate, hub_whitelist_service) -> NodePlacementService:
+    return NodePlacementService(
+        node_repository=fake_node_repo,
+        registry_gate=registry_gate,
+        hub_whitelist_service=hub_whitelist_service,
     )
 
 

@@ -32,21 +32,26 @@ NOTE **이름을 내주고 자리를 옮겼다.** 이 서비스는 기기 대장
 예외는 유일한 호출부가 삼키므로 거부 로그조차 안 남는다.
 
 NOTE **게이트 자체는 2026-09-21 에 자리를 옮겼다.** 판정 로직(대장 부재·폐기·종류 불일치)은
-더 이상 이 클래스의 메서드가 아니라 `registry_gate.require_in_registry` 자유 함수다 — 사람이
-노드를 허브에 배치하는 창구(`NodePlacementService.attach`)가 **같은 판정**을 묻기 시작해서다
-(허브 화이트리스트 설계 §3 D9). 두 창구가 판정을 각자 다시 쓰면 한쪽만 자란다는 것이 이
-서비스가 이미 한 번 겪은 사고였다 — 그래서 이번에는 판정을 공유 지점으로 뽑고, 이 서비스는
-그 지점을 부르는 얇은 위임으로 남는다.
+더 이상 이 클래스의 메서드가 아니라 `RegistryGate` 도메인 서비스다 — 사람이 노드를 허브에
+배치하는 창구(`NodePlacementService.attach`)가 **같은 판정**을 묻기 시작해서다(허브
+화이트리스트 설계 §3 D9). 두 창구가 판정을 각자 다시 쓰면 한쪽만 자란다는 것이 이 서비스가
+이미 한 번 겪은 사고였다 — 그래서 이번에는 판정을 공유 인스턴스로 뽑아 양쪽 생성자에
+주입하고, 이 서비스는 그 인스턴스를 부르는 얇은 위임으로 남는다.
+
+**`upsert_node` 는 `announce` 의 `None` 도 번역한다(§3 D8, 2단계).** 저장소가 다른 허브가
+이미 주인인 MAC 의 재보고를 조용히 무시하고 `None` 을 돌려주면, 그 사실을 도메인 예외로
+올린다 — 그러지 않으면 `ReportService.process_report` 가 `node=None` 인 채로 그냥 지나가
+"등록 실패"와 "소속 충돌"을 구분 못 하고 리딩만 조용히 버린다.
 
 주요 협력자
 - `HubRepository` / `NodeRepository`(포트): 존재 보장 슬롯(`announce`)과 허브 조회.
-- `DeviceRepository`(포트): 대장 정본. `registry_gate.require_in_registry` 에 그대로
-  넘긴다 — 이 서비스는 대장을 **읽기만** 한다(쓰기는 사람의 창구인 등록 유즈케이스 몫이다).
+- `RegistryGate`(도메인 서비스): 대장 게이트 판정의 정본. 허브 배정과 노드 배정 둘의 유일한
+  게이트 호출부다. 이 서비스는 대장을 **읽기만** 한다(쓰기는 사람의 창구인 등록 유즈케이스
+  몫이다) — 그 읽기 슬롯도 `RegistryGate` 안에 있다.
 - `Hub` / `Node`(엔티티): 값 규칙과 초기 상태의 정본(`provision`). 반환 타입이기도 하다.
-- `registry_gate.require_in_registry`(도메인 함수): 대장 게이트 판정의 정본. 허브 배정과
-  노드 배정 둘의 유일한 게이트 호출부다.
 """
 
+import logging
 from datetime import datetime
 
 from app.common.error import AppException, DeviceErrorCode
@@ -54,10 +59,11 @@ from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.domain.services.device.registry_gate import require_in_registry
-from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.domain.services.device.registry_gate import RegistryGate
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
+
+logger = logging.getLogger(__name__)
 
 
 class DeviceAssignmentService:
@@ -65,11 +71,11 @@ class DeviceAssignmentService:
         self,
         hub_repository: HubRepository,
         node_repository: NodeRepository,
-        device_repository: DeviceRepository,
+        registry_gate: RegistryGate,
     ):
         self.hub_repository = hub_repository
         self.node_repository = node_repository
-        self.device_repository = device_repository
+        self.registry_gate = registry_gate
 
     def upsert_hub(self, mac_address: str, *, now: datetime) -> Hub:
         """최초 접속한 허브를 존재 보장한다. **대장에 있는 물건만이다.**
@@ -80,9 +86,9 @@ class DeviceAssignmentService:
         Raises:
             AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED,
                 대장이 적은 종류가 허브가 아니면 DEVICE_TYPE_MISMATCH
-                (`registry_gate.require_in_registry`).
+                (`RegistryGate.require_in_registry`).
         """
-        require_in_registry(self.device_repository, mac_address, expected=DeviceType.HUB, role="hub")
+        self.registry_gate.require_in_registry(mac_address, expected=DeviceType.HUB, role="hub")
         return self.hub_repository.announce(Hub.provision(mac_address=mac_address, now=now))
 
     def upsert_node(self, hub_mac: str, node_mac: str, node_type: str, *, now: datetime) -> Node:
@@ -93,10 +99,17 @@ class DeviceAssignmentService:
         곧 그 MAC 이 게이트를 지났다는 뜻이고(배치 줄을 만드는 길이 `upsert_hub` 뿐이다),
         한 번 더 조회하면 리포트 한 건에 대장 조회가 두 번 난다.
 
+        **`announce` 가 `None` 을 돌려주면 소속 충돌이다**(§3 D8) — 이미 다른 허브가 그
+        MAC 의 주인이라 저장소가 아무것도 안 바꿨다는 뜻이다. 그 사실을
+        `NODE_HUB_MISMATCH` 로 올리고 `node_report_hub_mismatch` 로 남긴다. 이 예외는
+        `ReportService.process_report` 의 넓은 `except Exception` 이 삼키므로 MQTT 수신
+        루프는 안 죽는다 — 다만 그 리포트의 리딩은 저장되지 않는다(기존 게이트 거부와
+        같은 대가).
+
         Raises:
             AppException: 노드 MAC 이 대장에 없거나 폐기됐거나 **대장이 적은 종류와 다르면**
-                게이트 거부(`registry_gate.require_in_registry`). 상위 허브가 없으면
-                HUB_NOT_FOUND.
+                게이트 거부(`RegistryGate.require_in_registry`). 상위 허브가 없으면
+                HUB_NOT_FOUND. 다른 허브가 이미 그 MAC 의 주인이면 NODE_HUB_MISMATCH.
             ValueError: `node_type` 이 `NodeType` 밖의 어휘면. 게이트가 종류를 재려면 그
                 어휘를 먼저 접어야 해서 `Node.provision` 보다 앞에서 걸린다 — 던지는 예외는
                 같다.
@@ -104,7 +117,7 @@ class DeviceAssignmentService:
         # 좁은 어휘로 접어 넓은 어휘로 올린다. 값이 같아 항등이고(`test_device_type.py` 가
         # 값마다 잰다), 그 항등 덕에 매핑표 없이 게이트가 대장과 같은 축으로 비교할 수 있다.
         announced = DeviceType(NodeType(node_type).value)
-        require_in_registry(self.device_repository, node_mac, expected=announced, role="node")
+        self.registry_gate.require_in_registry(node_mac, expected=announced, role="node")
         hub = self.hub_repository.find_by(mac_address=hub_mac)
         # WHY: 상위 허브가 없는 노드는 소속이 없는 고아가 되므로 등록 자체를 거부한다.
         if hub is None:
@@ -112,6 +125,29 @@ class DeviceAssignmentService:
         # `Node.provision` 이 `NodeType(node_type)` 으로 어휘를 거른다 — 여기서 안 거르면
         # 펌웨어가 보낸 원시 문자열이 그대로 SQL 까지 가 CHECK 위반으로 터진다
         # (포트 Raises 참조).
-        return self.node_repository.announce(
+        node = self.node_repository.announce(
             Node.provision(hub_id=hub.id, mac_address=node_mac, node_type=node_type, now=now)
+        )
+        if node is None:
+            self._log_hub_mismatch(node_mac=node_mac, hub_mac=hub_mac)
+            raise AppException(DeviceErrorCode.NODE_HUB_MISMATCH)
+        return node
+
+    def _log_hub_mismatch(self, *, node_mac: str, hub_mac: str) -> None:
+        """다른 허브가 이미 주인인 MAC 이 재보고했다 — 관측 가능하게 남긴다.
+
+        `log_group` 이 `telemetry` 인 이유(허브 화이트리스트 설계 §8.4): 이것은 보안 위협이
+        아니라 **현장 배선 문제**(같은 MAC 을 두 허브가 물었거나, 아직 옛 허브 밑에 있는
+        노드를 새 허브로 착각하고 꽂았다)의 신호다. 거부 자체는 `RegistryGate` 의
+        `device_announce_rejected`(`log_group=security`)와 다른 결이라 섞지 않는다.
+        """
+        logger.info(
+            "다른 허브가 이미 주인인 노드가 재보고했다 — 소속을 안 바꿨다",
+            extra={
+                "_obs": {
+                    "event": "node_report_hub_mismatch",
+                    "log_group": "telemetry",
+                    "payload": {"mac_address": node_mac, "reporting_hub_mac": hub_mac},
+                }
+            },
         )
