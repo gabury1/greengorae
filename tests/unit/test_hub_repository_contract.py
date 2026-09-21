@@ -157,7 +157,9 @@ class TestAdapterActuallyImplementsEverySlot:
     반환**하며 isinstance 검사도 통과한다. 그래서 "자기 클래스가 직접 정의했나"를 잰다.
     """
 
-    @pytest.mark.parametrize("slot", ["announce", "find", "find_by", "find_all", "update"])
+    @pytest.mark.parametrize(
+        "slot", ["announce", "find", "find_by", "find_all", "update", "record_whitelist_report"]
+    )
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresHubRepository.__dict__, (
             f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"

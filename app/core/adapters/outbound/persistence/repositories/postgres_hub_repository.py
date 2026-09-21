@@ -22,10 +22,12 @@ docstring 의 NOTE). 실제로 잠그려면 이 배선부터 바꿔야 하고, �
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import column, func, select, table, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
@@ -43,6 +45,18 @@ from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
 from app.core.domain.models.device.hub import Hub
+
+# `record_whitelist_report` 전용 가벼운 Core 표현 — `HubRow.__table__` 이 아니다.
+# `sqlalchemy.table()`/`column()` 은 메타데이터에 안 걸리는 이름뿐인 표현이라, `HubRow` 가
+# 이미 매핑한 같은 물리 테이블(`hubs`)을 가리켜도 SQLAlchemy 의 테이블 레지스트리와
+# 충돌하지 않는다. `whitelist_report`·`whitelist_reported_at` 을 `HubRow` 에 선언하지
+# 않는 이유는 그 메서드 docstring 참조.
+_hubs_whitelist_columns = table(
+    "hubs",
+    column("id"),
+    column("whitelist_report", JSONB),
+    column("whitelist_reported_at"),
+)
 
 
 class PostgresHubRepository(HubRepository):
@@ -336,3 +350,34 @@ class PostgresHubRepository(HubRepository):
         # (5) 갱신된 행으로 재구성해 반환. 저장값 그대로다 — 쓰기 응답에 표시 판정을
         #     담으면 "방금 저장한 것"과 "화면에 보이는 것"이 갈린다.
         return self._hub(row)
+
+    def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
+        """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다 — `update(mutate)` 왕복 밖의 전용 원자.
+
+        **`HubRow` 에 이 두 컬럼을 선언하지 않는다.** `Hub` 엔티티가 이 값을 필드로 안
+        가지므로(허브 화이트리스트 설계 §3 D3 — 정본이 아니라 관측 스냅샷), ORM 에 컬럼을
+        더하면 `test_orm_conventions.py` 의 "저장 컬럼 ↔ 엔티티 필드 1:1" 래칫
+        (`test_stored_columns_and_entity_fields_are_one_to_one`)이 `HubRow.__table__` 전체와
+        `Hub.model_fields` 를 통짜로 맞대면서 즉시 깨진다 — 그 래칫은 "이 컬럼은 U 슬롯
+        밖에서만 쓴다"는 사정을 안 봐준다. `device_kind`(생성 컬럼, 위 클래스 docstring
+        NOTE)가 이미 같은 이유로 ORM 선언 밖에 있다 — 이 칸 둘도 같은 자리에 선다.
+
+        **그렇다고 raw `text()` 는 안 쓴다** — `test_orm_conventions.py::
+        test_no_raw_text_calls_in_persistence_repositories` 가 `persistence/` 저장소의
+        `text()` 호출을 0으로 잠가 뒀다(C-1e 래칫). 대신 `sqlalchemy.table()`/`column()` 로
+        **이 메서드 전용의 가벼운 Core 표현**(`_hubs_whitelist_columns`, 모듈 하단)을 만들어
+        쓴다 — `HubRow.__table__` 과는 별개 객체라 위 1:1 래칫의 대상도 아니고, `text()` 도
+        아니라 저 래칫도 안 건드린다.
+
+        행 upsert 가 아니다 — 허브 행 자체는 `announce` 가 이미 만들어 뒀다는 전제다(포트
+        docstring). 존재하지 않는 `hub_id` 면 0행 UPDATE 로 조용히 끝난다 — 유일 호출부
+        (MQTT 구독자의 `hub_status` 콜백)는 이미 그 허브의 존재를 전제로 도는 경로라 이
+        슬롯이 다시 확인할 이유가 없다.
+        """
+        hubs = _hubs_whitelist_columns
+        with write_tx(self.session_factory) as session:
+            session.execute(
+                update(hubs)
+                .where(hubs.c.id == hub_id)
+                .values(whitelist_report=report, whitelist_reported_at=observed_at)
+            )

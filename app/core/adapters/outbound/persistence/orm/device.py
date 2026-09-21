@@ -135,13 +135,19 @@ class AirconRow(Base):
 class HubRow(Base):
     """`hubs` 테이블 — 매장 게이트웨이(ESP32) 장치.
 
-    NOTE **`hubs` 에는 이 ORM 이 안 지는 컬럼·제약이 하나씩 있다**(20260813_0001):
+    NOTE **`hubs` 에는 이 ORM 이 안 지는 컬럼·제약이 셋 있다**(20260813_0001·20260921_0003):
     `device_kind text NOT NULL GENERATED ALWAYS AS ('HUB') STORED` 와 그것을 쓰는 복합 FK
     `(mac_address, device_kind) → devices (mac_address, device_type)`. 생성 컬럼은 DB 가
     값을 정해 INSERT/UPDATE 대상이 될 수 없고, 여기 선언하면 `HubRow` 컬럼 집합이 도메인
     `Hub` 필드 집합과 어긋나 통짜 UPDATE 전제(`test_orm_conventions.py::
     test_stored_columns_and_entity_fields_are_one_to_one`)가 깨진다. 그 한 쌍의 정본은
     마이그레이션이고, 여기 적힌 이 NOTE 가 그 사실의 표지다.
+
+    NOTE **`whitelist_report`(jsonb)·`whitelist_reported_at`(timestamptz)도 같은 이유로
+    빠졌다**(허브 화이트리스트 설계 §3 D3, 2026-09-21). `Hub` 엔티티가 이 값을 필드로 안
+    갖는다 — 서버가 참조하는 정본이 아니라 허브가 마지막으로 뭐라 했는지를 담는 관측
+    스냅샷이라서다. 쓰는 슬롯(`PostgresHubRepository.record_whitelist_report`)이 raw
+    `text()` SQL 로 직접 쓰는 이유가 이 NOTE 다.
     """
 
     __tablename__ = "hubs"

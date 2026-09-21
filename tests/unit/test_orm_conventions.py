@@ -1909,7 +1909,9 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 이제 구현이 생겨 위 포트 선언과 짝을 이룬다(+2). `record_whitelist_report` 의 짝은
 # D2 에서 선다. `list_member_macs` 는 `hub_id` 가 **위치 인자**라 이 스캐너 밖이다
 # (포트·어댑터 둘 다) — 위 NOTE "위치 인자로 받으면 여기 안 걸린다" 가 그 자리다.
-_EXPECTED_BOUNDARY_SLOTS = 62
+# 2026-09-21(D2): 62 → 63. `PostgresHubRepository.record_whitelist_report` 구현이 서서
+# 포트 선언과 짝을 이룬다(+1).
+_EXPECTED_BOUNDARY_SLOTS = 63
 
 
 def test_the_boundary_argument_comes_first() -> None:
