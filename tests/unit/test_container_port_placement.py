@@ -179,3 +179,38 @@ def test_device_assignment_service_receives_the_right_ports(container):
         f"{type(registration.registry_gate.device_repository).__name__} 이 DeviceRepository 를 "
         "만족하지 않는다"
     )
+
+
+def test_registry_gate_service_is_the_same_instance_across_its_consumers(container):
+    """`RegistryGateService` 인스턴스 하나를 자동등록·수동배치 두 창구가 공유하는가.
+
+    각자 새로 만들면 같은 판정(대장 조회·거부 로그)이 두 벌로 갈려, 한쪽만 고치는
+    사고가 조용히 통과한다 — 인스턴스가 하나라는 것 자체가 그 사고를 막는 계약이다.
+    """
+    from_report = container.report_service.device_assignment.registry_gate
+    from_place = container.place_node_on_hub_usecase.node_placement_service.registry_gate
+    from_unplace = container.unplace_node_from_hub_usecase.node_placement_service.registry_gate
+
+    assert from_place is from_report, "PlaceNodeOnHubUsecase 쪽 RegistryGateService 가 다른 인스턴스다"
+    assert from_unplace is from_report, "UnplaceNodeFromHubUsecase 쪽 RegistryGateService 가 다른 인스턴스다"
+
+
+def test_hub_whitelist_service_is_the_same_instance_across_its_consumers(container):
+    """`HubWhitelistService` 인스턴스 하나를 배치·해제·동기화·조회 넷이 공유하는가.
+
+    한도(`limit_of`)·목록(`addresses_of`) 계산이 서비스마다 갈리면 같은 허브를 두고
+    화면(get)과 실제 발행(place/unplace/sync)이 다른 답을 낼 수 있다.
+    """
+    place = container.place_node_on_hub_usecase
+    unplace = container.unplace_node_from_hub_usecase
+    sync = container.sync_hub_whitelist_usecase
+    get = container.get_hub_whitelist_usecase
+
+    reference = place.hub_whitelist_service
+    assert unplace.hub_whitelist_service is reference
+    assert sync.hub_whitelist_service is reference
+    assert get.hub_whitelist_service is reference
+    # `NodePlacementService` 도 같은 인스턴스를 받는다 — 배치 원자(attach)의 한도 판정
+    # (`addresses_of`)이 usecase 쪽 계산과 갈리지 않아야 한다.
+    assert place.node_placement_service.hub_whitelist_service is reference
+    assert unplace.node_placement_service.hub_whitelist_service is reference

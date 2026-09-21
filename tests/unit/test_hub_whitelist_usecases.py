@@ -133,6 +133,8 @@ class TestPlaceNodeOnHubUsecase:
         assert result.node.mac_address == NODE_MAC
         assert result.whitelist.published is True
         assert len(publisher.published) == 1
+        _, sent_message = publisher.published[0]
+        assert sent_message.addresses == (NODE_MAC.lower(),)
 
     @pytest.mark.asyncio
     async def test_a_hub_outside_the_store_boundary_is_404(self, place_usecase, hub_repository, ledger):
@@ -204,6 +206,10 @@ class TestPlaceNodeOnHubUsecase:
         # 두 허브 모두에 발행했다 — 새 허브(target)와 옛 허브(hub_a) 각각 한 번씩.
         published_hub_macs = {mac for mac, _ in publisher.published}
         assert published_hub_macs == {hub_a.mac_address, hub_b.mac_address}
+        # 옮긴 노드는 새 허브(hub_b) 발행 목록엔 있고 옛 허브(hub_a) 발행 목록엔 없다.
+        published_by_hub = {mac: message.addresses for mac, message in publisher.published}
+        assert NODE_MAC.lower() in published_by_hub[hub_b.mac_address]
+        assert NODE_MAC.lower() not in published_by_hub[hub_a.mac_address]
         # 이동이면 응답에 옛 허브의 발행 접수증도 실린다.
         assert result.moved_from_whitelist is not None
         assert result.moved_from_whitelist.published is True
@@ -484,6 +490,8 @@ class TestUnplaceNodeFromHubUsecase:
         assert result.node_id == node.id
         assert node_repository.nodes[node.id].hub_id is None
         assert result.whitelist.published is True
+        _, sent_message = publisher.published[0]
+        assert NODE_MAC.lower() not in sent_message.addresses
 
     @pytest.mark.asyncio
     async def test_unplacing_a_node_not_on_that_hub_is_404(
