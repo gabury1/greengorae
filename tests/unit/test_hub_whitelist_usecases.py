@@ -300,6 +300,26 @@ class TestPlaceNodeOnHubUsecase:
         assert result.moved_from_whitelist.published is False  # 옛 허브는 한도 초과로 못 보냈다
 
     @pytest.mark.asyncio
+    async def test_moving_from_a_hub_the_repository_cannot_find_skips_publish_without_raising(
+        self, place_usecase, hub_repository, node_repository, ledger, publisher
+    ):
+        """옛 허브를 재조회에서 못 찾아도(사라졌거나 경계 밖) 예외로 안 새고 접힌다."""
+        hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
+        vanished_hub_id = uuid4()  # hub_repository 에 없는 허브
+        _register_node_device(ledger)
+        existing = make_node(vanished_hub_id, mac_address=NODE_MAC)
+        node_repository.nodes[existing.id] = existing
+
+        result = await place_usecase.execute(
+            admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+        )
+
+        assert result.moved_from_hub_id == vanished_hub_id
+        assert result.whitelist.published is True  # 새 허브는 정상 발행
+        assert result.moved_from_whitelist is not None
+        assert result.moved_from_whitelist.published is False  # 옛 허브는 발행 시도조차 못 함
+
+    @pytest.mark.asyncio
     async def test_a_retired_device_is_409(self, place_usecase, hub_repository, ledger):
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger, retired_at=_NOW)

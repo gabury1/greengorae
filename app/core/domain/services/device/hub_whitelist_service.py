@@ -160,6 +160,47 @@ class HubWhitelistService:
         except ValidationError:
             return raw.lower()
 
+    def skip_publish(
+        self, *, hub_id: UUID, hub_mac: str | None, now: datetime, reason: str
+    ) -> HubWhitelistPublication:
+        """발행을 시도조차 못 했을 때 접는 자리 — 커밋 뒤 실패를 예외 대신 `published=False` 로 흡수한다.
+
+        `publish` 의 `after_commit` 갈래(한도 초과)와 호출부가 발행 대상 허브 자체를 못
+        찾은 갈래(예: 배치 이동의 옛 허브)가 같은 모양의 접힘이라 한 곳에 둔다.
+        `revision`·`request_id` 는 발행을 시도했다면 났을 값과 같은 규칙(`now` 의 Unix
+        초)으로 대신 낸다 — 실제로 조립되지 않았을 뿐 시각 자체는 이 호출 시점이 맞다.
+
+        Args:
+            hub_id: 발행하려던 허브.
+            hub_mac: 발행 토픽이 됐을 MAC. 허브 자체를 못 찾아 모르면 `None`.
+            now: 이 호출의 시각 — `revision`·`request_id` 가 이 값의 Unix 초다.
+            reason: 로그에 남길 사유 짧은 코드(예: 에러코드 이름, `"OLD_HUB_NOT_FOUND"`).
+
+        Returns:
+            `published=False` 인 `HubWhitelistPublication`.
+        """
+        fallback_revision = int(now.timestamp())
+        logger.error(
+            "hub whitelist publish skipped: hub_id=%s hub_mac=%s reason=%s",
+            hub_id,
+            hub_mac,
+            reason,
+            extra={
+                "_obs": {
+                    "event": "hub_whitelist_publish_skipped",
+                    "log_group": "system",
+                    "payload": {
+                        "hub_id": str(hub_id),
+                        "hub_mac": hub_mac,
+                        "reason": reason,
+                    },
+                }
+            },
+        )
+        return HubWhitelistPublication(
+            revision=fallback_revision, request_id=fallback_revision, published=False
+        )
+
     async def publish(
         self, *, hub: Hub, now: datetime, after_commit: bool = False
     ) -> HubWhitelistPublication:
@@ -208,28 +249,10 @@ class HubWhitelistService:
             if not (after_commit and exc.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED):
                 raise
             # 커밋 뒤라 되돌릴 것이 없다 — 예외 대신 "발행 못 함"으로 접는다. `revision`
-            # 은 `build_publish` 가 채 못 만든 값이라 여기서 같은 시각으로 대신 낸다
-            # (그 함수가 계산했을 값과 같다 — 한도 검사가 revision 계산보다 먼저다).
-            fallback_revision = int(now.timestamp())
-            logger.error(
-                "hub whitelist publish skipped after commit: hub_id=%s hub_mac=%s reason=%s",
-                hub.id,
-                hub.mac_address,
-                exc.error_code.name,
-                extra={
-                    "_obs": {
-                        "event": "hub_whitelist_publish_skipped",
-                        "log_group": "system",
-                        "payload": {
-                            "hub_id": str(hub.id),
-                            "hub_mac": hub.mac_address,
-                            "reason": exc.error_code.name,
-                        },
-                    }
-                },
-            )
-            return HubWhitelistPublication(
-                revision=fallback_revision, request_id=fallback_revision, published=False
+            # 은 `build_publish` 가 채 못 만든 값이라 `skip_publish` 가 같은 시각으로
+            # 대신 낸다(그 함수가 계산했을 값과 같다 — 한도 검사가 revision 계산보다 먼저다).
+            return self.skip_publish(
+                hub_id=hub.id, hub_mac=hub.mac_address, now=now, reason=exc.error_code.name
             )
 
         published = True

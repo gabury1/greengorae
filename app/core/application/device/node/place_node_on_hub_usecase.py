@@ -1,6 +1,5 @@
 """application · Usecase — 관리자가 대장의 노드 한 대를 허브 밑에 배치한다."""
 
-import logging
 from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
@@ -17,8 +16,6 @@ from app.core.domain.services.device.hub_whitelist_service import HubWhitelistSe
 from app.core.domain.services.device.node_placement_service import NodePlacementService
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
-
-logger = logging.getLogger(__name__)
 
 
 class PlaceNodeOnHubResult(BaseModel):
@@ -80,7 +77,8 @@ class PlaceNodeOnHubUsecase:
         node = outcome.node
 
         # 4 커밋 뒤 항상 발행 — 이미 커밋됐으니 한도 초과는 예외 대신 published=False 로.
-        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
+        #   같은 `now` 를 그대로 쓴다 — 시계는 이 실행에서 한 번만 읽는다.
+        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=now, after_commit=True)
 
         moved_from_whitelist: Optional[HubWhitelistPublication] = None
         if outcome.moved_from_hub_id is not None:
@@ -88,22 +86,16 @@ class PlaceNodeOnHubUsecase:
             old_hub = self.hub_repository.find(store_id=ANY_STORE, hub_id=outcome.moved_from_hub_id)
             if old_hub is not None:
                 moved_from_whitelist = await self.hub_whitelist_service.publish(
-                    hub=old_hub, now=self.clock(), after_commit=True
+                    hub=old_hub, now=now, after_commit=True
                 )
             else:
-                now = self.clock()
-                fallback_revision = int(now.timestamp())
-                logger.warning(
-                    "hub whitelist publish skipped after move: old hub not found",
-                    extra={
-                        "_obs": {
-                            "event": "hub_whitelist_publish_skipped_hub_not_found",
-                            "old_hub_id": str(outcome.moved_from_hub_id),
-                        }
-                    },
-                )
-                moved_from_whitelist = HubWhitelistPublication(
-                    revision=fallback_revision, request_id=fallback_revision, published=False
+                # 옛 허브 자체를 못 찾았다 — 발행 시도조차 못 한다. `skip_publish` 가
+                # `publish` 의 한도 초과 갈래와 같은 모양으로 접고 로그를 남긴다.
+                moved_from_whitelist = self.hub_whitelist_service.skip_publish(
+                    hub_id=outcome.moved_from_hub_id,
+                    hub_mac=None,
+                    now=now,
+                    reason="OLD_HUB_NOT_FOUND",
                 )
 
         # 5 감사
