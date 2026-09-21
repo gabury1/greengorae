@@ -1897,7 +1897,15 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 이 스캐너가 `ports/queries/` 를 아직 안 본다(바로 위 항목과 같은 자리).
 # 경계가 맨 앞인 것이 여기서도 실해다: 리딩 표에 매장 컬럼이 없어 경계가 `aircons` 조인으로만
 # 걸리고, 인자가 빠지면 남의 매장 구역의 실측이 그래프로 딸려 나간다.
-_EXPECTED_BOUNDARY_SLOTS = 57
+# 2026-09-21: 57 → 60. 허브 화이트리스트 1단계(포트 선언만, Postgres 구현은 다음 판) —
+# `NodeRepository.attach`·`delete_if_unreported`, `HubRepository.record_whitelist_report`
+# 셋이 `hub_id` 를 첫 키워드 전용 인자로 받는다. 아직 어댑터가 없어(다음 판) 포트 쪽만
+# 셋을 새로 들여왔다 — 위 NOTE 가 말하는 "포트·어댑터 비대칭"의 반대 방향(어댑터 없이
+# 포트만 먼저 서는 자리)이라 이번엔 셋 다 짝 없이 혼자다. 경계가 맨 앞인 근거: `attach`
+# 는 그 허브 밑에 배치하는 원자라 `hub_id` 가 무엇을 잠글지 정하고, `delete_if_unreported`
+# 는 그 허브 소속인지가 삭제 판정의 전제이며, `record_whitelist_report` 는 그 허브의
+# 관측 칸에만 쓴다 — 인자가 빠지면 세 슬롯 다 남의 허브를 잠그거나 지우거나 덮어쓴다.
+_EXPECTED_BOUNDARY_SLOTS = 60
 
 
 def test_the_boundary_argument_comes_first() -> None:

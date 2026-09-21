@@ -1,6 +1,6 @@
 """ports · Repository — 허브(`hubs`) 한 행의 알림·되찾기·전이 계약.
 
-몸통은 비어 있다. 이 파일이 지는 것은 슬롯 다섯의 계약뿐이고, SQL 은 구현 어댑터
+몸통은 비어 있다. 이 파일이 지는 것은 슬롯 여섯의 계약뿐이고, SQL 은 구현 어댑터
 (`adapters/outbound/persistence/repositories/postgres_hub_repository.py`)가 진다.
 
     원자  announce(hub) -> Hub
@@ -8,6 +8,7 @@
     R     find_by(*, mac_address, for_update=False) -> Hub | None
     R     find_all(*, store_id) -> list[Hub]
     U     update(*, store_id, hub_id, mutate) -> Hub
+    U     record_whitelist_report(*, hub_id, report, observed_at) -> None
 
 - 향하는 상대는 우리 저장소다. **한 포트가 지는 엔티티는 허브 하나다** — 표준 CRUD
   슬롯(find/find_by/find_all/create/update/delete)은 엔티티당 한 세트라, 허브·노드·
@@ -25,6 +26,18 @@
   `NodeRepository.unpair_all` 이 진다 — 둘을 묶는 것은 `UnitOfWork` 다.
 
 **점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
+
+## `record_whitelist_report` 는 `update(mutate)` 왕복 밖의 전용 원자다
+
+허브 화이트리스트 설계 §3 D3·§4.1(2026-09-21). `hubs.whitelist_report`·
+`whitelist_reported_at` 은 `Hub` 엔티티에 **필드로 없다** — 그 값이 서버가 참조하는
+정본이 아니라 허브가 마지막으로 뭐라 했는지를 그대로 담는 관측 스냅샷이라서다. 정본
+U(`update`)는 "잠근 행 → 엔티티 복원 → mutate → 통짜 UPDATE"인데, 엔티티에 없는
+값을 그 왕복에 태우면 복원·되쓰기 어느 쪽도 그 값을 못 나른다. 그래서 이 값만은
+엔티티를 거치지 않는 단순 `UPDATE hubs SET … WHERE id = :id` 로 따로 연다.
+
+`test_orm_conventions.py` 의 "저장 컬럼 ↔ 엔티티 필드 1:1" 래칫은 `update(mutate)`
+왕복에만 건다 — 이 칼럼은 애초에 그 검사 대상이 아니다.
 
 ## `release` 슬롯은 없다 — 하는 일이 둘이고 성격이 다르다
 
@@ -47,6 +60,7 @@ DB UNIQUE 제약이 있다"는 주장이며, 근거를 확인했다는 서명은
 `tests/unit/test_orm_conventions.py` 의 `_EXPECTED_FIND_BY_DEFS/CALLS` 재고 수로 남는다.
 """
 
+from datetime import datetime
 from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -271,5 +285,30 @@ class HubRepository(Protocol):
                 등록 흐름(`HubService.assign`)은 호출 전에 매장 존재를 먼저 확인해
                 STORE_NOT_FOUND(404)로 승격시키므로 이 경로에 닿지 않는다.
             그 밖: `mutate` 가 던진 도메인 예외는 그대로 올라가고, UPDATE 는 발행되지 않는다.
+        """
+        ...
+
+    def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
+        """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다.
+
+        **`update(mutate)` 왕복과 다른, 전용 원자다**(위 모듈 docstring). `Hub` 엔티티는
+        `whitelist_report` 필드를 안 갖는다 — 정본이 아니라 관측이라서다(§3 D3).
+        구현은 단순하다: `UPDATE hubs SET whitelist_report = :report, whitelist_reported_at
+        = :observed_at WHERE id = :hub_id`. 행 upsert 가 아니다 — 허브 행 자체는
+        `announce` 가 이미 만들어 뒀다는 전제다.
+
+        **강한 스키마 검증을 하지 않는다.** `report` 는 허브가 보낸 `whitelist` 객체를
+        그대로 옮긴 dict 다 — 모르는 phase·필드가 와도 이 슬롯은 판정하지 않고 그대로
+        적는다. 도메인이 특정 필드를 읽어야 할 때만 `HubWhitelistReport.from_raw` 로
+        그 자리에서 느슨하게 복원한다.
+
+        Args:
+            hub_id: 대상 허브. 존재하지 않으면(부르는 쪽이 이미 확인했어야 하는 경우)
+                0행 UPDATE 로 조용히 끝난다 — 이 슬롯은 U 지만 `update(mutate)` 와 달리
+                부재를 예외로 승격하지 않는다. 유일 호출부(MQTT 구독자의 `hub_status`
+                콜백)는 이미 그 허브의 존재를 전제로 도는 경로라 이 자리에서 다시
+                존재를 확인할 이유가 없다.
+            report: 허브가 보낸 `whitelist` 객체 원문(JSON object).
+            observed_at: 이 보고를 받은 시각.
         """
         ...

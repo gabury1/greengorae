@@ -7,15 +7,20 @@
 핵심 책임:
 - connect/disconnect: 브로커 세션 수명주기 계약.
 - publish_commands: CommandEnvelope 한 건을 발행하는 계약.
+- publish_hub_whitelist(`HubWhitelistPublisher`): 화이트리스트 Replace 메시지 한 건을
+  발행하는 계약(허브 화이트리스트 설계 §6).
 
 주요 협력자:
 - app.core.ports.contracts.command.CommandEnvelope — 발행 페이로드 값객체(포트 계약의 입력 타입).
+- app.core.ports.contracts.hub_whitelist.WhitelistReplaceMessage — 화이트리스트 발행 페이로드.
 - 이 ABC의 실제 구현체는 outbound 어댑터(MQTT 등)가 담당한다.
 """
 
 from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
 
 from app.core.ports.contracts.command import CommandEnvelope
+from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
 
 
 class CommandPublisher(ABC):
@@ -51,5 +56,30 @@ class CommandPublisher(ABC):
             이미 연결된 상태에서 발행이 실패하면 재연결 후 1회만 재시도한다. 그 재시도까지
             실패하면 AppException으로 번역되지 않고, 하부 클라이언트가 던진 원래 예외
             (예: 타임아웃, 프로토콜 오류)가 그대로 전파된다.
+        """
+        ...
+
+
+# runtime_checkable: `CommandPublisher` 는 명령 발행이라는 기존 계약이고, 화이트리스트
+# 발행은 **다른 창구**다(허브 화이트리스트 설계 §6) — 기존 ABC 에 추상 메서드를 더하면
+# 그 ABC 를 이미 구현한 자리(실제 MQTT 어댑터) 전부가 즉시 미구현으로 깨진다. 새 계약을
+# 별도 Protocol 로 열어, 실제 발행자(MQTT 어댑터)가 **구조적으로**(상속 없이) 두 계약을
+# 동시에 만족하게 한다 — 그 만족은 다음 판(영속·발행 어댑터 슬라이스)에서 실제로 채운다.
+@runtime_checkable
+class HubWhitelistPublisher(Protocol):
+    async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:
+        """화이트리스트 Replace 메시지 한 건을 그 허브에 발행한다.
+
+        `commands` 발행과 **같은 토픽**(`tempio/{콜론 없는 소문자 hub_mac}/commands`)을
+        쓰지만 **다른 메시지**다 — 계약이 "`commands` 와 `whitelist` 가 한 메시지에
+        같이 있으면 전체가 거절된다"고 못박아서다(설계 §2.1). 그래서 이 메서드는
+        `CommandEnvelope` 를 안 받고 `WhitelistReplaceMessage` 하나만 받는다 — 호출자가
+        실수로 둘을 한 봉투에 담을 길 자체를 타입으로 막는다.
+
+        Raises:
+            `publish_commands` 와 같은 재연결·재시도 계약을 따른다(구현은 그 본체를
+            공유한다 — 설계 §8.1). 재시도까지 실패하면 하부 클라이언트 예외가 그대로
+            전파되고, 그 예외를 삼켜 `published=False` 로 접는 것은 이 포트가 아니라
+            호출부(`HubWhitelistPublishService`)의 몫이다(§3 D12).
         """
         ...

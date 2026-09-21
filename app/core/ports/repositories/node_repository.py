@@ -5,15 +5,21 @@
 포트를 따로 진다 — 표준 CRUD 슬롯(find/find_by/find_all/create/update/delete)은 엔티티당
 한 세트라, 셋이 한 클래스에 있으면 이름이 충돌해 슬롯화 자체가 성립하지 않는다.
 
-여는 자리는 원자 셋(`announce`·`claim_slot`·`unpair_all`), R 셋(`find`·`find_by`·
-`find_all`), U 하나다. C 와 D 는 없다:
+여는 자리는 원자 다섯(`announce`·`claim_slot`·`unpair_all`·`attach`·
+`delete_if_unreported`), R 넷(`find`·`find_by`·`find_all`·`list_active_macs`), U
+하나다. `create`·`delete` 슬롯은 없다:
 
 - **C 없음** — 노드 행은 사람이 만들지 않는다. 현장 장비가 스스로 리포트할 때
   `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
-  `uq_nodes_mac_address` 를 두고 경쟁한다(허브와 같은 근거).
-- **D 없음** — 노드를 지우는 코드가 0건이다. 에어컨에서 떼는 것은 삭제가 아니라 U 이고,
-  부모가 사라질 때의 일괄 해제는 `AirconRepository.delete`(정본 D) 안과 이 포트의
-  `unpair_all` 에 있다(후자가 허브 해제 쪽 몫이다 — 아래 그 슬롯 docstring).
+  `uq_nodes_mac_address` 를 두고 경쟁한다(허브와 같은 근거). NOTE(2026-09-21) 사람이
+  만드는 경로가 하나 더 생겼다 — `attach` 다. 이름을 `create` 로 두지 않은 이유는
+  단순 삽입이 아니라 "이미 있으면 판정해서 갈래를 고르는" 원자라서다(아래 그 슬롯
+  docstring — 허브 화이트리스트 설계 §6).
+- **D 없음** — 노드를 지우는 사람의 창구가 없었다. 에어컨에서 떼는 것은 삭제가 아니라
+  U 이고, 부모가 사라질 때의 일괄 해제는 `AirconRepository.delete`(정본 D) 안과 이
+  포트의 `unpair_all` 에 있다(후자가 허브 해제 쪽 몫이다 — 아래 그 슬롯 docstring).
+  NOTE(2026-09-21) `delete_if_unreported` 가 첫 사람 창구 D 다 — 배치 실수를 되돌리는
+  좁은 문(미보고 행만)이라 일반 삭제와 성격이 달라 이름을 `delete` 로 통일하지 않았다.
 
 **점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
 
@@ -50,6 +56,7 @@ from uuid import UUID
 
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeUnplacement
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
@@ -61,8 +68,17 @@ class NodeRepository(Protocol):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def announce(self, node: Node) -> Node:
+    def announce(self, node: Node) -> Optional[Node]:
         """노드가 자기를 알린다 — hub_id 아래 노드를 mac_address 기준으로 멱등 생성/갱신한다.
+
+        **계약 변경(허브 화이트리스트 설계 §3 D8).** 기존 행의 허브가 다르거나
+        (사람이 이미 다른 허브 밑에 배치해 뒀다면) 이 반환이 `None` 이다 — **존재
+        보장(get-or-create)이 소속(hub_id)까지 덮지는 않는다.** 이 예외는 어댑터 SQL
+        에 사는 규칙이다: 포트를 보는 사람이 SQL 을 안 열어 봐도 이 사실을 알아야
+        한다. 그 판정을 번역하는 것은 호출부(`DeviceAssignmentService.upsert_node`)의
+        몫이다 — `NODE_HUB_MISMATCH` 로 옮기고 `node_report_hub_mismatch` 로그를
+        남긴다(§8.4). 다른 허브가 이미 주인이 아니면(처음 보는 MAC, 또는 같은 허브가
+        보낸 재보고) 지금까지처럼 `Node` 를 돌려준다.
 
         **왜 C 슬롯이 아니라 원자인가 — 못 쪼개서가 아니라 왕복 때문이다.**
         노드도 자기가 처음인지 모른다. 처음 보는 MAC 이면 최초 등록, 아는 MAC 이면
@@ -95,6 +111,9 @@ class NodeRepository(Protocol):
         `app/common/clock.py` §6 판정이 `nodes.updated_at` 을 DB 시계 유지로 못박았다.
         허브 `announce` 와 동형이며, 근거는 그쪽 docstring 에 자세하다.
 
+        Returns:
+            갱신·생성된 노드. **다른 허브가 이미 주인이면 `None`**(위 계약 변경).
+
         Raises:
             ValueError: `node_type` 이 `SENSOR_NODE`/`IR_NODE` 밖이면 **엔티티 생성 시점**에
                 터진다(`Node.provision` 의 `NodeType(...)`) — SQL 까지 가지 않는다. 펌웨어
@@ -104,6 +123,74 @@ class NodeRepository(Protocol):
             sqlalchemy.exc.IntegrityError: `hub_id` 가 실재하지 않는 허브를 가리키면(FK)
                 번역되지 않고 전파된다. 정상 경로에서는 호출측(도메인 서비스)이 허브 존재를
                 먼저 확인하므로 실질적으로 발생하지 않는다.
+        """
+        ...
+
+    def attach(
+        self,
+        *,
+        hub_id: UUID,
+        mac_address: str,
+        decide: Callable[[NodeAttachFacts], Node],
+    ) -> Node:
+        """관리자가 노드를 이 허브 밑에 배치한다 — 판정은 콜백에 맡기는 원자.
+
+        **왜 원자인가.** 배치는 세 사실을 락 안에서 함께 봐야 한다 — 그 MAC 의 기존
+        행(있다면 어느 허브 것인지), 그리고 이 허브 밑 노드 수. 조회와 판정을 갈라
+        두 왕복으로 하면 그 사이에 다른 배치가 끼어 한도를 두 배로 넘길 수 있다
+        (허브 화이트리스트 설계 §12 "동시 배치 경합").
+
+        구현 순서(설계 §6): `hubs FOR UPDATE` → 대장 존재 확인 → 그 MAC 의 `nodes` 행
+        `FOR UPDATE` → 이 허브 밑 노드 수 → `decide(facts)` → 그 결과로 INSERT 또는
+        UPDATE. **판정은 이 포트가 안 진다** — `decide` 콜백(정본은
+        `NodePlacementService.attach`)이 사실을 보고 반환할 `Node` 를 정하거나 도메인
+        예외를 던진다. 이 슬롯은 그 결정을 그대로 저장할 뿐이다.
+
+        Args:
+            hub_id: 배치 대상 허브.
+            mac_address: 배치할 노드의 MAC(대장 표기 그대로).
+            decide: `NodeAttachFacts` (기존 행·현재 노드 수)를 보고 저장할 `Node` 를
+                정하는 콜백. 도메인 예외를 던지면 이 원자는 아무것도 안 쓰고 롤백한다.
+
+        Returns:
+            `decide` 가 돌려준 `Node` — 새로 배치됐거나, 이미 그 허브 밑이라 그대로
+            돌아온 기존 행(멱등)이다.
+
+        Raises:
+            그 밖: `decide` 가 던진 도메인 예외가 그대로 올라간다(예:
+                `NODE_ASSIGNED_TO_OTHER_HUB`·`HUB_NODE_LIMIT_EXCEEDED`).
+        """
+        ...
+
+    def delete_if_unreported(self, *, hub_id: UUID, node_id: UUID) -> Optional[NodeUnplacement]:
+        """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
+
+        구현 순서(설계 §6): 대상 `nodes` 행 `FOR UPDATE` → `last_seen_at IS NULL` 이고
+        `sensor_readings`·`device_commands` 에 그 `node_id` 참조가 없으면 DELETE, 아니면
+        아무것도 안 바꾸고 `None`. 판정을 이 슬롯이 지는 이유는 "지워도 되나"가 곧
+        "그 행이 흔적을 남겼나"라는 저장소 상태 질문이라서다 — 도메인은 그 답(있다/
+        없다)만 받아 `NODE_ALREADY_REPORTED` 로 번역한다(`NodePlacementService.unplace`).
+
+        Args:
+            hub_id: 그 노드가 이 허브 밑에 있다는 것을 부르는 쪽이 이미 확인했다는
+                전제다(매장 경계까지 포함해서). 이 슬롯 자신은 그 확인을 다시 안 한다 —
+                `nodes` 행을 잠그기 전 락 순서를 hubs 락 뒤로 두지 않기 위해서다.
+            node_id: 지울 대상.
+
+        Returns:
+            지웠으면 그 행의 `NodeUnplacement`(끊긴 `aircon_id` 포함), 못 지웠으면
+            `None`.
+        """
+        ...
+
+    def list_active_macs(self, hub_id: UUID) -> tuple[str, ...]:
+        """이 허브 밑의 폐기 안 된 노드 MAC — canonical 대문자, 정렬.
+
+        "폐기 안 된"은 `devices.retired_at IS NULL` 이다(대장 조인) — 배치 줄
+        (`nodes`)만 보면 이미 폐기된 물건이 화이트리스트에 계속 낀다. 정렬·대소문자는
+        여기서 정본으로 못박지 않는다 — 이 값을 실어 보내는
+        `HubWhitelistService.addresses_of` 가 소문자로 다시 펴고 정렬하므로, 이 슬롯은
+        "무엇을 보낼까"가 아니라 "지금 이 허브 밑에 뭐가 있나"만 답한다.
         """
         ...
 
