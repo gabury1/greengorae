@@ -1905,7 +1905,11 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 는 그 허브 밑에 배치하는 원자라 `hub_id` 가 무엇을 잠글지 정하고, `delete_if_unreported`
 # 는 그 허브 소속인지가 삭제 판정의 전제이며, `record_whitelist_report` 는 그 허브의
 # 관측 칸에만 쓴다 — 인자가 빠지면 세 슬롯 다 남의 허브를 잠그거나 지우거나 덮어쓴다.
-_EXPECTED_BOUNDARY_SLOTS = 60
+# 2026-09-21(D1): 60 → 62. `PostgresNodeRepository.attach`·`delete_if_unreported` 가
+# 이제 구현이 생겨 위 포트 선언과 짝을 이룬다(+2). `record_whitelist_report` 의 짝은
+# D2 에서 선다. `list_member_macs` 는 `hub_id` 가 **위치 인자**라 이 스캐너 밖이다
+# (포트·어댑터 둘 다) — 위 NOTE "위치 인자로 받으면 여기 안 걸린다" 가 그 자리다.
+_EXPECTED_BOUNDARY_SLOTS = 62
 
 
 def test_the_boundary_argument_comes_first() -> None:

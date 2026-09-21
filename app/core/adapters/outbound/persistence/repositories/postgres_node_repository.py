@@ -34,7 +34,7 @@ from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -45,12 +45,16 @@ from app.core.adapters.outbound.persistence.support.device_row_converters import
     to_displayed_node,
     to_node,
 )
+from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
+    DeviceRow,
     HubRow,
     NodeRow,
 )
+from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models.device.enums.node_type import NodeType
@@ -127,7 +131,7 @@ class PostgresNodeRepository(NodeRepository):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def announce(self, node: Node) -> Node:
+    def announce(self, node: Node) -> Optional[Node]:
         # 허브 announce와 동일 — 상태 전이(리포트 수신 = ONLINE)는 도메인이 결정하고,
         # 저장소는 엔티티가 들고 온 status를 반영만 한다.
         # `id` 는 엔티티 값(`uuid7()`)이고 `node_type` 은 `NodeType` 이다 — 저장소가
@@ -148,6 +152,12 @@ class PostgresNodeRepository(NodeRepository):
         # NOTE 여기에 엔티티 필드를 더 넣지 마라. `aircon_id`(페어링)·`install_location`·
         #    `setpoint_offset`·`name`·`created_at` 은 운영자가 정한 값이라
         #    하트비트가 덮으면 **페어링이 풀리고 설치 정보가 지워진다.**
+        #
+        # 계약 변경(허브 화이트리스트 설계 §3 D8) — `WHERE nodes.hub_id = EXCLUDED.hub_id`.
+        # 충돌한 기존 행의 허브가 다르면 이 WHERE 가 안 맞아 UPDATE 자체가 발행되지
+        # 않고(INSERT 도 이미 막힘 — mac_address 가 있으므로), `RETURNING` 이 0행이 된다.
+        # 새 MAC 의 최초 INSERT 는 이 WHERE 의 영향을 안 받는다(WHERE 는 DO UPDATE 쪽에만
+        # 걸린다) — 그래서 옛 펌웨어 호환 경로(처음 보는 MAC 은 그냥 생성)는 그대로다.
         stmt = stmt.on_conflict_do_update(
             index_elements=[nodes.c.mac_address],
             set_={
@@ -158,12 +168,157 @@ class PostgresNodeRepository(NodeRepository):
                 "last_seen_at": func.now(),
                 "updated_at": func.now(),
             },
+            where=(nodes.c.hub_id == stmt.excluded.hub_id),
         ).returning(*nodes.c)
         with write_tx(self.session_factory) as session:
             row = session.execute(stmt).mappings().first()
+        if row is None:
+            # 다른 허브가 이미 이 MAC 의 주인이다 — 소속을 안 바꿨다. 번역은 호출부
+            # (`DeviceAssignmentService.upsert_node`)의 몫이다.
+            return None
         # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._node(row)
+
+    def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
+        """이 허브 밑의 노드 전체 — MAC 과 폐기 여부(대장 조인). **판정하지 않는다.**
+
+        폐기 제외는 `HubWhitelistService.addresses_of` 한 곳에서만 한다(2단계 정리) —
+        여기서는 `devices.retired_at` 을 조인해 `retired` 필드만 채우고 거르지 않는다.
+        """
+        nodes = NodeRow.__table__
+        devices = DeviceRow.__table__
+        with self.session_factory() as session:
+            rows = session.execute(
+                select(nodes.c.mac_address, devices.c.retired_at)
+                .select_from(nodes.join(devices, devices.c.mac_address == nodes.c.mac_address))
+                .where(nodes.c.hub_id == hub_id)
+            ).all()
+        return tuple(
+            NodeMacView(mac_address=mac.upper(), retired=retired_at is not None) for mac, retired_at in rows
+        )
+
+    def attach(
+        self,
+        *,
+        hub_id: UUID,
+        mac_address: str,
+        decide: Callable[[NodeAttachFacts], Node],
+    ) -> Node:
+        """관리자가 노드를 이 허브 밑에 배치한다 — 판정은 콜백에 맡기는 원자.
+
+        순서(포트 docstring): `hubs FOR UPDATE`(0행이면 `HUB_NOT_FOUND`) → 그 MAC 의
+        `nodes` 행 `FOR UPDATE`(있으면) → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함) →
+        `decide(facts)` → **`decide` 가 기존 행을 그대로 돌려줬으면(멱등) 아무것도 안 쓴다**
+        → 아니면 `INSERT … ON CONFLICT (mac_address) DO NOTHING`, 0행이면
+        `NODE_PLACEMENT_CONFLICT`.
+
+        **멱등 판정은 반환된 `Node` 의 `id` 로 잰다.** `decide` 가 `facts.existing` 을
+        그대로(같은 `id`) 돌려주면 그 행은 이미 저장돼 있으므로 되쓸 것이 없다 — 새로
+        배치될 때만 `Node.place` 가 새 `id` 를 만들어 오므로, `existing` 이 있을 때
+        `id` 가 다르면 그 자체로 모순(그 갈래는 `decide` 가 이미 예외로 막는다)이라 이
+        슬롯이 실제로 마주치는 것은 "같음"과 "existing 없음" 둘뿐이다.
+        """
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
+        devices = DeviceRow.__table__
+        with write_tx(self.session_factory) as session:
+            locked_hub = session.execute(
+                select(hubs.c.id).where(hubs.c.id == hub_id).with_for_update()
+            ).first()
+            if locked_hub is None:
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
+            existing_row = (
+                session.execute(select(nodes).where(nodes.c.mac_address == mac_address).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            existing = self._node(existing_row) if existing_row is not None else None
+
+            member_rows = session.execute(
+                select(nodes.c.mac_address, devices.c.retired_at)
+                .select_from(nodes.join(devices, devices.c.mac_address == nodes.c.mac_address))
+                .where(nodes.c.hub_id == hub_id)
+            ).all()
+            members = tuple(
+                NodeMacView(mac_address=mac.upper(), retired=retired_at is not None)
+                for mac, retired_at in member_rows
+            )
+
+            result = decide(NodeAttachFacts(existing=existing, members=members))
+
+            if existing is not None and result.id == existing.id:
+                # 멱등 — 이미 이 허브 밑에 있고 아무것도 안 바뀐다.
+                return result
+
+            stmt = (
+                pg_insert(nodes)
+                .values(
+                    id=result.id,
+                    hub_id=result.hub_id,
+                    mac_address=result.mac_address,
+                    node_type=result.node_type,
+                    firmware_version=result.firmware_version,
+                    status=result.status,
+                    last_seen_at=result.last_seen_at,
+                    created_at=func.now(),
+                    updated_at=func.now(),
+                )
+                .on_conflict_do_nothing(index_elements=[nodes.c.mac_address])
+                .returning(*nodes.c)
+            )
+            row = session.execute(stmt).mappings().first()
+            if row is None:
+                # 같은 MAC 을 다른 트랜잭션이 먼저 만들었다 — 이 트랜잭션은 경합에서 졌다
+                # (허브 화이트리스트 설계 §12 "동시 배치 경합"). `uq_nodes_mac_address` 가
+                # 막는 자리라 무번역 `IntegrityError` 대신 `DO NOTHING` + 0행으로 받는다.
+                raise AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT)
+        return self._node(row)
+
+    def delete_if_unreported(self, *, hub_id: UUID, node_id: UUID) -> Optional[NodeUnplacement]:
+        """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
+
+        순서(포트 docstring): 대상 `nodes` 행 `FOR UPDATE` → `last_seen_at IS NULL` 이고
+        `sensor_readings`·`device_commands` 에 그 `node_id` 참조가 없으면 DELETE, 아니면
+        아무것도 안 바꾸고 `None`. `hub_id` 는 호출부가 이미 확인했다는 전제라 이 슬롯의
+        락 술어에만 방어적으로 함께 건다(그 사이 소속이 바뀌는 극히 좁은 창을 닫는다) —
+        허브 행을 따로 잠그지 않는다(포트 docstring — 락 순서를 hubs 뒤로 안 미룬다).
+        """
+        nodes = NodeRow.__table__
+        sensor_readings = SensorReadingRow.__table__
+        device_commands = DeviceCommandRow.__table__
+        with write_tx(self.session_factory) as session:
+            locked = (
+                session.execute(
+                    select(nodes).where(nodes.c.id == node_id, nodes.c.hub_id == hub_id).with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if locked is None:
+                return None
+            if locked["last_seen_at"] is not None:
+                return None
+            has_readings = (
+                session.execute(
+                    select(sensor_readings.c.id).where(sensor_readings.c.node_id == node_id).limit(1)
+                ).first()
+                is not None
+            )
+            if has_readings:
+                return None
+            has_commands = (
+                session.execute(
+                    select(device_commands.c.id).where(device_commands.c.node_id == node_id).limit(1)
+                ).first()
+                is not None
+            )
+            if has_commands:
+                return None
+            unpaired_aircon_id = locked["aircon_id"]
+            session.execute(delete(nodes).where(nodes.c.id == node_id))
+        return NodeUnplacement(node_id=node_id, unpaired_aircon_id=unpaired_aircon_id)
 
     def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         """슬롯 점유 — 선점자 축출 + 신규 점유를 한 트랜잭션으로, 경계 술어를 쓰는 문장 안에.

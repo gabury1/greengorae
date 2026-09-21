@@ -424,7 +424,19 @@ class TestAdapterActuallyImplementsEverySlot:
     """
 
     @pytest.mark.parametrize(
-        "slot", ["announce", "claim_slot", "unpair_all", "find", "find_by", "find_all", "update"]
+        "slot",
+        [
+            "announce",
+            "claim_slot",
+            "unpair_all",
+            "find",
+            "find_by",
+            "find_all",
+            "update",
+            "attach",
+            "delete_if_unreported",
+            "list_member_macs",
+        ],
     )
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresNodeRepository.__dict__, (
@@ -443,6 +455,10 @@ class TestAdapterActuallyImplementsEverySlot:
             # 부모 쪽(`AirconRepository.delete` · 허브 해제)이 흡수한 자식 정리 문장 둘.
             "clear_nodes_by_aircon",
             "clear_nodes_aircon_by_hub",
+            # 2단계 정리(2026-09-21) — 폐기 미리 제외 갈래를 걷고 `list_member_macs` 로
+            # 개명했다(포트 docstring NOTE). 옛 이름이 되살아나면 "폐기 제외가 SQL 에도
+            # 있다"는 옛 셈법이 함께 되살아난다.
+            "list_active_macs",
         ):
             assert not hasattr(NodeRepository, stale)
             assert not hasattr(PostgresNodeRepository, stale)

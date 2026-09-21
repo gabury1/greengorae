@@ -1,0 +1,556 @@
+"""`NodeRepository` 화이트리스트 원자 셋 + `announce` 계약 변경 — 실 DB 통합 테스트.
+
+허브 화이트리스트 설계 2단계(D1)의 실 SQL 그물이다. 재는 것 넷.
+
+- `list_member_macs`: 그 허브 밑 멤버 전체를 **판정 없이**(폐기 포함) 돌려준다. "다른 허브
+  노드 안 섞임"은 여기서 실 DB 로 잰다(검수 지적 #6 — 단위 테스트는 이 사실을 못 잰다).
+- `attach`: 신규 배치 · 같은 허브 재배치(멱등, 안 씀) · 다른 허브 거부 · 허브 부재 ·
+  동시 배치 경합(같은 MAC 두 허브·같은 허브 용량 한도) · `announce` 와의 경합.
+- `delete_if_unreported`: 미보고 행만 지운다. `last_seen_at`·`sensor_readings`·
+  `device_commands` 세 이력 축을 각각 잰다.
+- `announce`: 다른 허브가 이미 주인인 MAC 의 재보고는 소속을 안 바꾸고 `None`.
+
+로컬 Postgres 가 없으면 skip. 가드 계약은 `tests/integration/conftest.py` 한 곳에 있다.
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
+
+from app.common.error import AppException, DeviceErrorCode
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
+from app.core.domain.models.device.node import Node
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts
+
+from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
+
+# 이 파일 전용 id/mac 블록 — 형제 통합 파일과 안 겹치게 좁은 접두사를 쓴다.
+STORE_ID = UUID("019701ce-0000-7000-8000-0000001a0001")
+HUB_A_ID = UUID("019701ce-0000-7000-8000-0000001a0002")
+HUB_B_ID = UUID("019701ce-0000-7000-8000-0000001a0003")
+HUB_A_MAC = "AA:11:00:00:00:01"
+HUB_B_MAC = "AA:11:00:00:00:02"
+_MAC_PREFIX = "AA:11:00:00:01:"
+
+
+def _node_mac(i: int) -> str:
+    return f"{_MAC_PREFIX}{i:02x}"
+
+
+@pytest.fixture()
+def engine():
+    engine = make_integration_engine(DB_URL)
+    _cleanup(engine)
+    _seed(engine)
+    yield engine
+    _cleanup(engine)
+    engine.dispose()
+
+
+def _seed(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into stores (id, name, address, region, store_type, status)
+                values (:id, '화이트리스트 노드저장소 매장', '주소', '지역', 'CAFE', 'ACTIVE')
+                """
+            ),
+            {"id": str(STORE_ID)},
+        )
+        seed_devices(conn, (HUB_A_MAC, "HUB"), (HUB_B_MAC, "HUB"))
+        for hub_id, mac, name in ((HUB_A_ID, HUB_A_MAC, "허브 A"), (HUB_B_ID, HUB_B_MAC, "허브 B")):
+            conn.execute(
+                text(
+                    """
+                    insert into hubs (id, store_id, name, mac_address, firmware_version, status)
+                    values (:id, :store_id, :name, :mac, '1.0.0', 'ONLINE')
+                    """
+                ),
+                {"id": str(hub_id), "store_id": str(STORE_ID), "name": name, "mac": mac},
+            )
+
+
+def _cleanup(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                delete from sensor_readings
+                where node_id in (select id from nodes where hub_id in (:a, :b))
+                """
+            ),
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID)},
+        )
+        conn.execute(
+            text(
+                """
+                delete from device_commands
+                where node_id in (select id from nodes where hub_id in (:a, :b))
+                """
+            ),
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID)},
+        )
+        conn.execute(
+            text("delete from nodes where hub_id in (:a, :b)"), {"a": str(HUB_A_ID), "b": str(HUB_B_ID)}
+        )
+        conn.execute(text("delete from hubs where id in (:a, :b)"), {"a": str(HUB_A_ID), "b": str(HUB_B_ID)})
+        conn.execute(
+            text("delete from devices where mac_address like :prefix"), {"prefix": f"{_MAC_PREFIX}%"}
+        )
+        purge_devices(conn, HUB_A_MAC, HUB_B_MAC)
+        conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
+
+
+def _register_node_device(engine, mac: str, *, retired: bool = False) -> None:
+    with engine.begin() as conn:
+        seed_devices(conn, (mac, "SENSOR_NODE"))
+        if retired:
+            conn.execute(text("update devices set retired_at = now() where mac_address = :mac"), {"mac": mac})
+
+
+def _repo(engine) -> PostgresNodeRepository:
+    return PostgresNodeRepository(sessionmaker(engine))
+
+
+def _insert_node(engine, *, hub_id: UUID, mac: str, last_seen_at=None) -> UUID:
+    node_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status, last_seen_at)
+                values (:id, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE', :last_seen_at)
+                """
+            ),
+            {"id": str(node_id), "hub_id": str(hub_id), "mac": mac, "last_seen_at": last_seen_at},
+        )
+    return node_id
+
+
+def _place_or_return_existing(facts: NodeAttachFacts, *, hub_id: UUID, mac: str) -> Node:
+    """가장 단순한 decide — 없으면 배치, 있으면(같은 허브라고 **가정**) 그대로 반환.
+
+    호출부가 이미 "같은 허브 재배치만" 시나리오로 쓸 때 전용이다 — 다른 허브 소유를
+    거부하는 판정은 `_decide_place_or_reject_other_hub` 가 진다. 하나로 합치지 않는
+    이유는 경합 테스트(교차 허브 배치)가 그 거부 판정 자체를 재는 자리라서다.
+    """
+    if facts.existing is not None:
+        return facts.existing
+    return Node.place(hub_id=hub_id, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc))
+
+
+def _decide_place_or_reject_other_hub(facts: NodeAttachFacts, *, hub_id: UUID, mac: str) -> Node:
+    """`NodePlacementService.attach` 의 실제 판정을 흉내낸다 — 다른 허브 소유는 거부."""
+    if facts.existing is not None:
+        if facts.existing.hub_id != hub_id:
+            raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)
+        return facts.existing
+    return Node.place(hub_id=hub_id, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc))
+
+
+class TestListMemberMacs:
+    def test_only_this_hubs_members_come_back(self, engine):
+        """검수 지적 #6 — "다른 허브 노드 안 섞임"을 여기서 실 DB 로 잰다."""
+        mac_a, mac_b = _node_mac(1), _node_mac(2)
+        _register_node_device(engine, mac_a)
+        _register_node_device(engine, mac_b)
+        _insert_node(engine, hub_id=HUB_A_ID, mac=mac_a)
+        _insert_node(engine, hub_id=HUB_B_ID, mac=mac_b)
+        repo = _repo(engine)
+
+        members_a = repo.list_member_macs(HUB_A_ID)
+
+        assert [m.mac_address for m in members_a] == [mac_a.upper()]
+
+    def test_retired_devices_are_included_but_marked(self, engine):
+        """폐기 제외는 이 슬롯이 안 한다 — `retired` 플래그만 채운다."""
+        alive_mac, retired_mac = _node_mac(3), _node_mac(4)
+        _register_node_device(engine, alive_mac)
+        _register_node_device(engine, retired_mac, retired=True)
+        _insert_node(engine, hub_id=HUB_A_ID, mac=alive_mac)
+        _insert_node(engine, hub_id=HUB_A_ID, mac=retired_mac)
+        repo = _repo(engine)
+
+        members = {m.mac_address: m.retired for m in repo.list_member_macs(HUB_A_ID)}
+
+        assert members == {alive_mac.upper(): False, retired_mac.upper(): True}
+
+    def test_a_hub_with_no_members_returns_empty(self, engine):
+        assert _repo(engine).list_member_macs(HUB_A_ID) == ()
+
+
+class TestAttachPlacesANewNode:
+    def test_a_brand_new_mac_is_inserted(self, engine):
+        mac = _node_mac(10)
+        _register_node_device(engine, mac)
+        repo = _repo(engine)
+
+        node = repo.attach(
+            hub_id=HUB_A_ID,
+            mac_address=mac,
+            decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
+        )
+
+        assert node.hub_id == HUB_A_ID
+        stored = [m.mac_address for m in repo.list_member_macs(HUB_A_ID)]
+        assert mac.upper() in stored
+
+    def test_reattaching_to_the_same_hub_does_not_write_a_new_row(self, engine):
+        mac = _node_mac(11)
+        _register_node_device(engine, mac)
+        repo = _repo(engine)
+        first = repo.attach(
+            hub_id=HUB_A_ID,
+            mac_address=mac,
+            decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
+        )
+
+        second = repo.attach(
+            hub_id=HUB_A_ID,
+            mac_address=mac,
+            decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
+        )
+
+        assert second.id == first.id
+        assert len(repo.list_member_macs(HUB_A_ID)) == 1
+
+    def test_missing_hub_raises_hub_not_found(self, engine):
+        mac = _node_mac(12)
+        _register_node_device(engine, mac)
+        repo = _repo(engine)
+
+        with pytest.raises(AppException) as exc:
+            repo.attach(
+                hub_id=uuid4(),
+                mac_address=mac,
+                decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
+            )
+
+        assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
+
+    def test_the_decide_callback_sees_the_existing_row_from_another_hub(self, engine):
+        """`decide` 가 다른 허브 소유를 보고 거부하면 아무것도 안 바뀐다."""
+        mac = _node_mac(13)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac)
+        repo = _repo(engine)
+
+        def _reject_other_hub(facts: NodeAttachFacts) -> Node:
+            assert facts.existing is not None
+            assert facts.existing.hub_id == HUB_A_ID
+            raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)
+
+        with pytest.raises(AppException) as exc:
+            repo.attach(hub_id=HUB_B_ID, mac_address=mac, decide=_reject_other_hub)
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB
+        with engine.connect() as conn:
+            row = (
+                conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)})
+                .mappings()
+                .one()
+            )
+        assert row["hub_id"] == HUB_A_ID
+
+
+class TestAttachConcurrency:
+    """동시 배치 경합 — 실 스레드 두 개로 실제 DB 락 순서를 잰다."""
+
+    def test_two_concurrent_attaches_hit_the_capacity_limit_serially(self, engine):
+        """허브 락이 두 트랜잭션을 직렬화한다 — 하나는 통과, 하나는 한도 초과로 거절된다.
+
+        capacity=1 로 세팅한 decide 를 써서, 허브 락(`hubs FOR UPDATE`) 순서 덕에 두 번째
+        트랜잭션이 첫 번째가 커밋한 뒤의 멤버 목록(1명)을 보고 거절하는지를 잰다.
+        """
+        mac_1, mac_2 = _node_mac(20), _node_mac(21)
+        _register_node_device(engine, mac_1)
+        _register_node_device(engine, mac_2)
+        start = threading.Barrier(2)
+        results: dict[str, object] = {}
+
+        def _decide_with_limit_one(facts: NodeAttachFacts, *, mac: str) -> Node:
+            if len(facts.members) >= 1:
+                raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
+            return Node.place(
+                hub_id=HUB_A_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+
+        def _attempt(key: str, mac: str):
+            repo = _repo(engine)
+            start.wait(timeout=10)
+            try:
+                node = repo.attach(
+                    hub_id=HUB_A_ID, mac_address=mac, decide=lambda f: _decide_with_limit_one(f, mac=mac)
+                )
+                results[key] = ("ok", node.id)
+            except AppException as exc:
+                results[key] = ("error", exc.error_code)
+
+        threads = [
+            threading.Thread(target=_attempt, args=("t1", mac_1)),
+            threading.Thread(target=_attempt, args=("t2", mac_2)),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        outcomes = [results["t1"][0], results["t2"][0]]
+        assert outcomes.count("ok") == 1, f"정확히 하나만 성공해야 한다: {results}"
+        assert outcomes.count("error") == 1, f"정확히 하나만 거절돼야 한다: {results}"
+        errored = results["t1"] if results["t1"][0] == "error" else results["t2"]
+        assert errored[1] is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
+        assert len(_repo(engine).list_member_macs(HUB_A_ID)) == 1
+
+    def test_the_same_mac_attached_to_two_hubs_at_once_only_one_wins(self, engine):
+        """`ON CONFLICT DO NOTHING` 이 진 쪽을 `NODE_PLACEMENT_CONFLICT` 로 번역한다.
+
+        둘 다 `existing=None` 을 보고(락이 없는 키라 서로 못 본다, 포트 실측) 새 행을
+        만들려 하므로 `uq_nodes_mac_address` 경합이 실제로 발생한다. `decide` 는 실제
+        `NodePlacementService` 처럼 "다른 허브 소유"를 거부한다 — 그래야 진 쪽이 나중에
+        다시 읽었을 때 이긴 쪽의 행을 보고 조용히 "그대로 반환"해 버리는 거짓 성공을
+        피한다(처음에 이 헬퍼 없이 짰다가 정확히 이 거짓 성공이 실측됐다).
+        """
+        mac = _node_mac(22)
+        _register_node_device(engine, mac)
+        start = threading.Barrier(2)
+        results: dict[str, object] = {}
+
+        def _attempt(key: str, hub_id: UUID):
+            repo = _repo(engine)
+            start.wait(timeout=10)
+            try:
+                node = repo.attach(
+                    hub_id=hub_id,
+                    mac_address=mac,
+                    decide=lambda facts: _decide_place_or_reject_other_hub(facts, hub_id=hub_id, mac=mac),
+                )
+                results[key] = ("ok", node.hub_id)
+            except AppException as exc:
+                results[key] = ("error", exc.error_code)
+
+        threads = [
+            threading.Thread(target=_attempt, args=("t1", HUB_A_ID)),
+            threading.Thread(target=_attempt, args=("t2", HUB_B_ID)),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        outcomes = [results["t1"][0], results["t2"][0]]
+        assert outcomes.count("ok") == 1, f"정확히 하나만 성공해야 한다: {results}"
+        assert outcomes.count("error") == 1, f"정확히 하나만 경합으로 져야 한다: {results}"
+        errored = results["t1"] if results["t1"][0] == "error" else results["t2"]
+        assert errored[1] in (
+            DeviceErrorCode.NODE_PLACEMENT_CONFLICT,
+            DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB,
+        )
+        with engine.connect() as conn:
+            count = conn.execute(
+                text("select count(*) from nodes where mac_address = :mac"), {"mac": mac}
+            ).scalar_one()
+        assert count == 1, "경합 후에도 행은 정확히 하나여야 한다(중복 삽입 없음)"
+
+    def test_attach_and_announce_racing_on_the_same_new_mac_never_500s(self, engine):
+        """배치(사람)와 첫 보고(기기)가 같은 새 MAC 에 동시에 온다 — 어느 쪽이 이겨도 500 없음.
+
+        (설계 §12 "배치와 첫 보고 동시") 승자는 시점에 따라 갈리지만, 패자가 받는 것은
+        번역 없는 예외가 아니라 도메인 예외(`NODE_PLACEMENT_CONFLICT`)이거나 조용한
+        성공(announce 의 upsert 특성상 같은 허브면 그대로 갱신도 성립)이어야 한다 —
+        어느 쪽도 `IntegrityError` 가 새어나가면 안 된다.
+        """
+        mac = _node_mac(23)
+        _register_node_device(engine, mac)
+        start = threading.Barrier(2)
+        results: dict[str, object] = {}
+
+        def _attach():
+            repo = _repo(engine)
+            start.wait(timeout=10)
+            try:
+                node = repo.attach(
+                    hub_id=HUB_A_ID,
+                    mac_address=mac,
+                    decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
+                )
+                results["attach"] = ("ok", node.hub_id)
+            except AppException as exc:
+                results["attach"] = ("error", exc.error_code)
+
+        def _announce():
+            repo = _repo(engine)
+            start.wait(timeout=10)
+            now = datetime.now(timezone.utc)
+            result = repo.announce(
+                Node.provision(hub_id=HUB_A_ID, mac_address=mac, node_type="SENSOR_NODE", now=now)
+            )
+            results["announce"] = ("ok", None) if result is not None else ("none", None)
+
+        threads = [threading.Thread(target=_attach), threading.Thread(target=_announce)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        # 무엇보다 먼저 — 스레드 안에서 AppException 이외의 예외(500 이 됐을 것)가 없어야 한다.
+        assert set(results.keys()) == {"attach", "announce"}
+        assert results["attach"][0] in ("ok", "error")
+        assert results["announce"][0] in ("ok", "none")
+        with engine.connect() as conn:
+            count = conn.execute(
+                text("select count(*) from nodes where mac_address = :mac"), {"mac": mac}
+            ).scalar_one()
+        assert count == 1, "경합 후에도 행은 정확히 하나다"
+
+
+class TestDeleteIfUnreported:
+    def test_deletes_a_never_reported_node(self, engine):
+        mac = _node_mac(30)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+
+        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+
+        assert result is not None
+        assert result.node_id == node_id
+        with engine.connect() as conn:
+            remaining = conn.execute(
+                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+        assert remaining == 0
+
+    def test_refuses_a_node_that_has_a_last_seen_at(self, engine):
+        mac = _node_mac(31)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=datetime.now(timezone.utc))
+        repo = _repo(engine)
+
+        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+
+        assert result is None
+        with engine.connect() as conn:
+            remaining = conn.execute(
+                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+        assert remaining == 1
+
+    def test_refuses_a_node_with_sensor_reading_history(self, engine):
+        mac = _node_mac(32)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into sensor_readings (id, measured_at, node_id, temperature)
+                    values (:id, now(), :node_id, 24.0)
+                    """
+                ),
+                {"id": str(uuid4()), "node_id": str(node_id)},
+            )
+        repo = _repo(engine)
+
+        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+
+        assert result is None
+
+    def test_refuses_a_node_with_device_command_history(self, engine):
+        mac = _node_mac(33)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into device_commands (id, node_id, command_type, payload, source)
+                    values (:id, :node_id, 'TEST', '{}'::jsonb, 'SYSTEM')
+                    """
+                ),
+                {"id": str(uuid4()), "node_id": str(node_id)},
+            )
+        repo = _repo(engine)
+
+        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+
+        assert result is None
+
+    def test_a_node_belonging_to_a_different_hub_is_not_found(self, engine):
+        mac = _node_mac(34)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+
+        result = repo.delete_if_unreported(hub_id=HUB_B_ID, node_id=node_id)
+
+        assert result is None
+        with engine.connect() as conn:
+            remaining = conn.execute(
+                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+        assert remaining == 1  # 안 지워졌다
+
+
+class TestAnnounceDoesNotStealAnotherHubsNode:
+    """§3 D8 — 존재 보장이 소속까지 덮지 않는다."""
+
+    def test_first_report_from_an_unknown_mac_creates_the_row(self, engine):
+        mac = _node_mac(40)
+        _register_node_device(engine, mac)
+        repo = _repo(engine)
+
+        result = repo.announce(
+            Node.provision(
+                hub_id=HUB_A_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+        )
+
+        assert result is not None
+        assert result.hub_id == HUB_A_ID
+
+    def test_reannouncing_from_the_same_hub_updates_the_row(self, engine):
+        mac = _node_mac(41)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+
+        result = repo.announce(
+            Node.provision(
+                hub_id=HUB_A_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+        )
+
+        assert result is not None
+        assert result.id == node_id
+        assert result.last_seen_at is not None
+
+    def test_reannouncing_from_a_different_hub_returns_none_and_does_not_move_the_node(self, engine):
+        mac = _node_mac(42)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+
+        result = repo.announce(
+            Node.provision(
+                hub_id=HUB_B_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+        )
+
+        assert result is None
+        with engine.connect() as conn:
+            row = (
+                conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)})
+                .mappings()
+                .one()
+            )
+        assert row["hub_id"] == HUB_A_ID  # 소속이 안 바뀌었다
