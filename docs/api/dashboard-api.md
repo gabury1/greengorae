@@ -741,9 +741,14 @@ Response:
 허브가 한 번도 보고하지 않았으면 `reported`가 `null`이고 `in_sync`는 `false`다.
 `reported`는 `hubs.whitelist_report` 원문에 `observed_at`(← `whitelist_reported_at`)을
 얹어 그대로 옮긴 것이다 — 계약에 있는 phase(`rejected`·`recovery_required` 등, `phase` 8종
-중 `applied_saved` 가 아닌 값)나 error_stage(`busy_commands` 등 — `busy_commands` 는
+중 아래 두 phase 가 아닌 값)나 error_stage(`busy_commands` 등 — `busy_commands` 는
 `phase` 가 아니라 `error_stage` 값이다)가 와도 서버는 반응하지 않고 강한 스키마로
 재포장하지도 않은 채 그대로 보인다. 이 창구는 **발행하지 않는다**(조회 전용).
+
+`in_sync`는 `phase`가 `applied_saved` 또는 `restored`이고 `applied_addresses`가
+`desired.addresses`와 같으면(대소문자·정렬 무시) `true`다. `restored`는 재부팅 뒤
+이전에 저장해 둔 목록을 그대로 복원했다는 보고이지 새로 적용한 것이 아니지만, 그
+저장값 자체가 예전에 `applied_saved`로 확정됐던 것이라 같은 확정 상태로 본다.
 
 에러:
 | status | 코드 | 조건 |

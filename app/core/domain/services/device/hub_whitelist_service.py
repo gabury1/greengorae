@@ -25,7 +25,10 @@ from app.core.ports.repositories.node_repository import NodeRepository
 
 logger = logging.getLogger(__name__)
 
-_APPLIED_PHASE = "applied_saved"
+# 계약(mqtt-transport.md) — `restored` 는 재부팅 뒤 이전에 저장해 둔(NVS) 상태를 그대로
+# 읽어 알린 것이지 새로 적용한 게 아니다("`restored` 는 옛 성공 응답을 다시 만들지
+# 않는다"). 그 저장값은 예전에 `applied_saved` 로 확정됐던 것이므로 같은 확정 상태로 본다.
+_SYNCED_PHASES = frozenset({"applied_saved", "restored"})
 
 
 class HubWhitelistService:
@@ -121,10 +124,13 @@ class HubWhitelistService:
         """계산한 목록이 허브가 마지막으로 적용했다고 보고한 것과 맞아떨어지는가.
 
         둘 다 참이어야 한다 — **주소가 같다** (`report.applied_addresses == addresses`) 그리고
-        **phase 가 `applied_saved`** 다. phase 가 다르면(`rejected`·`failed`·
-        `recovery_required`·아직 처리 전인 `unconfigured`·`restored`·`received`·`accepted`
-        등, 계약의 phase 8종 중 `applied_saved` 를 뺀 나머지) 주소가 우연히 같아 보여도
-        허브가 그 상태를 "적용 완료"로 확정하지 않은 것이므로 맞아떨어진다고 말하지 않는다.
+        **phase 가 `applied_saved` 또는 `restored`** 다(`_SYNCED_PHASES`). 이 둘만 "확정된
+        적용 상태"다 — `restored` 는 재부팅 뒤 저장해 둔 상태를 다시 읽은 것뿐이라 새 적용이
+        아니지만, 그 저장값 자체가 예전에 `applied_saved` 로 확정됐던 것이라 같은 확정으로
+        본다. 나머지 phase(`rejected`·`failed`·`recovery_required`·아직 처리 전인
+        `unconfigured`·`received`·`accepted`, 계약의 phase 8종 중 이 둘을 뺀 나머지)는
+        주소가 우연히 같아 보여도 허브가 그 상태를 확정하지 않은 것이므로 맞아떨어진다고
+        말하지 않는다.
 
         보고 자체가 없으면(허브가 한 번도 알려오지 않음) 무조건 `False` 다 — "아직 모른다"를
         "맞다"로 접으면 실제로는 안 맞는 허브가 화면에서 맞는 것처럼 보인다.
@@ -145,7 +151,7 @@ class HubWhitelistService:
         if report.applied_addresses is None:
             return False
         normalized_applied = tuple(sorted(self._fold_reported_mac(addr) for addr in report.applied_addresses))
-        return report.phase == _APPLIED_PHASE and normalized_applied == addresses
+        return report.phase in _SYNCED_PHASES and normalized_applied == addresses
 
     @staticmethod
     def _fold_reported_mac(raw: str) -> str:

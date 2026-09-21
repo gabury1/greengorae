@@ -164,6 +164,21 @@ class TestIsInSync:
 
         assert service.is_in_sync(("aa:bb:cc:dd:ee:01",), report) is False
 
+    def test_restored_phase_with_matching_addresses_is_in_sync(self, service):
+        """`restored` — 부팅 시 이전에 저장해 둔 목록을 그대로 복원했다는 보고.
+
+        새로 적용한 것이 아니라 재부팅으로 저장돼 있던 상태를 다시 읽은 것뿐이라,
+        `applied_saved` 와 같은 확정 상태로 본다.
+        """
+        report = HubWhitelistReport(phase="restored", applied_addresses=("aa:bb:cc:dd:ee:01",))
+
+        assert service.is_in_sync(("aa:bb:cc:dd:ee:01",), report) is True
+
+    def test_restored_phase_with_different_addresses_is_not_in_sync(self, service):
+        report = HubWhitelistReport(phase="restored", applied_addresses=("aa:bb:cc:dd:ee:99",))
+
+        assert service.is_in_sync(("aa:bb:cc:dd:ee:01",), report) is False
+
     def test_applied_phase_but_different_addresses_is_not_in_sync(self, service):
         report = HubWhitelistReport(phase="applied_saved", applied_addresses=("aa:bb:cc:dd:ee:99",))
 
