@@ -1,9 +1,9 @@
-"""G2~G5 유즈케이스 단위 테스트 — 배치·되돌리기·동기화·조회.
+"""허브 화이트리스트 유즈케이스 단위 테스트 — 배치·되돌리기·동기화·조회.
 
 `PlaceNodeOnHubUsecase`·`UnplaceNodeFromHubUsecase`·`SyncHubWhitelistUsecase`·
-`GetHubWhitelistUsecase`(허브 화이트리스트 설계 §7). 라우터·DB 없이 가짜 저장소로 순서
-(매장 경계 → 한도/원자 → 발행 → 감사)와 §3 D6(같은 허브 재배치도 항상 발행)·D12(발행
-실패는 배치를 되돌리지 않는다)를 잰다.
+`GetHubWhitelistUsecase`. 라우터·DB 없이 가짜 저장소로 순서(매장 경계 → 한도/원자 →
+발행 → 감사)와, 같은 허브 재배치도 항상 발행한다는 것·발행 실패는 배치를 되돌리지
+않는다는 것을 잰다.
 """
 
 from datetime import datetime, timezone
@@ -190,7 +190,7 @@ class TestPlaceNodeOnHubUsecase:
     async def test_a_node_on_the_same_stores_other_hub_is_moved_and_both_hubs_are_published(
         self, place_usecase, hub_repository, node_repository, ledger, publisher
     ):
-        """최종 검수 결정(C) — 같은 매장이면 409 대신 옮기고, 옛 허브에도 발행한다."""
+        """같은 매장이면 409 대신 옮기고, 옛 허브에도 발행한다."""
         hub_a = _seeded_hub(hub_repository)  # 같은 매장(STORE_ID)
         hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
         _register_node_device(ledger)
@@ -208,7 +208,7 @@ class TestPlaceNodeOnHubUsecase:
         # 두 허브 모두에 발행했다 — 새 허브(target)와 옛 허브(hub_a) 각각 한 번씩.
         published_hub_macs = {mac for mac, _ in publisher.published}
         assert published_hub_macs == {hub_a.mac_address, hub_b.mac_address}
-        # 최종 검수 지적(높음, 1번) — 이동이면 응답에 옛 허브의 발행 접수증도 실린다.
+        # 이동이면 응답에 옛 허브의 발행 접수증도 실린다.
         assert result.moved_from_whitelist is not None
         assert result.moved_from_whitelist.published is True
 
@@ -216,7 +216,7 @@ class TestPlaceNodeOnHubUsecase:
     async def test_a_node_on_an_unassigned_hub_is_moved_and_both_hubs_are_published(
         self, place_usecase, hub_repository, node_repository, ledger, publisher
     ):
-        """최종 검수 지적(높음, 2번) — 매장에서 뗀 허브(store_id IS NULL)의 노드도 옮긴다.
+        """매장에서 뗀 허브(store_id IS NULL)의 노드도 옮긴다.
 
         옛 허브를 다시 찾아 발행하는 자리(`hub_repository.find(store_id=..., hub_id=...)`)가
         대상 매장(`STORE_ID`)으로 걸러 조회하면, 매장이 없는 옛 허브는 그 필터에 안 걸려
@@ -244,7 +244,7 @@ class TestPlaceNodeOnHubUsecase:
     async def test_old_hub_publish_failure_is_visible_via_moved_from_whitelist(
         self, hub_repository, node_repository, ledger, hub_whitelist_service, node_placement_service
     ):
-        """최종 검수 지적(높음, 1번) — 새 허브 성공 + 옛 허브 실패가 응답에서 안 사라진다."""
+        """새 허브 성공 + 옛 허브 실패가 응답에서 안 사라진다."""
         hub_a = _seeded_hub(hub_repository)
         hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
         _register_node_device(ledger)
@@ -296,7 +296,7 @@ class TestPlaceNodeOnHubUsecase:
         이동으로 노드가 빠져도 옛 허브에 남은 노드가 더 있으면 그 목록이 여전히 옛
         허브의(보고된) capacity 를 넘을 수 있다 — `after_commit=True` 라 409 로 새지
         않고 `published=false` 로 접혀야 하며, 그 값이 `moved_from_whitelist` 로
-        드러나야 한다(그냥 삼켜서 안 보이면 이번 검수 1번 지적이 다시 재현된다).
+        드러나야 한다(그냥 삼켜서 안 보이면 회귀가 재현된다).
         """
         hub_a = _seeded_hub(hub_repository)
         hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
@@ -341,7 +341,7 @@ class TestPlaceNodeOnHubUsecase:
     async def test_placing_the_same_node_on_the_same_hub_again_still_publishes(
         self, place_usecase, hub_repository, ledger, publisher
     ):
-        """§3 D6 — 같은 허브 재배치는 멱등(행 안 바뀜)이어도 항상 발행한다."""
+        """같은 허브 재배치는 멱등(행 안 바뀜)이어도 항상 발행한다."""
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
         first = await place_usecase.execute(
@@ -360,7 +360,7 @@ class TestPlaceNodeOnHubUsecase:
     async def test_publish_failure_does_not_undo_the_placement(
         self, hub_repository, ledger, node_repository, hub_whitelist_service, node_placement_service
     ):
-        """§3 D12 — 발행 실패(브로커 다운)는 200 · published=false 이고 배치는 커밋된 채 남는다."""
+        """발행 실패(브로커 다운)는 200 · published=false 이고 배치는 커밋된 채 남는다."""
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
         failing_publisher = _FakePublisher(fail=True)
@@ -382,7 +382,7 @@ class TestPlaceNodeOnHubUsecase:
     async def test_capacity_shrinking_between_commit_and_publish_does_not_fail_the_request(
         self, hub_repository, ledger, node_repository, hub_whitelist_service, node_placement_service
     ):
-        """codex 최종 검수 A — 커밋 뒤 한도 재검증 예외가 응답을 실패시키면 안 된다.
+        """커밋 뒤 한도 재검증 예외가 응답을 실패시키면 안 된다.
 
         커밋(원자 attach) 시점엔 한도 안이었지만, 발행 단계가 다시 읽은 최신 보고에서
         capacity 가 이미 줄어 있으면 `HUB_NODE_LIMIT_EXCEEDED` 가 새로 드러난다. 이때
@@ -409,9 +409,8 @@ class TestPlaceNodeOnHubUsecase:
 class _SelectiveFailurePublisher:
     """지정한 허브 MAC 으로의 발행만 브로커 장애처럼 실패시킨다.
 
-    최종 검수 지적(높음, 1번) — 이동 시 새 허브·옛 허브 발행이 서로 독립적으로
-    성공/실패할 수 있다는 것을 재현한다. `_FakePublisher(fail=True)` 는 전부 아니면
-    전무라 이 갈래를 못 잰다.
+    이동 시 새 허브·옛 허브 발행이 서로 독립적으로 성공/실패할 수 있다는 것을
+    재현한다. `_FakePublisher(fail=True)` 는 전부 아니면 전무라 이 갈래를 못 잰다.
     """
 
     def __init__(self, *, fail_for: set[str]):
@@ -527,15 +526,14 @@ class TestUnplaceNodeFromHubUsecase:
     async def test_capacity_exceeded_after_commit_does_not_fail_the_request(
         self, unplace_usecase, hub_repository, node_repository
     ):
-        """codex 최종 검수 A와 같은 경합이 되돌리기(unplace) 경로에도 있다(낮음 항목).
+        """`place` 쪽과 같은 경합이 되돌리기(unplace) 경로에도 있다.
 
         되돌리기는 목록을 줄이기만 하지만, 남은 멤버 수가 그 사이 좁아진 capacity 를
         이미 넘고 있을 수 있다(예: 허브가 그 사이 더 작은 capacity 를 새로 보고했다) —
         이때도 되돌리기는 이미 커밋됐으므로 예외로 새면 안 되고 `published=false` 로
         접혀야 한다. `place` 쪽 형제 테스트
         (`test_capacity_shrinking_between_commit_and_publish_does_not_fail_the_request`)
-        와 같은 계약을 되돌리기 쪽에도 명시적으로 건다 — usecase 코드가 이미 같은
-        `after_commit=True` 를 쓰고 있었지만 그것을 재는 테스트가 없었다.
+        와 같은 계약을 되돌리기 쪽에도 명시적으로 건다.
         """
         hub = _seeded_hub(hub_repository)
         node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=None)

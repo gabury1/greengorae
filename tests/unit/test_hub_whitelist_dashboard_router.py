@@ -1,9 +1,8 @@
 """`dashboard_router` 허브 화이트리스트 네 경로 — 에러 코드 → HTTP 상태 매핑 + 인증 게이트.
 
-허브 화이트리스트 설계(2판) §9 표가 정한 상태 코드를 라우터 레벨에서 재확인한다.
 성공 응답 넷의 바이트는 `tests/wire/test_wire_dashboard.py` 가 스냅샷으로 박제하고,
-이 파일은 그 표의 나머지 칸 — 실패 갈래와 인증 게이트 — 를 상태 코드로만 잰다(본문
-바이트까지 박제하면 에러 케이스마다 스냅샷 파일이 하나씩 늘어 유지비만 커진다).
+이 파일은 실패 갈래와 인증 게이트를 상태 코드로만 잰다(본문 바이트까지 박제하면
+에러 케이스마다 스냅샷 파일이 하나씩 늘어 유지비만 커진다).
 """
 
 from types import SimpleNamespace
@@ -66,7 +65,7 @@ def _client(app: FastAPI) -> TestClient:
 
 
 # ---------------------------------------------------------------------------
-# 에러 코드 → HTTP 상태 매핑 (설계 §9.1)
+# 에러 코드 → HTTP 상태 매핑
 # ---------------------------------------------------------------------------
 
 _PLACE_ERROR_CASES = [
@@ -96,7 +95,7 @@ def test_place_node_on_hub_error_mapping(error_code, expected_status):
     assert response.json()["code"] == error_code.name
 
 
-# 설계 §9.2 — 되돌리기 실패 코드 둘.
+# 되돌리기 실패 코드 둘.
 _UNPLACE_ERROR_CASES = [
     (DeviceErrorCode.HUB_NOT_FOUND, 404),
     (DeviceErrorCode.NODE_NOT_CONNECTED, 404),
@@ -117,7 +116,7 @@ def test_unplace_node_from_hub_error_mapping(error_code, expected_status):
     assert response.json()["code"] == error_code.name
 
 
-# 설계 §9.3 — 동기화는 매장 경계·한도 초과 둘.
+# 동기화는 매장 경계·한도 초과 둘.
 _SYNC_ERROR_CASES = [
     (DeviceErrorCode.HUB_NOT_FOUND, 404),
     (DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED, 409),
@@ -192,7 +191,7 @@ def test_missing_auth_is_401(method, path):
 
 
 # ---------------------------------------------------------------------------
-# 최종 검수 정정 — MAC 정규화가 실제로 유즈케이스까지 이어지는가 + 409 detail
+# MAC 정규화가 실제로 유즈케이스까지 이어지는가 + 409 detail
 # ---------------------------------------------------------------------------
 
 
@@ -211,10 +210,9 @@ class _CapturingAsyncUsecase:
 def test_a_lowercase_mac_request_reaches_the_usecase_as_canonical_uppercase():
     """`PlaceNodeOnHubRequest` 의 field_validator 가 DTO 단계에서 이미 canonical 로 접는다.
 
-    최종 검수 지적(높음) — 이 검증이 없던 버전은 소문자가 그대로 유즈케이스까지
-    내려가 원자에서 IntegrityError(500)로 샜다(실 DB 재현은
-    `tests/integration/test_hub_whitelist_mac_normalization_db.py`). 여기서는 라우터가
-    DTO 가 접은 값을 있는 그대로(변형 없이) 유즈케이스에 넘기는지만 잰다.
+    이 검증이 없으면 소문자가 그대로 유즈케이스까지 내려가 원자에서 IntegrityError(500)로
+    샌다(실 DB 재현은 `tests/integration/test_hub_whitelist_mac_normalization_db.py`).
+    여기서는 라우터가 DTO 가 접은 값을 있는 그대로(변형 없이) 유즈케이스에 넘기는지만 잰다.
     """
     app = _authed_app()
     usecase = _CapturingAsyncUsecase()
@@ -249,7 +247,7 @@ def test_a_malformed_mac_request_is_422_before_reaching_the_usecase():
 
 
 def test_a_hyphenated_mac_request_is_normalized_to_canonical_colon_form():
-    """최종 검수 지적(중간, 4번) — 현장 표기(`AA-BB-CC-DD-EE-FF`)도 받아야 한다.
+    """현장 표기(`AA-BB-CC-DD-EE-FF`)도 받아야 한다.
 
     `common/mac.py` 의 전역 정규화(`canonical_mac`)는 콜론만 벗겨내고 하이픈은 모른다 —
     그걸 고치면 다른 채널(예: RegisterDeviceRequest)의 규칙까지 바뀐다. 그래서 이
@@ -269,7 +267,7 @@ def test_a_hyphenated_mac_request_is_normalized_to_canonical_colon_form():
 
 
 def test_node_placed_on_other_hub_detail_carries_the_existing_hub_and_node():
-    """설계 §12 "409 + 허브" — 응답 본문에 어느 허브·어느 노드인지가 실려야 한다."""
+    """응답 본문에 어느 허브·어느 노드인지가 실려야 한다."""
     other_hub_id = str(uuid4())
     existing_node_id = str(uuid4())
     app = _authed_app()

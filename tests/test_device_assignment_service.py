@@ -262,10 +262,10 @@ class TestAnnounceGate:
 
 
 class TestUpsertNodeHubMismatch:
-    """`announce` 의 `None`(다른 허브가 이미 주인) 을 `NODE_HUB_MISMATCH` 로 번역한다(§3 D8).
+    """`announce` 의 `None`(다른 허브가 이미 주인) 을 `NODE_HUB_MISMATCH` 로 번역한다.
 
-    검수 지적 #1(2026-09-21) — 이 번역이 없으면 `ReportService` 가 `node=None` 으로 그냥
-    지나가 "등록 실패"와 "소속 충돌"을 구분 못 하고 리딩만 조용히 버린다.
+    이 번역이 없으면 `ReportService` 가 `node=None` 으로 그냥 지나가 "등록 실패"와
+    "소속 충돌"을 구분 못 하고 리딩만 조용히 버린다.
     """
 
     def test_a_node_owned_by_another_hub_raises_node_hub_mismatch(

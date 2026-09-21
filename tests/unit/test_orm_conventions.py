@@ -1368,7 +1368,7 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 #   · `node_repository.find_by(mac_address=)` — `uq_nodes_mac_address`(조건 없는 전면
 #     UNIQUE). 용도 전환이 대장 줄의 짝인 배치 줄 **한 개**를 찾는 자리라 단건 보장이
 #     그대로 필요하다.
-# **2026-09-21 — 호출부만 하나 늘었다(정의는 그대로, 허브 화이트리스트 3단계 G6).**
+# **2026-09-21 — 호출부만 하나 늘었다(정의는 그대로).**
 # `container.py` 의 `_record_hub_whitelist_report`(MQTT 구독자 `on_hub_whitelist_report`
 # 배선)가 `hub_repo.find_by(mac_address=hub_mac)` 를 부른다 — 허브 보고는 MAC 으로
 # 오는데 `record_whitelist_report` 는 `hub_id` 로 찾으므로, 저장 전에 MAC→Hub 를 이
@@ -1903,26 +1903,14 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 이 스캐너가 `ports/queries/` 를 아직 안 본다(바로 위 항목과 같은 자리).
 # 경계가 맨 앞인 것이 여기서도 실해다: 리딩 표에 매장 컬럼이 없어 경계가 `aircons` 조인으로만
 # 걸리고, 인자가 빠지면 남의 매장 구역의 실측이 그래프로 딸려 나간다.
-# 2026-09-21: 57 → 60. 허브 화이트리스트 1단계(포트 선언만, Postgres 구현은 다음 판) —
+# 2026-09-21: 57 → 65. 허브 화이트리스트 슬롯 넷의 포트·어댑터 짝(+8) —
 # `NodeRepository.attach`·`delete_if_unreported`, `HubRepository.record_whitelist_report`
-# 셋이 `hub_id` 를 첫 키워드 전용 인자로 받는다. 아직 어댑터가 없어(다음 판) 포트 쪽만
-# 셋을 새로 들여왔다 — 위 NOTE 가 말하는 "포트·어댑터 비대칭"의 반대 방향(어댑터 없이
-# 포트만 먼저 서는 자리)이라 이번엔 셋 다 짝 없이 혼자다. 경계가 맨 앞인 근거: `attach`
-# 는 그 허브 밑에 배치하는 원자라 `hub_id` 가 무엇을 잠글지 정하고, `delete_if_unreported`
-# 는 그 허브 소속인지가 삭제 판정의 전제이며, `record_whitelist_report` 는 그 허브의
-# 관측 칸에만 쓴다 — 인자가 빠지면 세 슬롯 다 남의 허브를 잠그거나 지우거나 덮어쓴다.
-# 2026-09-21(D1): 60 → 62. `PostgresNodeRepository.attach`·`delete_if_unreported` 가
-# 이제 구현이 생겨 위 포트 선언과 짝을 이룬다(+2). `record_whitelist_report` 의 짝은
-# D2 에서 선다. `list_member_macs` 는 `hub_id` 가 **위치 인자**라 이 스캐너 밖이다
-# (포트·어댑터 둘 다) — 위 NOTE "위치 인자로 받으면 여기 안 걸린다" 가 그 자리다.
-# 2026-09-21(D2): 62 → 63. `PostgresHubRepository.record_whitelist_report` 구현이 서서
-# 포트 선언과 짝을 이룬다(+1).
-# 2026-09-21(G1 선행): 63 → 65. `HubRepository.get_whitelist_report`(포트 선언 +
-# `PostgresHubRepository` 구현)가 `record_whitelist_report` 의 R 짝으로 선다. `Hub`
-# 엔티티가 이 값을 필드로 안 가져(§3 D3) `find`/`find_by` 로 못 읽으므로, 3단계
-# `HubWhitelistPublishService`(발행 전 capacity 확인)와 `GetHubWhitelistUsecase`
-# (조회 응답의 `reported`)가 이 R 짝으로 읽는다. `hub_id` 가 맨 앞이다 — 남의 허브의
-# 관측 칸을 읽으면 안 되기 때문이다.
+# ·`get_whitelist_report`. 넷 다 `hub_id` 를 첫 키워드 전용 인자로 받는다: `attach` 는
+# 그 허브 밑에 배치하는 원자라 `hub_id` 가 무엇을 잠글지 정하고, `delete_if_unreported`
+# 는 그 허브 소속인지가 삭제 판정의 전제이며, 관측 칸은 그 허브 것만 쓰고 읽어야 한다 —
+# 인자가 빠지면 남의 허브를 잠그거나 지우거나 덮어쓰거나 읽는다. `list_member_macs` 는
+# `hub_id` 가 **위치 인자**라 이 스캐너 밖이다(위 NOTE "위치 인자로 받으면 여기 안
+# 걸린다").
 _EXPECTED_BOUNDARY_SLOTS = 65
 
 

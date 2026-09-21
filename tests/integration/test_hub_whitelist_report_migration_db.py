@@ -1,14 +1,14 @@
 """`20260921_0003` 이 `hubs` 에 연 화이트리스트 보고 칸 둘 — 실 DB 통합 테스트.
 
 `hubs.whitelist_report`(jsonb)·`hubs.whitelist_reported_at`(timestamptz)는 허브가 마지막으로
-알려 온 상태의 **원문 스냅샷**이다(정본 문서 §3 D3) — 서버가 판정에 쓰는 정본이 아니라
-사람이 볼 관측 칸이다. 그래서 여기서 재는 것은 셋뿐이다.
+알려 온 상태의 **원문 스냅샷**이다 — 서버가 판정에 쓰는 정본이 아니라 사람이 볼 관측 칸이다.
+그래서 여기서 재는 것은 셋뿐이다.
 
 - **둘 다 nullable 이고 백필이 없다.** 기존 허브 행이 이 마이그레이션으로 안 깨진다 —
   두 칸 모두 `NULL` 그대로다.
 - **CHECK(`ck_hubs_whitelist_report_is_object`)이 object 인지만 잰다.** 배열·문자열·숫자는
   거절하고 object 는 통과한다 — 강한 스키마 검증은 도메인(`HubWhitelistReport`)의 몫이라
-  여기서 필드 모양까지 재지 않는다(정본 문서 §3 D3).
+  여기서 필드 모양까지 재지 않는다.
 - **`NULL` 자체는 통과한다.** CHECK 가 `IS NULL OR` 를 잃으면 허브가 아직 한 번도 보고하지
   않은 상태(가장 흔한 상태)를 저장할 수 없게 되는데, 그 회귀는 거절만 재는 테스트로는 안
   보인다.
@@ -104,7 +104,7 @@ def _hub_columns(conn) -> set[str]:
 
 
 def test_up_down_up_round_trip_does_not_lose_the_columns(engine) -> None:
-    """마이그레이션의 downgrade → upgrade DDL 을 실제로 왕복시킨다(검수 지적 #9).
+    """마이그레이션의 downgrade → upgrade DDL 을 실제로 왕복시킨다.
 
     `alembic downgrade -1` / `upgrade head` 를 CLI 로 직접 돌리는 것은 이 파일이 공유하는
     로컬 통합 DB 의 스키마를 **전역으로** 바꾼다 — 같은 순간 다른 프로세스가 돌리는 형제
@@ -218,8 +218,7 @@ def test_check_rejects_non_object_jsonb(engine, raw: str) -> None:
 def test_an_unknown_top_level_shape_inside_an_object_still_passes(engine) -> None:
     """모르는 phase·모르는 키가 섞인 object 도 통과한다 — 강한 스키마 검증은 도메인 몫이다.
 
-    (정본 문서 §3 D3) 도메인은 이 값에서 필요한 필드만 느슨하게 복원하고, 이 CHECK 는
-    "object 인가"만 잰다.
+    도메인은 이 값에서 필요한 필드만 느슨하게 복원하고, 이 CHECK 는 "object 인가"만 잰다.
     """
     with engine.begin() as conn:
         _insert_hub(conn, whitelist_report={"phase": "busy_update", "unknown_field": 1})

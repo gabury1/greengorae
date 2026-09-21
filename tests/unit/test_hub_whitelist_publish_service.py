@@ -1,7 +1,7 @@
-"""`HubWhitelistPublishService` 단위 테스트 — 3단계 G1.
+"""`HubWhitelistPublishService` 단위 테스트.
 
 목록 계산 → 한도 → 메시지 조립 → 발행. 발행 실패(브로커)는 삼키고 `published=False`,
-메시지 조립 실패(`HUB_NODE_LIMIT_EXCEEDED`)는 삼키지 않는다(허브 화이트리스트 설계 §3 D12).
+메시지 조립 실패(`HUB_NODE_LIMIT_EXCEEDED`)는 삼키지 않는다.
 """
 
 from datetime import datetime, timezone
@@ -147,7 +147,7 @@ class TestCapacityFromTheLastReport:
 
 
 class TestAfterCommitSwallowsOnlyTheLimitExceededException:
-    """최종 검수 정정 — 커밋 뒤 호출(배치·해제)에서 한도 초과는 예외가 아니라 published=false."""
+    """커밋 뒤 호출(배치·해제)에서 한도 초과는 예외가 아니라 published=false."""
 
     @pytest.mark.asyncio
     async def test_after_commit_true_returns_published_false_instead_of_raising(

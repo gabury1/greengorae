@@ -1,14 +1,11 @@
-"""허브 화이트리스트 1단계 포트 계약 — 선언만(Postgres 구현은 다음 판) 재는 래칫.
-
-이 판은 `NodeRepository`/`HubRepository` 에 슬롯을 추가만 한다(포트 계약) — 실 SQL 은
-다음 판(영속 어댑터 슬라이스)의 일이다. 그래서 여기서 재는 것은 셋뿐이다.
+"""허브 화이트리스트 포트 계약 — 선언만 재는 래칫(실 SQL 은 영속 어댑터 쪽 테스트가 잰다).
 
 - 새 슬롯이 기존 계약 테스트(`test_node_repository_contract.py`::`test_fake_satisfies_the_port`
   등)를 깨지 않는다 — `@runtime_checkable Protocol` 의 isinstance 는 이름만 보므로,
   Fake 가 그 이름을 하나라도 안 가지면 조용히 깨진다.
 - `WhitelistReplaceMessage` 가 계약(mqtt-transport.md)의 불변식(정수 범위 1..UINT32_MAX ·
   canonical 소문자 · 정렬 · 중복 없음 · 최대 12개)을 **스스로** 지킨다 — 이 타입을 들고
-  있다는 사실 자체가 그 계약을 만족한다는 증명이어야 한다(검수 지적 #3, 2026-09-21).
+  있다는 사실 자체가 그 계약을 만족한다는 증명이어야 한다.
 - `HubWhitelistPublisher` 가 `CommandPublisher` 와 별개의 계약이다(같은 발행자가 둘 다
   구조적으로 만족할 수 있다 — 상속 없이).
 """
@@ -47,7 +44,7 @@ class TestFakesStillSatisfyTheExpandedPorts:
         assert hasattr(FakeHubRepository(FakeDeviceRepository()), "record_whitelist_report")
 
     def test_fake_hub_repository_has_get_whitelist_report(self):
-        """`get_whitelist_report` — `record_whitelist_report` 의 R 짝(3단계 G1 선행)."""
+        """`get_whitelist_report` — `record_whitelist_report` 의 R 짝."""
         fake = FakeHubRepository(FakeDeviceRepository())
         assert hasattr(fake, "get_whitelist_report")
         assert fake.get_whitelist_report(hub_id=uuid4()) == (None, None)
@@ -79,7 +76,7 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
 
     @pytest.mark.parametrize("bad_value", [True, False, "1", None])
     def test_non_strict_int_types_are_rejected(self, bad_value):
-        """검수 지적 #6(2단계) — `bool`·`str`·`None` 이 조용히 정수로 접히면 안 된다.
+        """`bool`·`str`·`None` 이 조용히 정수로 접히면 안 된다.
 
         `bool` 은 `int` 서브클래스라 `ge=1,le=UINT32_MAX` 만으로는 안 걸린다 — `strict=True`
         가 있어야 `True`(=1)·`False`(=0, 어차피 범위 밖) 둘 다 타입 자체로 거절된다.
@@ -143,7 +140,7 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
 
 
 class TestNodeMacViewIsAPlainProjection:
-    """View 부품 — 검증 없이 있는 그대로 나른다(포트 부품 §2 "검증기를 두지 않는다")."""
+    """View 부품 — 검증 없이 있는 그대로 나른다."""
 
     def test_defaults_to_not_retired(self):
         assert NodeMacView(mac_address="AA:BB:CC:DD:EE:01").retired is False

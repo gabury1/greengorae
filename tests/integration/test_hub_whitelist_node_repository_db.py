@@ -1,9 +1,9 @@
 """`NodeRepository` 화이트리스트 원자 셋 + `announce` 계약 변경 — 실 DB 통합 테스트.
 
-허브 화이트리스트 설계 2단계(D1)의 실 SQL 그물이다. 재는 것 넷.
+허브 화이트리스트 원자들의 실 SQL 그물이다. 재는 것 넷.
 
 - `list_member_macs`: 그 허브 밑 멤버 전체를 **판정 없이**(폐기 포함) 돌려준다. "다른 허브
-  노드 안 섞임"은 여기서 실 DB 로 잰다(검수 지적 #6 — 단위 테스트는 이 사실을 못 잰다).
+  노드 안 섞임"은 여기서 실 DB 로 잰다 — 가짜 저장소를 쓰는 단위 테스트는 이 사실을 못 잰다.
 - `attach`: 신규 배치 · 같은 허브 재배치(멱등, 안 씀) · 다른 허브 거부 · 허브 부재 ·
   동시 배치 경합(같은 MAC 두 허브·같은 허브 용량 한도) · `announce` 와의 경합.
 - `delete_if_unreported`: 미보고 행만 지운다. `last_seen_at`·`sensor_readings`·
@@ -41,24 +41,21 @@ HUB_B_ID = UUID("019701ce-0000-7000-8000-0000001a0003")
 HUB_A_MAC = "AA:11:00:00:00:01"
 HUB_B_MAC = "AA:11:00:00:00:02"
 _MAC_PREFIX = "AA:11:00:00:01:"
-# 최종 검수 결정(C, 같은 매장 안 이동) — "다른 매장" 을 재현하려면 세 번째 허브가
-# 필요하다. HUB_A/HUB_B 는 이미 같은 매장(STORE_ID)이라 "같은 매장 이동"은 그 둘로
-# 재현하고, "다른 매장 거부"는 별도 매장의 HUB_C 로 재현한다.
+# 배치는 같은 매장 안에서는 노드를 옮기고 다른 매장이면 거부한다 — 그 갈래를 재현하려면
+# 세 번째 허브가 필요하다. HUB_A/HUB_B 는 이미 같은 매장(STORE_ID)이라 "같은 매장 이동"은
+# 그 둘로 재현하고, "다른 매장 거부"는 별도 매장의 HUB_C 로 재현한다.
 OTHER_STORE_ID = UUID("019701ce-0000-7000-8000-0000001a0004")
 HUB_C_ID = UUID("019701ce-0000-7000-8000-0000001a0005")
 HUB_C_MAC = "AA:11:00:00:00:03"
-# 최종 검수 지적(높음, 2번) — 매장에서 뗀 허브(`store_id IS NULL`)도 재현하려면
-# 네 번째 허브가 필요하다(A/B/C 는 전부 매장이 있다).
+# 매장에서 뗀 허브(`store_id IS NULL`)도 재현하려면 네 번째 허브가 필요하다
+# (A/B/C 는 전부 매장이 있다).
 HUB_D_ID = UUID("019701ce-0000-7000-8000-0000001a0006")
 HUB_D_MAC = "AA:11:00:00:00:04"
 
 
 def _node_mac(i: int) -> str:
-    # `:02X`(대문자) — canonical MAC 은 전부 대문자다(`MacAddress` 값객체). 소문자
-    # 접미(`:02x`)를 썼던 옛 버전은 `list_member_macs`/`attach` 의 `.upper()` 가 읽기에서
-    # 조용히 가려 준 덕에 통과했다 — 최종 검수로 그 방어적 재정규화를 걷어내면서(저장값이
-    # 이제 항상 canonical 이라는 불변식에 기대므로) 이 헬퍼 자체가 비canonical 값을 만들면
-    # 안 되는 것으로 드러났다.
+    # `:02X`(대문자) — canonical MAC 은 전부 대문자다(`MacAddress` 값객체). 저장값이 이미
+    # canonical 이라는 불변식에 기대므로, 이 헬퍼도 비canonical 값을 만들면 안 된다.
     return f"{_MAC_PREFIX}{i:02X}"
 
 
@@ -220,7 +217,7 @@ def _decide_place_or_reject_other_hub(facts: NodeAttachFacts, *, hub_id: UUID, m
 
 class TestListMemberMacs:
     def test_only_this_hubs_members_come_back(self, engine):
-        """검수 지적 #6 — "다른 허브 노드 안 섞임"을 여기서 실 DB 로 잰다."""
+        """다른 허브 노드가 안 섞이는지 여기서 실 DB 로 잰다."""
         mac_a, mac_b = _node_mac(1), _node_mac(2)
         _register_node_device(engine, mac_a)
         _register_node_device(engine, mac_b)
@@ -327,7 +324,7 @@ class TestAttachPlacesANewNode:
         assert row["hub_id"] == HUB_A_ID
 
     def test_the_decide_callback_gets_the_other_hubs_and_stores_names(self, engine):
-        """최종 검수 지적(중간, 3번) — 원자가 허브·매장 이름을 실 조인으로 읽어 넘긴다.
+        """원자가 다른 허브·매장 이름을 실 조인으로 읽어 `decide` 에 넘기는지 잰다.
 
         `decide` 가 이 이름으로 사람이 읽을 409 detail 을 짓는다
         (`node_placement_service._cross_store_conflict_detail`) — 이 테스트는 그
@@ -456,7 +453,7 @@ class TestAttachConcurrency:
     def test_attach_and_announce_racing_on_the_same_new_mac_never_500s(self, engine):
         """배치(사람)와 첫 보고(기기)가 같은 새 MAC 에 동시에 온다 — 어느 쪽이 이겨도 500 없음.
 
-        (설계 §12 "배치와 첫 보고 동시") 승자는 시점에 따라 갈리지만, 패자가 받는 것은
+        승자는 시점에 따라 갈리지만, 패자가 받는 것은
         번역 없는 예외가 아니라 도메인 예외(`NODE_PLACEMENT_CONFLICT`)이거나 조용한
         성공(announce 의 upsert 특성상 같은 허브면 그대로 갱신도 성립)이어야 한다 —
         어느 쪽도 `IntegrityError` 가 새어나가면 안 된다.
@@ -506,7 +503,7 @@ class TestAttachConcurrency:
         assert count == 1, "경합 후에도 행은 정확히 하나다"
 
     def test_attach_waits_for_the_devices_row_locked_by_a_concurrent_retire(self, engine):
-        """검수 지적 #2(2단계) — `devices` 재잠금이 진짜인지 **시간**으로 잰다.
+        """`devices` 재잠금이 진짜인지 **시간**으로 잰다.
 
         `RegistryGate` 는 `attach` 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기
         여부를 읽는다. 그 판정과 이 원자의 락 획득 사이에 다른 트랜잭션(폐기)이 끼면
@@ -522,7 +519,7 @@ class TestAttachConcurrency:
           막힌다   → B 의 소요가 `_HOLD` 에 가깝고, A 가 커밋한 뒤에야 값을 보므로
                      `decide` 가 받는 `device_retired` 가 `True` 다 → `DEVICE_RETIRED`.
           안 막힌다 → B 가 즉시 끝나고, A 의 커밋 전 값(미폐기)을 보고 배치를 승인한다
-                     — 정확히 검수 #2 가 지적한 그 경합이다.
+                     — 이 테스트가 잡으려는 그 경합이다.
         """
         _HOLD = 0.5
         mac = _node_mac(24)
@@ -588,10 +585,9 @@ class TestAttachConcurrency:
         assert count == 0, "거절됐으므로 노드 행이 생기면 안 된다"
 
     def test_a_stale_peek_is_detected_as_a_placement_conflict(self, engine):
-        """Claude 검수 지적(낮음) — "엿본 값이 낡았다" 갈래(`NODE_PLACEMENT_CONFLICT`)를
-        실제로 재현한다. 지금까지는 이 갈래에 도달하는 테스트가 없었다(존재만 문서화).
+        """낡은 엿봄 케이스 — "엿본 값이 낡았다" 갈래(`NODE_PLACEMENT_CONFLICT`)를 재현한다.
 
-        엿봄(0단계, 잠금 없음) 뒤 실제 락 사이의 창을 보조 스레드로 강제한다 —
+        엿봄(잠금 없음) 뒤 실제 락 사이의 창을 보조 스레드로 강제한다 —
         HUB_B(우리 attach 가 잠글 대상 중 하나)를 미리 잠가 우리 attach 를 "엿본
         뒤, 락 문장에서" 묶어 두고, 그 사이 다른 트랜잭션이 같은 MAC 을 HUB_D(우리가
         안 잠근 허브)로 실제로 옮겨 커밋한다. HUB_B 락을 풀어 우리 attach 를 마저
@@ -748,7 +744,7 @@ class TestDeleteIfUnreported:
         assert result is None
 
     def test_refuses_a_node_referenced_by_a_work_order(self, engine):
-        """검수 지적 #3(2단계) — `work_order_devices.node_id` 도 "이력 있음"이다.
+        """`work_order_devices.node_id` 도 "이력 있음"이다.
 
         이 FK 는 `ON DELETE SET NULL` 이라 DB 는 삭제를 안 막는다 — 그래서 이 슬롯이
         직접 대조하지 않으면 작업서의 노드 연결이 조용히 NULL 로 빠진다(설치기사가
@@ -813,7 +809,7 @@ class TestDeleteIfUnreported:
 
 
 class TestAnnounceDoesNotStealAnotherHubsNode:
-    """§3 D8 — 존재 보장이 소속까지 덮지 않는다."""
+    """존재 보장이 소속까지 덮지 않는다."""
 
     def test_first_report_from_an_unknown_mac_creates_the_row(self, engine):
         mac = _node_mac(40)
@@ -868,13 +864,11 @@ class TestAnnounceDoesNotStealAnotherHubsNode:
 
 
 class TestStoreBoundaryIsClosedInTheAtomic:
-    """최종 검수 정정(B) — 매장 경계가 usecase 확인만이 아니라 원자 안에서도 닫힌다.
+    """매장 경계가 usecase 확인만이 아니라 원자 안에서도 닫혀 있는지 잰다.
 
-    처음엔 `attach`가 hub_id만으로, `delete_if_unreported`는 hub_id를 방어적으로만
-    잠금 술어에 걸고 store_id는 아예 안 받았다 — usecase의 사전 확인과 원자의 락
-    획득 사이에 허브가 다른 매장으로 옮겨지면 옛 store_id 요청이 다른 매장 상태를
-    바꿀 수 있는 창이 있었다. 이제 두 원자 다 `store_id`를 받아 `hubs` 락 술어에
-    직접 건다.
+    usecase의 사전 확인과 원자의 락 획득 사이에 허브가 다른 매장으로 옮겨지면 옛
+    store_id 요청이 다른 매장 상태를 바꿀 수 있는 창이 생긴다 — 그래서 `attach`·
+    `delete_if_unreported` 둘 다 `store_id`를 받아 `hubs` 락 술어에 직접 건다.
     """
 
     def test_attach_with_the_wrong_store_id_is_hub_not_found(self, engine):
@@ -916,11 +910,10 @@ class TestStoreBoundaryIsClosedInTheAtomic:
         assert count == 1, "잘못된 store_id 면 삭제가 일어나면 안 된다"
 
     def test_delete_if_unreported_waits_for_the_hub_row_locked_elsewhere(self, engine):
-        """`delete_if_unreported` 가 이제 hubs 행을 실제로 잠그는지 시간으로 증명한다.
+        """`delete_if_unreported` 가 hubs 행을 실제로 잠그는지 시간으로 증명한다.
 
-        처음엔 이 슬롯이 hubs 행을 아예 안 잠갔다("호출부가 이미 확인했다"는 전제) —
-        그래서 이 테스트가 고치기 전엔 즉시 끝났을 것이다. `test_attach_waits_for_the_
-        devices_row_locked_by_a_concurrent_retire` 와 같은 시간-측정 틀을 쓴다.
+        `test_attach_waits_for_the_devices_row_locked_by_a_concurrent_retire` 와 같은
+        시간-측정 틀을 쓴다.
         """
         _HOLD = 0.5
         mac = _node_mac(52)
@@ -965,11 +958,10 @@ class TestStoreBoundaryIsClosedInTheAtomic:
 
 
 def _decide_move_if_same_store(facts: NodeAttachFacts, *, hub_id: UUID, mac: str, now) -> Node:
-    """`NodePlacementService.attach` 의 이동 판정(최종 검수 결정 C·지적 2번)을 실 DB 로 재현한다.
+    """`NodePlacementService.attach` 의 이동 판정을 실 DB 로 재현한다.
 
-    지적 2번(2026-09-21) — `existing_hub_store_id is None`(무소속 허브, `HUB_D`)도
-    "다른 매장"이 아니라 이동 허용으로 접는다. 실 도메인
-    (`NodePlacementService.attach` 의 `decide`)과 같은 조건이다.
+    `existing_hub_store_id is None`(무소속 허브, `HUB_D`)도 "다른 매장"이 아니라 이동
+    허용으로 접는다. 실 도메인(`NodePlacementService.attach` 의 `decide`)과 같은 조건이다.
     """
     if facts.existing is not None and facts.existing.hub_id == hub_id:
         return facts.existing
@@ -984,7 +976,7 @@ def _decide_move_if_same_store(facts: NodeAttachFacts, *, hub_id: UUID, mac: str
 
 
 class TestAttachMovesANodeBetweenHubsInTheSameStore:
-    """최종 검수 결정(C) — 같은 매장 안에서는 배치가 노드를 옮긴다(실 DB)."""
+    """같은 매장 안에서는 배치가 노드를 옮긴다(실 DB)."""
 
     def test_moving_updates_hub_id_in_place_and_preserves_history(self, engine):
         mac = _node_mac(60)
@@ -1022,11 +1014,11 @@ class TestAttachMovesANodeBetweenHubsInTheSameStore:
         assert mac.upper() in [m.mac_address for m in repo.list_member_macs(HUB_B_ID)]
 
     def test_moving_from_an_unassigned_hub_is_allowed(self, engine):
-        """최종 검수 지적(높음, 2번) — `store_id IS NULL`인 허브의 노드도 옮길 수 있다.
+        """`store_id IS NULL`인 허브(무소속)에서도 노드를 옮길 수 있어야 한다.
 
-        고치기 전에는 `existing_hub_store_id`(None)를 목표 `store_id`(NULL 아님)와
-        `!=` 로 접어 "다른 매장"으로 오판했다 — 그러면 그 노드는 새 허브에 배치도
-        (409) 되돌리기도(미보고가 아니면 안 됨) 안 되는 교착에 빠졌다.
+        `existing_hub_store_id`(None)를 목표 `store_id`(NULL 아님)와 `!=` 로 접으면
+        "다른 매장"으로 오판한다 — 그러면 그 노드는 새 허브에 배치도(409) 되돌리기도
+        (미보고가 아니면 안 됨) 안 되는 교착에 빠진다.
         """
         mac = _node_mac(64)
         _register_node_device(engine, mac)
@@ -1109,14 +1101,12 @@ class TestAttachMovesANodeBetweenHubsInTheSameStore:
     def test_the_lower_id_hub_is_locked_before_the_higher_id_one_regardless_of_which_is_the_target(
         self, engine
     ):
-        """Claude 검수 지적(낮음, 5번) — 위 교착 테스트는 실제로 잠금 **순서**를 못 잰다.
+        """위 교착 테스트는 실제로 잠금 **순서**를 못 잰다.
 
         `threading.Barrier` 로 두 스레드를 "거의 동시에" 출발시키는 것만으로는, 한
         문장짜리 `SELECT ... WHERE id IN (...) FOR UPDATE` 가 두 행을 순식간에 다
         잠가버려서 순서 버그(대상 허브를 먼저 잠그고 엿본 허브를 나중에 잠그는 것)가
-        내는 교착이 타이밍에 따라 재현되지 않을 수 있다 — 실제로 Claude 검수가 그
-        순서를 "대상 먼저, 엿본 허브 나중"으로 바꾸는 몽키패치를 넣고 6회 돌렸는데
-        6회 모두 통과했다(타이밍에 우연히 안 걸렸을 뿐 버그는 그대로였다는 뜻).
+        내는 교착이 타이밍에 따라 재현되지 않을 수 있다.
 
         이 테스트는 타이밍에 기대지 않는다. HUB_A < HUB_B(id 값)이므로, 보조 스레드가
         **HUB_B(높은 id)를 먼저 잠그고 쥐고 있는 동안** HUB_A→HUB_B 이동(target=HUB_B,
@@ -1125,8 +1115,8 @@ class TestAttachMovesANodeBetweenHubsInTheSameStore:
         이동이 블록된 그 순간 HUB_A 는 이미 그 이동의 트랜잭션이 쥐고 있어야 한다.
         제3의 연결로 HUB_A 를 `FOR UPDATE NOWAIT` 로 찔러 그것을 직접 확인한다:
         이미 잠겨 있으면(NOWAIT 실패) 오름차순이 맞다는 뜻이고, 안 잠겨 있으면
-        (NOWAIT 성공) 이동이 HUB_B(대상)를 먼저 잡으려 했다는 뜻이다 — 그것이 바로
-        검수가 넣었던 회귀다.
+        (NOWAIT 성공) 이동이 HUB_B(대상)를 먼저 잡으려 했다는 뜻이다 — 잠금 순서가
+        뒤집힌 회귀다.
         """
         assert HUB_A_ID < HUB_B_ID  # 아래 추론 전체가 이 대소 관계에 기댄다
         mac = _node_mac(66)

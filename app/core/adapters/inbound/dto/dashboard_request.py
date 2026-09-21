@@ -178,19 +178,17 @@ def _validate_mac(v: Any) -> Any:
 
 
 class PlaceNodeOnHubRequest(BaseModel):
-    """허브 화이트리스트 배치 요청 — `POST /stores/{store_id}/hubs/{hub_id}/nodes`(설계 §9.1).
+    """허브 화이트리스트 배치 요청 — `POST /stores/{store_id}/hubs/{hub_id}/nodes`.
 
-    NOTE **최종 검수 정정.** 처음엔 `AssignHubRequest` 와 같은 자리(검증 없는 `str`)로
-    두고 "표기가 안 맞으면 안쪽 게이트가 거른다"고 판단했는데, 그 판단이 틀렸다 —
     게이트(`RegistryGate.require_in_registry`)는 대장 조회에만 `MacAddress` 로 정규화한
-    값을 쓰고, 그 정규화된 값을 돌려주지 않으면(과거 코드가 그랬다) 원자
-    (`NodeRepository.attach`)에는 **입력 문자열이 그대로** 내려간다. 소문자를 넣으면
-    devices·nodes 조회가 빈손이 되고 `Node.place(mac_address=소문자)` 의 INSERT 가
-    `fk_nodes_mac_address_devices`(대장은 대문자로 저장돼 있다)에 걸려 번역 없는
-    `IntegrityError`(500)가 났다 — 현장에서는 esptool·GET 화면이 소문자를 보여 주므로
-    소문자 입력 확률이 낮지 않다. 그래서 `RegisterDeviceRequest` 와 같은 자리로 바꾼다 —
-    형식 검증을 여기서 하고(422), `NodePlacementService.attach` 는 게이트가 돌려준
-    정규형(`device.mac_address`)을 아래로 넘긴다(그 서비스 docstring 참조).
+    값을 쓰고, 그 정규화된 값을 돌려주지 않으면 원자(`NodeRepository.attach`)에는
+    **입력 문자열이 그대로** 내려간다. 소문자를 넣으면 devices·nodes 조회가 빈손이 되고
+    `Node.place(mac_address=소문자)` 의 INSERT 가 `fk_nodes_mac_address_devices`(대장은
+    대문자로 저장돼 있다)에 걸려 번역 없는 `IntegrityError`(500)가 난다 — 현장에서는
+    esptool·GET 화면이 소문자를 보여 주므로 소문자 입력 확률이 낮지 않다. 그래서
+    `RegisterDeviceRequest` 와 같은 자리로 둔다 — 형식 검증을 여기서 하고(422),
+    `NodePlacementService.attach` 는 게이트가 돌려준 정규형(`device.mac_address`)을
+    아래로 넘긴다(그 서비스 docstring 참조).
     """
 
     mac_address: str
@@ -198,8 +196,8 @@ class PlaceNodeOnHubRequest(BaseModel):
     @field_validator("mac_address", mode="before")
     @classmethod
     def validate_mac_address(cls, v: Any) -> Any:
-        # NOTE 최종 검수 지적(중간, 4번, 2026-09-21) — 현장 표기 중 하이픈 구분
-        # (`AA-BB-CC-DD-EE-FF`)이 섞여 들어온다. `common/mac.py` 의 전역 정규화
+        # 현장 표기 중 하이픈 구분(`AA-BB-CC-DD-EE-FF`)이 섞여 들어온다.
+        # `common/mac.py` 의 전역 정규화
         # (`canonical_mac`)는 콜론만 벗기고 하이픈은 모른다 — 거기를 고치면
         # `RegisterDeviceRequest` 등 이 함수를 공유하는 다른 채널의 규칙까지 바뀐다.
         # 그래서 **이 DTO 하나에서만** 하이픈을 콜론으로 바꾼 뒤 공용 판정

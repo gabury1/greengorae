@@ -1,10 +1,9 @@
-"""hub_status 에 붙는 `whitelist` 객체 — MqttSubscriber 콜백 위임 단위 테스트 (F1).
+"""hub_status 에 붙는 `whitelist` 객체 — MqttSubscriber 콜백 위임 단위 테스트.
 
 허브가 화이트리스트 설정 응답·관측이 바뀔 때만 `hub_status` 에 `whitelist` 객체를 함께
 보낸다(5분 하트비트에는 없음). 이 어댑터는 **판정도 재발행도 하지 않는다** — 기존
 로그·생존 콜백을 그대로 먼저 부른 뒤, `whitelist` 가 dict 면 별도 콜백
-(`on_hub_whitelist_report`)에 원문을 그대로 넘길 뿐이다(허브 화이트리스트 설계 §3 D5·
-§8.2).
+(`on_hub_whitelist_report`)에 원문을 그대로 넘길 뿐이다.
 """
 
 from __future__ import annotations
@@ -102,7 +101,7 @@ async def test_a_non_object_whitelist_is_ignored_with_a_log(caplog, malformed_wh
 @pytest.mark.parametrize("phase", ["rejected", "busy_commands", "recovery_required", "unknown_phase"])
 @pytest.mark.asyncio
 async def test_any_phase_is_forwarded_verbatim_without_branching(phase):
-    """서버가 phase 로 분기하지 않는다(§3 D5) — 어떤 phase 든 그대로 콜백에 실린다."""
+    """서버가 phase 로 분기하지 않는다 — 어떤 phase 든 그대로 콜백에 실린다."""
     sub = MqttSubscriber()
     report_calls: list = []
     sub.on_hub_whitelist_report(lambda hub_id, report, now: report_calls.append(report))

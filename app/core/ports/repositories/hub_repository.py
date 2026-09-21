@@ -29,7 +29,7 @@
 
 ## `record_whitelist_report` 는 `update(mutate)` 왕복 밖의 전용 원자다
 
-허브 화이트리스트 설계 §3 D3·§4.1(2026-09-21). `hubs.whitelist_report`·
+`hubs.whitelist_report`·
 `whitelist_reported_at` 은 `Hub` 엔티티에 **필드로 없다** — 그 값이 서버가 참조하는
 정본이 아니라 허브가 마지막으로 뭐라 했는지를 그대로 담는 관측 스냅샷이라서다. 정본
 U(`update`)는 "잠근 행 → 엔티티 복원 → mutate → 통짜 UPDATE"인데, 엔티티에 없는
@@ -292,7 +292,7 @@ class HubRepository(Protocol):
         """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다.
 
         **`update(mutate)` 왕복과 다른, 전용 원자다**(위 모듈 docstring). `Hub` 엔티티는
-        `whitelist_report` 필드를 안 갖는다 — 정본이 아니라 관측이라서다(§3 D3).
+        `whitelist_report` 필드를 안 갖는다 — 정본이 아니라 관측이라서다.
         구현은 단순하다: `UPDATE hubs SET whitelist_report = :report, whitelist_reported_at
         = :observed_at WHERE id = :hub_id`. 행 upsert 가 아니다 — 허브 행 자체는
         `announce` 가 이미 만들어 뒀다는 전제다.
@@ -316,11 +316,10 @@ class HubRepository(Protocol):
     def get_whitelist_report(self, *, hub_id: UUID) -> tuple[Optional[dict], Optional[datetime]]:
         """`record_whitelist_report` 가 써 둔 원문과 관측 시각을 그대로 읽는다.
 
-        NOTE **3단계에서 새로 연 R 짝이다.** `Hub` 엔티티가 이 값을 필드로 안 가지므로
-        (§3 D3 — 정본이 아니라 관측) `find`/`find_by` 로는 이 값을 못 읽는다. 쓰기 전용
-        원자(`record_whitelist_report`)를 열 때 그 읽기 짝을 같이 안 열어서 생긴 구멍을
+        `Hub` 엔티티가 이 값을 필드로 안 가지므로(정본이 아니라 관측) `find`/`find_by`
+        로는 이 값을 못 읽는다 — 쓰기 전용 원자(`record_whitelist_report`)의 읽기 짝이다.
         `HubWhitelistPublishService`(발행 전 capacity 확인)와 `GetHubWhitelistUsecase`
-        (조회 응답의 `reported`)가 메운다.
+        (조회 응답의 `reported`)가 이 슬롯을 쓴다.
 
         **판정하지 않는다** — `record_whitelist_report` 와 같은 원칙이다. 원문(dict)을
         그대로 돌려주고, 도메인이 필요한 필드만 `HubWhitelistReport.from_raw` 로 그

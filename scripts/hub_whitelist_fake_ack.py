@@ -1,7 +1,7 @@
 """가짜 허브 — 화이트리스트 Replace 를 받으면 즉시 `applied_saved` 로 응답한다.
 
 `scripts/mock_hub.py`(센서·IR 리포트 시뮬레이터)와는 목적이 다르다 — 이 스크립트는
-허브 화이트리스트 설계(2판) §8.2 의 **보고 경로 한 줄**만 검증하는 1회성 E2E 확인 도구다.
+**보고 경로 한 줄**만 검증하는 1회성 E2E 확인 도구다.
 `tempio/{hub_id}/commands` 를 구독하다가 `{"whitelist": {...}}` 를 받으면, 그 자리에서
 `tempio/{hub_id}/report` 로 `hub_status` + `whitelist`(phase=`applied_saved`, 받은 주소·
 revision 그대로)를 되쏜다 — 실허브가 BLE 적용을 마친 뒤 상태를 보고하는 것을 흉내낸다.

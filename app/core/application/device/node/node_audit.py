@@ -56,7 +56,7 @@ def emit_node_placement_audit(
     node_id: UUID,
     **detail: object,
 ) -> None:
-    """허브 밑 노드 배치·되돌리기 하나를 감사 한 줄로 남긴다(허브 화이트리스트 설계 §7).
+    """허브 밑 노드 배치·되돌리기 하나를 감사 한 줄로 남긴다.
 
     `emit_node_pairing_audit`(노드-에어컨 매핑)과 다른 축이다 — 이쪽은 "누가 어느 노드를
     어느 허브에 붙이고 뗐나"를 남긴다.

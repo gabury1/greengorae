@@ -65,17 +65,15 @@ class FakeDeviceRepository(AirconRepository):
         self.aircons: dict[UUID, Aircon] = {}
         self._hub_mac_index: dict[str, UUID] = {}
         # 아래 셋은 허브 화이트리스트 대역 전용 — 실 어댑터(`PostgresNodeRepository`·
-        # `PostgresHubRepository`, 2단계 D1/D2 로 이미 구현됨)는 devices/`sensor_readings`/
-        # `device_commands`/`work_order_devices` 를 조인해서 얻는 사실을, 이 fake 는 그
-        # 테이블들을 안 쥐고 있어 손으로 표시하는 집합·딕셔너리로 영구히 대신한다 — fake 는
-        # "다음 판에 실 SQL 로 바뀌는 임시물"이 아니라, 단위 테스트가 실 DB 없이 도는 한
-        # 계속 남는 대역이다.
+        # `PostgresHubRepository`)는 devices/`sensor_readings`/`device_commands`/
+        # `work_order_devices` 를 조인해서 얻는 사실을, 이 fake 는 그 테이블들을 안 쥐고
+        # 있어 손으로 표시하는 집합·딕셔너리로 대신한다.
         self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
         self.reported_node_ids: set[UUID] = set()  # 이 노드가 리딩/명령/작업서 이력을 남겼다
         self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}
-        # 최종 검수 지적(중간, 3번) — 409 detail 에 실을 매장 이름. 이 fake 는 `stores`
-        # 테이블 자체를 안 쥐므로, 이름이 필요한 테스트만 이 딕셔너리를 채운다(없으면
-        # `None` — 실 어댑터가 없는 매장 이름을 지어내지 않는 것과 같다).
+        # 409 detail 에 실을 매장 이름. 이 fake 는 `stores` 테이블 자체를 안 쥐므로,
+        # 이름이 필요한 테스트만 이 딕셔너리를 채운다(없으면 `None` — 실 어댑터가 없는
+        # 매장 이름을 지어내지 않는 것과 같다).
         self.store_names: dict[UUID, str] = {}
 
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
@@ -222,9 +220,8 @@ class FakeNodeRepository(NodeRepository):
         #    하트비트가 덮으면 안 된다(실 어댑터 `set_` 과 같은 키만 둔다).
         for existing in self.nodes.values():
             if existing.mac_address == node.mac_address:
-                # 계약 변경(§3 D8) — 기존 행의 허브가 다르면 소속을 안 바꾸고 `None`.
-                # 존재 보장이 소속까지 덮으면 관리자가 배치한 노드를 옛 허브의 재보고가
-                # 조용히 훔쳐 간다.
+                # 기존 행의 허브가 다르면 소속을 안 바꾸고 `None`. 존재 보장이 소속까지
+                # 덮으면 관리자가 배치한 노드를 옛 허브의 재보고가 조용히 훔쳐 간다.
                 if existing.hub_id != node.hub_id:
                     return None
                 updated = existing.model_copy(
@@ -273,15 +270,11 @@ class FakeNodeRepository(NodeRepository):
         """그 허브 밑 노드 전체 — MAC 과 폐기 여부. **판정하지 않는다**(포트 docstring).
 
         폐기 제외는 이 슬롯이 안 한다 — `HubWhitelistService.addresses_of` 한 곳에서만
-        한다(2단계 정리). `retired_node_macs` 는 이 fake 전용 표시(위
-        `FakeDeviceRepository` 참조) — 실 어댑터는 `devices.retired_at` 을 조인해서 잰다.
+        한다. `retired_node_macs` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) —
+        실 어댑터는 `devices.retired_at` 을 조인해서 잰다.
 
-        NOTE **최종 검수 지적(낮음) — `.upper()` 재정규화를 걷어냈다.** 저장값
-        (`node.mac_address`)은 이미 canonical 대문자라는 불변식에 기댄다(`attach` 가
-        게이트의 정규형만 저장한다) — 실 어댑터가 같은 방어적 재정규화를 걷어낸 것과
-        같은 근거다(`postgres_node_repository.list_member_macs`·`attach` NOTE 참조).
-        여기서 `.upper()` 를 남겨 두면 fake 가 실 어댑터보다 관대해져, 소문자가 저장될
-        수 있다는 잘못된 안전감을 준다.
+        저장값(`node.mac_address`)은 이미 canonical 대문자라는 불변식에 기댄다(`attach`
+        가 게이트의 정규형만 저장한다) — 그래서 여기서 `.upper()` 로 다시 접지 않는다.
         """
         return tuple(
             NodeMacView(
@@ -299,20 +292,19 @@ class FakeNodeRepository(NodeRepository):
         조회 순으로 원자로 묶는다(포트 docstring). fake 에는 경합이 없으므로 그 순서를
         딕셔너리 조회로 대신한다.
 
-        **허브가 없거나 그 매장 것이 아니면 `HUB_NOT_FOUND` 다**(최종 검수 정정 B) —
-        실 DB 는 `hubs FOR UPDATE` 가(`id`·`store_id` 둘 다 술어라) 0행이라 여기서도
-        같은 실패 형태를 낸다.
+        허브가 없거나 그 매장 것이 아니면 `HUB_NOT_FOUND` 다 — 실 DB 는 `hubs FOR
+        UPDATE` 가(`id`·`store_id` 둘 다 술어라) 0행이라 여기서도 같은 실패 형태를 낸다.
 
-        `device_retired` 는 원자가 대장 행을 **다시** 잠그고 읽은 값이다(검수 #2, 2단계).
-        `RegistryGate` 가 이 원자보다 먼저 잠금 없이 읽은 값과 달리, 여기 값은 지금
-        이 순간의 것이라 게이트 통과 이후의 동시 폐기를 잡는다 — 대역은 경합이 없으니
-        `retired_node_macs` 를 그 자리에서 다시 읽는 것으로 "재잠금·재확인"을 흉내낸다.
+        `device_retired` 는 원자가 대장 행을 **다시** 잠그고 읽은 값이다. `RegistryGate`
+        가 이 원자보다 먼저 잠금 없이 읽은 값과 달리, 여기 값은 지금 이 순간의 것이라
+        게이트 통과 이후의 동시 폐기를 잡는다 — 대역은 경합이 없으니 `retired_node_macs`
+        를 그 자리에서 다시 읽는 것으로 "재잠금·재확인"을 흉내낸다.
 
-        `existing_hub_store_id` 는 최종 검수 결정(C) — 대상이 다른 허브에 있으면 그
-        허브의 매장을 함께 실어, `decide` 가 "같은 매장이니 옮긴다"를 판정할 수 있게
-        한다. `decide` 가 같은 `id` · 다른 `hub_id` 를 돌려주면(이동) 그대로
-        `self.nodes[result.id] = result` 로 덮어써 옮긴다 — 실 어댑터처럼 멱등/이동을
-        갈라 쓰기를 건너뛸 필요가 없다(대역은 쓰기 비용을 안 잰다).
+        `existing_hub_store_id` 는 대상이 다른 허브에 있으면 그 허브의 매장을 함께 실어,
+        `decide` 가 "같은 매장이니 옮긴다"를 판정할 수 있게 한다. `decide` 가 같은 `id`
+        · 다른 `hub_id` 를 돌려주면(이동) 그대로 `self.nodes[result.id] = result` 로
+        덮어써 옮긴다 — 실 어댑터처럼 멱등/이동을 갈라 쓰기를 건너뛸 필요가 없다(대역은
+        쓰기 비용을 안 잰다).
         """
         hub = self.state.hubs.get(hub_id)
         if hub is None or hub.store_id != store_id:
@@ -324,8 +316,8 @@ class FakeNodeRepository(NodeRepository):
             else None
         )
         existing_hub_store_id = existing_other_hub.store_id if existing_other_hub is not None else None
-        # 최종 검수 지적(중간, 3번) — 409 detail 이 실을 이름 둘. 매장 이름은 이 fake 가
-        # `stores` 테이블을 안 쥐므로 `state.store_names` 에 손으로 채운 것만 있다.
+        # 409 detail 이 실을 이름 둘. 매장 이름은 이 fake 가 `stores` 테이블을 안 쥐므로
+        # `state.store_names` 에 손으로 채운 것만 있다.
         existing_hub_name = existing_other_hub.name if existing_other_hub is not None else None
         existing_store_name = (
             self.state.store_names.get(existing_hub_store_id) if existing_hub_store_id is not None else None
@@ -351,9 +343,8 @@ class FakeNodeRepository(NodeRepository):
         `reported_node_ids` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) — 실
         어댑터는 `sensor_readings`·`device_commands` 존재 여부로 잰다.
 
-        **매장 경계 실패는 `None` 이 아니라 `HUB_NOT_FOUND` 다**(최종 검수 정정 B) — 그
-        갈래는 "이력이 있어 못 지웠다"와 뜻이 다르다(`NODE_ALREADY_REPORTED` 로 번역되면
-        안 된다).
+        매장 경계 실패는 `None` 이 아니라 `HUB_NOT_FOUND` 다 — 그 갈래는 "이력이 있어
+        못 지웠다"와 뜻이 다르다(`NODE_ALREADY_REPORTED` 로 번역되면 안 된다).
         """
         hub = self.state.hubs.get(hub_id)
         if hub is None or hub.store_id != store_id:
@@ -491,7 +482,7 @@ class FakeHubRepository(HubRepository):
     def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
         """허브가 보낸 원문을 그대로 덮어쓴다 — `Hub` 엔티티 왕복을 안 타는 전용 원자.
 
-        `Hub` 는 이 값을 필드로 안 갖는다(§4.1) — fake 도 같은 이유로 `hubs` 딕셔너리가
+        `Hub` 는 이 값을 필드로 안 갖는다 — fake 도 같은 이유로 `hubs` 딕셔너리가
         아니라 별도 저장소(`state.hub_whitelist_reports`)에 둔다.
         """
         self.state.hub_whitelist_reports[hub_id] = (report, observed_at)
@@ -500,7 +491,7 @@ class FakeHubRepository(HubRepository):
         """`record_whitelist_report` 가 써 둔 원문과 관측 시각을 그대로 읽는다.
 
         `hubs` 딕셔너리가 아니라 같은 별도 저장소(`state.hub_whitelist_reports`)를 본다 —
-        `Hub` 엔티티가 이 값을 안 갖는 것과 같은 이유(§4.1).
+        `Hub` 엔티티가 이 값을 안 갖는 것과 같은 이유다.
         """
         return self.state.hub_whitelist_reports.get(hub_id, (None, None))
 

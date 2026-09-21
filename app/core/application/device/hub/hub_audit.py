@@ -61,7 +61,7 @@ def emit_hub_whitelist_sync_audit(
     revision: int,
     published: bool,
 ) -> None:
-    """수동 동기화(허브 화이트리스트 설계 §7 `SyncHubWhitelistUsecase`) 한 번을 남긴다.
+    """수동 동기화(`SyncHubWhitelistUsecase`) 한 번을 남긴다.
 
     배치·해제(`emit_node_placement_audit`)와 달리 노드 대상이 없다 — 이 사건의 주어는
     허브 하나이고, 무엇을 시켰는지는 "지금 계산한 목록을 다시 보내라"뿐이다.

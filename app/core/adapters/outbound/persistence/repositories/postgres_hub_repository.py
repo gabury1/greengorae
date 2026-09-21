@@ -355,7 +355,7 @@ class PostgresHubRepository(HubRepository):
         """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다 — `update(mutate)` 왕복 밖의 전용 원자.
 
         **`HubRow` 에 이 두 컬럼을 선언하지 않는다.** `Hub` 엔티티가 이 값을 필드로 안
-        가지므로(허브 화이트리스트 설계 §3 D3 — 정본이 아니라 관측 스냅샷), ORM 에 컬럼을
+        가지므로(정본이 아니라 관측 스냅샷이다), ORM 에 컬럼을
         더하면 `test_orm_conventions.py` 의 "저장 컬럼 ↔ 엔티티 필드 1:1" 래칫
         (`test_stored_columns_and_entity_fields_are_one_to_one`)이 `HubRow.__table__` 전체와
         `Hub.model_fields` 를 통짜로 맞대면서 즉시 깨진다 — 그 래칫은 "이 컬럼은 U 슬롯

@@ -9,17 +9,16 @@
 `delete_if_unreported`), R 넷(`find`·`find_by`·`find_all`·`list_member_macs`), U
 하나다. `create`·`delete` 슬롯은 없다:
 
-- **C 없음** — 노드 행은 사람이 만들지 않는다. 현장 장비가 스스로 리포트할 때
-  `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
-  `uq_nodes_mac_address` 를 두고 경쟁한다(허브와 같은 근거). NOTE(2026-09-21) 사람이
-  만드는 경로가 하나 더 생겼다 — `attach` 다. 이름을 `create` 로 두지 않은 이유는
-  단순 삽입이 아니라 "이미 있으면 판정해서 갈래를 고르는" 원자라서다(아래 그 슬롯
-  docstring — 허브 화이트리스트 설계 §6).
-- **D 없음** — 노드를 지우는 사람의 창구가 없었다. 에어컨에서 떼는 것은 삭제가 아니라
-  U 이고, 부모가 사라질 때의 일괄 해제는 `AirconRepository.delete`(정본 D) 안과 이
-  포트의 `unpair_all` 에 있다(후자가 허브 해제 쪽 몫이다 — 아래 그 슬롯 docstring).
-  NOTE(2026-09-21) `delete_if_unreported` 가 첫 사람 창구 D 다 — 배치 실수를 되돌리는
-  좁은 문(미보고 행만)이라 일반 삭제와 성격이 달라 이름을 `delete` 로 통일하지 않았다.
+- **C 없음(대신 `attach`)** — 현장 장비가 스스로 리포트할 때는 `announce`(upsert)가
+  유일 생성 경로다. 사람이 배치할 때는 `attach` 를 쓴다 — 이름을 `create` 로 두지
+  않은 이유는 단순 삽입이 아니라 "이미 있으면 판정해서 갈래를 고르는" 원자라서다(아래
+  그 슬롯 docstring). `create` 를 따로 열면 두 생성 경로가 `uq_nodes_mac_address` 를
+  두고 경쟁한다(허브와 같은 근거).
+- **D 없음(대신 `delete_if_unreported`)** — 에어컨에서 떼는 것은 삭제가 아니라 U 이고,
+  부모가 사라질 때의 일괄 해제는 `AirconRepository.delete`(정본 D) 안과 이 포트의
+  `unpair_all` 에 있다(후자가 허브 해제 쪽 몫이다 — 아래 그 슬롯 docstring). 배치
+  실수를 되돌리는 좁은 문(미보고 행만)은 `delete_if_unreported` 다 — 일반 삭제와
+  성격이 달라 이름을 `delete` 로 통일하지 않았다.
 
 **점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
 
@@ -71,14 +70,13 @@ class NodeRepository(Protocol):
     def announce(self, node: Node) -> Optional[Node]:
         """노드가 자기를 알린다 — hub_id 아래 노드를 mac_address 기준으로 멱등 생성/갱신한다.
 
-        **계약 변경(허브 화이트리스트 설계 §3 D8).** 기존 행의 허브가 다르거나
-        (사람이 이미 다른 허브 밑에 배치해 뒀다면) 이 반환이 `None` 이다 — **존재
-        보장(get-or-create)이 소속(hub_id)까지 덮지는 않는다.** 이 예외는 어댑터 SQL
-        에 사는 규칙이다: 포트를 보는 사람이 SQL 을 안 열어 봐도 이 사실을 알아야
-        한다. 그 판정을 번역하는 것은 호출부(`DeviceAssignmentService.upsert_node`)의
-        몫이다 — `NODE_HUB_MISMATCH` 로 옮기고 `node_report_hub_mismatch` 로그를
-        남긴다(§8.4). 다른 허브가 이미 주인이 아니면(처음 보는 MAC, 또는 같은 허브가
-        보낸 재보고) 지금까지처럼 `Node` 를 돌려준다.
+        기존 행의 허브가 다르면(사람이 이미 다른 허브 밑에 배치해 뒀다면) 이 반환은
+        `None` 이다 — **존재 보장(get-or-create)이 소속(hub_id)까지 덮지는 않는다.**
+        이 사실은 어댑터 SQL 에 사는 규칙이다: 포트를 보는 사람이 SQL 을 안 열어 봐도
+        알아야 한다. 그 판정을 번역하는 것은 호출부(`DeviceAssignmentService.upsert_node`)
+        의 몫이다 — `NODE_HUB_MISMATCH` 로 옮기고 `node_report_hub_mismatch` 로그를
+        남긴다. 다른 허브가 이미 주인이 아니면(처음 보는 MAC, 또는 같은 허브가 보낸
+        재보고) 지금까지처럼 `Node` 를 돌려준다.
 
         **왜 C 슬롯이 아니라 원자인가 — 못 쪼개서가 아니라 왕복 때문이다.**
         노드도 자기가 처음인지 모른다. 처음 보는 MAC 이면 최초 등록, 아는 MAC 이면
@@ -112,7 +110,7 @@ class NodeRepository(Protocol):
         허브 `announce` 와 동형이며, 근거는 그쪽 docstring 에 자세하다.
 
         Returns:
-            갱신·생성된 노드. **다른 허브가 이미 주인이면 `None`**(위 계약 변경).
+            갱신·생성된 노드. **다른 허브가 이미 주인이면 `None`**(위 참조).
 
         Raises:
             ValueError: `node_type` 이 `SENSOR_NODE`/`IR_NODE` 밖이면 **엔티티 생성 시점**에
@@ -139,38 +137,35 @@ class NodeRepository(Protocol):
         **왜 원자인가.** 배치는 사실을 락 안에서 함께 봐야 한다 — 그 MAC 의 기존
         행(있다면 어느 허브 것인지), 그리고 이 허브 밑 멤버 전체. 조회와 판정을 갈라
         두 왕복으로 하면 그 사이에 다른 배치가 끼어 한도를 두 배로 넘길 수 있다
-        (허브 화이트리스트 설계 §12 "동시 배치 경합").
+        (동시 배치 경합).
 
-        NOTE **최종 검수 정정(B) — 매장 경계를 이 원자 안에서 닫는다.** 처음엔
-        `store_id` 를 안 받고 "호출부(usecase)가 `hub_repository.find(store_id, hub_id)`
-        로 이미 확인했다"는 전제로만 지었는데, 그 확인과 이 원자의 락 획득 사이에
-        다른 트랜잭션이 허브를 다른 매장으로 옮기면(`HubService.assign`/`unassign`)
-        옛 `store_id` 요청이 다른 매장의 허브 상태를 바꾸는 창이 있었다. 그래서 이제
-        `hubs` 락 술어에 `store_id` 를 함께 건다 — `HubService.unassign`/`assign` 도
-        같은 `hubs` 행을 `FOR UPDATE` 로 잠그므로 두 경로가 직렬화된다.
+        **매장 경계를 이 원자 안에서 닫는다.** `store_id` 를 받아 `hubs` 락 술어에
+        함께 건다 — 그러지 않으면 호출부(usecase)가 확인한 매장 경계와 이 원자의 락
+        획득 사이에 다른 트랜잭션이 허브를 다른 매장으로 옮길 수 있다
+        (`HubService.assign`/`unassign`). `HubService.unassign`/`assign` 도 같은
+        `hubs` 행을 `FOR UPDATE` 로 잠그므로 두 경로가 직렬화된다.
 
-        NOTE **최종 검수 결정(C) — 같은 매장 안의 이동을 지원한다.** 대상 MAC 이 이미
-        다른 허브에 있으면, 그 다른 허브도 함께(`id` 오름차순으로) 잠그고 그 허브의
-        `store_id` 를 `NodeAttachFacts.existing_hub_store_id` 로 `decide` 에 실어
-        넘긴다. `decide` 가 "같은 매장이니 옮긴다"고 판단하면(같은 `id`, 다른
-        `hub_id` 를 돌려주면) 이 원자는 `INSERT` 대신 `UPDATE` 한 문장으로 `hub_id`
-        만 바꾼다 — 행·이력·에어컨 페어링은 그대로다. 자세한 락 순서·낡은-엿봄 처리는
-        구현 파일의 docstring 이 진다.
+        **같은 매장 안의 이동을 지원한다.** 대상 MAC 이 이미 다른 허브에 있으면, 그
+        다른 허브도 함께(`id` 오름차순으로) 잠그고 그 허브의 `store_id` 를
+        `NodeAttachFacts.existing_hub_store_id` 로 `decide` 에 실어 넘긴다. `decide`
+        가 "같은 매장이니 옮긴다"고 판단하면(같은 `id`, 다른 `hub_id` 를 돌려주면) 이
+        원자는 `INSERT` 대신 `UPDATE` 한 문장으로 `hub_id` 만 바꾼다 — 행·이력·
+        에어컨 페어링은 그대로다. 자세한 락 순서·낡은-엿봄 처리는 구현 파일의
+        docstring 이 진다.
 
-        구현 순서(설계 §6, 2단계 정리 + 검수 정정 #2·최종 검수 정정 B·최종 검수 결정 C):
-        대상 MAC 의 기존 `hub_id` 를 잠금 없이 엿본다 → target(과 다르면 엿본 허브도)
-        `id` 오름차순 `FOR UPDATE`(`id`·`store_id` 술어) → 대장 존재 확인 → 그 MAC 의
-        `devices` 행 `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes` 행 `FOR UPDATE`
-        → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**) → `decide(facts)`
-        → 그 결과로 멱등이면 무시, 이동이면 `UPDATE`, 신규면
+        구현 순서: 대상 MAC 의 기존 `hub_id` 를 잠금 없이 엿본다 → target(과 다르면
+        엿본 허브도) `id` 오름차순 `FOR UPDATE`(`id`·`store_id` 술어) → 대장 존재 확인
+        → 그 MAC 의 `devices` 행 `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes` 행
+        `FOR UPDATE` → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**) →
+        `decide(facts)` → 그 결과로 멱등이면 무시, 이동이면 `UPDATE`, 신규면
         `INSERT … ON CONFLICT (mac_address) DO NOTHING`.
         **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService.attach`)이
         사실을 보고 반환할 `Node` 를 정하거나 도메인 예외를 던진다. "몇 명이 활성인가"도
         이 포트가 안 센다 — `HubWhitelistService.addresses_of(facts.members)` 의 길이가
         유일한 셈법이고, 그 계산은 `decide` 콜백 쪽(도메인)에 산다(포트 `NodeAttachFacts`
-        docstring — 셈법이 포트와 도메인 두 곳에 갈리지 않게 하는 2단계 정리).
+        docstring).
 
-        **`devices` 행 재잠금(검수 #2, 2단계 검수 정정).** 배치 앞단의 `RegistryGate`
+        **`devices` 행 재잠금.** 배치 앞단의 `RegistryGate`
         가 이 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기 여부를 읽는다 — 그 판정과
         이 원자의 락 획득 사이에 다른 트랜잭션이 같은 물건을 폐기하면 이미 폐기된 물건이
         배치될 수 있는 창이 있었다. 이 슬롯은 대장 행을 `FOR SHARE` 로 **다시** 잠그고
@@ -199,8 +194,8 @@ class NodeRepository(Protocol):
 
         Returns:
             `decide` 가 돌려준 `Node` — 새로 배치됐거나, 이미 그 허브 밑이라 그대로
-            돌아온 기존 행(멱등)이거나, 같은 매장의 다른 허브에서 옮겨진 행(최종 검수
-            결정 C)이다. 이동 여부·옛 허브는 이 포트가 아니라
+            돌아온 기존 행(멱등)이거나, 같은 매장의 다른 허브에서 옮겨진 행이다.
+            이동 여부·옛 허브는 이 포트가 아니라
             `NodePlacementService.attach` 의 반환값(`NodePlacementOutcome`)이 싣는다 —
             이 포트는 `decide` 콜백과의 계약(`Node` 하나)을 그대로 지킨다.
 
@@ -223,7 +218,7 @@ class NodeRepository(Protocol):
     ) -> Optional[NodeUnplacement]:
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
 
-        구현 순서(설계 §6, 2단계 검수 정정 #3·최종 검수 정정 B): `hubs` 행
+        구현 순서: `hubs` 행
         `id`·`store_id` 술어로 `FOR UPDATE`(0행이면 `HUB_NOT_FOUND`) → 대상 `nodes` 행
         `FOR UPDATE` → `last_seen_at IS NULL` 이고 `sensor_readings`·`device_commands`·
         `work_order_devices` 에 그 `node_id` 참조가 없으면 DELETE, 아니면 아무것도 안
@@ -235,12 +230,10 @@ class NodeRepository(Protocol):
         (`NodePlacementService.unplace`). **매장 경계 실패는 다르다** — `None` 이 아니라
         `AppException(HUB_NOT_FOUND)` 를 그 자리에서 던진다(아래 NOTE).
 
-        NOTE **최종 검수 정정(B) — 매장 경계를 이 원자 안에서 닫는다.** 처음엔 `hub_id`
-        하나만 받고 "그 노드가 이 허브 밑에 있다는 것과 매장 경계는 호출부(usecase)가
-        이미 확인했다"는 전제로 `hubs` 행을 아예 안 잠갔는데, 그 확인과 `nodes` 행
-        삭제 사이에 다른 트랜잭션이 허브를 다른 매장으로 옮기면 옛 `store_id` 요청이
-        다른 매장의 노드를 지울 수 있는 창이 있었다. 이제 `hubs` 행을 먼저
-        `id`·`store_id` 술어로 `FOR UPDATE` 잠근다 — 락 순서는 `claim_slot`(정본,
+        **매장 경계를 이 원자 안에서 닫는다.** `hubs` 행을 먼저 `id`·`store_id` 술어로
+        `FOR UPDATE` 잠근다 — 그러지 않으면 호출부(usecase)가 확인한 매장 경계와
+        `nodes` 행 삭제 사이에 다른 트랜잭션이 허브를 다른 매장으로 옮겨 옛 `store_id`
+        요청이 다른 매장의 노드를 지울 수 있다. 락 순서는 `claim_slot`(정본,
         aircons → hubs → nodes)의 부분열(hubs → nodes)이라 데드락 방향이 안 바뀐다.
 
         Args:
@@ -262,14 +255,12 @@ class NodeRepository(Protocol):
     def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
         """이 허브 밑의 노드 전체 — MAC 과 폐기 여부(대장 조인). **판정하지 않는다.**
 
-        NOTE **2026-09-21 정정 — 폐기 제외를 여기서 하지 않는다.** 처음엔 이 슬롯이
-        `devices.retired_at IS NULL` 로 미리 걸러 `tuple[str, ...]` 을 돌려주게 했는데,
-        그러면 "폐기 제외" 규칙이 이 SQL 과 `HubWhitelistService.addresses_of` 두 곳에
-        갈린다 — 한쪽만 고치는 사고가 나는 자리다(`registry_gate` 가 이미 겪은 것과 같은
-        모양). 그래서 이 슬롯은 **원문 그대로**(폐기 포함) `NodeMacView` 로 돌려주고,
-        폐기 제외·canonical 소문자·정렬은 전부 `addresses_of` 한 곳에서만 한다. 대장
-        조인은 여전히 필요하다 — `retired` 필드를 채우려면 `devices.retired_at` 을 봐야
-        하기 때문이다.
+        **폐기 제외는 여기서 하지 않는다.** 이 슬롯은 **원문 그대로**(폐기 포함)
+        `NodeMacView` 로 돌려주고, 폐기 제외·canonical 소문자·정렬은 전부
+        `HubWhitelistService.addresses_of` 한 곳에서만 한다 — SQL 과 도메인 두 곳에
+        갈리면 한쪽만 고치는 사고가 난다(`registry_gate` 가 이미 겪은 것과 같은 모양).
+        대장 조인은 여전히 필요하다 — `retired` 필드를 채우려면 `devices.retired_at`
+        을 봐야 하기 때문이다.
         """
         ...
 

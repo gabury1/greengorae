@@ -210,7 +210,7 @@ def test_node_hub_mismatch_does_not_kill_the_mqtt_receive_loop(caplog):
     """`upsert_node` 가 `NODE_HUB_MISMATCH` 를 던져도 리포트 수신 파이프라인은 안 죽는다.
 
     이 시나리오는 다른 허브가 이미 주인인 MAC 이 재보고했을 때다
-    (`DeviceAssignmentService.upsert_node`, 허브 화이트리스트 설계 §3 D8·§8.4). 기존
+    (`DeviceAssignmentService.upsert_node`). 기존
     게이트 거부와 같은 `except Exception` 이 삼키므로, 이 예외도 `RuntimeError` 와 똑같이
     파이프라인을 멈추지 않아야 한다 — node 만 `None` 이 되어 리딩이 스킵될 뿐, 수신 원본은
     로그로 남는다.

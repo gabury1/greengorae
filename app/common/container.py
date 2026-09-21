@@ -262,8 +262,7 @@ def _record_hub_whitelist_report(
 
     `HubRepository.record_whitelist_report` 는 `hub_id` 로 찾는데 보고는 MAC 으로
     온다(허브가 자기 신원을 아는 유일한 방법). 모듈 함수로 뽑아 둔 이유는 이 배선이
-    실제로 꽂혔는지를 컨테이너 조립 테스트가 직접 부를 수 있게 하려는 것이다(검수
-    지적 #1, 2단계 — 이 콜백이 단위 테스트 수동 주입에서만 살고 운영 배선에는 없었다).
+    실제로 꽂혔는지를 컨테이너 조립 테스트가 직접 부를 수 있게 하려는 것이다.
 
     허브가 대장에 없으면(`find_by` 가 `None`) 조용히 버린다 — 그 허브의 `hub_status`
     자체가 `on_hub_status` 로 이미 자동 등록을 거쳤을 것이므로 정상 경로에서는 도달하지
@@ -661,7 +660,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
     subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
     # 허브 화이트리스트 보고(hub_status 에 붙는 whitelist 객체) → hubs 두 칼럼에 원문 저장.
-    # 판정 없이 저장만 한다(§3 D5 — 서버가 phase 를 보고 자동으로 반응하지 않는다).
+    # 판정 없이 저장만 한다 — 서버가 phase 를 보고 자동으로 반응하지 않는다.
     # `record_whitelist_report` 는 hub_id 로 찾는데 보고는 MAC 으로 오므로, 여기서
     # MAC→Hub 조회를 한 번 거친다 — 미등록 허브의 보고는 조용히 버린다(그 허브의
     # hub_status 자체가 `on_hub_status` 로 이미 자동 등록을 거쳤을 것이므로 정상 경로에서는

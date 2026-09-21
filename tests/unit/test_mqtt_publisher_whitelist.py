@@ -1,4 +1,4 @@
-"""`MqttPublisher.publish_hub_whitelist` — 허브 화이트리스트 Replace 메시지 발행(E1).
+"""`MqttPublisher.publish_hub_whitelist` — 허브 화이트리스트 Replace 메시지 발행.
 
 기존 `publish_commands` 의 재연결·재시도 본체를 공유한다 — 같은 토픽(`tempio/{콜론 없는
 소문자 hub_mac}/commands`), 같은 QoS1·유한 timeout·retain 없음, 같은 1회 재시도. 다른
@@ -74,7 +74,7 @@ async def test_the_body_has_no_commands_key(broker):
 
 @pytest.mark.asyncio
 async def test_the_body_is_the_exact_lowercase_sorted_compact_bytes(broker):
-    """검수 지적 #5(2단계) — 필드별로 흩어 재지 않고 **전체 바이트를 리터럴과 그대로** 댄다.
+    """필드별로 흩어 재지 않고 **전체 바이트를 리터럴과 그대로** 댄다.
 
     파싱해서 개별 필드만 재면 키 순서·공백·따옴표 같은 "바이트 단위로 같다"는 원래
     주장을 아무것도 안 잰다 — 필드가 다 맞아도 순서가 뒤집힌 바이트는 통과해 버린다.
@@ -110,7 +110,7 @@ async def test_an_empty_address_list_serializes_as_an_empty_array(broker):
 async def test_the_worst_case_message_fits_within_1024_bytes(broker):
     """12개 · uint32 최대값 — 계약상 최악의 크기도 허브 수신 버퍼(1024B) 안에 든다.
 
-    검수 지적 #4(2단계) — 여기서 재는 크기는 **실제 MQTT PUBLISH 패킷**이다(고정헤더 +
+    여기서 재는 크기는 **실제 MQTT PUBLISH 패킷**이다(고정헤더 +
     길이필드 + 토픽길이 + 토픽 + 패킷ID + 본문). `_ensure_packet_fits` 가 예외 없이
     지나갔다는 사실 자체가 "실제 패킷이 1024B 안"이라는 증명이다 — 토픽+본문 원시
     합만 다시 재면 그 오버헤드(최소 8B)를 빠뜨린 옛 셈법을 그대로 반복하게 된다.

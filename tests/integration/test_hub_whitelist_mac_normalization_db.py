@@ -1,9 +1,8 @@
 """`NodePlacementService.attach` — 입력 MAC 대소문자가 실 DB 에서 실제로 안전한가.
 
-WHY 이 파일이 있는가: 최종 검수 지적(높음) — `PlaceNodeOnHubRequest.mac_address` 가
-검증 없는 `str` 이었고, `NodePlacementService.attach` 도 게이트가 돌려준 정규형을 안
-쓰고 **입력 문자열을 그대로** `NodeRepository.attach` 로 내려보냈다. 대장(`devices`)은
-canonical 대문자로 저장되므로, 소문자 MAC 이 오면:
+`PlaceNodeOnHubRequest.mac_address` 는 검증 없는 `str` 이다 — `NodePlacementService.attach`
+가 게이트가 돌려준 정규형을 안 쓰고 **입력 문자열을 그대로** `NodeRepository.attach` 로
+내려보내면, 대장(`devices`)은 canonical 대문자로 저장되므로 소문자 MAC 이 올 때:
 
   1. `devices`/`nodes` 조회(`WHERE mac_address = :mac`)가 전부 빈손이 되고,
   2. "다른 허브 소속" 판정이 조용히 건너뛰어지고,
@@ -117,7 +116,7 @@ class TestAttachAcceptsAnyInputCase:
     """대장은 canonical 대문자로만 등록되지만, 배치 요청 MAC 은 대소문자가 섞여 올 수 있다."""
 
     def test_a_lowercase_mac_is_placed_not_500(self, engine):
-        """검수 지적의 재현 — 이 테스트가 고치기 전엔 IntegrityError(500) 로 죽었다."""
+        """소문자 MAC 배치가 IntegrityError(500) 대신 정상 처리되는지 확인한다."""
         canonical_mac = _node_mac(1)
         _register_node_device(engine, canonical_mac)
         service = _service(engine)

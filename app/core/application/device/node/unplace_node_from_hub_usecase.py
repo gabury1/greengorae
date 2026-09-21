@@ -1,12 +1,4 @@
-"""application · Usecase — 관리자가 배치 실수를 되돌린다(허브에서 노드를 뗀다).
-
-허브 화이트리스트 설계(2판) §7 이 정본이다. 되돌리기도 화이트리스트 변경이라 — 커밋 뒤
-**항상** 발행이 뒤따른다(배치와 같은 근거, §3 D6). **한 번이라도 보고한 노드는 못 뗀다**
-(§3 D4) — `nodes.hub_id` 를 NOT NULL 로 유지하기로 한 이 판의 결정이 낳은 제약이다.
-
-밟는 순서: 1 매장 경계 2 원자 되돌리기(`NodePlacementService.unplace`) 3 발행(커밋 뒤 항상)
-4 감사(끊긴 페어링 포함) 5 Result.
-"""
+"""application · Usecase — 관리자가 배치 실수를 되돌린다(허브에서 노드를 뗀다)."""
 
 from datetime import datetime
 from typing import Callable, Optional
@@ -27,7 +19,7 @@ from app.core.ports.repositories.hub_repository import HubRepository
 
 
 class UnplaceNodeFromHubResult(BaseModel):
-    """되돌리기 응답 — `DELETE /stores/{store_id}/hubs/{hub_id}/nodes/{node_id}`(설계 §9.2)."""
+    """되돌리기 응답 — `DELETE /stores/{store_id}/hubs/{hub_id}/nodes/{node_id}`."""
 
     model_config = ConfigDict(frozen=True)
 

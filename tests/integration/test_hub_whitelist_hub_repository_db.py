@@ -1,7 +1,7 @@
-"""`HubRepository.record_whitelist_report` — 실 DB 통합 테스트 (D2).
+"""`HubRepository.record_whitelist_report` — 실 DB 통합 테스트.
 
-`hubs.whitelist_report`·`whitelist_reported_at` 은 `HubRow` 에 선언돼 있지 않다(§3 D3,
-`orm/device.py` 의 `HubRow` NOTE) — 그래서 이 슬롯은 `HubRow.__table__` 이 아니라
+`hubs.whitelist_report`·`whitelist_reported_at` 은 `HubRow` 에 선언돼 있지 않다
+(`orm/device.py` 의 `HubRow` NOTE 참조) — 그래서 이 슬롯은 `HubRow.__table__` 이 아니라
 `sqlalchemy.table()`/`column()` 으로 만든 전용 Core 표현을 쓴다(구현 파일 모듈 하단
 `_hubs_whitelist_columns`, raw `text()` 는 이 레포에서 금지돼 있다 — C-1e 래칫). 여기서
 재는 것은 그 표현으로 나가는 UPDATE 가 실제로 도는가다.
@@ -111,7 +111,7 @@ def test_a_second_report_overwrites_the_first(engine):
 
 
 def test_an_unknown_top_level_shape_is_stored_verbatim(engine):
-    """강한 스키마 검증이 없다 — 계약에 없는 phase·필드도 그대로 저장된다(§3 D3)."""
+    """강한 스키마 검증이 없다 — 계약에 없는 phase·필드도 그대로 저장된다."""
     repo = _repo(engine)
     report = {"phase": "busy_update", "unknown_field": 1}
 
@@ -135,7 +135,7 @@ def test_a_nonexistent_hub_is_a_silent_no_op(engine):
 
 
 class TestGetWhitelistReport:
-    """`get_whitelist_report` — `record_whitelist_report` 의 R 짝(3단계 G1 선행)."""
+    """`get_whitelist_report` — `record_whitelist_report` 의 R 짝."""
 
     def test_reads_back_what_was_just_recorded(self, engine):
         repo = _repo(engine)

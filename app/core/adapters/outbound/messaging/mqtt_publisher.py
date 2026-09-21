@@ -4,7 +4,7 @@
 `CommandEnvelope`(대상 허브 + 명령 목록)와 `WhitelistReplaceMessage`(허브 화이트리스트
 Replace 메시지)를 받아 펌웨어가 구독하는 **같은** 토픽으로 QoS1 발행한다 — 계약이 "같은
 메시지에 `commands`·`whitelist` 가 같이 있으면 전체가 거절된다"고 못박아서, 봉투 키만
-갈라 각자 다른 메시지로 보낸다(허브 화이트리스트 설계 §2.1·§8.1).
+갈라 각자 다른 메시지로 보낸다.
 핵심책임: (1) aiomqtt 클라이언트 생명주기(connect/disconnect/재연결) 관리,
 (2) canonical MAC → 펌웨어 토픽 변환 및 payload 직렬화, (3) 미연결·죽은 세션에 대한
 자가 복구(재연결 후 1회 재시도)와 그마저 실패 시 인프라 예외 전파 — 이 본체
@@ -38,7 +38,7 @@ _COMMAND_QOS = 1
 # QoS1은 PUBACK을 기다린다. 브로커가 죽거나 응답 없으면 무한 대기 위험 → 유한 timeout.
 # 초과 시 aiomqtt가 MqttError를 던지고, 아래 재시도/예외 전파 로직이 흡수한다.
 _PUBLISH_TIMEOUT_S = 10.0
-# 허브 수신 버퍼 크기(설계 §2.1) — **실제 MQTT PUBLISH 패킷** 전체가 이 안이어야 한다.
+# 허브 수신 버퍼 크기 — **실제 MQTT PUBLISH 패킷** 전체가 이 안이어야 한다.
 # 최악(12개 주소 · uint32 최댓값)도 이 안에 든다는 것을 단위 테스트가 실측으로 잰다.
 _MAX_PACKET_BYTES = 1024
 
@@ -62,16 +62,13 @@ def _mqtt_remaining_length_byte_count(remaining_length: int) -> int:
 def _ensure_packet_fits(*, topic: str, payload: str) -> None:
     """화이트리스트 **패킷 전체**가 허브 수신 버퍼를 넘으면 발행 자체를 안 하고 거절한다.
 
-    NOTE **2단계 검수 정정(#4).** 처음엔 "토픽+본문 바이트 합"만 쟀는데, 허브가 실제로
-    받는 것은 MQTT PUBLISH 패킷 전체다 — 고정 헤더(1B) + Remaining Length 인코딩(1~4B,
-    값에 따라 갈린다) + 토픽 길이 프리픽스(2B) + 토픽 + **패킷 식별자(2B, QoS1이라
-    반드시 있다)** + 본문. 그 오버헤드(최소 8B)를 안 재면 실제로는 버퍼를 넘는 메시지를
-    "통과"로 승인할 수 있다.
+    허브가 실제로 받는 것은 MQTT PUBLISH 패킷 전체다 — 고정 헤더(1B) + Remaining
+    Length 인코딩(1~4B, 값에 따라 갈린다) + 토픽 길이 프리픽스(2B) + 토픽 +
+    **패킷 식별자(2B, QoS1이라 반드시 있다)** + 본문. 그 오버헤드(최소 8B)를 안 재면
+    실제로는 버퍼를 넘는 메시지를 "통과"로 승인할 수 있다.
 
-    `commands` 발행에는 이 가드가 없다(그쪽은 이 판의 범위 밖 — 설계 §2.1 크기 문단의
-    "우선순위 낮음, W8→G6 범위" 판단을 그대로 유지한다). 화이트리스트만 여는 이유는
-    이 판이 새로 여는 메시지 종류이고, 12개 상한이 그 크기를 계산 가능하게 만들기
-    때문이다.
+    `commands` 발행에는 이 가드가 없다. 화이트리스트만 여는 이유는 12개 상한이 그
+    크기를 계산 가능하게 만들기 때문이다.
     """
     topic_bytes = len(topic.encode())
     payload_bytes = len(payload.encode())
@@ -137,7 +134,7 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
         )
 
     async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:
-        """화이트리스트 Replace 메시지 한 건을 발행한다(허브 화이트리스트 설계 §8.1).
+        """화이트리스트 Replace 메시지 한 건을 발행한다.
 
         `commands` 와 **같은 토픽**을 쓰지만 봉투 키가 `whitelist` 라 별개 메시지다 —
         계약이 한 메시지에 둘이 같이 있으면 전체를 거절한다고 못박아서다. 재연결·재시도

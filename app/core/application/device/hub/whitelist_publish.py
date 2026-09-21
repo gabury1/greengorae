@@ -1,40 +1,4 @@
-"""application · Helper — "이 허브에 지금 화이트리스트를 보낸다"의 절차를 소유한다.
-
-허브 화이트리스트 설계(2판) §7 이 정본이다. 목록 계산 → 한도 → 메시지 조립 → 발행 순으로
-간다. **배치·해제 유즈케이스와 수동 동기화가 이 절차 하나를 공유한다** — 그래서
-`PlaceNodeOnHubUsecase`·`UnplaceNodeFromHubUsecase`·`SyncHubWhitelistUsecase` 셋 다
-직접 `HubWhitelistPublisher.publish_hub_whitelist` 를 부르지 않고 이 서비스를 통해서만
-부른다. 같은 절차를 세 곳에 흩으면 한도·목록 계산 규칙이 한쪽만 자란다.
-
-**발행 실패와 검증 실패는 다르다(§3 D12) — 단, 최종 검수로 그 경계가 한 번 더 갈렸다.**
-
-- 브로커 예외(연결 끊김 등)는 **항상 삼킨다** — `published=False` 로 돌려주고 배치는
-  그대로 둔다. 발행이 안 됐다고 방금 만든 노드 행을 되돌리면, "DB 는 맞는데 허브는
-  모른다"를 "아무것도 안 됐다"로 잘못 되돌리는 것이라 더 나쁘다 — 호출부(배치·해제·
-  동기화 유즈케이스)는 커밋 **뒤에** 이 서비스를 부르므로 되돌릴 트랜잭션 자체가 이미
-  없다.
-- 메시지 조립 실패(`HubWhitelistService.build_publish` 가 던지는
-  `AppException(HUB_NODE_LIMIT_EXCEEDED)`, 또는 pydantic `ValidationError`)는
-  **원칙적으로 삼키지 않는다** — 이것은 "허브가 못 받았다"가 아니라 "서버가 계약을
-  어기는 메시지를 만들려고 했다"는 프로그램 결함이라 브로커 장애와 같은 얼굴
-  (`published=False`)로 숨기면 안 된다.
-- NOTE **최종 검수 정정 — `after_commit=True` 일 때는 `HUB_NODE_LIMIT_EXCEEDED` 만
-  예외적으로 삼킨다.** 배치·해제 유즈케이스는 **커밋 뒤에** 이 서비스를 부른다 — 커밋
-  시점엔 한도 안이었지만 그 사이(다른 요청이 capacity 를 보고해 좁혔다거나) 한도가
-  줄어 발행 단계에서 처음으로 초과가 드러날 수 있다. 이때 예외를 그대로 올리면 "노드
-  행은 생겼는데 HTTP 는 409" 가 된다 — 되돌릴 것이 없는데 실패로 보이는 응답이라 더
-  나쁘다. 그래서 `after_commit=True` 인 호출(배치·해제)에서 `HUB_NODE_LIMIT_EXCEEDED`
-  는 `published=False` + 에러 로그(`hub_whitelist_publish_skipped`, 원인 포함)로
-  접힌다 — `ValidationError` 등 **다른** 검증 실패는 여전히 진짜 프로그램 결함이라
-  그대로 올라간다. `SyncHubWhitelistUsecase` 는 커밋이 없으므로(`after_commit=False`,
-  기본값) 지금처럼 그대로 409 다 — 되돌릴 것이 없으니 숨길 이유도 없다.
-
-주요 협력자: `NodeRepository.list_member_macs`(목록 재료, 폐기 포함 원문) ·
-`HubRepository.get_whitelist_report`(capacity 재료, 허브가 마지막으로 보고한 원문) ·
-`HubWhitelistService`(목록·한도·메시지 계산의 유일한 정본) · `HubWhitelistPublisher`
-(발행 포트 — MQTT 어댑터 `MqttPublisher` 가 구현) · `clock`(발행 시각 = `revision`·
-`request_id`).
-"""
+"""application · Helper — "이 허브에 지금 화이트리스트를 보낸다"의 절차를 소유한다."""
 
 import logging
 from datetime import datetime
@@ -57,7 +21,7 @@ logger = logging.getLogger(__name__)
 class HubWhitelistPublishResult(BaseModel):
     """발행 한 번의 접수증 — 라우터 응답의 `whitelist` 자리에 그대로 실린다.
 
-    `revision`·`request_id` 는 저장되지 않은 값이다(§3 D2) — 그 호출 순간의 Unix 초를
+    `revision`·`request_id` 는 저장되지 않은 값이다 — 그 호출 순간의 Unix 초를
     그대로 옮길 뿐이라 재발행하면 값이 바뀐다.
     """
 
@@ -97,10 +61,10 @@ class HubWhitelistPublishService:
            않는다** — `len(addresses) > limit` 이면 `AppException(HUB_NODE_LIMIT_EXCEEDED)`,
            잘못된 `now` 면 `ValueError` 다. **단, `after_commit=True` 이고 그 예외가
            정확히 `HUB_NODE_LIMIT_EXCEEDED` 면 예외로 안 올리고 `published=False` 로
-           접는다**(최종 검수 정정 — 모듈 docstring NOTE 참조). `ValidationError` 등
-           다른 검증 실패는 `after_commit` 과 무관하게 항상 그대로 올라간다.
+           접는다**. `ValidationError` 등 다른 검증 실패는 `after_commit` 과 무관하게
+           항상 그대로 올라간다.
         5. `HubWhitelistPublisher.publish_hub_whitelist` 로 내보낸다. **여기서 나는
-           예외만 항상 삼킨다**(§3 D12) — `published=False` 로 접어 돌려준다.
+           예외만 항상 삼킨다** — `published=False` 로 접어 돌려준다.
 
         Args:
             hub: 발행 대상. `mac_address` 가 발행 토픽을, `id` 가 목록 계산의 경계를 정한다.

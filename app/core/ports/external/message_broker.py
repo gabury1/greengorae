@@ -8,7 +8,7 @@
 - connect/disconnect: 브로커 세션 수명주기 계약.
 - publish_commands: CommandEnvelope 한 건을 발행하는 계약.
 - publish_hub_whitelist(`HubWhitelistPublisher`): 화이트리스트 Replace 메시지 한 건을
-  발행하는 계약(허브 화이트리스트 설계 §6).
+  발행하는 계약.
 
 주요 협력자:
 - app.core.ports.contracts.command.CommandEnvelope — 발행 페이로드 값객체(포트 계약의 입력 타입).
@@ -61,7 +61,7 @@ class CommandPublisher(ABC):
 
 
 # runtime_checkable: `CommandPublisher` 는 명령 발행이라는 기존 계약이고, 화이트리스트
-# 발행은 **다른 창구**다(허브 화이트리스트 설계 §6) — 기존 ABC 에 추상 메서드를 더하면
+# 발행은 **다른 창구**다 — 기존 ABC 에 추상 메서드를 더하면
 # 그 ABC 를 이미 구현한 자리(실제 MQTT 어댑터) 전부가 즉시 미구현으로 깨진다. 그래서
 # 새 계약을 별도 Protocol 로 열었다. 실제 발행자 `MqttPublisher`
 # (`adapters/outbound/messaging/mqtt_publisher.py`)는 **명시 상속**으로 두 계약
@@ -75,14 +75,14 @@ class HubWhitelistPublisher(Protocol):
 
         `commands` 발행과 **같은 토픽**(`tempio/{콜론 없는 소문자 hub_mac}/commands`)을
         쓰지만 **다른 메시지**다 — 계약이 "`commands` 와 `whitelist` 가 한 메시지에
-        같이 있으면 전체가 거절된다"고 못박아서다(설계 §2.1). 그래서 이 메서드는
+        같이 있으면 전체가 거절된다"고 못박아서다. 그래서 이 메서드는
         `CommandEnvelope` 를 안 받고 `WhitelistReplaceMessage` 하나만 받는다 — 호출자가
         실수로 둘을 한 봉투에 담을 길 자체를 타입으로 막는다.
 
         Raises:
             `publish_commands` 와 같은 재연결·재시도 계약을 따른다(구현은 그 본체를
-            공유한다 — 설계 §8.1). 재시도까지 실패하면 하부 클라이언트 예외가 그대로
+            공유한다). 재시도까지 실패하면 하부 클라이언트 예외가 그대로
             전파되고, 그 예외를 삼켜 `published=False` 로 접는 것은 이 포트가 아니라
-            호출부(`HubWhitelistPublishService`)의 몫이다(§3 D12).
+            호출부(`HubWhitelistPublishService`)의 몫이다.
         """
         ...

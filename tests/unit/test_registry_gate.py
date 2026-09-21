@@ -1,7 +1,7 @@
 """`RegistryGate.require_in_registry` 단위 테스트 — 허브·노드 두 창구가 같은 인스턴스를 탄다.
 
 이 게이트는 `DeviceAssignmentService`(기기가 스스로 보고할 때)와 `NodePlacementService`
-(사람이 노드를 허브에 배치할 때)가 공유한다(허브 화이트리스트 설계 §3 D9). 여기서 재는
+(사람이 노드를 허브에 배치할 때)가 공유한다. 여기서 재는
 것은 **판정이 하나라는 것 자체** — 허브 게이트(`expected=DeviceType.HUB`)와 노드 게이트
 (`expected=frozenset({SENSOR_NODE, IR_NODE})`)가 같은 실패 사유(미등록·폐기·종류불일치)를
 같은 예외로 낸다.

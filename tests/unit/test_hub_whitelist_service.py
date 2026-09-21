@@ -1,6 +1,6 @@
 """`HubWhitelistService` 단위 테스트 — 목록 계산·한도·발행 메시지·in_sync 판정.
 
-전부 순수 함수다(저장소를 안 쥔다, 설계 §5.3) — 픽스처가 필요 없다.
+전부 순수 함수다(저장소를 안 쥔다) — 픽스처가 필요 없다.
 """
 
 from datetime import datetime, timezone
@@ -23,10 +23,10 @@ def service() -> HubWhitelistService:
 class TestAddressesOf:
     """목록 규칙: 폐기 제외 · 정렬 · 소문자.
 
-    NOTE **"다른 허브 노드 안 섞임"은 여기서 안 잰다**(검수 지적 #6, 2026-09-21).
-    `addresses_of` 는 `hub_id` 를 아예 모르는 순수 함수라 "허브가 섞이지 않는다"는
-    이 함수의 계약이 아니라 **호출자가 한 허브 몫만 건넨다**는 상위 계약이다. 그 상위
-    계약을 실제로 재는 자리는 `NodeRepository.list_member_macs` 의 실 DB 통합 테스트
+    "다른 허브 노드 안 섞임"은 여기서 안 잰다 — `addresses_of` 는 `hub_id` 를 아예
+    모르는 순수 함수라 "허브가 섞이지 않는다"는 이 함수의 계약이 아니라 **호출자가
+    한 허브 몫만 건넨다**는 상위 계약이다. 그 상위 계약을 실제로 재는 자리는
+    `NodeRepository.list_member_macs` 의 실 DB 통합 테스트
     (`tests/integration/test_postgres_device_repositories_db.py` — 두 허브 밑에 노드를
     각각 심고 한쪽만 돌아오는지)다. 여기 남기는 것은 "이 함수는 준 것만 본다"는
     더 좁고 정확한 사실뿐이다.
@@ -57,12 +57,7 @@ class TestAddressesOf:
         assert service.addresses_of(()) == ()
 
     def test_result_depends_only_on_the_given_members_not_on_any_hidden_state(self, service):
-        """순수 함수라는 것만 잰다 — 입력 밖의 전역 상태를 안 본다.
-
-        (개명, 검수 지적 #6) 옛 이름 `test_only_sees_what_it_is_given` 은 "다른 허브 노드
-        안 섞임"을 재는 것처럼 들렸지만, 이 함수는 `hub_id` 자체를 모르므로 그 주장을
-        할 수 없다 — 위 클래스 docstring 참조.
-        """
+        """순수 함수라는 것만 잰다 — 입력 밖의 전역 상태를 안 본다."""
         only_this_hub = (NodeMacView(mac_address="AA:BB:CC:DD:EE:01"),)
 
         assert service.addresses_of(only_this_hub) == ("aa:bb:cc:dd:ee:01",)
@@ -77,7 +72,7 @@ class TestAddressesOf:
 
 
 class TestLimitFor:
-    """capacity 규칙(§3 D7) — null·0·5·20 네 경우."""
+    """capacity 규칙 — null·0·5·20 네 경우."""
 
     def test_no_report_at_all_defaults_to_twelve(self, service):
         assert service.limit_for(None) == 12
@@ -118,7 +113,7 @@ class TestBuildPublish:
         assert first.revision != second.revision
 
     def test_the_same_second_called_twice_yields_the_same_values(self, service):
-        """§3 D2 의 명시된 한계 — 이 서비스는 같은 초에는 같은 값을 낸다는 것만 보장한다."""
+        """이 서비스는 같은 초에는 같은 값을 낸다는 것만 보장한다."""
         first = service.build_publish((), limit=12, now=_NOW)
         second = service.build_publish((), limit=12, now=_NOW)
 
@@ -184,7 +179,7 @@ class TestIsInSync:
         assert service.is_in_sync((), report) is True
 
     def test_a_hub_reporting_uppercase_addresses_still_matches(self, service):
-        """최종 검수 정정(D) — 허브 원문의 대소문자 표기가 `desired`(소문자)와 달라도 맞는다."""
+        """허브 원문의 대소문자 표기가 `desired`(소문자)와 달라도 맞는다."""
         report = HubWhitelistReport(phase="applied_saved", applied_addresses=("AA:BB:CC:DD:EE:01",))
 
         assert service.is_in_sync(("aa:bb:cc:dd:ee:01",), report) is True

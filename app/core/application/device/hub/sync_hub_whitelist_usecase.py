@@ -1,10 +1,4 @@
-"""application · Usecase — 관리자가 지금 계산한 목록을 허브에 무조건 다시 보낸다.
-
-허브 화이트리스트 설계(2판) §7·§9.3 이 정본이다. 트리거 셋(배치·되돌리기·수동 동기화)
-중 마지막 자리 — 목록이 안 바뀌었어도 발행하고 싶을 때(예: 하트비트 유실 의심) 관리자가
-누르는 손잡이다. 스위치·자동 재발행이 없는 이 판(§3 D5)에서는 이 버튼이 유일한 "다시
-보내기" 경로다.
-"""
+"""application · Usecase — 관리자가 지금 계산한 목록을 허브에 무조건 다시 보낸다."""
 
 from uuid import UUID
 
@@ -21,7 +15,7 @@ from app.core.ports.repositories.hub_repository import HubRepository
 
 
 class SyncHubWhitelistResult(BaseModel):
-    """동기화 응답 — `POST /stores/{store_id}/hubs/{hub_id}/whitelist/sync`(설계 §9.3)."""
+    """동기화 응답 — `POST /stores/{store_id}/hubs/{hub_id}/whitelist/sync`."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -46,7 +40,7 @@ class SyncHubWhitelistUsecase:
         """그 허브에 지금 목록을 무조건 다시 보낸다.
 
         1. 매장 경계.
-        2. 무조건 발행 — 목록이 그대로여도 보낸다(§9.3).
+        2. 무조건 발행 — 목록이 그대로여도 보낸다.
         3. 감사 — 발행 실패(브로커 다운)여도 "눌렀다"는 남긴다.
         4. 현재 상태 Result.
 
@@ -68,7 +62,7 @@ class SyncHubWhitelistUsecase:
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
-        # 2 무조건 발행 — 목록이 그대로여도 보낸다(§9.3).
+        # 2 무조건 발행 — 목록이 그대로여도 보낸다.
         whitelist = await self.whitelist_publish_service.publish(hub=hub)
 
         # 3 감사 — 발행 실패(브로커 다운)여도 "눌렀다"는 남긴다.

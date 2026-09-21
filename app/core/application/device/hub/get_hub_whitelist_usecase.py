@@ -1,14 +1,4 @@
-"""application · Usecase — 지금 계산한 목록과 허브가 마지막으로 보고한 원문을 나란히 보여준다.
-
-허브 화이트리스트 설계(2판) §7·§9.4 가 정본이다. **발행이 없다** — 이 유즈케이스는 조회
-전용이다. 1판의 `sync_state` 5단계는 없다(§3 D5) — 서버가 "맞다/안 맞다"를 판정해 이름표를
-붙이지 않고, 계산된 목록(`desired`)과 허브 원문(`reported`)을 그대로 나란히 낸다. 사람이
-`desired.addresses` 와 `reported.applied_addresses`(그리고 `phase`)를 눈으로 맞춰 본다.
-
-**`in_sync` 는 예외다** — 코디네이터가 3단계 착수 시 추가로 확정한 항목이라 설계 문서
-§9.4 예시 JSON에는 없다(H3 에서 문서를 따라잡는다). 판정은 `HubWhitelistService.is_in_sync`
-하나만 쓴다 — 이 유즈케이스는 그 판정을 재현하지 않는다.
-"""
+"""application · Usecase — 지금 계산한 목록과 허브가 마지막으로 보고한 원문을 나란히 보여준다."""
 
 from uuid import UUID
 
@@ -22,7 +12,7 @@ from app.core.ports.repositories.node_repository import NodeRepository
 
 
 class HubWhitelistDesired(BaseModel):
-    """지금 계산한 목록 — `desired` 자리(설계 §9.4)."""
+    """지금 계산한 목록 — `desired` 자리."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -32,7 +22,7 @@ class HubWhitelistDesired(BaseModel):
 
 
 class GetHubWhitelistResult(BaseModel):
-    """조회 응답 — `GET /stores/{store_id}/hubs/{hub_id}/whitelist`(설계 §9.4)."""
+    """조회 응답 — `GET /stores/{store_id}/hubs/{hub_id}/whitelist`."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -40,7 +30,7 @@ class GetHubWhitelistResult(BaseModel):
     desired: HubWhitelistDesired
     # 허브가 한 번도 보고하지 않았으면 `None`. 원문(`hubs.whitelist_report`)에
     # `observed_at`(← `whitelist_reported_at`)을 얹은 것을 **그대로** 옮긴다 — 강한
-    # 스키마로 재포장하지 않는다(§3 D3, 원문 보존이 관측 칸의 존재 이유다).
+    # 스키마로 재포장하지 않는다. 원문 보존이 관측 칸의 존재 이유다.
     reported: dict | None = None
     in_sync: bool
 
@@ -93,7 +83,7 @@ class GetHubWhitelistUsecase:
 
         reported = None
         if raw_report is not None:
-            # 원문 + observed_at 을 그대로 옮긴다(설계 §9.4) — 필드를 골라 재포장하지 않는다.
+            # 원문 + observed_at 을 그대로 옮긴다 — 필드를 골라 재포장하지 않는다.
             reported = {**raw_report, "observed_at": observed_at}
 
         in_sync = self.hub_whitelist_service.is_in_sync(addresses, report)

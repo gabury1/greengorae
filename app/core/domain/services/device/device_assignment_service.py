@@ -31,14 +31,12 @@ NOTE **이름을 내주고 자리를 옮겼다.** 이 서비스는 기기 대장
 그대로 무번역 `IntegrityError` 가 된다 — 위 문단이 없애려던 실패 모양 그대로다. 게다가 그
 예외는 유일한 호출부가 삼키므로 거부 로그조차 안 남는다.
 
-NOTE **게이트 자체는 2026-09-21 에 자리를 옮겼다.** 판정 로직(대장 부재·폐기·종류 불일치)은
-더 이상 이 클래스의 메서드가 아니라 `RegistryGate` 도메인 서비스다 — 사람이 노드를 허브에
-배치하는 창구(`NodePlacementService.attach`)가 **같은 판정**을 묻기 시작해서다(허브
-화이트리스트 설계 §3 D9). 두 창구가 판정을 각자 다시 쓰면 한쪽만 자란다는 것이 이 서비스가
-이미 한 번 겪은 사고였다 — 그래서 이번에는 판정을 공유 인스턴스로 뽑아 양쪽 생성자에
-주입하고, 이 서비스는 그 인스턴스를 부르는 얇은 위임으로 남는다.
+NOTE **판정 로직(대장 부재·폐기·종류 불일치)은 이 클래스가 아니라 `RegistryGate`
+도메인 서비스가 진다.** 사람이 노드를 허브에 배치하는 창구(`NodePlacementService.attach`)도
+**같은 판정**을 묻는다 — 판정을 공유 인스턴스로 뽑아 양쪽 생성자에 주입하고, 이 서비스는 그
+인스턴스를 부르는 얇은 위임으로 남는다.
 
-**`upsert_node` 는 `announce` 의 `None` 도 번역한다(§3 D8, 2단계).** 저장소가 다른 허브가
+**`upsert_node` 는 `announce` 의 `None` 도 번역한다.** 저장소가 다른 허브가
 이미 주인인 MAC 의 재보고를 조용히 무시하고 `None` 을 돌려주면, 그 사실을 도메인 예외로
 올린다 — 그러지 않으면 `ReportService.process_report` 가 `node=None` 인 채로 그냥 지나가
 "등록 실패"와 "소속 충돌"을 구분 못 하고 리딩만 조용히 버린다.
@@ -99,7 +97,7 @@ class DeviceAssignmentService:
         곧 그 MAC 이 게이트를 지났다는 뜻이고(배치 줄을 만드는 길이 `upsert_hub` 뿐이다),
         한 번 더 조회하면 리포트 한 건에 대장 조회가 두 번 난다.
 
-        **`announce` 가 `None` 을 돌려주면 소속 충돌이다**(§3 D8) — 이미 다른 허브가 그
+        **`announce` 가 `None` 을 돌려주면 소속 충돌이다** — 이미 다른 허브가 그
         MAC 의 주인이라 저장소가 아무것도 안 바꿨다는 뜻이다. 그 사실을
         `NODE_HUB_MISMATCH` 로 올리고 `node_report_hub_mismatch` 로 남긴다. 이 예외는
         `ReportService.process_report` 의 넓은 `except Exception` 이 삼키므로 MQTT 수신
@@ -136,7 +134,7 @@ class DeviceAssignmentService:
     def _log_hub_mismatch(self, *, node_mac: str, hub_mac: str) -> None:
         """다른 허브가 이미 주인인 MAC 이 재보고했다 — 관측 가능하게 남긴다.
 
-        `log_group` 이 `telemetry` 인 이유(허브 화이트리스트 설계 §8.4): 이것은 보안 위협이
+        `log_group` 이 `telemetry` 인 이유: 이것은 보안 위협이
         아니라 **현장 배선 문제**(같은 MAC 을 두 허브가 물었거나, 아직 옛 허브 밑에 있는
         노드를 새 허브로 착각하고 꽂았다)의 신호다. 거부 자체는 `RegistryGate` 의
         `device_announce_rejected`(`log_group=security`)와 다른 결이라 섞지 않는다.

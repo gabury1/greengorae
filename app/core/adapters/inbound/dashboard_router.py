@@ -803,7 +803,7 @@ def unassign_hub(
     return success({"unpaired_nodes": count})
 
 
-# --- 허브 화이트리스트 (설계 §9) ---
+# --- 허브 화이트리스트 ---
 
 
 @dashboard_router.post("/stores/{store_id}/hubs/{hub_id}/nodes")

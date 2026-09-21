@@ -1,7 +1,7 @@
 """`NodePlacementService` 단위 테스트 — 사람이 만드는 노드-허브 배치·되돌리기.
 
 `DeviceAssignmentService`(기기가 스스로 보고할 때)와는 다른 창구다 — 여기는 관리자가
-대시보드에서 누르는 배치(place)·되돌리기(unplace)를 판정한다(허브 화이트리스트 설계 §5.4).
+대시보드에서 누르는 배치(place)·되돌리기(unplace)를 판정한다.
 """
 
 from datetime import datetime, timezone
@@ -54,7 +54,7 @@ def _register_node(ledger, mac: str = NODE_MAC, device_type: str = "SENSOR_NODE"
 
 
 class TestAttachRejectsThroughTheSharedGate:
-    """B1 공유 게이트를 그대로 탄다 — 미등록·폐기는 `NodePlacementService` 가 새로 판정하지 않는다."""
+    """공유 게이트를 그대로 탄다 — 미등록·폐기는 `NodePlacementService` 가 새로 판정하지 않는다."""
 
     def test_unregistered_mac_is_rejected(self, service, state):
         hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
@@ -87,7 +87,7 @@ class TestAttachRejectsThroughTheSharedGate:
 
 
 class TestAttachRecheckRejectsARaceRetirement:
-    """검수 지적 #2(2단계) — 게이트 통과 **뒤** 원자 락 안에서 폐기가 다시 잡힌다.
+    """게이트 통과 **뒤** 원자 락 안에서 폐기가 다시 잡힌다.
 
     게이트(`RegistryGate`)는 대장을 잠금 없이 별도 트랜잭션에서 읽는다 — 그 판정과
     저장소 원자의 락 사이에 다른 트랜잭션이 그 물건을 폐기하면, 게이트만으로는 이미
@@ -187,7 +187,7 @@ class TestAttachEnforcesTheCapacityLimit:
 
 
 class TestAttachToAnotherHubsNode:
-    """다른 허브에 이미 있는 노드 — 다른 매장이면 거부, 같은 매장이면 이동(최종 검수 결정 C)."""
+    """다른 허브에 이미 있는 노드 — 다른 매장이면 거부, 같은 매장이면 이동."""
 
     def test_a_node_under_a_different_store_hub_is_rejected(self, service, state, ledger):
         other_store_id = uuid4()
@@ -206,17 +206,17 @@ class TestAttachToAnotherHubsNode:
         assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
         # 원래 허브 소속이 그대로다 — 실패한 시도가 기존 배치를 흔들지 않는다.
         assert state.nodes[existing.id].hub_id == other_hub.id
-        # 검수 지적 #2(최종) — 설계 §12 "409 + 허브" 약속. 어느 허브·어느 노드인지가
+        # "409 + 허브" 약속 — 어느 허브·어느 노드인지가
         # detail 에 실려야 화면이 "다른 허브에 있다"만이 아니라 "어디"까지 보여줄 수 있다.
         assert str(other_hub.id) in exc.value.detail
         assert str(existing.id) in exc.value.detail
-        # 최종 검수 지적(중간, 3번) — 사람 말로 어느 매장·허브인지, 다음 행동까지.
+        # 사람 말로 어느 매장·허브인지, 다음 행동까지.
         assert "지점 B" in exc.value.detail
         assert "지점 B 허브" in exc.value.detail
         assert "먼저 정리" in exc.value.detail
 
     def test_a_node_under_a_same_store_hub_is_moved_not_rejected(self, service, state, ledger):
-        """최종 검수 결정(C) — 같은 매장의 다른 허브에 있으면 409 대신 옮긴다."""
+        """같은 매장의 다른 허브에 있으면 409 대신 옮긴다."""
         old_hub = make_hub(store_id=STORE_ID, mac_address="AA:BB:CC:DD:EE:99")
         new_hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
         state.hubs[old_hub.id] = old_hub
@@ -257,7 +257,7 @@ class TestAttachToAnotherHubsNode:
         assert state.nodes[existing.id].hub_id == old_hub.id  # 거절됐으니 그대로다
 
     def test_a_node_under_an_unassigned_hub_is_moved_not_rejected(self, service, state, ledger):
-        """최종 검수 지적(높음, 2번) — 매장에서 뗀 허브(`store_id IS NULL`)의 노드도 옮긴다.
+        """매장에서 뗀 허브(`store_id IS NULL`)의 노드도 옮긴다.
 
         `HubService.unassign` 은 노드 행을 남긴 채 허브만 매장에서 뗀다. 그 상태에서
         `existing_hub_store_id`(=None) 를 `!= store_id`(항상 참, `store_id` 는 절대
@@ -406,7 +406,7 @@ class TestUnplaceRejectsTheWrongHub:
 
 
 class TestStoreBoundaryIsClosedInTheAtomicItself:
-    """최종 검수 정정(B) — 매장 경계가 usecase 확인만이 아니라 원자 안에서도 닫힌다.
+    """매장 경계가 usecase 확인만이 아니라 원자 안에서도 닫힌다.
 
     `NodePlacementService` 는 그 재확인을 저장소 원자(`NodeRepository.attach`/
     `delete_if_unreported`)의 락 술어에 맡긴다 — 이 서비스 레벨에서는 `store_id` 를

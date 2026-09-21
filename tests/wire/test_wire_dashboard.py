@@ -1211,7 +1211,7 @@ def test_wire_dashboard_place_node_on_hub(wire_app, client):
 
 
 def test_wire_dashboard_place_node_on_hub_moved(wire_app, client):
-    """최종 검수 지적(높음, 1번) — 이동 응답 하나를 계약으로 고정한다.
+    """이동 응답 하나를 계약으로 고정한다.
 
     `moved_from_hub_id`·`moved_from_whitelist` 가 실제로 wire 에 실리는지를 이
     스냅샷이 재는 유일한 자리다 — 이동이 아닌 배치 스냅샷(위)은 둘 다 `null` 이라

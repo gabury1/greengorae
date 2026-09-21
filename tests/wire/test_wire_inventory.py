@@ -188,8 +188,8 @@ def test_wire_route_count_is_83():
     # 2026-09-15 82 → 83: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
     #   냈다. 실측과 **창구를 가른 것**은 넓은 창에서 계단을 아예 안 그리기 때문이고, 한
     #   창구로 합치면 눈금 파라미터가 두 축에 다른 뜻으로 걸린다(§C-뒤 C6).
-    # 2026-09-21 83 → 87: 허브 화이트리스트 창구 넷을 냈다(허브 화이트리스트 설계 §9,
-    #   3단계 G6) — 배치(`POST …/hubs/{hub_id}/nodes`) · 되돌리기
+    # 2026-09-21 83 → 87: 허브 화이트리스트 창구 넷을 냈다 —
+    #   배치(`POST …/hubs/{hub_id}/nodes`) · 되돌리기
     #   (`DELETE …/hubs/{hub_id}/nodes/{node_id}`) · 수동 동기화
     #   (`POST …/hubs/{hub_id}/whitelist/sync`) · 조회(`GET …/hubs/{hub_id}/whitelist`).
     #   관리자가 노드를 허브 밑에 미리 배치해 두는 첫 창구다.

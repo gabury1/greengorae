@@ -1,12 +1,9 @@
 """컨테이너 배선 — `on_hub_whitelist_report` 이 운영 배선에 실제로 꽂혔는가.
 
-WHY 이 파일이 있는가: codex 2단계(D/E/F) 검수 지적 #1 — `container.py` 의
-`on_hub_whitelist_report` 저장 콜백이 운영 배선에 없고, 단위 테스트가 수동으로
-주입할 때만 저장됐다. `MqttSubscriber._hub_whitelist_report_callback` 이 `None` 이
-아니라는 것과, 그 콜백을 실제로 불렀을 때 MAC→Hub 조회를 거쳐
-`HubRepository.record_whitelist_report` 가 불린다는 것 **둘 다** 재야 "배선이 꽂혔다"
-가 증명된다 — `isinstance` 나 필드 존재만으로는 안 된다(그 필드가 여전히 빈 콜백일 수
-있다).
+`MqttSubscriber._hub_whitelist_report_callback` 이 `None` 이 아니라는 것과, 그 콜백을
+실제로 불렀을 때 MAC→Hub 조회를 거쳐 `HubRepository.record_whitelist_report` 가
+불린다는 것 **둘 다** 재야 "배선이 꽂혔다"가 증명된다 — `isinstance` 나 필드 존재만으로는
+안 된다(그 필드가 여전히 빈 콜백일 수 있다).
 
 DB 없이 돈다: `PostgresSchemaReadiness.verify_ready` 를 no-op 으로 막고(다른 컨테이너
 테스트와 같은 방식), `PostgresHubRepository.find_by`/`record_whitelist_report` 를
