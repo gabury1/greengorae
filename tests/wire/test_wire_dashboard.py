@@ -61,6 +61,10 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
+    get_place_node_on_hub_usecase,
+    get_unplace_node_from_hub_usecase,
+    get_sync_hub_whitelist_usecase,
+    get_get_hub_whitelist_usecase,
     get_assign_aircon_to_zone_usecase,
     get_create_zone_usecase,
     get_delete_zone_usecase,
@@ -111,6 +115,15 @@ from app.core.domain.models.store.values.schedule import (
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
+from app.core.application.device.hub.whitelist_publish import HubWhitelistPublishResult
+from app.core.application.device.node.place_node_on_hub_usecase import PlaceNodeOnHubResult
+from app.core.application.device.node.unplace_node_from_hub_usecase import UnplaceNodeFromHubResult
+from app.core.application.device.hub.sync_hub_whitelist_usecase import SyncHubWhitelistResult
+from app.core.application.device.hub.get_hub_whitelist_usecase import (
+    GetHubWhitelistResult,
+    HubWhitelistDesired,
+)
+from app.core.application.device.result.node_detail_result import NodeDetailResult
 from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.device.result.device_result import DeviceResult
@@ -1176,6 +1189,77 @@ def test_wire_dashboard_unassign_hub(wire_app, client):
     response = client.delete(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}")
 
     assert_wire("dashboard_unassign_hub", response)
+
+
+def test_wire_dashboard_place_node_on_hub(wire_app, client):
+    astub(
+        wire_app,
+        get_place_node_on_hub_usecase,
+        PlaceNodeOnHubResult(
+            node=NodeDetailResult.of(SENSOR_NODE),
+            whitelist=HubWhitelistPublishResult(revision=1758434561, request_id=1758434561, published=True),
+        ),
+    )
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/nodes",
+        json={"mac_address": "AA:BB:CC:DD:EE:11"},
+    )
+
+    assert_wire("dashboard_place_node_on_hub", response)
+
+
+def test_wire_dashboard_unplace_node_from_hub(wire_app, client):
+    astub(
+        wire_app,
+        get_unplace_node_from_hub_usecase,
+        UnplaceNodeFromHubResult(
+            node_id=SENSOR_NODE_UUID,
+            unpaired_aircon_id=AIRCON_UUID,
+            whitelist=HubWhitelistPublishResult(revision=1758434599, request_id=1758434599, published=True),
+        ),
+    )
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/nodes/{SENSOR_NODE_ID}")
+
+    assert_wire("dashboard_unplace_node_from_hub", response)
+
+
+def test_wire_dashboard_sync_hub_whitelist(wire_app, client):
+    astub(
+        wire_app,
+        get_sync_hub_whitelist_usecase,
+        SyncHubWhitelistResult(
+            hub_id=HUB_UUID,
+            whitelist=HubWhitelistPublishResult(revision=1758434561, request_id=1758434561, published=True),
+        ),
+    )
+
+    response = client.post(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/whitelist/sync")
+
+    assert_wire("dashboard_sync_hub_whitelist", response)
+
+
+def test_wire_dashboard_get_hub_whitelist(wire_app, client):
+    stub(
+        wire_app,
+        get_get_hub_whitelist_usecase,
+        GetHubWhitelistResult(
+            hub_id=HUB_UUID,
+            desired=HubWhitelistDesired(addresses=("44:b1:76:17:0d:2a",), count=1, limit=12),
+            reported={
+                "phase": "applied_saved",
+                "applied_addresses": ["44:b1:76:17:0d:2a"],
+                "capacity": 12,
+                "observed_at": DT,
+            },
+            in_sync=True,
+        ),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/whitelist")
+
+    assert_wire("dashboard_get_hub_whitelist", response)
 
 
 def test_wire_dashboard_list_unassigned_nodes(wire_app, client):

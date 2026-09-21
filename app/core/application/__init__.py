@@ -49,6 +49,10 @@ from app.core.application.device import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
+    PlaceNodeOnHubUsecase,
+    UnplaceNodeFromHubUsecase,
+    SyncHubWhitelistUsecase,
+    GetHubWhitelistUsecase,
 )
 from app.core.application.feedback import (
     CreateFeedbackUsecase,
@@ -169,6 +173,10 @@ __all__ = [
     "UpdateAirconUsecase",
     "UpdateMembershipUsecase",
     "UpdateMemberUsecase",
+    "PlaceNodeOnHubUsecase",
+    "UnplaceNodeFromHubUsecase",
+    "SyncHubWhitelistUsecase",
+    "GetHubWhitelistUsecase",
     "UpdateStoreBusinessHoursUsecase",
     "UpdateStoreTemperatureRangeUsecase",
     "ResolveDashboardSessionUsecase",

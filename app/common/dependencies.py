@@ -90,6 +90,10 @@ from app.core.application import (
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
+    PlaceNodeOnHubUsecase,
+    UnplaceNodeFromHubUsecase,
+    SyncHubWhitelistUsecase,
+    GetHubWhitelistUsecase,
 )
 from app.core.application.store import (
     CreateStoreUsecase,
@@ -471,6 +475,22 @@ def get_hub_detail_usecase(request: Request) -> GetHubDetailUsecase:
 
 def get_unassign_hub_usecase(request: Request) -> UnassignHubUsecase:
     return get_container(request).unassign_hub_usecase
+
+
+def get_place_node_on_hub_usecase(request: Request) -> PlaceNodeOnHubUsecase:
+    return get_container(request).place_node_on_hub_usecase
+
+
+def get_unplace_node_from_hub_usecase(request: Request) -> UnplaceNodeFromHubUsecase:
+    return get_container(request).unplace_node_from_hub_usecase
+
+
+def get_sync_hub_whitelist_usecase(request: Request) -> SyncHubWhitelistUsecase:
+    return get_container(request).sync_hub_whitelist_usecase
+
+
+def get_get_hub_whitelist_usecase(request: Request) -> GetHubWhitelistUsecase:
+    return get_container(request).get_hub_whitelist_usecase
 
 
 def get_list_unassigned_nodes_usecase(request: Request) -> ListUnassignedNodesUsecase:

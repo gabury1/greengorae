@@ -52,6 +52,10 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
+    get_place_node_on_hub_usecase,
+    get_unplace_node_from_hub_usecase,
+    get_sync_hub_whitelist_usecase,
+    get_get_hub_whitelist_usecase,
     get_assign_aircon_to_zone_usecase,
     get_create_zone_usecase,
     get_delete_zone_usecase,
@@ -90,6 +94,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     RegisterDeviceRequest,
     UpdateDeviceRequest,
     AssignHubRequest,
+    PlaceNodeOnHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
     CreateZoneRequest,
@@ -154,6 +159,10 @@ from app.core.application import (
     RetireDeviceUsecase,
     UpdateDeviceUsecase,
     AssignHubUsecase,
+    PlaceNodeOnHubUsecase,
+    UnplaceNodeFromHubUsecase,
+    SyncHubWhitelistUsecase,
+    GetHubWhitelistUsecase,
     RevokeStoreInvitationUsecase,
     SuspendMemberUsecase,
     TransferStoreOwnerUsecase,
@@ -792,6 +801,55 @@ def unassign_hub(
 ):
     count = usecase.execute(admin, hub_id, store_id)
     return success({"unpaired_nodes": count})
+
+
+# --- 허브 화이트리스트 (설계 §9) ---
+
+
+@dashboard_router.post("/stores/{store_id}/hubs/{hub_id}/nodes")
+async def place_node_on_hub(
+    store_id: UUID,
+    hub_id: UUID,
+    req: PlaceNodeOnHubRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: PlaceNodeOnHubUsecase = Depends(get_place_node_on_hub_usecase),
+):
+    result = await usecase.execute(admin=admin, store_id=store_id, hub_id=hub_id, mac_address=req.mac_address)
+    return success(result)
+
+
+@dashboard_router.delete("/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}")
+async def unplace_node_from_hub(
+    store_id: UUID,
+    hub_id: UUID,
+    node_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UnplaceNodeFromHubUsecase = Depends(get_unplace_node_from_hub_usecase),
+):
+    result = await usecase.execute(admin=admin, store_id=store_id, hub_id=hub_id, node_id=node_id)
+    return success(result)
+
+
+@dashboard_router.post("/stores/{store_id}/hubs/{hub_id}/whitelist/sync")
+async def sync_hub_whitelist(
+    store_id: UUID,
+    hub_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: SyncHubWhitelistUsecase = Depends(get_sync_hub_whitelist_usecase),
+):
+    result = await usecase.execute(admin=admin, store_id=store_id, hub_id=hub_id)
+    return success(result)
+
+
+@dashboard_router.get("/stores/{store_id}/hubs/{hub_id}/whitelist")
+def get_hub_whitelist(
+    store_id: UUID,
+    hub_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetHubWhitelistUsecase = Depends(get_get_hub_whitelist_usecase),
+):
+    result = usecase.execute(store_id=store_id, hub_id=hub_id)
+    return success(result)
 
 
 # --- 미배정/미할당 ---

@@ -35,6 +35,7 @@ EXPECTED_ROUTES = [
     "DELETE /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
     "DELETE /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes/{node_id}",
     "DELETE /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}",
+    "DELETE /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}",
     "DELETE /api/v1/dashboard/stores/{store_id}/invitations",
     "DELETE /api/v1/dashboard/stores/{store_id}/zones/{zone_id}",
     "DELETE /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}",
@@ -53,6 +54,7 @@ EXPECTED_ROUTES = [
     "GET /api/v1/dashboard/stores/{store_id}/control",
     "GET /api/v1/dashboard/stores/{store_id}/hubs",
     "GET /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}",
+    "GET /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist",
     "GET /api/v1/dashboard/stores/{store_id}/nodes/unassigned",
     "GET /api/v1/dashboard/stores/{store_id}/readings",
     "GET /api/v1/dashboard/stores/{store_id}/schedule-changes",
@@ -93,6 +95,8 @@ EXPECTED_ROUTES = [
     "POST /api/v1/dashboard/stores/{store_id}/aircons",
     "POST /api/v1/dashboard/stores/{store_id}/commands",
     "POST /api/v1/dashboard/stores/{store_id}/hubs",
+    "POST /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/nodes",
+    "POST /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync",
     "POST /api/v1/dashboard/stores/{store_id}/invitations",
     "POST /api/v1/dashboard/stores/{store_id}/work-orders",
     "POST /api/v1/dashboard/stores/{store_id}/zones",
@@ -184,7 +188,12 @@ def test_wire_route_count_is_83():
     # 2026-09-15 82 → 83: 통계 탭 설정 이력(`GET /mobile/zones/{zone_id}/setpoint-history`)을
     #   냈다. 실측과 **창구를 가른 것**은 넓은 창에서 계단을 아예 안 그리기 때문이고, 한
     #   창구로 합치면 눈금 파라미터가 두 축에 다른 뜻으로 걸린다(§C-뒤 C6).
-    assert len(_actual_routes()) == 83
+    # 2026-09-21 83 → 87: 허브 화이트리스트 창구 넷을 냈다(허브 화이트리스트 설계 §9,
+    #   3단계 G6) — 배치(`POST …/hubs/{hub_id}/nodes`) · 되돌리기
+    #   (`DELETE …/hubs/{hub_id}/nodes/{node_id}`) · 수동 동기화
+    #   (`POST …/hubs/{hub_id}/whitelist/sync`) · 조회(`GET …/hubs/{hub_id}/whitelist`).
+    #   관리자가 노드를 허브 밑에 미리 배치해 두는 첫 창구다.
+    assert len(_actual_routes()) == 87
 
 
 def test_no_orphan_or_missing_snapshot_files():

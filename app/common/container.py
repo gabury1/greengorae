@@ -21,7 +21,7 @@ app.core.domain.services(도메인 서비스) · app.core.ports(계약 타입) �
 
 import logging
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from app.common.clock import utc_now
 
@@ -191,6 +191,10 @@ from app.core.application import (
     TransferStoreOwnerUsecase,
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
+    PlaceNodeOnHubUsecase,
+    UnplaceNodeFromHubUsecase,
+    SyncHubWhitelistUsecase,
+    GetHubWhitelistUsecase,
     UpdateAirconUsecase,
     AssignAirconToZoneUsecase,
     CreateZoneUsecase,
@@ -230,6 +234,9 @@ from app.core.application.device import (
 )
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
+from app.core.domain.services.device.node_placement_service import NodePlacementService
+from app.core.application.device.hub.whitelist_publish import HubWhitelistPublishService
 from app.core.domain.services.auth.session_gate_service import SessionGateService
 from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.domain.services import (
@@ -246,6 +253,29 @@ from app.core.domain.services import (
 
 
 _container_logger = logging.getLogger(__name__)
+
+
+def _record_hub_whitelist_report(
+    hub_repo: PostgresHubRepository, *, hub_mac: str, report: dict, observed_at: datetime
+) -> None:
+    """MQTT 구독자의 `on_hub_whitelist_report` 콜백 — MAC→Hub 조회 뒤 원문을 저장한다.
+
+    `HubRepository.record_whitelist_report` 는 `hub_id` 로 찾는데 보고는 MAC 으로
+    온다(허브가 자기 신원을 아는 유일한 방법). 모듈 함수로 뽑아 둔 이유는 이 배선이
+    실제로 꽂혔는지를 컨테이너 조립 테스트가 직접 부를 수 있게 하려는 것이다(검수
+    지적 #1, 2단계 — 이 콜백이 단위 테스트 수동 주입에서만 살고 운영 배선에는 없었다).
+
+    허브가 대장에 없으면(`find_by` 가 `None`) 조용히 버린다 — 그 허브의 `hub_status`
+    자체가 `on_hub_status` 로 이미 자동 등록을 거쳤을 것이므로 정상 경로에서는 도달하지
+    않는다. 그래도 순서가 뒤집히는 경합(보고가 첫 hub_status 보다 먼저 처리되는 것)에
+    대비해 존재를 다시 확인한다 — 없는 hub_id 로 부르면 `record_whitelist_report` 는
+    0행 UPDATE 로 조용히 끝나지만(그 포트 docstring), 그 전에 조회가 없으니 그 사실도
+    확인할 수 없어 여기서 먼저 가른다.
+    """
+    hub = hub_repo.find_by(mac_address=hub_mac)
+    if hub is None:
+        return
+    hub_repo.record_whitelist_report(hub_id=hub.id, report=report, observed_at=observed_at)
 
 
 @dataclass
@@ -332,6 +362,10 @@ class AppContainer:
     unassign_hub_usecase: UnassignHubUsecase
     list_unassigned_nodes_usecase: ListUnassignedNodesUsecase
     list_unassigned_hubs_usecase: ListUnassignedHubsUsecase
+    place_node_on_hub_usecase: PlaceNodeOnHubUsecase
+    unplace_node_from_hub_usecase: UnplaceNodeFromHubUsecase
+    sync_hub_whitelist_usecase: SyncHubWhitelistUsecase
+    get_hub_whitelist_usecase: GetHubWhitelistUsecase
     create_work_order_usecase: CreateWorkOrderUsecase
     list_work_orders_usecase: ListWorkOrdersUsecase
     get_work_order_detail_usecase: GetWorkOrderDetailUsecase
@@ -457,6 +491,17 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 막으려는 게이트 자체의 존재 이유다.
     registry_gate = RegistryGate(device_repo)
     device_assignment = DeviceAssignmentService(hub_repo, node_repo, registry_gate)
+    # 허브 화이트리스트(사람이 노드를 허브에 배치하는 창구). 위 `registry_gate` 를
+    # `device_assignment`(기기가 스스로 보고할 때)와 함께 나눠 쓴다 — 대장 판정이
+    # 창구마다 갈리지 않게 하려는 그 게이트 자신의 존재 이유다.
+    hub_whitelist_service = HubWhitelistService()
+    node_placement_service = NodePlacementService(node_repo, registry_gate, hub_whitelist_service)
+    # 발행자는 기존 `publisher` 인스턴스를 그대로 `HubWhitelistPublisher` 로도 넘긴다 —
+    # `MqttPublisher` 가 두 Protocol(`CommandPublisher`·`HubWhitelistPublisher`)을 함께
+    # 구현하므로 새 연결을 열지 않는다.
+    hub_whitelist_publish_service = HubWhitelistPublishService(
+        node_repo, hub_repo, hub_whitelist_service, publisher
+    )
     # 대장 등록 서비스. 이름이 배치 서비스에서 넘어온 자리다(설계 결정 D5) —
     # `register`(대장) / `assign`(배치) 를 가르면서 위 줄이 전 이름을 내줬다.
     device_registration = DeviceRegistrationService(device_repo)
@@ -615,6 +660,18 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 시각은 조립부에서 주입한다 — 도메인 서비스는 벽시계를 직접 읽지 않는다(clock 규약 §3).
     # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
     subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
+    # 허브 화이트리스트 보고(hub_status 에 붙는 whitelist 객체) → hubs 두 칼럼에 원문 저장.
+    # 판정 없이 저장만 한다(§3 D5 — 서버가 phase 를 보고 자동으로 반응하지 않는다).
+    # `record_whitelist_report` 는 hub_id 로 찾는데 보고는 MAC 으로 오므로, 여기서
+    # MAC→Hub 조회를 한 번 거친다 — 미등록 허브의 보고는 조용히 버린다(그 허브의
+    # hub_status 자체가 `on_hub_status` 로 이미 자동 등록을 거쳤을 것이므로 정상 경로에서는
+    # 도달하지 않는다. 그래도 순서가 뒤집히는 경합에 대비해 존재를 다시 확인한다).
+
+    subscriber.on_hub_whitelist_report(
+        lambda hub_mac, report, now: _record_hub_whitelist_report(
+            hub_repo, hub_mac=hub_mac, report=report, observed_at=now
+        )
+    )
 
     # 존 시간표 발사 — 5분 틱. 주기를 아는 것은 어댑터(언제 깨나)뿐이다: 유즈케이스는 매 틱
     # 지금 값을 다시 쏘므로 주기를 안 본다(그 파일 모듈 docstring). 여기가
@@ -853,6 +910,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         unassign_hub_usecase=UnassignHubUsecase(hub_service),
         list_unassigned_nodes_usecase=ListUnassignedNodesUsecase(node_service),
         list_unassigned_hubs_usecase=ListUnassignedHubsUsecase(hub_service),
+        place_node_on_hub_usecase=PlaceNodeOnHubUsecase(
+            hub_repo, hub_whitelist_service, node_placement_service, hub_whitelist_publish_service
+        ),
+        unplace_node_from_hub_usecase=UnplaceNodeFromHubUsecase(
+            hub_repo, node_placement_service, hub_whitelist_publish_service
+        ),
+        sync_hub_whitelist_usecase=SyncHubWhitelistUsecase(hub_repo, hub_whitelist_publish_service),
+        get_hub_whitelist_usecase=GetHubWhitelistUsecase(hub_repo, node_repo, hub_whitelist_service),
         set_protocol_usecase=SetProtocolUsecase(
             command_service,
             node_service,

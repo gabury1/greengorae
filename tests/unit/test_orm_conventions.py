@@ -1368,8 +1368,14 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 #   · `node_repository.find_by(mac_address=)` — `uq_nodes_mac_address`(조건 없는 전면
 #     UNIQUE). 용도 전환이 대장 줄의 짝인 배치 줄 **한 개**를 찾는 자리라 단건 보장이
 #     그대로 필요하다.
+# **2026-09-21 — 호출부만 하나 늘었다(정의는 그대로, 허브 화이트리스트 3단계 G6).**
+# `container.py` 의 `_record_hub_whitelist_report`(MQTT 구독자 `on_hub_whitelist_report`
+# 배선)가 `hub_repo.find_by(mac_address=hub_mac)` 를 부른다 — 허브 보고는 MAC 으로
+# 오는데 `record_whitelist_report` 는 `hub_id` 로 찾으므로, 저장 전에 MAC→Hub 를 이
+# 슬롯으로 한 번 해석한다. 근거는 위 2026-08-04 문단과 같다:
+# `uq_hubs_mac_address` 가 `postgresql_where` 없는 전면 UNIQUE 라 최대 1행을 보장한다.
 _EXPECTED_FIND_BY_DEFS = 5
-_EXPECTED_FIND_BY_CALLS = 9
+_EXPECTED_FIND_BY_CALLS = 10
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:

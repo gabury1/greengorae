@@ -156,6 +156,17 @@ class AssignHubRequest(BaseModel):
     name: str
 
 
+class PlaceNodeOnHubRequest(BaseModel):
+    """허브 화이트리스트 배치 요청 — `POST /stores/{store_id}/hubs/{hub_id}/nodes`(설계 §9.1).
+
+    `AssignHubRequest` 와 같은 자리다 — MAC 형식 검증을 여기서 다시 안 한다. 표기가
+    어긋난 값은 안쪽(`RegistryGate.require_in_registry`)이 `DEVICE_NOT_REGISTERED` 로
+    거절한다(그 게이트 docstring — "표기가 안 맞는 MAC 도 같은 거부로 접는다").
+    """
+
+    mac_address: str
+
+
 def _validate_mac(v: Any) -> Any:
     """판정을 `MacAddress` 값객체에 넘기고 그 거절을 422 로 번역한다.
 
