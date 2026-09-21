@@ -71,6 +71,19 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
         with pytest.raises(ValidationError):
             WhitelistReplaceMessage(request_id=1, revision=value, addresses=())
 
+    @pytest.mark.parametrize("bad_value", [True, False, "1", None])
+    def test_non_strict_int_types_are_rejected(self, bad_value):
+        """검수 지적 #6(2단계) — `bool`·`str`·`None` 이 조용히 정수로 접히면 안 된다.
+
+        `bool` 은 `int` 서브클래스라 `ge=1,le=UINT32_MAX` 만으로는 안 걸린다 — `strict=True`
+        가 있어야 `True`(=1)·`False`(=0, 어차피 범위 밖) 둘 다 타입 자체로 거절된다.
+        """
+        with pytest.raises(ValidationError):
+            WhitelistReplaceMessage(request_id=bad_value, revision=1, addresses=())
+
+        with pytest.raises(ValidationError):
+            WhitelistReplaceMessage(request_id=1, revision=bad_value, addresses=())
+
     def test_the_message_is_frozen(self):
         message = WhitelistReplaceMessage(request_id=1, revision=1, addresses=())
 

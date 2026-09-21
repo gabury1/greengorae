@@ -85,6 +85,30 @@ class TestAttachRejectsThroughTheSharedGate:
         assert exc.value.error_code is DeviceErrorCode.DEVICE_TYPE_MISMATCH
 
 
+class TestAttachRecheckRejectsARaceRetirement:
+    """검수 지적 #2(2단계) — 게이트 통과 **뒤** 원자 락 안에서 폐기가 다시 잡힌다.
+
+    게이트(`RegistryGate`)는 대장을 잠금 없이 별도 트랜잭션에서 읽는다 — 그 판정과
+    저장소 원자의 락 사이에 다른 트랜잭션이 그 물건을 폐기하면, 게이트만으로는 이미
+    폐기된 물건이 배치되는 창이 있었다. 여기서는 그 창을 시뮬레이션한다 — 대장(원장)에는
+    아직 "폐기 안 됨"으로 등록해 두어 게이트를 통과시키고, 저장소 원자가 락 안에서 다시
+    읽는 값(`state.retired_node_macs`)만 "폐기됨"으로 표시해 재확인 경로가 실제로
+    걸리는지를 잰다.
+    """
+
+    def test_a_device_retired_between_the_gate_and_the_lock_is_still_rejected(self, service, state, ledger):
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        _register_node(ledger)  # 대장은 "폐기 안 됨" — 게이트를 통과한다
+        state.retired_node_macs.add(NODE_MAC)  # 원자가 락 안에서 다시 읽는 값은 "폐기됨"
+
+        with pytest.raises(AppException) as exc:
+            service.attach(hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+
+        assert exc.value.error_code is DeviceErrorCode.DEVICE_RETIRED
+        assert NODE_MAC not in [n.mac_address for n in state.nodes.values()]
+
+
 class TestAttachPlacesANewNode:
     def test_a_brand_new_mac_is_placed_under_the_hub(self, service, state, ledger):
         hub = make_hub(mac_address=HUB_MAC)

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -81,6 +82,19 @@ def _seed(engine) -> None:
 
 def _cleanup(engine) -> None:
     with engine.begin() as conn:
+        # work_order_devices.node_id/hub_id 는 ON DELETE SET NULL 이라 nodes/hubs 를 먼저
+        # 지워도 안 막히지만, work_orders.store_id 는 기본(NO ACTION)이라 이 매장의
+        # 작업서 자체를 먼저 지워야 아래 `delete from stores` 가 안 막힌다.
+        conn.execute(
+            text(
+                """
+                delete from work_order_devices
+                where work_order_id in (select id from work_orders where store_id = :store_id)
+                """
+            ),
+            {"store_id": str(STORE_ID)},
+        )
+        conn.execute(text("delete from work_orders where store_id = :store_id"), {"store_id": str(STORE_ID)})
         conn.execute(
             text(
                 """
@@ -412,6 +426,86 @@ class TestAttachConcurrency:
             ).scalar_one()
         assert count == 1, "경합 후에도 행은 정확히 하나다"
 
+    def test_attach_waits_for_the_devices_row_locked_by_a_concurrent_retire(self, engine):
+        """검수 지적 #2(2단계) — `devices` 재잠금이 진짜인지 **시간**으로 잰다.
+
+        `RegistryGate` 는 `attach` 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기
+        여부를 읽는다. 그 판정과 이 원자의 락 획득 사이에 다른 트랜잭션(폐기)이 끼면
+        이미 폐기된 물건이 배치될 수 있는 창이 있었다 — 이 테스트는 `attach` 가 그
+        `devices` 행을 **실제로** 재잠그는지(그래서 그 창이 닫히는지) 시간으로 증명한다.
+
+        재는 방식(위 `test_announce_waits_for_the_hub_row_locked_by_unassign` 과 같은
+        틀): 스레드 A 가 `devices` 행을 `FOR UPDATE` 로 잡고 그 트랜잭션 **안에서**
+        `retired_at` 을 세팅한 채 `_HOLD` 만큼 커밋을 늦춘다(`RetireDeviceUsecase` 를
+        직접 부르지 않고 흉내낸다 — 그 유즈케이스도 결국 같은 PK 를 `FOR UPDATE` 로
+        잡고 `UPDATE` 하므로 락 행동이 같다). 스레드 B 는 A 가 락을 잡은 것을 확인한
+        뒤 `attach` 를 부른다.
+          막힌다   → B 의 소요가 `_HOLD` 에 가깝고, A 가 커밋한 뒤에야 값을 보므로
+                     `decide` 가 받는 `device_retired` 가 `True` 다 → `DEVICE_RETIRED`.
+          안 막힌다 → B 가 즉시 끝나고, A 의 커밋 전 값(미폐기)을 보고 배치를 승인한다
+                     — 정확히 검수 #2 가 지적한 그 경합이다.
+        """
+        _HOLD = 0.5
+        mac = _node_mac(24)
+        _register_node_device(engine, mac)
+        held = threading.Event()
+        failures: list[BaseException] = []
+        elapsed: dict[str, float] = {}
+
+        def _hold_the_devices_row_and_retire_inside_it():
+            try:
+                with engine.connect() as conn:
+                    with conn.begin():
+                        conn.execute(
+                            text("select mac_address from devices where mac_address = :mac for update"),
+                            {"mac": mac},
+                        )
+                        conn.execute(
+                            text("update devices set retired_at = now() where mac_address = :mac"),
+                            {"mac": mac},
+                        )
+                        held.set()
+                        time.sleep(_HOLD)
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                failures.append(exc)
+                held.set()
+
+        def _decide_reject_if_retired(facts: NodeAttachFacts) -> Node:
+            if facts.device_retired:
+                raise AppException(DeviceErrorCode.DEVICE_RETIRED)
+            return Node.place(
+                hub_id=HUB_A_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+
+        holder = threading.Thread(target=_hold_the_devices_row_and_retire_inside_it)
+        holder.start()
+        try:
+            assert held.wait(timeout=10), "A 가 devices 행을 못 잡았다"
+            repo = _repo(engine)
+            started = time.monotonic()
+            try:
+                repo.attach(hub_id=HUB_A_ID, mac_address=mac, decide=_decide_reject_if_retired)
+                outcome = ("ok", None)
+            except AppException as exc:
+                outcome = ("error", exc.error_code)
+            elapsed["attach"] = time.monotonic() - started
+        finally:
+            holder.join(timeout=10)
+
+        assert failures == [], f"락을 쥔 스레드가 터졌다: {failures}"
+        assert elapsed["attach"] >= _HOLD * 0.6, (
+            "attach 가 `FOR UPDATE` 로 잡힌 devices 행을 기다리지 않았다 — 그러면 게이트 "
+            f"통과 뒤 동시 폐기를 재판정에서 놓친다(소요 {elapsed['attach']:.3f}s)"
+        )
+        assert outcome == ("error", DeviceErrorCode.DEVICE_RETIRED), (
+            f"A 가 커밋한 폐기를 attach 가 재판정에서 못 봤다: {outcome}"
+        )
+        with engine.connect() as conn:
+            count = conn.execute(
+                text("select count(*) from nodes where mac_address = :mac"), {"mac": mac}
+            ).scalar_one()
+        assert count == 0, "거절됐으므로 노드 행이 생기면 안 된다"
+
 
 class TestDeleteIfUnreported:
     def test_deletes_a_never_reported_node(self, engine):
@@ -484,6 +578,55 @@ class TestDeleteIfUnreported:
         result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
 
         assert result is None
+
+    def test_refuses_a_node_referenced_by_a_work_order(self, engine):
+        """검수 지적 #3(2단계) — `work_order_devices.node_id` 도 "이력 있음"이다.
+
+        이 FK 는 `ON DELETE SET NULL` 이라 DB 는 삭제를 안 막는다 — 그래서 이 슬롯이
+        직접 대조하지 않으면 작업서의 노드 연결이 조용히 NULL 로 빠진다(설치기사가
+        어느 노드를 달았는지 적어 둔 기록의 유실). `nodes.id` 를 참조하는 FK 는 이
+        레포에 정확히 셋이다 — `sensor_readings.node_id`·`device_commands.node_id`·
+        `work_order_devices.node_id`(`grep -n 'ForeignKey("nodes.id")' app/core/adapters/
+        outbound/persistence/orm/*.py` 로 재확인, 2026-09-21). 이 슬롯은 이제 셋 다 본다.
+        """
+        mac = _node_mac(35)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        work_order_id = uuid4()
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into work_orders (id, store_id, installer_name, scheduled_date)
+                    values (:id, :store_id, '설치기사', current_date)
+                    """
+                ),
+                {"id": str(work_order_id), "store_id": str(STORE_ID)},
+            )
+            conn.execute(
+                text(
+                    """
+                    insert into work_order_devices (id, work_order_id, device_kind, node_id, mac_address)
+                    values (:id, :work_order_id, 'NODE', :node_id, :mac)
+                    """
+                ),
+                {
+                    "id": str(uuid4()),
+                    "work_order_id": str(work_order_id),
+                    "node_id": str(node_id),
+                    "mac": mac,
+                },
+            )
+        repo = _repo(engine)
+
+        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+
+        assert result is None
+        with engine.connect() as conn:
+            remaining = conn.execute(
+                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+        assert remaining == 1  # 안 지워졌다 — 작업서 연결이 살아 있다
 
     def test_a_node_belonging_to_a_different_hub_is_not_found(self, engine):
         mac = _node_mac(34)

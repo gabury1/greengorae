@@ -140,14 +140,28 @@ class NodeRepository(Protocol):
         두 왕복으로 하면 그 사이에 다른 배치가 끼어 한도를 두 배로 넘길 수 있다
         (허브 화이트리스트 설계 §12 "동시 배치 경합").
 
-        구현 순서(설계 §6, 2단계 정리): `hubs FOR UPDATE` → 대장 존재 확인 → 그 MAC 의
-        `nodes` 행 `FOR UPDATE` → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**)
+        구현 순서(설계 §6, 2단계 정리 + 검수 정정 #2): `hubs FOR UPDATE` → 대장 존재
+        확인 → 그 MAC 의 `devices` 행 `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes`
+        행 `FOR UPDATE` → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**)
         → `decide(facts)` → 그 결과로 `INSERT … ON CONFLICT (mac_address) DO NOTHING`.
         **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService.attach`)이
         사실을 보고 반환할 `Node` 를 정하거나 도메인 예외를 던진다. "몇 명이 활성인가"도
         이 포트가 안 센다 — `HubWhitelistService.addresses_of(facts.members)` 의 길이가
         유일한 셈법이고, 그 계산은 `decide` 콜백 쪽(도메인)에 산다(포트 `NodeAttachFacts`
         docstring — 셈법이 포트와 도메인 두 곳에 갈리지 않게 하는 2단계 정리).
+
+        **`devices` 행 재잠금(검수 #2, 2단계 검수 정정).** 배치 앞단의 `RegistryGate`
+        가 이 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기 여부를 읽는다 — 그 판정과
+        이 원자의 락 획득 사이에 다른 트랜잭션이 같은 물건을 폐기하면 이미 폐기된 물건이
+        배치될 수 있는 창이 있었다. 이 슬롯은 대장 행을 `FOR SHARE` 로 **다시** 잠그고
+        그 자리에서 읽은 `retired_at` 을 `NodeAttachFacts.device_retired` 에 실어
+        `decide` 콜백에 넘긴다 — 폐기 판정 자체는 여전히 도메인(`decide`)이 진다, 이
+        슬롯은 잠근 사실만 나른다. `FOR SHARE` 를 고른 이유는 폐기 쪽
+        (`RetireDeviceUsecase` → `DeviceRepository.update`)이 같은 행을 `FOR UPDATE`
+        로 잠그므로 그것과는 충돌해 직렬화되면서(원하는 것), 서로 다른 MAC 을 동시에
+        배치하는 흔한 경로끼리는 충돌하지 않기 때문이다. 폐기 쪽 코드는 고칠 필요가
+        없다 — 이 슬롯의 락이 두 경로를 직렬화하므로 어느 쪽이 먼저 커밋해도 그 뒤
+        커밋되는 트랜잭션은 갱신된 값을 본다.
 
         **`ON CONFLICT DO NOTHING` 이고 0행이면 `NODE_PLACEMENT_CONFLICT` 다.** 그 MAC 이
         아직 어디에도 없다고 두 트랜잭션이 동시에 판단해 각자 새 행을 `INSERT` 하려는
@@ -179,9 +193,12 @@ class NodeRepository(Protocol):
     def delete_if_unreported(self, *, hub_id: UUID, node_id: UUID) -> Optional[NodeUnplacement]:
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
 
-        구현 순서(설계 §6): 대상 `nodes` 행 `FOR UPDATE` → `last_seen_at IS NULL` 이고
-        `sensor_readings`·`device_commands` 에 그 `node_id` 참조가 없으면 DELETE, 아니면
-        아무것도 안 바꾸고 `None`. 판정을 이 슬롯이 지는 이유는 "지워도 되나"가 곧
+        구현 순서(설계 §6, 2단계 검수 정정 #3): 대상 `nodes` 행 `FOR UPDATE` →
+        `last_seen_at IS NULL` 이고 `sensor_readings`·`device_commands`·
+        `work_order_devices` 에 그 `node_id` 참조가 없으면 DELETE, 아니면 아무것도 안
+        바꾸고 `None`. 셋은 `nodes.id` 를 참조하는 FK 전부다(`work_order_devices.node_id`
+        는 `ON DELETE SET NULL` 이라 DB 는 삭제를 막지 않지만, 그러면 작업서의 노드
+        연결 이력이 조용히 사라진다). 판정을 이 슬롯이 지는 이유는 "지워도 되나"가 곧
         "그 행이 흔적을 남겼나"라는 저장소 상태 질문이라서다 — 도메인은 그 답(있다/
         없다)만 받아 `NODE_ALREADY_REPORTED` 로 번역한다(`NodePlacementService.unplace`).
 

@@ -55,8 +55,12 @@ class WhitelistReplaceMessage(BaseModel):
 
     op: Literal["replace"] = "replace"
     address_type: Literal["public"] = "public"
-    request_id: int = Field(ge=1, le=UINT32_MAX)
-    revision: int = Field(ge=1, le=UINT32_MAX)
+    # `strict=True` — 검수 지적 #6(2단계). pydantic 의 기본(lax) 모드는 `bool`(`True`→`1`)·
+    # `str`(`"1"`→`1`) 을 조용히 정수로 접는다. `bool` 은 `int` 의 서브클래스라 `ge`/`le` 만으로는
+    # 안 걸러진다 — revision 이 실수로 `True`/`False` 가 되는 호출부 버그를 "1" 이라는
+    # 그럴듯한 값으로 감춘다. strict 는 정확히 `int` 만 받는다.
+    request_id: int = Field(strict=True, ge=1, le=UINT32_MAX)
+    revision: int = Field(strict=True, ge=1, le=UINT32_MAX)
     addresses: tuple[str, ...] = ()
 
     @field_validator("addresses")
@@ -102,12 +106,19 @@ class NodeAttachFacts(BaseModel):
     유일한 셈법이고, `NodePlacementService.attach` 가 그 자리에서 그 함수를 부른다. 셈법이
     포트와 도메인 두 곳에 갈리면 한쪽만 자란다(같은 이유로 이미 한 번 겪은 사고 —
     `registry_gate` 모듈 docstring).
+
+    `device_retired` 는 2단계 검수(#2, 2026-09-21)로 추가됐다 — `RegistryGate` 의 폐기
+    판정은 이 원자보다 **먼저**, 별도 트랜잭션에서(잠금 없이) 읽으므로, 그 판정과 이
+    원자의 락 사이에 다른 트랜잭션이 그 물건을 폐기하면 이미 폐기된 물건이 배치될 수
+    있다. 이 원자가 대장(`devices`) 행을 **다시** 잠그고 읽은 값을 여기 실어, 그 창을
+    락으로 닫는다(`NodePlacementService.attach` 가 이 값으로 재판정한다).
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     existing: Optional[Node] = None
     members: tuple[NodeMacView, ...] = ()
+    device_retired: bool = False
 
 
 class NodeUnplacement(BaseModel):

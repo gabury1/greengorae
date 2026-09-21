@@ -53,6 +53,7 @@ from app.core.adapters.outbound.persistence.orm.device import (
     NodeRow,
 )
 from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
+from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderDeviceRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.node_repository import NodeRepository
@@ -208,16 +209,31 @@ class PostgresNodeRepository(NodeRepository):
         """관리자가 노드를 이 허브 밑에 배치한다 — 판정은 콜백에 맡기는 원자.
 
         순서(포트 docstring): `hubs FOR UPDATE`(0행이면 `HUB_NOT_FOUND`) → 그 MAC 의
-        `nodes` 행 `FOR UPDATE`(있으면) → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함) →
-        `decide(facts)` → **`decide` 가 기존 행을 그대로 돌려줬으면(멱등) 아무것도 안 쓴다**
-        → 아니면 `INSERT … ON CONFLICT (mac_address) DO NOTHING`, 0행이면
-        `NODE_PLACEMENT_CONFLICT`.
+        `devices` 행 `FOR SHARE`(재판정 — 검수 #2, 아래 NOTE) → 그 MAC 의 `nodes` 행
+        `FOR UPDATE`(있으면) → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함) → `decide(facts)`
+        → **`decide` 가 기존 행을 그대로 돌려줬으면(멱등) 아무것도 안 쓴다** → 아니면
+        `INSERT … ON CONFLICT (mac_address) DO NOTHING`, 0행이면 `NODE_PLACEMENT_CONFLICT`.
 
         **멱등 판정은 반환된 `Node` 의 `id` 로 잰다.** `decide` 가 `facts.existing` 을
         그대로(같은 `id`) 돌려주면 그 행은 이미 저장돼 있으므로 되쓸 것이 없다 — 새로
         배치될 때만 `Node.place` 가 새 `id` 를 만들어 오므로, `existing` 이 있을 때
         `id` 가 다르면 그 자체로 모순(그 갈래는 `decide` 가 이미 예외로 막는다)이라 이
         슬롯이 실제로 마주치는 것은 "같음"과 "existing 없음" 둘뿐이다.
+
+        NOTE **`devices` 행 재잠금은 검수 지적 #2(2단계, 2026-09-21)로 추가됐다.**
+        `RegistryGate.require_in_registry` 가 이 원자보다 **먼저**, 잠금 없는 별도
+        트랜잭션에서 `retired_at` 을 읽는다 — 그 판정과 이 원자의 락 획득 사이에 다른
+        트랜잭션이 같은 물건을 폐기하면(`RetireDeviceUsecase` → `DeviceRepository.update`
+        가 `devices` 행을 `FOR UPDATE` 로 잠근다) 이미 폐기된 물건이 배치될 수 있는 창이
+        있었다. 여기서 그 행을 `FOR SHARE` 로 다시 잠그고 `retired_at` 을 재판정용으로
+        읽어 `NodeAttachFacts.device_retired` 에 실어 넘긴다 — 판정(무엇을 거절하는가)은
+        여전히 `NodePlacementService.attach` 의 `decide` 콜백이 진다, 이 슬롯은 잠근
+        사실만 나른다(포트 부품 §8). `FOR SHARE` 는 폐기의 `FOR UPDATE` 와는 충돌해
+        줄을 세우지만(원하는 것 — 두 트랜잭션이 같은 물건을 동시에 못 본다), 동시에
+        여러 허브가 서로 다른 MAC 을 배치하는 흔한 경로끼리는 충돌하지 않는다(SHARE ×
+        SHARE 는 양립). 폐기 쪽(`retire_device_usecase.py`)은 고칠 필요가 없다 —
+        여기서 잡는 락이 폐기의 `FOR UPDATE` 와 직렬화되므로 어느 쪽이 먼저 커밋해도
+        그 뒤 트랜잭션은 갱신된 `retired_at` 을 본다.
         """
         hubs = HubRow.__table__
         nodes = NodeRow.__table__
@@ -228,6 +244,19 @@ class PostgresNodeRepository(NodeRepository):
             ).first()
             if locked_hub is None:
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
+            # 검수 #2 — 게이트 통과 이후의 동시 폐기를 잡기 위한 재잠금·재판정.
+            # 대장에 아예 없는 MAC(창고 밖)은 여기 안 걸린다 — 그 경우는 이미
+            # `RegistryGate` 가 DEVICE_NOT_REGISTERED 로 막았어야 하고(정상 경로라면
+            # 이 슬롯에 도달하지 않는다), 그렇더라도 `retired_device_row is None` 이면
+            # 대장 미등록으로 취급해 `device_retired=False` 를 넘긴다 — 폐기 여부를
+            # 묻는 사실이지 존재 여부를 다시 묻는 자리가 아니다(존재는 게이트의 몫).
+            retired_device_row = session.execute(
+                select(devices.c.retired_at)
+                .where(devices.c.mac_address == mac_address)
+                .with_for_update(read=True)
+            ).first()
+            device_retired = retired_device_row is not None and retired_device_row[0] is not None
 
             existing_row = (
                 session.execute(select(nodes).where(nodes.c.mac_address == mac_address).with_for_update())
@@ -246,7 +275,9 @@ class PostgresNodeRepository(NodeRepository):
                 for mac, retired_at in member_rows
             )
 
-            result = decide(NodeAttachFacts(existing=existing, members=members))
+            result = decide(
+                NodeAttachFacts(existing=existing, members=members, device_retired=device_retired)
+            )
 
             if existing is not None and result.id == existing.id:
                 # 멱등 — 이미 이 허브 밑에 있고 아무것도 안 바뀐다.
@@ -280,14 +311,24 @@ class PostgresNodeRepository(NodeRepository):
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
 
         순서(포트 docstring): 대상 `nodes` 행 `FOR UPDATE` → `last_seen_at IS NULL` 이고
-        `sensor_readings`·`device_commands` 에 그 `node_id` 참조가 없으면 DELETE, 아니면
-        아무것도 안 바꾸고 `None`. `hub_id` 는 호출부가 이미 확인했다는 전제라 이 슬롯의
-        락 술어에만 방어적으로 함께 건다(그 사이 소속이 바뀌는 극히 좁은 창을 닫는다) —
-        허브 행을 따로 잠그지 않는다(포트 docstring — 락 순서를 hubs 뒤로 안 미룬다).
+        `sensor_readings`·`device_commands`·`work_order_devices` 에 그 `node_id` 참조가
+        없으면 DELETE, 아니면 아무것도 안 바꾸고 `None`. `hub_id` 는 호출부가 이미
+        확인했다는 전제라 이 슬롯의 락 술어에만 방어적으로 함께 건다(그 사이 소속이
+        바뀌는 극히 좁은 창을 닫는다) — 허브 행을 따로 잠그지 않는다(포트 docstring —
+        락 순서를 hubs 뒤로 안 미룬다).
+
+        NOTE **2단계 검수 정정(#3, 2026-09-21).** 처음엔 `work_order_devices` 를 안 봤다 —
+        그 FK(`work_order_devices.node_id`)는 `ON DELETE SET NULL` 이라 DB 가 삭제
+        자체는 안 막지만, 그러면 설치기사가 "이 작업서에서 이 노드를 달았다"고 남긴
+        연결이 조용히 사라진다. `nodes.id` 를 참조하는 FK 는 이 레포에 정확히 셋이다 —
+        `sensor_readings.node_id`·`device_commands.node_id`·`work_order_devices.node_id`
+        (재확인 명령: `grep -n 'ForeignKey("nodes.id")' app/core/adapters/outbound/
+        persistence/orm/*.py`). 넷째가 생기면 이 목록과 아래 세 조회를 함께 늘려야 한다.
         """
         nodes = NodeRow.__table__
         sensor_readings = SensorReadingRow.__table__
         device_commands = DeviceCommandRow.__table__
+        work_order_devices = WorkOrderDeviceRow.__table__
         with write_tx(self.session_factory) as session:
             locked = (
                 session.execute(
@@ -315,6 +356,14 @@ class PostgresNodeRepository(NodeRepository):
                 is not None
             )
             if has_commands:
+                return None
+            has_work_order_reference = (
+                session.execute(
+                    select(work_order_devices.c.id).where(work_order_devices.c.node_id == node_id).limit(1)
+                ).first()
+                is not None
+            )
+            if has_work_order_reference:
                 return None
             unpaired_aircon_id = locked["aircon_id"]
             session.execute(delete(nodes).where(nodes.c.id == node_id))

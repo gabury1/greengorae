@@ -15,6 +15,11 @@
   **"몇 명이 활성인가"는 `HubWhitelistService.addresses_of` 의 길이로만 잰다** — 셈법이
   포트와 도메인 두 곳에 갈리지 않게 하려는 2단계 정리다(2026-09-21). `NodeAttachFacts` 가
   전체 멤버(폐기 포함)를 그대로 나르고, 이 서비스가 그 자리에서 걸러 센다.
+  NOTE **2단계 검수 정정(#2).** 게이트의 폐기 판정은 이 원자보다 먼저, 잠금 없는 별도
+  트랜잭션에서 읽는다 — 그래서 게이트 통과 직후·원자 락 획득 전 사이에 다른 트랜잭션이
+  그 물건을 폐기하면 이미 폐기된 물건이 배치될 수 있는 창이 있었다. 원자가 대장 행을
+  다시 잠그고 읽은 `facts.device_retired` 로 이 서비스가 재판정해 그 창을 닫는다 —
+  판정(무엇을 거절하는가)은 여전히 도메인이 지고, 원자는 사실(잠근 값)만 나른다.
 - `unplace`: 그 허브 노드가 맞는지 먼저 확인하고, 저장소의 원자 `delete_if_unreported` 에
   넘긴다. **한 번이라도 보고했으면 못 뗀다**(§3 D4) — `nodes.hub_id` 를 NOT NULL 로
   유지하기로 한 이 판의 결정이 낳은 제약이다.
@@ -58,14 +63,18 @@ class NodePlacementService:
         호출부인 유즈케이스의 몫이다, §3 D6).
 
         Raises:
-            AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED,
-                대장이 노드 종류가 아니면 DEVICE_TYPE_MISMATCH(이상 `require_in_registry`) ·
-                다른 허브에 이미 있으면 NODE_ASSIGNED_TO_OTHER_HUB · 허브의 활성 노드 수가
-                `limit` 에 닿았으면 HUB_NODE_LIMIT_EXCEEDED.
+            AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED
+                (게이트에서 걸리거나, 게이트 통과 뒤 원자 락 안에서 재확인돼 걸린다 —
+                검수 #2), 대장이 노드 종류가 아니면 DEVICE_TYPE_MISMATCH(이상
+                `require_in_registry`) · 다른 허브에 이미 있으면 NODE_ASSIGNED_TO_OTHER_HUB
+                · 허브의 활성 노드 수가 `limit` 에 닿았으면 HUB_NODE_LIMIT_EXCEEDED.
         """
         device = self.registry_gate.require_in_registry(mac_address, expected=_NODE_KINDS, role="node")
 
         def decide(facts: NodeAttachFacts) -> Node:
+            # 원자가 대장 행을 다시 잠그고 읽은 값 — 게이트 통과 이후의 동시 폐기를 잡는다.
+            if facts.device_retired:
+                raise AppException(DeviceErrorCode.DEVICE_RETIRED)
             if facts.existing is not None:
                 if facts.existing.hub_id != hub_id:
                     raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)

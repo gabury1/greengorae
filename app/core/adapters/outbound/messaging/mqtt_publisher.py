@@ -38,24 +38,53 @@ _COMMAND_QOS = 1
 # QoS1은 PUBACK을 기다린다. 브로커가 죽거나 응답 없으면 무한 대기 위험 → 유한 timeout.
 # 초과 시 aiomqtt가 MqttError를 던지고, 아래 재시도/예외 전파 로직이 흡수한다.
 _PUBLISH_TIMEOUT_S = 10.0
-# 허브 수신 버퍼 크기(설계 §2.1) — 토픽 + 본문 바이트 합이 이 안이어야 한다. 최악
-# (12개 주소 · uint32 최댓값)도 이 안에 든다는 것을 단위 테스트가 실측으로 잰다.
+# 허브 수신 버퍼 크기(설계 §2.1) — **실제 MQTT PUBLISH 패킷** 전체가 이 안이어야 한다.
+# 최악(12개 주소 · uint32 최댓값)도 이 안에 든다는 것을 단위 테스트가 실측으로 잰다.
 _MAX_PACKET_BYTES = 1024
 
 
+def _mqtt_remaining_length_byte_count(remaining_length: int) -> int:
+    """MQTT 가변 길이 인코딩(Remaining Length)이 몇 바이트를 쓰는가.
+
+    MQTT 3.1.1 §2.2.3 — 7비트씩 나눠 담고 최상위 비트를 "계속" 플래그로 쓴다. 그래서
+    바이트 수 자체가 값에 따라 1~4로 갈린다(127 이하 1바이트, 16383 이하 2바이트, …).
+    허브 화이트리스트 패킷은 어느 경우든 4바이트를 넘지 않는다(2^28 을 못 넘는다).
+    """
+    if remaining_length <= 127:
+        return 1
+    if remaining_length <= 16_383:
+        return 2
+    if remaining_length <= 2_097_151:
+        return 3
+    return 4
+
+
 def _ensure_packet_fits(*, topic: str, payload: str) -> None:
-    """화이트리스트 패킷이 허브 수신 버퍼를 넘으면 **발행 자체를 안 하고** 거절한다.
+    """화이트리스트 **패킷 전체**가 허브 수신 버퍼를 넘으면 발행 자체를 안 하고 거절한다.
+
+    NOTE **2단계 검수 정정(#4).** 처음엔 "토픽+본문 바이트 합"만 쟀는데, 허브가 실제로
+    받는 것은 MQTT PUBLISH 패킷 전체다 — 고정 헤더(1B) + Remaining Length 인코딩(1~4B,
+    값에 따라 갈린다) + 토픽 길이 프리픽스(2B) + 토픽 + **패킷 식별자(2B, QoS1이라
+    반드시 있다)** + 본문. 그 오버헤드(최소 8B)를 안 재면 실제로는 버퍼를 넘는 메시지를
+    "통과"로 승인할 수 있다.
 
     `commands` 발행에는 이 가드가 없다(그쪽은 이 판의 범위 밖 — 설계 §2.1 크기 문단의
     "우선순위 낮음, W8→G6 범위" 판단을 그대로 유지한다). 화이트리스트만 여는 이유는
     이 판이 새로 여는 메시지 종류이고, 12개 상한이 그 크기를 계산 가능하게 만들기
     때문이다.
     """
-    size = len(topic.encode()) + len(payload.encode())
-    if size > _MAX_PACKET_BYTES:
+    topic_bytes = len(topic.encode())
+    payload_bytes = len(payload.encode())
+    # 가변 헤더 = 토픽 길이 프리픽스(2B) + 토픽 + 패킷 식별자(2B, QoS>0 필수) + 본문.
+    remaining_length = 2 + topic_bytes + 2 + payload_bytes
+    packet_size = 1 + _mqtt_remaining_length_byte_count(remaining_length) + remaining_length
+    if packet_size > _MAX_PACKET_BYTES:
         raise ValueError(
             f"화이트리스트 패킷이 허브 수신 버퍼({_MAX_PACKET_BYTES}B)를 넘는다: "
-            f"{size}B (topic {len(topic.encode())}B + payload {len(payload.encode())}B)"
+            f"{packet_size}B (고정헤더 1B + 길이필드 "
+            f"{_mqtt_remaining_length_byte_count(remaining_length)}B + 가변헤더·본문 "
+            f"{remaining_length}B = 토픽길이 2B + 토픽 {topic_bytes}B + 패킷ID 2B + 본문 "
+            f"{payload_bytes}B)"
         )
 
 

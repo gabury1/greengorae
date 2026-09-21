@@ -74,6 +74,11 @@ async def test_the_body_has_no_commands_key(broker):
 
 @pytest.mark.asyncio
 async def test_the_body_is_the_exact_lowercase_sorted_compact_bytes(broker):
+    """검수 지적 #5(2단계) — 필드별로 흩어 재지 않고 **전체 바이트를 리터럴과 그대로** 댄다.
+
+    파싱해서 개별 필드만 재면 키 순서·공백·따옴표 같은 "바이트 단위로 같다"는 원래
+    주장을 아무것도 안 잰다 — 필드가 다 맞아도 순서가 뒤집힌 바이트는 통과해 버린다.
+    """
     broker.scripts = [{}]
     publisher = MqttPublisher()
     await publisher.connect()
@@ -82,13 +87,11 @@ async def test_the_body_is_the_exact_lowercase_sorted_compact_bytes(broker):
     await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=message)
 
     [(_topic, payload)] = broker.clients[0].published
-    assert " " not in payload  # 공백 없이 compact
-    body = json.loads(payload)
-    assert body["whitelist"]["addresses"] == ["44:b1:76:17:0d:2a", "e8:3d:c1:95:58:86"]
-    assert body["whitelist"]["op"] == "replace"
-    assert body["whitelist"]["address_type"] == "public"
-    assert body["whitelist"]["request_id"] == 1758434561
-    assert body["whitelist"]["revision"] == 1758434561
+    expected = (
+        '{"whitelist":{"op":"replace","address_type":"public","request_id":1758434561,'
+        '"revision":1758434561,"addresses":["44:b1:76:17:0d:2a","e8:3d:c1:95:58:86"]}}'
+    )
+    assert payload == expected
 
 
 @pytest.mark.asyncio
@@ -105,18 +108,43 @@ async def test_an_empty_address_list_serializes_as_an_empty_array(broker):
 
 @pytest.mark.asyncio
 async def test_the_worst_case_message_fits_within_1024_bytes(broker):
-    """12개 · uint32 최대값 — 계약상 최악의 크기도 허브 수신 버퍼(1024B) 안에 든다."""
+    """12개 · uint32 최대값 — 계약상 최악의 크기도 허브 수신 버퍼(1024B) 안에 든다.
+
+    검수 지적 #4(2단계) — 여기서 재는 크기는 **실제 MQTT PUBLISH 패킷**이다(고정헤더 +
+    길이필드 + 토픽길이 + 토픽 + 패킷ID + 본문). `_ensure_packet_fits` 가 예외 없이
+    지나갔다는 사실 자체가 "실제 패킷이 1024B 안"이라는 증명이다 — 토픽+본문 원시
+    합만 다시 재면 그 오버헤드(최소 8B)를 빠뜨린 옛 셈법을 그대로 반복하게 된다.
+    """
     broker.scripts = [{}]
     publisher = MqttPublisher()
     await publisher.connect()
     twelve = tuple(f"ff:ff:ff:ff:ff:{i:02x}" for i in range(12))
     message = _message(request_id=UINT32_MAX, revision=UINT32_MAX, addresses=twelve)
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=message)
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=message)  # 예외 없으면 통과
 
-    [(topic, payload)] = broker.clients[0].published
-    packet_size = len(topic.encode()) + len(payload.encode())
-    assert packet_size <= 1024
+    assert len(broker.clients[0].published) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_packet_exactly_at_the_real_limit_is_accepted(broker):
+    """실제 패킷 크기가 정확히 1024B 인 경계는 통과한다 — 오버헤드를 뺀 본문 길이로 맞춘다."""
+    broker.scripts = [{}]
+    publisher = MqttPublisher()
+    await publisher.connect()
+    topic = "tempio/aabbccddee01/commands"
+    # 패킷 = 1(고정헤더) + varint_len(remaining) + remaining, remaining = 2+topic+2+payload.
+    # 1024B 에 정확히 닿는 payload 길이를 거꾸로 구한다(remaining 이 127 초과이므로 varint 2B).
+    fixed_overhead = 1 + 2 + 2 + len(topic.encode()) + 2  # 고정헤더+길이필드(2B)+토픽길이+토픽+패킷ID
+    target_payload_len = 1024 - fixed_overhead
+    # 정확히 그 길이가 나오는 addresses 개수를 못 고르므로, 대신 한도 안의 값(1024B) 자체를
+    # `_ensure_packet_fits` 로 직접 확인한다 — mqtt_publisher 내부 함수를 그대로 쓴다.
+    from app.core.adapters.outbound.messaging import mqtt_publisher as _mod
+
+    _mod._ensure_packet_fits(topic=topic, payload="x" * target_payload_len)  # 예외 없으면 통과
+
+    with pytest.raises(ValueError):
+        _mod._ensure_packet_fits(topic=topic, payload="x" * (target_payload_len + 1))
 
 
 @pytest.mark.asyncio

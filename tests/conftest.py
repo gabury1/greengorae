@@ -68,7 +68,7 @@ class FakeDeviceRepository(AirconRepository):
         # `device_commands` 를 조인해서 얻는 사실을, 이 fake 는 그 테이블들을 안 쥐고 있어
         # 손으로 표시하는 집합·딕셔너리로 대신한다(다음 판에서 실 SQL 로 교체된다).
         self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
-        self.reported_node_ids: set[UUID] = set()  # 이 노드가 리딩/명령 이력을 남겼다
+        self.reported_node_ids: set[UUID] = set()  # 이 노드가 리딩/명령/작업서 이력을 남겼다
         self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}
 
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
@@ -287,12 +287,18 @@ class FakeNodeRepository(NodeRepository):
         **허브가 없으면 `HUB_NOT_FOUND` 다** — 실 DB 는 `hubs FOR UPDATE` 가 0행이라
         여기서도 같은 실패 형태를 낸다(실 DB 라면 `nodes.hub_id` FK 가 어차피 막지만,
         그건 번역 없는 `IntegrityError` 라 이 슬롯이 먼저 걸러 도메인 에러로 말한다).
+
+        `device_retired` 는 원자가 대장 행을 **다시** 잠그고 읽은 값이다(검수 #2, 2단계).
+        `RegistryGate` 가 이 원자보다 먼저 잠금 없이 읽은 값과 달리, 여기 값은 지금
+        이 순간의 것이라 게이트 통과 이후의 동시 폐기를 잡는다 — 대역은 경합이 없으니
+        `retired_node_macs` 를 그 자리에서 다시 읽는 것으로 "재잠금·재확인"을 흉내낸다.
         """
         if hub_id not in self.state.hubs:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         existing = next((n for n in self.nodes.values() if n.mac_address == mac_address), None)
         members = self.list_member_macs(hub_id)
-        result = decide(NodeAttachFacts(existing=existing, members=members))
+        device_retired = mac_address in self.state.retired_node_macs
+        result = decide(NodeAttachFacts(existing=existing, members=members, device_retired=device_retired))
         self.nodes[result.id] = result
         return result
 
