@@ -84,10 +84,15 @@ class UnplaceNodeFromHubUsecase:
 
         # 2 원자 되돌리기 — 판정은 도메인(`NodePlacementService.unplace`)이 진다.
         now = self.clock()
-        unplacement = self.node_placement_service.unplace(hub_id=hub.id, node_id=node_id, now=now)
+        unplacement = self.node_placement_service.unplace(
+            store_id=store_id, hub_id=hub.id, node_id=node_id, now=now
+        )
 
         # 3 커밋 뒤 항상 발행 — 목록에서 빠진 결과를 허브에 알린다.
-        whitelist = await self.whitelist_publish_service.publish(hub=hub)
+        # `after_commit=True` — 되돌리기는 이미 커밋됐다(위 2번). 노드가 빠지면 목록이
+        # 줄어들 뿐이라 한도 초과가 새로 생길 일은 거의 없지만, 형제 유즈케이스(배치)와
+        # 같은 안전장치를 든다.
+        whitelist = await self.whitelist_publish_service.publish(hub=hub, after_commit=True)
 
         # 4 감사 — 되돌린 뒤여야 "뗐다" 가 거짓이 되지 않는다.
         emit_node_placement_audit(

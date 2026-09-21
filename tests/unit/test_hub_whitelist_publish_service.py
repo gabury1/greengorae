@@ -146,6 +146,73 @@ class TestCapacityFromTheLastReport:
         assert publisher.published == [], "조립 실패는 발행 시도 자체를 안 한다"
 
 
+class TestAfterCommitSwallowsOnlyTheLimitExceededException:
+    """최종 검수 정정 — 커밋 뒤 호출(배치·해제)에서 한도 초과는 예외가 아니라 published=false."""
+
+    @pytest.mark.asyncio
+    async def test_after_commit_true_returns_published_false_instead_of_raising(
+        self, state, node_repository, hub_repository
+    ):
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        hub_repository.record_whitelist_report(hub_id=hub.id, report={"capacity": 1}, observed_at=_NOW)
+        node1 = make_node(hub.id, mac_address="11:22:33:44:99:01")
+        node2 = make_node(hub.id, mac_address="11:22:33:44:99:02")
+        state.nodes[node1.id] = node1
+        state.nodes[node2.id] = node2
+        publisher = _FakePublisher()
+        service = _service(node_repository, hub_repository, publisher)
+
+        result = await service.publish(hub=hub, after_commit=True)
+
+        assert isinstance(result, HubWhitelistPublishResult)
+        assert result.published is False
+        assert result.revision == result.request_id == int(_NOW.timestamp())
+        assert publisher.published == [], "조립 실패는 발행 시도 자체를 안 한다(after_commit 이어도 같다)"
+
+    @pytest.mark.asyncio
+    async def test_after_commit_true_still_raises_a_real_validation_bug(
+        self, state, node_repository, hub_repository
+    ):
+        """`after_commit=True` 가 삼키는 것은 정확히 HUB_NODE_LIMIT_EXCEEDED 뿐이다.
+
+        진짜 프로그램 결함(예: 시계 고장으로 revision 이 계약 범위 밖)은 커밋 뒤여도
+        그대로 올라가야 한다 — 그걸 삼키면 실제 버그가 조용히 발행 실패로 위장된다.
+        """
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        publisher = _FakePublisher()
+        # 시계를 계약 범위 밖(0)으로 고장낸다 — build_publish 가 ValueError 를 던진다.
+        broken_clock_service = HubWhitelistPublishService(
+            node_repository,
+            hub_repository,
+            HubWhitelistService(),
+            publisher,
+            clock=lambda: datetime.fromtimestamp(0, tz=timezone.utc),
+        )
+
+        with pytest.raises(ValueError):
+            await broken_clock_service.publish(hub=hub, after_commit=True)
+
+    @pytest.mark.asyncio
+    async def test_after_commit_false_still_raises_the_limit_exceeded(
+        self, state, node_repository, hub_repository
+    ):
+        """기본값(`after_commit=False`, 동기화 유즈케이스)은 지금처럼 그대로 409 다."""
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        hub_repository.record_whitelist_report(hub_id=hub.id, report={"capacity": 0}, observed_at=_NOW)
+        node = make_node(hub.id, mac_address="11:22:33:44:99:03")
+        state.nodes[node.id] = node
+        publisher = _FakePublisher()
+        service = _service(node_repository, hub_repository, publisher)
+
+        with pytest.raises(AppException) as exc:
+            await service.publish(hub=hub)  # after_commit 기본값 False
+
+        assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
+
+
 class TestBrokerFailureIsSwallowedButValidationIsNot:
     @pytest.mark.asyncio
     async def test_broker_failure_returns_published_false(self, state, node_repository, hub_repository):

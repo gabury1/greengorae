@@ -103,11 +103,14 @@ class PlaceNodeOnHubUsecase:
         # 3 원자 배치 — 판정은 도메인(`NodePlacementService.attach`)이 진다.
         now = self.clock()
         node = self.node_placement_service.attach(
-            hub_id=hub.id, mac_address=mac_address, limit=limit, now=now
+            store_id=store_id, hub_id=hub.id, mac_address=mac_address, limit=limit, now=now
         )
 
         # 4 커밋 뒤 항상 발행(§3 D6) — 같은 허브 재배치(멱등)여도 예외 없다.
-        whitelist = await self.whitelist_publish_service.publish(hub=hub)
+        # `after_commit=True` — 배치는 이미 커밋됐다(위 3번). 이 발행 단계에서 처음
+        # 드러난 HUB_NODE_LIMIT_EXCEEDED 를 예외로 올리면 "행은 생겼는데 응답은 실패"가
+        # 된다(최종 검수 정정 — `HubWhitelistPublishService.publish` docstring 참조).
+        whitelist = await self.whitelist_publish_service.publish(hub=hub, after_commit=True)
 
         # 5 감사 — 배치 뒤여야 "붙었다" 가 거짓이 되지 않는다.
         emit_node_placement_audit(

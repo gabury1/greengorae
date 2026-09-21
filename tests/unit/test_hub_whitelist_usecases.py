@@ -235,6 +235,58 @@ class TestPlaceNodeOnHubUsecase:
         stored = next(iter(node_repository.nodes.values()))
         assert stored.hub_id == hub.id
 
+    @pytest.mark.asyncio
+    async def test_capacity_shrinking_between_commit_and_publish_does_not_fail_the_request(
+        self, hub_repository, ledger, node_repository, hub_whitelist_service, node_placement_service
+    ):
+        """codex 최종 검수 A — 커밋 뒤 한도 재검증 예외가 응답을 실패시키면 안 된다.
+
+        커밋(원자 attach) 시점엔 한도 안이었지만, 발행 단계가 다시 읽은 최신 보고에서
+        capacity 가 이미 줄어 있으면 `HUB_NODE_LIMIT_EXCEEDED` 가 새로 드러난다. 이때
+        200 · `published=false` 여야 한다 — 노드 행은 이미 커밋됐으니 되돌릴 것이 없다.
+        `_ShrinkingCapacityHubRepository` 로 "attach 가 쓴 한도"와 "발행이 다시 읽는
+        한도"를 다른 값으로 갈라 그 경합을 흉내낸다.
+        """
+        hub = _seeded_hub(hub_repository)
+        _register_node_device(ledger)
+        shrinking_repo = _ShrinkingCapacityHubRepository(hub_repository, first_capacity=None, then_capacity=0)
+        publish_service = HubWhitelistPublishService(
+            node_repository, shrinking_repo, hub_whitelist_service, _FakePublisher(), clock=lambda: _NOW
+        )
+        usecase = PlaceNodeOnHubUsecase(
+            shrinking_repo, hub_whitelist_service, node_placement_service, publish_service, clock=lambda: _NOW
+        )
+
+        result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
+
+        assert result.whitelist.published is False
+        assert node_repository.nodes  # 배치는 그대로 남았다 — 발행 실패가 되돌리지 않는다
+
+
+class _ShrinkingCapacityHubRepository:
+    """`get_whitelist_report` 를 부를 때마다 다른 capacity 를 주는 대역.
+
+    usecase 의 한도 읽기(1회, attach 전)와 `HubWhitelistPublishService.publish` 의 한도
+    읽기(1회, 커밋 뒤)가 **다른 순간**이라는 것을 재현한다 — 그 사이 다른 트랜잭션이
+    허브의 보고된 capacity 를 좁혔다고 가정한다. 그 외 메서드는 전부 실물(fake)에 위임한다.
+    """
+
+    def __init__(self, inner, *, first_capacity, then_capacity):
+        self._inner = inner
+        self._reports = [
+            ({"capacity": first_capacity} if first_capacity is not None else None, _NOW),
+            ({"capacity": then_capacity}, _NOW),
+        ]
+        self._calls = 0
+
+    def get_whitelist_report(self, *, hub_id):
+        report = self._reports[min(self._calls, len(self._reports) - 1)]
+        self._calls += 1
+        return report
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
 
 class TestUnplaceNodeFromHubUsecase:
     @pytest.mark.asyncio
