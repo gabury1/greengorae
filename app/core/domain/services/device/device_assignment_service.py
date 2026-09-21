@@ -48,17 +48,17 @@ class DeviceAssignmentService:
         곧 그 MAC 이 게이트를 지났다는 뜻이고(배치 줄을 만드는 길이 `upsert_hub` 뿐이다),
         한 번 더 조회하면 리포트 한 건에 대장 조회가 두 번 난다.
 
-        **`announce` 가 `None` 을 돌려주면 소속 충돌이다** — 이미 다른 허브가 그
-        MAC 의 주인이라 저장소가 아무것도 안 바꿨다는 뜻이다. 그 사실을
-        `NODE_HUB_MISMATCH` 로 올리고 `node_report_hub_mismatch` 로 남긴다. 이 예외는
-        `ReportService.process_report` 의 넓은 `except Exception` 이 삼키므로 MQTT 수신
-        루프는 안 죽는다 — 다만 그 리포트의 리딩은 저장되지 않는다(기존 게이트 거부와
-        같은 대가).
+        **`announce` 가 `None` 을 돌려주면 소속을 못 채운 것이다** — 이미 다른 허브가
+        주인이거나, 사람이 떼어 무소속(`hub_id IS NULL`)이라 소속이 사람의 배치로만
+        생겨야 하기 때문이다. 그 사실을 `NODE_HUB_MISMATCH` 로 올리고 원인을 갈라
+        로그에 남긴다. 이 예외는 `ReportService.process_report` 의 넓은
+        `except Exception` 이 삼키므로 MQTT 수신 루프는 안 죽는다 — 다만 그 리포트의
+        리딩은 저장되지 않는다(기존 게이트 거부와 같은 대가).
 
         Raises:
             AppException: 노드 MAC 이 대장에 없거나 폐기됐거나 **대장이 적은 종류와 다르면**
                 게이트 거부(`RegistryGate.require_in_registry`). 상위 허브가 없으면
-                HUB_NOT_FOUND. 다른 허브가 이미 그 MAC 의 주인이면 NODE_HUB_MISMATCH.
+                HUB_NOT_FOUND. 소속을 못 채우면(다른 허브 소유 또는 무소속) NODE_HUB_MISMATCH.
             ValueError: `node_type` 이 `NodeType` 밖의 어휘면. 게이트가 종류를 재려면 그
                 어휘를 먼저 접어야 해서 `Node.provision` 보다 앞에서 걸린다 — 던지는 예외는
                 같다.
@@ -83,18 +83,28 @@ class DeviceAssignmentService:
         return node
 
     def _log_hub_mismatch(self, *, node_mac: str, hub_mac: str) -> None:
-        """다른 허브가 이미 주인인 MAC 이 재보고했다 — 관측 가능하게 남긴다.
+        """보고가 소속을 못 바꿨다 — 원인을 갈라 관측 가능하게 남긴다.
 
-        `log_group` 이 `telemetry` 인 이유: 이것은 보안 위협이
-        아니라 **현장 배선 문제**(같은 MAC 을 두 허브가 물었거나, 아직 옛 허브 밑에 있는
-        노드를 새 허브로 착각하고 꽂았다)의 신호다. 거부 자체는 `RegistryGate` 의
-        `device_announce_rejected`(`log_group=security`)와 다른 결이라 섞지 않는다.
+        원인은 둘이다 — **다른 허브가 이미 주인**(현장 배선 문제: 같은 MAC 을 두
+        허브가 물었거나, 옛 허브 밑 노드를 새 허브로 착각하고 꽂았다)이거나, **사람이
+        허브에서 뗀 뒤라 무소속**(`hub_id IS NULL` — 소속은 사람의 배치로만 다시
+        생긴다)이다. 현재 소속을 다시 읽어 어느 쪽인지 갈라 적는다. `log_group` 이
+        `telemetry` 인 이유: 보안 위협이 아니라 배선·운영 신호다 — 거부 자체는
+        `RegistryGate` 의 `device_announce_rejected`(`log_group=security`)와 다른
+        결이라 섞지 않는다.
         """
+        current = self.node_repository.find_by(mac_address=node_mac)
+        if current is not None and current.hub_id is None:
+            event = "node_report_unassigned"
+            message = "무소속 노드가 재보고했다 — 소속은 사람의 배치로만 생긴다"
+        else:
+            event = "node_report_hub_mismatch"
+            message = "다른 허브가 이미 주인인 노드가 재보고했다 — 소속을 안 바꿨다"
         logger.info(
-            "다른 허브가 이미 주인인 노드가 재보고했다 — 소속을 안 바꿨다",
+            message,
             extra={
                 "_obs": {
-                    "event": "node_report_hub_mismatch",
+                    "event": event,
                     "log_group": "telemetry",
                     "payload": {"mac_address": node_mac, "reporting_hub_mac": hub_mac},
                 }

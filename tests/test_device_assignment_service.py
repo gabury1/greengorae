@@ -320,6 +320,35 @@ class TestUpsertNodeHubMismatch:
         assert mismatched[0]["payload"] == {"mac_address": NODE_MAC, "reporting_hub_mac": HUB_MAC}
         assert mismatched[0]["log_group"] == "telemetry"
 
+    def test_an_unassigned_node_does_not_get_claimed_by_a_report(
+        self,
+        device_assignment_service: DeviceAssignmentService,
+        fake_repo,
+        fake_device_ledger,
+        caplog,
+    ):
+        """사람이 뗀 노드(`hub_id is None`)는 보고로 소속이 안 채워진다."""
+        _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
+        reporting_hub = make_hub(mac_address=HUB_MAC)
+        fake_repo.hubs[reporting_hub.id] = reporting_hub
+        fake_repo._hub_mac_index[reporting_hub.mac_address] = reporting_hub.id
+        from tests.conftest import make_node
+
+        existing = make_node(hub_id=None, mac_address=NODE_MAC, node_type="SENSOR_NODE")
+        fake_repo.nodes[existing.id] = existing
+
+        with caplog.at_level("INFO"):
+            with pytest.raises(AppException) as exc:
+                device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_HUB_MISMATCH
+        assert fake_repo.nodes[existing.id].hub_id is None  # 여전히 무소속이다
+
+        obs = [getattr(r, "_obs", None) for r in caplog.records]
+        events = [o.get("event") for o in obs if o]
+        assert "node_report_unassigned" in events
+        assert "node_report_hub_mismatch" not in events  # 원인이 다르니 다른 이벤트다
+
     def test_reporting_to_the_same_hub_is_not_a_mismatch(
         self,
         device_assignment_service: DeviceAssignmentService,
