@@ -331,7 +331,7 @@ class PostgresNodeRepository(NodeRepository):
                 move_stmt = (
                     update(nodes)
                     .where(nodes.c.id == result.id)
-                    .values(hub_id=result.hub_id, updated_at=result.updated_at)
+                    .values(hub_id=result.hub_id, updated_at=func.now())
                     .returning(*nodes.c)
                 )
                 moved_row = session.execute(move_stmt).mappings().first()
@@ -395,7 +395,7 @@ class PostgresNodeRepository(NodeRepository):
             session.execute(
                 update(nodes)
                 .where(nodes.c.id == node_id)
-                .values(hub_id=result.hub_id, aircon_id=result.aircon_id, updated_at=result.updated_at)
+                .values(hub_id=result.hub_id, aircon_id=result.aircon_id, updated_at=func.now())
             )
         return NodeUnplacement(node_id=node.id, unpaired_aircon_id=node.aircon_id)
 
