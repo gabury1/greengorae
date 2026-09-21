@@ -8,12 +8,10 @@ from pydantic import BaseModel, ConfigDict
 
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
-from app.core.application.device.hub.whitelist_publish import (
-    HubWhitelistPublishResult,
-    HubWhitelistPublishService,
-)
 from app.core.application.device.node.node_audit import emit_node_placement_audit
 from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
 from app.core.ports.repositories.hub_repository import HubRepository
 
@@ -25,7 +23,7 @@ class UnplaceNodeFromHubResult(BaseModel):
 
     node_id: UUID
     unpaired_aircon_id: Optional[UUID] = None
-    whitelist: HubWhitelistPublishResult
+    whitelist: HubWhitelistPublication
 
 
 class UnplaceNodeFromHubUsecase:
@@ -35,12 +33,12 @@ class UnplaceNodeFromHubUsecase:
         self,
         hub_repository: HubRepository,
         node_placement_service: NodePlacementService,
-        whitelist_publish_service: HubWhitelistPublishService,
+        hub_whitelist_service: HubWhitelistService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.hub_repository = hub_repository
         self.node_placement_service = node_placement_service
-        self.whitelist_publish_service = whitelist_publish_service
+        self.hub_whitelist_service = hub_whitelist_service
         self.clock = clock
 
     async def execute(
@@ -83,7 +81,7 @@ class UnplaceNodeFromHubUsecase:
         # `after_commit=True` — 되돌리기는 이미 커밋됐다(위 2번). 노드가 빠지면 목록이
         # 줄어들 뿐이라 한도 초과가 새로 생길 일은 거의 없지만, 형제 유즈케이스(배치)와
         # 같은 안전장치를 든다.
-        whitelist = await self.whitelist_publish_service.publish(hub=hub, after_commit=True)
+        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
 
         # 4 감사 — 되돌린 뒤여야 "뗐다" 가 거짓이 되지 않는다.
         emit_node_placement_audit(

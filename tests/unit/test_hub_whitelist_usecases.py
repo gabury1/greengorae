@@ -14,7 +14,6 @@ import pytest
 from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.hub.get_hub_whitelist_usecase import GetHubWhitelistUsecase
 from app.core.application.device.hub.sync_hub_whitelist_usecase import SyncHubWhitelistUsecase
-from app.core.application.device.hub.whitelist_publish import HubWhitelistPublishService
 from app.core.application.device.node.place_node_on_hub_usecase import PlaceNodeOnHubUsecase
 from app.core.application.device.node.unplace_node_from_hub_usecase import UnplaceNodeFromHubUsecase
 from app.core.domain.models.auth.values.session import DashboardSession
@@ -71,8 +70,13 @@ def ledger() -> FakeDeviceLedgerRepository:
 
 
 @pytest.fixture()
-def hub_whitelist_service() -> HubWhitelistService:
-    return HubWhitelistService()
+def publisher() -> _FakePublisher:
+    return _FakePublisher()
+
+
+@pytest.fixture()
+def hub_whitelist_service(node_repository, hub_repository, publisher) -> HubWhitelistService:
+    return HubWhitelistService(node_repository, hub_repository, publisher)
 
 
 @pytest.fixture()
@@ -81,36 +85,22 @@ def node_placement_service(node_repository, ledger, hub_whitelist_service) -> No
 
 
 @pytest.fixture()
-def publisher() -> _FakePublisher:
-    return _FakePublisher()
-
-
-@pytest.fixture()
-def publish_service(
-    node_repository, hub_repository, hub_whitelist_service, publisher
-) -> HubWhitelistPublishService:
-    return HubWhitelistPublishService(
-        node_repository, hub_repository, hub_whitelist_service, publisher, clock=lambda: _NOW
-    )
-
-
-@pytest.fixture()
-def place_usecase(hub_repository, hub_whitelist_service, node_placement_service, publish_service):
+def place_usecase(hub_repository, hub_whitelist_service, node_placement_service):
     return PlaceNodeOnHubUsecase(
-        hub_repository, hub_whitelist_service, node_placement_service, publish_service, clock=lambda: _NOW
+        hub_repository, hub_whitelist_service, node_placement_service, clock=lambda: _NOW
     )
 
 
 @pytest.fixture()
-def unplace_usecase(hub_repository, node_placement_service, publish_service):
+def unplace_usecase(hub_repository, node_placement_service, hub_whitelist_service):
     return UnplaceNodeFromHubUsecase(
-        hub_repository, node_placement_service, publish_service, clock=lambda: _NOW
+        hub_repository, node_placement_service, hub_whitelist_service, clock=lambda: _NOW
     )
 
 
 @pytest.fixture()
-def sync_usecase(hub_repository, publish_service):
-    return SyncHubWhitelistUsecase(hub_repository, publish_service)
+def sync_usecase(hub_repository, hub_whitelist_service):
+    return SyncHubWhitelistUsecase(hub_repository, hub_whitelist_service)
 
 
 @pytest.fixture()
@@ -242,7 +232,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_old_hub_publish_failure_is_visible_via_moved_from_whitelist(
-        self, hub_repository, node_repository, ledger, hub_whitelist_service, node_placement_service
+        self, hub_repository, node_repository, ledger, node_placement_service
     ):
         """새 허브 성공 + 옛 허브 실패가 응답에서 안 사라진다."""
         hub_a = _seeded_hub(hub_repository)
@@ -251,12 +241,8 @@ class TestPlaceNodeOnHubUsecase:
         existing = make_node(hub_a.id, mac_address=NODE_MAC)
         node_repository.nodes[existing.id] = existing
         publisher = _SelectiveFailurePublisher(fail_for={hub_a.mac_address})
-        publish_service = HubWhitelistPublishService(
-            node_repository, hub_repository, hub_whitelist_service, publisher, clock=lambda: _NOW
-        )
-        usecase = PlaceNodeOnHubUsecase(
-            hub_repository, hub_whitelist_service, node_placement_service, publish_service, clock=lambda: _NOW
-        )
+        service = HubWhitelistService(node_repository, hub_repository, publisher)
+        usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
 
         result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
 
@@ -266,7 +252,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_new_hub_publish_failure_is_visible_while_old_hub_still_succeeds(
-        self, hub_repository, node_repository, ledger, hub_whitelist_service, node_placement_service
+        self, hub_repository, node_repository, ledger, node_placement_service
     ):
         hub_a = _seeded_hub(hub_repository)
         hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
@@ -274,12 +260,8 @@ class TestPlaceNodeOnHubUsecase:
         existing = make_node(hub_a.id, mac_address=NODE_MAC)
         node_repository.nodes[existing.id] = existing
         publisher = _SelectiveFailurePublisher(fail_for={hub_b.mac_address})
-        publish_service = HubWhitelistPublishService(
-            node_repository, hub_repository, hub_whitelist_service, publisher, clock=lambda: _NOW
-        )
-        usecase = PlaceNodeOnHubUsecase(
-            hub_repository, hub_whitelist_service, node_placement_service, publish_service, clock=lambda: _NOW
-        )
+        service = HubWhitelistService(node_repository, hub_repository, publisher)
+        usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
 
         result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
 
@@ -289,7 +271,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_old_hub_limit_exceeded_after_commit_is_visible_via_moved_from_whitelist(
-        self, hub_repository, node_repository, ledger, hub_whitelist_service, node_placement_service
+        self, hub_repository, node_repository, ledger, node_placement_service
     ):
         """옛 허브 쪽에서 커밋 뒤 처음 드러난 한도 초과도 예외로 안 새고 결과에 보인다.
 
@@ -306,19 +288,9 @@ class TestPlaceNodeOnHubUsecase:
         staying = make_node(hub_a.id, mac_address="11:22:33:44:55:02")
         node_repository.nodes[staying.id] = staying
         capacity_zero_for_hub_a = _CapacityZeroForOneHub(hub_repository, zero_capacity_hub_id=hub_a.id)
-        publish_service = HubWhitelistPublishService(
-            node_repository,
-            capacity_zero_for_hub_a,
-            hub_whitelist_service,
-            _FakePublisher(),
-            clock=lambda: _NOW,
-        )
+        service = HubWhitelistService(node_repository, capacity_zero_for_hub_a, _FakePublisher())
         usecase = PlaceNodeOnHubUsecase(
-            capacity_zero_for_hub_a,
-            hub_whitelist_service,
-            node_placement_service,
-            publish_service,
-            clock=lambda: _NOW,
+            capacity_zero_for_hub_a, service, node_placement_service, clock=lambda: _NOW
         )
 
         result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
@@ -358,18 +330,14 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_publish_failure_does_not_undo_the_placement(
-        self, hub_repository, ledger, node_repository, hub_whitelist_service, node_placement_service
+        self, hub_repository, ledger, node_repository, node_placement_service
     ):
         """발행 실패(브로커 다운)는 200 · published=false 이고 배치는 커밋된 채 남는다."""
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
         failing_publisher = _FakePublisher(fail=True)
-        publish_service = HubWhitelistPublishService(
-            node_repository, hub_repository, hub_whitelist_service, failing_publisher, clock=lambda: _NOW
-        )
-        usecase = PlaceNodeOnHubUsecase(
-            hub_repository, hub_whitelist_service, node_placement_service, publish_service, clock=lambda: _NOW
-        )
+        service = HubWhitelistService(node_repository, hub_repository, failing_publisher)
+        usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
 
         result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
 
@@ -380,7 +348,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_capacity_shrinking_between_commit_and_publish_does_not_fail_the_request(
-        self, hub_repository, ledger, node_repository, hub_whitelist_service, node_placement_service
+        self, hub_repository, ledger, node_repository, node_placement_service
     ):
         """커밋 뒤 한도 재검증 예외가 응답을 실패시키면 안 된다.
 
@@ -393,12 +361,8 @@ class TestPlaceNodeOnHubUsecase:
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
         shrinking_repo = _ShrinkingCapacityHubRepository(hub_repository, first_capacity=None, then_capacity=0)
-        publish_service = HubWhitelistPublishService(
-            node_repository, shrinking_repo, hub_whitelist_service, _FakePublisher(), clock=lambda: _NOW
-        )
-        usecase = PlaceNodeOnHubUsecase(
-            shrinking_repo, hub_whitelist_service, node_placement_service, publish_service, clock=lambda: _NOW
-        )
+        service = HubWhitelistService(node_repository, shrinking_repo, _FakePublisher())
+        usecase = PlaceNodeOnHubUsecase(shrinking_repo, service, node_placement_service, clock=lambda: _NOW)
 
         result = await usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC)
 
@@ -446,7 +410,7 @@ class _CapacityZeroForOneHub:
 class _ShrinkingCapacityHubRepository:
     """`get_whitelist_report` 를 부를 때마다 다른 capacity 를 주는 대역.
 
-    usecase 의 한도 읽기(1회, attach 전)와 `HubWhitelistPublishService.publish` 의 한도
+    usecase 의 한도 읽기(1회, attach 전)와 `HubWhitelistService.publish` 의 한도
     읽기(1회, 커밋 뒤)가 **다른 순간**이라는 것을 재현한다 — 그 사이 다른 트랜잭션이
     허브의 보고된 capacity 를 좁혔다고 가정한다. 그 외 메서드는 전부 실물(fake)에 위임한다.
     """

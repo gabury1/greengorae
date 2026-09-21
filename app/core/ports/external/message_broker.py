@@ -67,6 +67,6 @@ class HubWhitelistPublisher(Protocol):
             `publish_commands` 와 같은 재연결·재시도 계약을 따른다(구현은 그 본체를
             공유한다). 재시도까지 실패하면 하부 클라이언트 예외가 그대로
             전파되고, 그 예외를 삼켜 `published=False` 로 접는 것은 이 포트가 아니라
-            호출부(`HubWhitelistPublishService`)의 몫이다.
+            호출부(`HubWhitelistService`)의 몫이다.
         """
         ...

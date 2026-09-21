@@ -1,13 +1,21 @@
-"""domain · Service — "이 허브에 무엇을 보낼까"를 소유한다."""
+"""domain · Service — "이 허브에 무엇을 보낼까"를 계산해서 보낸다."""
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
 from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeMacView, WhitelistReplaceMessage
+from app.core.ports.external.message_broker import HubWhitelistPublisher
+from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.node_repository import NodeRepository
+
+logger = logging.getLogger(__name__)
 
 # 계약(mqtt-transport.md) — "The app maximum is 12 addresses". 실제 한도는
 # `min(HARD_LIMIT, capacity)`.
@@ -16,7 +24,21 @@ _APPLIED_PHASE = "applied_saved"
 
 
 class HubWhitelistService:
-    """허브에 보낼 화이트리스트를 계산하고, 그 발행 메시지를 조립한다."""
+    """허브에 보낼 화이트리스트를 계산하고, 그 발행 메시지를 조립해 내보낸다.
+
+    시계는 안 쥔다 — `publish` 가 `now` 를 인자로 받는다. 시계 주입은 응용 계층
+    한 곳에만 산다는 규약(`app/common/clock.py`)을 도메인 서비스도 따른다.
+    """
+
+    def __init__(
+        self,
+        node_repository: NodeRepository,
+        hub_repository: HubRepository,
+        publisher: HubWhitelistPublisher,
+    ):
+        self.node_repository = node_repository
+        self.hub_repository = hub_repository
+        self.publisher = publisher
 
     def addresses_of(self, members: tuple[NodeMacView, ...]) -> tuple[str, ...]:
         """이 허브에 보낼 주소 목록 — 폐기 안 된 것만 · canonical 소문자 · 정렬.
@@ -101,3 +123,94 @@ class HubWhitelistService:
             return False
         normalized_applied = tuple(sorted(addr.lower() for addr in report.applied_addresses))
         return report.phase == _APPLIED_PHASE and normalized_applied == addresses
+
+    async def publish(
+        self, *, hub: Hub, now: datetime, after_commit: bool = False
+    ) -> HubWhitelistPublication:
+        """`hub` 에 지금 계산한 목록을 발행한다.
+
+        1. `list_member_macs` 로 그 허브 밑 멤버 전체(폐기 포함, 판정 없음)를 모은다.
+        2. `addresses_of` 로 폐기 제외·canonical 소문자·정렬한 목록을 계산한다.
+        3. `HubRepository.get_whitelist_report` 로 그 허브가 마지막으로 보고한 원문을 읽어
+           `HubWhitelistReport.from_raw` 로 느슨하게 복원하고, `limit_for` 로 한도를 정한다.
+        4. `build_publish` 로 메시지를 조립한다. 원칙적으로 여기서 나는 예외는 삼키지
+           않는다 — `len(addresses) > limit` 이면 `AppException(HUB_NODE_LIMIT_EXCEEDED)`,
+           잘못된 `now` 면 `ValueError` 다. `after_commit=True` 이고 그 예외가 정확히
+           `HUB_NODE_LIMIT_EXCEEDED` 면 예외로 안 올리고 `published=False` 로 접는다.
+           `ValidationError` 등 다른 검증 실패는 `after_commit` 과 무관하게 항상 그대로
+           올라간다.
+        5. `HubWhitelistPublisher.publish_hub_whitelist` 로 내보낸다. 여기서 나는 예외만
+           항상 삼킨다 — `published=False` 로 접어 돌려준다.
+
+        Args:
+            hub: 발행 대상. `mac_address` 가 발행 토픽을, `id` 가 목록 계산의 경계를 정한다.
+            now: 발행 시각. 호출부(응용 계층)의 시계에서 받는다 — `revision`·`request_id`
+                가 이 값의 Unix 초다.
+            after_commit: 호출부가 이미 커밋을 끝낸 뒤 부르는가. `True` 면 이 호출에서
+                처음 드러난 `HUB_NODE_LIMIT_EXCEEDED` 를 예외로 올리지 않는다 — 되돌릴
+                트랜잭션이 이미 없어 "행은 생겼는데 응답은 실패"가 되는 것을 막는다.
+                배치(`PlaceNodeOnHubUsecase`)·해제(`UnplaceNodeFromHubUsecase`)가 `True`
+                를 준다. 수동 동기화(`SyncHubWhitelistUsecase`)는 커밋이 없으므로 기본값
+                `False` 를 그대로 쓴다 — 그 갈래는 지금처럼 409 가 맞다.
+
+        Returns:
+            그 호출의 `revision`·`request_id`(= 발행 시각의 Unix 초, 서로 같다)와 발행
+            성공 여부.
+
+        Raises:
+            AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED): 계산한 목록이 한도를
+                넘으면서 `after_commit=False` 일 때. 발행 시도 자체가 없다
+                (`publisher.publish_hub_whitelist` 미호출).
+            ValueError: 발행 시각의 Unix 초가 계약 범위 밖이면(시계 고장 — 프로그램 결함).
+                `after_commit` 값과 무관하게 항상 올라간다.
+        """
+        members = self.node_repository.list_member_macs(hub.id)
+        addresses = self.addresses_of(members)
+        raw_report, _observed_at = self.hub_repository.get_whitelist_report(hub_id=hub.id)
+        report = HubWhitelistReport.from_raw(raw_report)
+        limit = self.limit_for(report)
+        try:
+            message = self.build_publish(addresses, limit=limit, now=now)
+        except AppException as exc:
+            if not (after_commit and exc.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED):
+                raise
+            # 커밋 뒤라 되돌릴 것이 없다 — 예외 대신 "발행 못 함"으로 접는다. `revision`
+            # 은 `build_publish` 가 채 못 만든 값이라 여기서 같은 시각으로 대신 낸다
+            # (그 함수가 계산했을 값과 같다 — 한도 검사가 revision 계산보다 먼저다).
+            fallback_revision = int(now.timestamp())
+            logger.error(
+                "hub whitelist publish skipped after commit: hub_id=%s hub_mac=%s reason=%s",
+                hub.id,
+                hub.mac_address,
+                exc.error_code.name,
+                extra={
+                    "_obs": {
+                        "event": "hub_whitelist_publish_skipped",
+                        "log_group": "system",
+                        "payload": {
+                            "hub_id": str(hub.id),
+                            "hub_mac": hub.mac_address,
+                            "reason": exc.error_code.name,
+                        },
+                    }
+                },
+            )
+            return HubWhitelistPublication(
+                revision=fallback_revision, request_id=fallback_revision, published=False
+            )
+
+        published = True
+        try:
+            await self.publisher.publish_hub_whitelist(hub_mac=hub.mac_address, message=message)
+        except Exception:
+            published = False
+            logger.exception(
+                "hub whitelist publish failed: hub_id=%s hub_mac=%s revision=%s",
+                hub.id,
+                hub.mac_address,
+                message.revision,
+            )
+
+        return HubWhitelistPublication(
+            revision=message.revision, request_id=message.request_id, published=published
+        )

@@ -9,13 +9,10 @@ from pydantic import BaseModel, ConfigDict
 
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
-from app.core.application.device.hub.whitelist_publish import (
-    HubWhitelistPublishResult,
-    HubWhitelistPublishService,
-)
 from app.core.application.device.node.node_audit import emit_node_placement_audit
 from app.core.application.device.result.node_detail_result import NodeDetailResult
 from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
@@ -31,11 +28,11 @@ class PlaceNodeOnHubResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     node: NodeDetailResult
-    whitelist: HubWhitelistPublishResult
+    whitelist: HubWhitelistPublication
     # 다른 허브에서 옮겨왔을 때만 값이 있다. 새 배치·같은 허브 재배치면 None.
     moved_from_hub_id: Optional[UUID] = None
     # 옛 허브 발행 결과. 이게 실패하면 옛 허브에 노드가 남는다.
-    moved_from_whitelist: Optional[HubWhitelistPublishResult] = None
+    moved_from_whitelist: Optional[HubWhitelistPublication] = None
 
 
 class PlaceNodeOnHubUsecase:
@@ -46,13 +43,11 @@ class PlaceNodeOnHubUsecase:
         hub_repository: HubRepository,
         hub_whitelist_service: HubWhitelistService,
         node_placement_service: NodePlacementService,
-        whitelist_publish_service: HubWhitelistPublishService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.hub_repository = hub_repository
         self.hub_whitelist_service = hub_whitelist_service
         self.node_placement_service = node_placement_service
-        self.whitelist_publish_service = whitelist_publish_service
         self.clock = clock
 
     async def execute(
@@ -87,15 +82,15 @@ class PlaceNodeOnHubUsecase:
         node = outcome.node
 
         # 4 커밋 뒤 항상 발행 — 이미 커밋됐으니 한도 초과는 예외 대신 published=False 로.
-        whitelist = await self.whitelist_publish_service.publish(hub=hub, after_commit=True)
+        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
 
-        moved_from_whitelist: Optional[HubWhitelistPublishResult] = None
+        moved_from_whitelist: Optional[HubWhitelistPublication] = None
         if outcome.moved_from_hub_id is not None:
             # 옛 허브는 매장에서 떨어져 있을 수 있어 매장 조건 없이 찾는다.
             old_hub = self.hub_repository.find(store_id=ANY_STORE, hub_id=outcome.moved_from_hub_id)
             if old_hub is not None:
-                moved_from_whitelist = await self.whitelist_publish_service.publish(
-                    hub=old_hub, after_commit=True
+                moved_from_whitelist = await self.hub_whitelist_service.publish(
+                    hub=old_hub, now=self.clock(), after_commit=True
                 )
             else:
                 now = self.clock()
@@ -109,7 +104,7 @@ class PlaceNodeOnHubUsecase:
                         }
                     },
                 )
-                moved_from_whitelist = HubWhitelistPublishResult(
+                moved_from_whitelist = HubWhitelistPublication(
                     revision=fallback_revision, request_id=fallback_revision, published=False
                 )
 

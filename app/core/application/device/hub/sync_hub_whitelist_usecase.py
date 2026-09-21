@@ -1,16 +1,17 @@
 """application · Usecase — 관리자가 지금 계산한 목록을 허브에 무조건 다시 보낸다."""
 
+from datetime import datetime
+from typing import Callable
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.hub.hub_audit import emit_hub_whitelist_sync_audit
-from app.core.application.device.hub.whitelist_publish import (
-    HubWhitelistPublishResult,
-    HubWhitelistPublishService,
-)
 from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.ports.repositories.hub_repository import HubRepository
 
 
@@ -20,7 +21,7 @@ class SyncHubWhitelistResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     hub_id: UUID
-    whitelist: HubWhitelistPublishResult
+    whitelist: HubWhitelistPublication
 
 
 class SyncHubWhitelistUsecase:
@@ -29,10 +30,12 @@ class SyncHubWhitelistUsecase:
     def __init__(
         self,
         hub_repository: HubRepository,
-        whitelist_publish_service: HubWhitelistPublishService,
+        hub_whitelist_service: HubWhitelistService,
+        clock: Callable[[], datetime] = utc_now,
     ):
         self.hub_repository = hub_repository
-        self.whitelist_publish_service = whitelist_publish_service
+        self.hub_whitelist_service = hub_whitelist_service
+        self.clock = clock
 
     async def execute(
         self, *, admin: DashboardSession, store_id: UUID, hub_id: UUID
@@ -55,7 +58,7 @@ class SyncHubWhitelistUsecase:
         Raises:
             AppException: 허브가 없거나 남의 매장 것이면 HUB_NOT_FOUND(404). 계산한
                 목록이 한도를 넘으면 HUB_NODE_LIMIT_EXCEEDED(409, 발행 검증 실패 —
-                `HubWhitelistPublishService.publish` 가 삼키지 않는다).
+                `HubWhitelistService.publish` 가 삼키지 않는다).
         """
         # 1 매장 경계.
         hub = self.hub_repository.find(store_id=store_id, hub_id=hub_id)
@@ -63,7 +66,7 @@ class SyncHubWhitelistUsecase:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
         # 2 무조건 발행 — 목록이 그대로여도 보낸다.
-        whitelist = await self.whitelist_publish_service.publish(hub=hub)
+        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock())
 
         # 3 감사 — 발행 실패(브로커 다운)여도 "눌렀다"는 남긴다.
         emit_hub_whitelist_sync_audit(

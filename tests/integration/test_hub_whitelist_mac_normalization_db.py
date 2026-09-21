@@ -97,7 +97,7 @@ def _service(engine) -> NodePlacementService:
     session_factory = sessionmaker(engine)
     node_repo = PostgresNodeRepository(session_factory)
     device_repo = PostgresDeviceRepository(session_factory)
-    return NodePlacementService(node_repo, RegistryGate(device_repo), HubWhitelistService())
+    return NodePlacementService(node_repo, RegistryGate(device_repo), HubWhitelistService(None, None, None))
 
 
 def _register_node_device(engine, mac: str) -> None:

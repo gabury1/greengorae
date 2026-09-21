@@ -217,7 +217,6 @@ from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.registry_gate import RegistryGate
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
-from app.core.application.device.hub.whitelist_publish import HubWhitelistPublishService
 from app.core.domain.services.auth.session_gate_service import SessionGateService
 from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.domain.services import (
@@ -473,15 +472,12 @@ def build_app_container(settings: Settings) -> AppContainer:
     device_assignment = DeviceAssignmentService(hub_repo, node_repo, registry_gate)
     # 허브 화이트리스트(사람이 노드를 허브에 배치하는 창구). 위 `registry_gate` 를
     # `device_assignment`(기기가 스스로 보고할 때)와 함께 나눠 쓴다 — 대장 판정이
-    # 창구마다 갈리지 않게 하려는 그 게이트 자신의 존재 이유다.
-    hub_whitelist_service = HubWhitelistService()
-    node_placement_service = NodePlacementService(node_repo, registry_gate, hub_whitelist_service)
-    # 발행자는 기존 `publisher` 인스턴스를 그대로 `HubWhitelistPublisher` 로도 넘긴다 —
+    # 창구마다 갈리지 않게 하려는 그 게이트 자신의 존재 이유다. 발행자는 기존
+    # `publisher` 인스턴스를 그대로 `HubWhitelistPublisher` 로도 넘긴다 —
     # `MqttPublisher` 가 두 Protocol(`CommandPublisher`·`HubWhitelistPublisher`)을 함께
     # 구현하므로 새 연결을 열지 않는다.
-    hub_whitelist_publish_service = HubWhitelistPublishService(
-        node_repo, hub_repo, hub_whitelist_service, publisher
-    )
+    hub_whitelist_service = HubWhitelistService(node_repo, hub_repo, publisher)
+    node_placement_service = NodePlacementService(node_repo, registry_gate, hub_whitelist_service)
     # 대장 등록 서비스. 이름이 배치 서비스에서 넘어온 자리다(설계 결정 D5) —
     # `register`(대장) / `assign`(배치) 를 가르면서 위 줄이 전 이름을 내줬다.
     device_registration = DeviceRegistrationService(device_repo)
@@ -891,12 +887,12 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_unassigned_nodes_usecase=ListUnassignedNodesUsecase(node_service),
         list_unassigned_hubs_usecase=ListUnassignedHubsUsecase(hub_service),
         place_node_on_hub_usecase=PlaceNodeOnHubUsecase(
-            hub_repo, hub_whitelist_service, node_placement_service, hub_whitelist_publish_service
+            hub_repo, hub_whitelist_service, node_placement_service
         ),
         unplace_node_from_hub_usecase=UnplaceNodeFromHubUsecase(
-            hub_repo, node_placement_service, hub_whitelist_publish_service
+            hub_repo, node_placement_service, hub_whitelist_service
         ),
-        sync_hub_whitelist_usecase=SyncHubWhitelistUsecase(hub_repo, hub_whitelist_publish_service),
+        sync_hub_whitelist_usecase=SyncHubWhitelistUsecase(hub_repo, hub_whitelist_service),
         get_hub_whitelist_usecase=GetHubWhitelistUsecase(hub_repo, node_repo, hub_whitelist_service),
         set_protocol_usecase=SetProtocolUsecase(
             command_service,

@@ -1,4 +1,4 @@
-"""`HubWhitelistPublishService` 단위 테스트.
+"""`HubWhitelistService.publish` 단위 테스트.
 
 목록 계산 → 한도 → 메시지 조립 → 발행. 발행 실패(브로커)는 삼키고 `published=False`,
 메시지 조립 실패(`HUB_NODE_LIMIT_EXCEEDED`)는 삼키지 않는다.
@@ -9,10 +9,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.application.device.hub.whitelist_publish import (
-    HubWhitelistPublishResult,
-    HubWhitelistPublishService,
-)
+from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
 from tests.conftest import FakeDeviceRepository, FakeHubRepository, FakeNodeRepository, make_hub, make_node
@@ -49,10 +46,8 @@ def hub_repository(state) -> FakeHubRepository:
     return FakeHubRepository(state)
 
 
-def _service(node_repository, hub_repository, publisher, *, now=_NOW) -> HubWhitelistPublishService:
-    return HubWhitelistPublishService(
-        node_repository, hub_repository, HubWhitelistService(), publisher, clock=lambda: now
-    )
+def _service(node_repository, hub_repository, publisher) -> HubWhitelistService:
+    return HubWhitelistService(node_repository, hub_repository, publisher)
 
 
 class TestPublishHappyPath:
@@ -65,7 +60,7 @@ class TestPublishHappyPath:
         publisher = _FakePublisher()
         service = _service(node_repository, hub_repository, publisher)
 
-        result = await service.publish(hub=hub)
+        result = await service.publish(hub=hub, now=_NOW)
 
         assert result.published is True
         assert result.revision == result.request_id == int(_NOW.timestamp())
@@ -87,7 +82,7 @@ class TestPublishHappyPath:
         publisher = _FakePublisher()
         service = _service(node_repository, hub_repository, publisher)
 
-        await service.publish(hub=hub)
+        await service.publish(hub=hub, now=_NOW)
 
         _, sent_message = publisher.published[0]
         assert sent_message.addresses == ("11:22:33:44:55:01".lower(),)
@@ -101,7 +96,7 @@ class TestPublishHappyPath:
         publisher = _FakePublisher()
         service = _service(node_repository, hub_repository, publisher)
 
-        result = await service.publish(hub=hub)
+        result = await service.publish(hub=hub, now=_NOW)
 
         assert result.published is True
         _, sent_message = publisher.published[0]
@@ -120,7 +115,7 @@ class TestCapacityFromTheLastReport:
         publisher = _FakePublisher()
         service = _service(node_repository, hub_repository, publisher)
 
-        result = await service.publish(hub=hub)
+        result = await service.publish(hub=hub, now=_NOW)
 
         assert result.published is True
         assert len(publisher.published[0][1].addresses) == 12
@@ -140,7 +135,7 @@ class TestCapacityFromTheLastReport:
         service = _service(node_repository, hub_repository, publisher)
 
         with pytest.raises(AppException) as exc:
-            await service.publish(hub=hub)
+            await service.publish(hub=hub, now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
         assert publisher.published == [], "조립 실패는 발행 시도 자체를 안 한다"
@@ -163,9 +158,9 @@ class TestAfterCommitSwallowsOnlyTheLimitExceededException:
         publisher = _FakePublisher()
         service = _service(node_repository, hub_repository, publisher)
 
-        result = await service.publish(hub=hub, after_commit=True)
+        result = await service.publish(hub=hub, now=_NOW, after_commit=True)
 
-        assert isinstance(result, HubWhitelistPublishResult)
+        assert isinstance(result, HubWhitelistPublication)
         assert result.published is False
         assert result.revision == result.request_id == int(_NOW.timestamp())
         assert publisher.published == [], "조립 실패는 발행 시도 자체를 안 한다(after_commit 이어도 같다)"
@@ -182,17 +177,12 @@ class TestAfterCommitSwallowsOnlyTheLimitExceededException:
         hub = make_hub(mac_address=HUB_MAC)
         state.hubs[hub.id] = hub
         publisher = _FakePublisher()
-        # 시계를 계약 범위 밖(0)으로 고장낸다 — build_publish 가 ValueError 를 던진다.
-        broken_clock_service = HubWhitelistPublishService(
-            node_repository,
-            hub_repository,
-            HubWhitelistService(),
-            publisher,
-            clock=lambda: datetime.fromtimestamp(0, tz=timezone.utc),
-        )
+        service = _service(node_repository, hub_repository, publisher)
+        # 시계 자체를 계약 범위 밖(0)으로 고장낸다 — build_publish 가 ValueError 를 던진다.
+        broken_now = datetime.fromtimestamp(0, tz=timezone.utc)
 
         with pytest.raises(ValueError):
-            await broken_clock_service.publish(hub=hub, after_commit=True)
+            await service.publish(hub=hub, now=broken_now, after_commit=True)
 
     @pytest.mark.asyncio
     async def test_after_commit_false_still_raises_the_limit_exceeded(
@@ -208,7 +198,7 @@ class TestAfterCommitSwallowsOnlyTheLimitExceededException:
         service = _service(node_repository, hub_repository, publisher)
 
         with pytest.raises(AppException) as exc:
-            await service.publish(hub=hub)  # after_commit 기본값 False
+            await service.publish(hub=hub, now=_NOW)  # after_commit 기본값 False
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
@@ -221,9 +211,9 @@ class TestBrokerFailureIsSwallowedButValidationIsNot:
         publisher = _FakePublisher(fail=True)
         service = _service(node_repository, hub_repository, publisher)
 
-        result = await service.publish(hub=hub)
+        result = await service.publish(hub=hub, now=_NOW)
 
-        assert isinstance(result, HubWhitelistPublishResult)
+        assert isinstance(result, HubWhitelistPublication)
         assert result.published is False
         assert result.revision == result.request_id == int(_NOW.timestamp())
 
@@ -241,6 +231,6 @@ class TestBrokerFailureIsSwallowedButValidationIsNot:
         service = _service(node_repository, hub_repository, publisher)
 
         with pytest.raises(AppException) as exc:
-            await service.publish(hub=hub)
+            await service.publish(hub=hub, now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED

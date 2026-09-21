@@ -1,6 +1,7 @@
 """`HubWhitelistService` 단위 테스트 — 목록 계산·한도·발행 메시지·in_sync 판정.
 
-전부 순수 함수다(저장소를 안 쥔다) — 픽스처가 필요 없다.
+여기서 재는 메서드는 전부 순수 함수다 — 저장소·발행자를 안 쥔다. 생성자가 그것들을
+받긴 하지만(`publish` 전용), 이 테스트들은 그 메서드를 안 부르므로 `None` 으로 채운다.
 """
 
 from datetime import datetime, timezone
@@ -17,7 +18,7 @@ _NOW = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
 
 @pytest.fixture()
 def service() -> HubWhitelistService:
-    return HubWhitelistService()
+    return HubWhitelistService(None, None, None)
 
 
 class TestAddressesOf:

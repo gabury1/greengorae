@@ -46,7 +46,7 @@ def ledger() -> FakeDeviceLedgerRepository:
 
 @pytest.fixture()
 def service(node_repository, ledger) -> NodePlacementService:
-    return NodePlacementService(node_repository, RegistryGate(ledger), HubWhitelistService())
+    return NodePlacementService(node_repository, RegistryGate(ledger), HubWhitelistService(None, None, None))
 
 
 def _register_node(ledger, mac: str = NODE_MAC, device_type: str = "SENSOR_NODE", **overrides):

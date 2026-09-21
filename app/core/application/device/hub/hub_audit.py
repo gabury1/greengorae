@@ -63,7 +63,7 @@ def emit_hub_whitelist_sync_audit(
     Args:
         admin: 동기화를 누른 관리자. `member_id` 가 이 감사의 존재 이유다.
         store_id, hub_id, hub_mac: 대상.
-        revision, published: 그 발행의 결과(`HubWhitelistPublishResult`) — 발행이
+        revision, published: 그 발행의 결과(`HubWhitelistPublication`) — 발행이
             실패해도(브로커 다운) 감사는 "눌렀다"는 사실 자체를 남긴다.
     """
     logger.info(

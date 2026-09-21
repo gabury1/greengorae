@@ -258,7 +258,7 @@ class HubRepository(Protocol):
 
         `Hub` 엔티티가 이 값을 필드로 안 가지므로(정본이 아니라 관측) `find`/`find_by`
         로는 이 값을 못 읽는다 — 쓰기 전용 원자(`record_whitelist_report`)의 읽기 짝이다.
-        `HubWhitelistPublishService`(발행 전 capacity 확인)와 `GetHubWhitelistUsecase`
+        `HubWhitelistService.publish`(발행 전 capacity 확인)와 `GetHubWhitelistUsecase`
         (조회 응답의 `reported`)가 이 슬롯을 쓴다.
 
         **판정하지 않는다** — `record_whitelist_report` 와 같은 원칙이다. 원문(dict)을

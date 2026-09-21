@@ -115,7 +115,7 @@ from app.core.domain.models.store.values.schedule import (
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
-from app.core.application.device.hub.whitelist_publish import HubWhitelistPublishResult
+from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.application.device.node.place_node_on_hub_usecase import PlaceNodeOnHubResult
 from app.core.application.device.node.unplace_node_from_hub_usecase import UnplaceNodeFromHubResult
 from app.core.application.device.hub.sync_hub_whitelist_usecase import SyncHubWhitelistResult
@@ -1198,7 +1198,7 @@ def test_wire_dashboard_place_node_on_hub(wire_app, client):
         get_place_node_on_hub_usecase,
         PlaceNodeOnHubResult(
             node=NodeDetailResult.of(SENSOR_NODE),
-            whitelist=HubWhitelistPublishResult(revision=1758434561, request_id=1758434561, published=True),
+            whitelist=HubWhitelistPublication(revision=1758434561, request_id=1758434561, published=True),
         ),
     )
 
@@ -1222,9 +1222,9 @@ def test_wire_dashboard_place_node_on_hub_moved(wire_app, client):
         get_place_node_on_hub_usecase,
         PlaceNodeOnHubResult(
             node=NodeDetailResult.of(SENSOR_NODE),
-            whitelist=HubWhitelistPublishResult(revision=1758434561, request_id=1758434561, published=True),
+            whitelist=HubWhitelistPublication(revision=1758434561, request_id=1758434561, published=True),
             moved_from_hub_id=OLD_HUB_UUID,
-            moved_from_whitelist=HubWhitelistPublishResult(
+            moved_from_whitelist=HubWhitelistPublication(
                 revision=1758434561, request_id=1758434561, published=True
             ),
         ),
@@ -1245,7 +1245,7 @@ def test_wire_dashboard_unplace_node_from_hub(wire_app, client):
         UnplaceNodeFromHubResult(
             node_id=SENSOR_NODE_UUID,
             unpaired_aircon_id=AIRCON_UUID,
-            whitelist=HubWhitelistPublishResult(revision=1758434599, request_id=1758434599, published=True),
+            whitelist=HubWhitelistPublication(revision=1758434599, request_id=1758434599, published=True),
         ),
     )
 
@@ -1260,7 +1260,7 @@ def test_wire_dashboard_sync_hub_whitelist(wire_app, client):
         get_sync_hub_whitelist_usecase,
         SyncHubWhitelistResult(
             hub_id=HUB_UUID,
-            whitelist=HubWhitelistPublishResult(revision=1758434561, request_id=1758434561, published=True),
+            whitelist=HubWhitelistPublication(revision=1758434561, request_id=1758434561, published=True),
         ),
     )
 
