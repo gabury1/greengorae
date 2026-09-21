@@ -220,7 +220,9 @@ class PostgresDeviceRepository(DeviceRepository):
             #     라 attach 와 정확히 AB-BA 였다 — 실 DB 로 재현된 교착(attach 쪽이
             #     DeadlockDetected → 500)이 그 증거다.
             locked = session.execute(
-                select(devices.c.mac_address).where(devices.c.mac_address == mac_address.value).with_for_update()
+                select(devices.c.mac_address)
+                .where(devices.c.mac_address == mac_address.value)
+                .with_for_update()
             ).scalar_one_or_none()
             if locked is None:
                 raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)

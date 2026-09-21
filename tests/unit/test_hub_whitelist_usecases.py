@@ -157,7 +157,9 @@ class TestPlaceNodeOnHubUsecase:
                 return _NOW + timedelta(seconds=self.calls)
 
         clock = _IncrementingClock()
-        usecase = PlaceNodeOnHubUsecase(hub_repository, hub_whitelist_service, node_placement_service, clock=clock)
+        usecase = PlaceNodeOnHubUsecase(
+            hub_repository, hub_whitelist_service, node_placement_service, clock=clock
+        )
 
         result = await usecase.execute(
             actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC

@@ -900,9 +900,7 @@ class TestAttachVsAnnounceSameMacRace:
         assert attach_result["error"].error_code is DeviceErrorCode.NODE_PLACEMENT_CONFLICT
 
         with engine.connect() as conn:
-            rows = conn.execute(
-                text("select hub_id from nodes where mac_address = :mac"), {"mac": mac}
-            ).all()
+            rows = conn.execute(text("select hub_id from nodes where mac_address = :mac"), {"mac": mac}).all()
         assert len(rows) == 1, "같은 MAC 으로 행이 두 개 생기면 안 된다"
         assert rows[0].hub_id == HUB_A_ID  # announce 가 심은 행 그대로
 

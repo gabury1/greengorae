@@ -535,9 +535,7 @@ class TestDeleteVsAttachRace:
         def _attach():
             try:
                 repo = PostgresNodeRepository(sessionmaker(engine))
-                node = repo.attach(
-                    store_id=STORE_ID, hub_id=HUB_ID, mac_address=mac, decide=_decide_and_hold
-                )
+                node = repo.attach(store_id=STORE_ID, hub_id=HUB_ID, mac_address=mac, decide=_decide_and_hold)
                 attach_result["node"] = node
             except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
                 attach_result["error"] = exc
