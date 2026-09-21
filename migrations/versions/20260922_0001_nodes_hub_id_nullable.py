@@ -14,6 +14,13 @@ FK(`fk_nodes_hub_id_hubs`)는 NULL 을 그대로 허용하므로 손대지 않�
 
 되돌릴 때 NULL 행이 있으면 `ALTER COLUMN ... SET NOT NULL` 이 그 자체로 실패한다
 (Postgres 표준 동작) — 행을 지우거나 값을 지어내 조용히 통과시키지 않는다.
+
+**`hub_id` 가 비면 `aircon_id` 도 비어야 한다.** 에어컨 페어링은 허브를 거쳐 명령이
+나가는 관계라, 배치가 없는 노드가 페어링만 남아 있으면 그 페어링은 어디로도 명령을
+못 내는 죽은 상태다. CHECK `ck_nodes_aircon_requires_hub`
+(`aircon_id IS NULL OR hub_id IS NOT NULL`)로 그 조합을 막는다. 되돌리기
+(`NodeRepository.detach`)가 `hub_id`·`aircon_id` 를 한 UPDATE 로 함께 비우므로 정상
+경로는 이 제약에 안 걸린다.
 """
 
 from typing import Sequence, Union
@@ -27,10 +34,14 @@ down_revision: Union[str, None] = "20260921_0003"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+_CHECK_AIRCON_REQUIRES_HUB = "ck_nodes_aircon_requires_hub"
+
 
 def upgrade() -> None:
     op.alter_column("nodes", "hub_id", existing_type=sa.Uuid(), nullable=True)
+    op.create_check_constraint(_CHECK_AIRCON_REQUIRES_HUB, "nodes", "aircon_id IS NULL OR hub_id IS NOT NULL")
 
 
 def downgrade() -> None:
+    op.drop_constraint(_CHECK_AIRCON_REQUIRES_HUB, "nodes", type_="check")
     op.alter_column("nodes", "hub_id", existing_type=sa.Uuid(), nullable=False)

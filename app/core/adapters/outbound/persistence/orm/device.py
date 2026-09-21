@@ -170,6 +170,9 @@ class NodeRow(Base):
         ),
         CheckConstraint("node_type IN ('SENSOR_NODE', 'IR_NODE')", name="ck_nodes_node_type"),
         CheckConstraint("status IN ('ONLINE', 'OFFLINE', 'PROVISIONING')", name="ck_nodes_status"),
+        # 배치가 없는(hub_id IS NULL) 노드는 페어링도 없어야 한다 — 명령이 허브를
+        # 거쳐 나가므로, 배치 없는 페어링은 어디로도 못 가는 죽은 상태다(20260922_0001).
+        CheckConstraint("aircon_id IS NULL OR hub_id IS NOT NULL", name="ck_nodes_aircon_requires_hub"),
         # 종류 일치를 DB 가 강제한다(20260813_0001) — `nodes.node_type` 은 `devices.device_type`
         # 의 **사본**이고 이 복합 FK 가 사본임을 보장한다("devices 엔 IR 인데 nodes 엔 SENSOR"
         # 가 불가능해진다). 이름은 손으로 적는다 — 규약 템플릿은 첫 컬럼만 보므로 위

@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
@@ -1230,3 +1230,41 @@ class TestADetachedNodeIsSafeEverywhereItAppears:
 
         assert view is not None
         assert all(n.id != node_id for n in view.nodes)  # 무소속이라 그 허브 목록엔 없다
+
+
+class TestAirconRequiresHubCheckConstraint:
+    """CHECK `ck_nodes_aircon_requires_hub` — 무소속(hub_id NULL) 노드는 페어링도 못 가진다."""
+
+    def test_inserting_an_unassigned_node_with_a_pairing_is_rejected(self, engine):
+        mac = _node_mac(72)
+        _register_node_device(engine, mac)
+        aircon_id = _insert_aircon(engine, store_id=STORE_ID)
+
+        with pytest.raises(IntegrityError, match="ck_nodes_aircon_requires_hub"):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        """
+                        insert into nodes
+                            (id, hub_id, aircon_id, mac_address, node_type, firmware_version, status)
+                        values (:id, NULL, :aircon_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                        """
+                    ),
+                    {"id": str(uuid4()), "aircon_id": str(aircon_id), "mac": mac},
+                )
+
+    def test_detaching_a_paired_node_stays_within_the_constraint(self, engine):
+        """정상 경로(`detach`)는 hub_id·aircon_id 를 한 UPDATE 로 함께 비워 안 걸린다."""
+        mac = _node_mac(73)
+        _register_node_device(engine, mac)
+        aircon_id = _insert_aircon(engine, store_id=STORE_ID)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None, aircon_id=aircon_id)
+        repo = _repo(engine)
+
+        result = repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
+
+        assert result.unpaired_aircon_id == aircon_id
+        node = repo.find_by(mac_address=mac)
+        assert node is not None
+        assert node.hub_id is None
+        assert node.aircon_id is None
