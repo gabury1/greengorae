@@ -574,6 +574,12 @@ class FakeDeviceLedgerRepository(DeviceRepository):
 
     def __init__(self):
         self.devices: dict[str, Device] = {}
+        # 삭제 규칙(`PostgresDeviceRepository.delete`)을 흉내 내기 위한 최소 상태다 —
+        # 실물은 nodes·sensor_readings·device_commands 세 테이블을 보지만, 이 대역은
+        # 그 판정에 필요한 축 둘만 든다: 그 MAC 이 노드로서 어느 허브에 배치돼 있는가
+        # (`None` 이면 뗀 노드 = 창고), 그리고 이력을 남겼는가.
+        self.node_hub_by_mac: dict[str, Optional[UUID]] = {}
+        self.node_history_macs: set[str] = set()
 
     # -- C --
 
@@ -613,8 +619,19 @@ class FakeDeviceLedgerRepository(DeviceRepository):
     # -- D --
 
     def delete(self, *, mac_address: MacAddress) -> None:
-        if self.devices.pop(mac_address.value, None) is None:
+        """실물의 삭제 규칙을 흉내 낸다 — 뗀 노드(이력 없음)는 함께 지우고, 이력이
+        있으면 거절하고, 배치(hub_id 가 참) 중이면 `DEVICE_DEPLOYED` 로 거절한다.
+        """
+        mac = mac_address.value
+        if mac not in self.devices:
             raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
+        if mac in self.node_hub_by_mac:
+            if self.node_hub_by_mac[mac] is not None:
+                raise AppException(DeviceErrorCode.DEVICE_DEPLOYED)
+            if mac in self.node_history_macs:
+                raise AppException(DeviceErrorCode.DEVICE_HAS_HISTORY)
+            del self.node_hub_by_mac[mac]
+        del self.devices[mac]
 
 
 # ---------------------------------------------------------------------------

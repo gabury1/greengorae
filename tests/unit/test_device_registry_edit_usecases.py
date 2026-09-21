@@ -75,11 +75,19 @@ class FakeDeviceRepository:
     대역이 그 사실을 남겨야 한다 — `touched` 가 비어 있다는 것이 곧 "아무것도 안 건드렸다".
     """
 
-    def __init__(self, existing: Optional[Device] = None, by_serial: Optional[Device] = None):
+    def __init__(
+        self,
+        existing: Optional[Device] = None,
+        by_serial: Optional[Device] = None,
+        delete_raises: Optional[AppException] = None,
+    ):
         self.existing = existing
         self.by_serial = by_serial
         self.touched: list[str] = []
         self.deleted: list[str] = []
+        # 저장소 자신의 락 재확인이 낸 거절을 흉내 낸다(예: 뗀 노드에 이력이 있으면
+        # DEVICE_HAS_HISTORY) — 배치 게이트(FakeDeviceQueries)와는 다른 층의 거절이다.
+        self.delete_raises = delete_raises
 
     def find(self, *, mac_address: MacAddress, for_update: bool = False) -> Optional[Device]:
         self.touched.append("find")
@@ -100,6 +108,8 @@ class FakeDeviceRepository:
 
     def delete(self, *, mac_address: MacAddress) -> None:
         self.touched.append("delete")
+        if self.delete_raises is not None:
+            raise self.delete_raises
         self.deleted.append(mac_address.value)
 
 
@@ -514,3 +524,22 @@ def test_삭제_응답은_지운_물건의_값을_안_싣는다():
     assert response.status_code == 200, response.text[:300]
     assert response.json()["data"] is None
     assert repository.deleted == [MAC]
+
+
+def test_뗀_노드에_이력이_남아_있으면_삭제가_409_device_has_history_다():
+    """저장소 자신의 재확인(락 안에서 처음 드러난 이력)이 낸 409 도 그대로 나간다.
+
+    배치 게이트(`ensure_not_deployed`)와는 다른 층의 거절이다 — 배치는 없지만
+    (뗀 노드) 이력이 남아 있는 경우로, `PostgresDeviceRepository.delete` 가
+    devices 락 뒤 재확인에서 처음 판정하는 자리다.
+    """
+    repository = FakeDeviceRepository(
+        existing=_device(), delete_raises=AppException(DeviceErrorCode.DEVICE_HAS_HISTORY)
+    )
+    client = _client(delete_device_usecase=DeleteDeviceUsecase(repository, FakeDeviceQueries()))
+
+    response = client.delete(f"/api/v1/dashboard/devices/{MAC}")
+
+    assert response.status_code == 409, response.text[:300]
+    assert response.json()["code"] == "DEVICE_HAS_HISTORY"
+    assert repository.deleted == []
