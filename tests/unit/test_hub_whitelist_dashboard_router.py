@@ -99,7 +99,6 @@ def test_place_node_on_hub_error_mapping(error_code, expected_status):
 _UNPLACE_ERROR_CASES = [
     (DeviceErrorCode.HUB_NOT_FOUND, 404),
     (DeviceErrorCode.NODE_NOT_CONNECTED, 404),
-    (DeviceErrorCode.NODE_ALREADY_REPORTED, 409),
 ]
 
 

@@ -26,6 +26,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
     PostgresNodeRepository,
 )
@@ -132,31 +133,39 @@ def _cleanup(engine) -> None:
             text("delete from work_orders where store_id in (:store_id, :other_store_id)"),
             {"store_id": str(STORE_ID), "other_store_id": str(OTHER_STORE_ID)},
         )
+        # mac_address 접두사로 찾는다(hub_id 로 찾으면 안 된다) — detach 뒤엔
+        # hub_id 가 NULL 이라 그 술어로는 안 걸린다.
         conn.execute(
             text(
-                """
-                delete from sensor_readings
-                where node_id in (select id from nodes where hub_id in (:a, :b, :c, :d))
-                """
+                "delete from sensor_readings where node_id in "
+                "(select id from nodes where mac_address like :prefix)"
             ),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
+            {"prefix": f"{_MAC_PREFIX}%"},
         )
         conn.execute(
             text(
-                """
-                delete from device_commands
-                where node_id in (select id from nodes where hub_id in (:a, :b, :c, :d))
-                """
+                "delete from device_commands where node_id in "
+                "(select id from nodes where mac_address like :prefix)"
             ),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
+            {"prefix": f"{_MAC_PREFIX}%"},
         )
         conn.execute(
-            text("delete from nodes where hub_id in (:a, :b, :c, :d)"),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
+            text("delete from nodes where mac_address like :prefix or hub_id in (:a, :b, :c, :d)"),
+            {
+                "prefix": f"{_MAC_PREFIX}%",
+                "a": str(HUB_A_ID),
+                "b": str(HUB_B_ID),
+                "c": str(HUB_C_ID),
+                "d": str(HUB_D_ID),
+            },
         )
         conn.execute(
             text("delete from hubs where id in (:a, :b, :c, :d)"),
             {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
+        )
+        conn.execute(
+            text("delete from aircons where store_id in (:store_id, :other_store_id)"),
+            {"store_id": str(STORE_ID), "other_store_id": str(OTHER_STORE_ID)},
         )
         conn.execute(
             text("delete from devices where mac_address like :prefix"), {"prefix": f"{_MAC_PREFIX}%"}
@@ -179,19 +188,45 @@ def _repo(engine) -> PostgresNodeRepository:
     return PostgresNodeRepository(sessionmaker(engine))
 
 
-def _insert_node(engine, *, hub_id: UUID, mac: str, last_seen_at=None) -> UUID:
+def _insert_node(engine, *, hub_id: UUID, mac: str, last_seen_at=None, aircon_id: UUID | None = None) -> UUID:
     node_id = uuid4()
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
-                insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status, last_seen_at)
-                values (:id, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE', :last_seen_at)
+                insert into nodes
+                    (id, hub_id, aircon_id, mac_address, node_type, firmware_version, status, last_seen_at)
+                values (:id, :hub_id, :aircon_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE', :last_seen_at)
                 """
             ),
-            {"id": str(node_id), "hub_id": str(hub_id), "mac": mac, "last_seen_at": last_seen_at},
+            {
+                "id": str(node_id),
+                "hub_id": str(hub_id),
+                "aircon_id": str(aircon_id) if aircon_id is not None else None,
+                "mac": mac,
+                "last_seen_at": last_seen_at,
+            },
         )
     return node_id
+
+
+def _insert_aircon(engine, *, store_id: UUID) -> UUID:
+    aircon_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into aircons (id, store_id, name, brand, protocol, rated_kw, status)
+                values (:id, :store_id, '에어컨', 'SAMSUNG', 'IR', 2.5, 'ACTIVE')
+                """
+            ),
+            {"id": str(aircon_id), "store_id": str(store_id)},
+        )
+    return aircon_id
+
+
+def _decide_detach(node: Node) -> Node:
+    return node.unplace(now=datetime.now(timezone.utc))
 
 
 def _place_or_return_existing(facts: NodeAttachFacts, *, hub_id: UUID, mac: str) -> Node:
@@ -665,147 +700,102 @@ class TestAttachConcurrency:
         assert "error" in attach_result, f"낡은 엿봄이 조용히 성공해 버렸다: {attach_result}"
         assert attach_result["error"].error_code is DeviceErrorCode.NODE_PLACEMENT_CONFLICT
         with engine.connect() as conn:
-            row = conn.execute(
-                text("select hub_id from nodes where mac_address = :mac"), {"mac": mac}
-            ).one()
+            row = conn.execute(text("select hub_id from nodes where mac_address = :mac"), {"mac": mac}).one()
         assert row.hub_id == HUB_D_ID, "물러난 attach 가 실제 소속을 흔들면 안 된다"
 
 
-class TestDeleteIfUnreported:
-    def test_deletes_a_never_reported_node(self, engine):
+class TestDetach:
+    def test_a_never_reported_node_is_detached_not_deleted(self, engine):
         mac = _node_mac(30)
         _register_node_device(engine, mac)
         node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
 
-        assert result is not None
         assert result.node_id == node_id
+        assert result.unpaired_aircon_id is None
         with engine.connect() as conn:
-            remaining = conn.execute(
-                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
-            ).scalar_one()
-        assert remaining == 0
+            row = conn.execute(
+                text("select hub_id, aircon_id from nodes where id = :id"), {"id": str(node_id)}
+            ).one()
+        assert row.hub_id is None
+        assert row.aircon_id is None
 
-    def test_refuses_a_node_that_has_a_last_seen_at(self, engine):
+    def test_a_reported_node_is_also_detached_and_history_survives(self, engine):
         mac = _node_mac(31)
         _register_node_device(engine, mac)
         node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=datetime.now(timezone.utc))
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into sensor_readings (id, measured_at, node_id, temperature) "
+                    "values (:id, now(), :node_id, 24.0)"
+                ),
+                {"id": str(uuid4()), "node_id": str(node_id)},
+            )
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
 
-        assert result is None
+        assert result.node_id == node_id
         with engine.connect() as conn:
-            remaining = conn.execute(
-                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            row = conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)}).one()
+            reading_count = conn.execute(
+                text("select count(*) from sensor_readings where node_id = :id"), {"id": str(node_id)}
             ).scalar_one()
-        assert remaining == 1
+        assert row.hub_id is None
+        assert reading_count == 1  # 리딩은 안 사라진다
 
-    def test_refuses_a_node_with_sensor_reading_history(self, engine):
+    def test_unpairs_the_aircon_and_reports_it(self, engine):
         mac = _node_mac(32)
         _register_node_device(engine, mac)
-        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    """
-                    insert into sensor_readings (id, measured_at, node_id, temperature)
-                    values (:id, now(), :node_id, 24.0)
-                    """
-                ),
-                {"id": str(uuid4()), "node_id": str(node_id)},
-            )
+        aircon_id = _insert_aircon(engine, store_id=STORE_ID)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None, aircon_id=aircon_id)
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
 
-        assert result is None
-
-    def test_refuses_a_node_with_device_command_history(self, engine):
-        mac = _node_mac(33)
-        _register_node_device(engine, mac)
-        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    """
-                    insert into device_commands (id, node_id, command_type, payload, source)
-                    values (:id, :node_id, 'TEST', '{}'::jsonb, 'SYSTEM')
-                    """
-                ),
-                {"id": str(uuid4()), "node_id": str(node_id)},
-            )
-        repo = _repo(engine)
-
-        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
-
-        assert result is None
-
-    def test_refuses_a_node_referenced_by_a_work_order(self, engine):
-        """`work_order_devices.node_id` 도 "이력 있음"이다.
-
-        이 FK 는 `ON DELETE SET NULL` 이라 DB 는 삭제를 안 막는다 — 그래서 이 슬롯이
-        직접 대조하지 않으면 작업서의 노드 연결이 조용히 NULL 로 빠진다(설치기사가
-        어느 노드를 달았는지 적어 둔 기록의 유실). `nodes.id` 를 참조하는 FK 는 이
-        레포에 정확히 셋이다 — `sensor_readings.node_id`·`device_commands.node_id`·
-        `work_order_devices.node_id`(`grep -n 'ForeignKey("nodes.id")' app/core/adapters/
-        outbound/persistence/orm/*.py` 로 재확인, 2026-09-21). 이 슬롯은 이제 셋 다 본다.
-        """
-        mac = _node_mac(35)
-        _register_node_device(engine, mac)
-        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
-        work_order_id = uuid4()
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    """
-                    insert into work_orders (id, store_id, installer_name, scheduled_date)
-                    values (:id, :store_id, '설치기사', current_date)
-                    """
-                ),
-                {"id": str(work_order_id), "store_id": str(STORE_ID)},
-            )
-            conn.execute(
-                text(
-                    """
-                    insert into work_order_devices (id, work_order_id, device_kind, node_id, mac_address)
-                    values (:id, :work_order_id, 'NODE', :node_id, :mac)
-                    """
-                ),
-                {
-                    "id": str(uuid4()),
-                    "work_order_id": str(work_order_id),
-                    "node_id": str(node_id),
-                    "mac": mac,
-                },
-            )
-        repo = _repo(engine)
-
-        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
-
-        assert result is None
+        assert result.unpaired_aircon_id == aircon_id
         with engine.connect() as conn:
-            remaining = conn.execute(
-                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
-            ).scalar_one()
-        assert remaining == 1  # 안 지워졌다 — 작업서 연결이 살아 있다
+            row = conn.execute(
+                text("select hub_id, aircon_id from nodes where id = :id"), {"id": str(node_id)}
+            ).one()
+        assert row.hub_id is None
+        assert row.aircon_id is None
 
-    def test_a_node_belonging_to_a_different_hub_is_not_found(self, engine):
+    def test_a_node_belonging_to_a_different_hub_is_not_connected(self, engine):
         mac = _node_mac(34)
         _register_node_device(engine, mac)
         node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_B_ID, node_id=node_id)
+        with pytest.raises(AppException) as exc:
+            repo.detach(store_id=STORE_ID, hub_id=HUB_B_ID, node_id=node_id, decide=_decide_detach)
 
-        assert result is None
+        assert exc.value.error_code is DeviceErrorCode.NODE_NOT_CONNECTED
         with engine.connect() as conn:
-            remaining = conn.execute(
-                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
-            ).scalar_one()
-        assert remaining == 1  # 안 지워졌다
+            row = conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)}).one()
+        assert row.hub_id == HUB_A_ID  # 안 바뀌었다
+
+    def test_a_detached_node_can_be_placed_again(self, engine):
+        """뗀 노드도 다시 배치할 수 있다 — 무소속 허브가 아니라 무소속 **노드** 경로다."""
+        mac = _node_mac(36)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+        repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
+        now = datetime.now(timezone.utc)
+
+        node = repo.attach(
+            store_id=STORE_ID,
+            hub_id=HUB_B_ID,
+            mac_address=mac,
+            decide=lambda facts: _decide_move_if_same_store(facts, hub_id=HUB_B_ID, mac=mac, now=now),
+        )
+
+        assert node.id == node_id
+        assert node.hub_id == HUB_B_ID
 
 
 class TestAnnounceDoesNotStealAnotherHubsNode:
@@ -862,13 +852,32 @@ class TestAnnounceDoesNotStealAnotherHubsNode:
             )
         assert row["hub_id"] == HUB_A_ID  # 소속이 안 바뀌었다
 
+    def test_reannouncing_an_unassigned_node_returns_none_and_stays_unassigned(self, engine):
+        """뗀 노드(`hub_id IS NULL`)도 보고로 소속이 안 채워진다 — 사람의 배치로만 채워진다."""
+        mac = _node_mac(43)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+        repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
+
+        result = repo.announce(
+            Node.provision(
+                hub_id=HUB_A_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+        )
+
+        assert result is None
+        with engine.connect() as conn:
+            row = conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)}).one()
+        assert row.hub_id is None  # 여전히 무소속이다
+
 
 class TestStoreBoundaryIsClosedInTheAtomic:
     """매장 경계가 usecase 확인만이 아니라 원자 안에서도 닫혀 있는지 잰다.
 
     usecase의 사전 확인과 원자의 락 획득 사이에 허브가 다른 매장으로 옮겨지면 옛
     store_id 요청이 다른 매장 상태를 바꿀 수 있는 창이 생긴다 — 그래서 `attach`·
-    `delete_if_unreported` 둘 다 `store_id`를 받아 `hubs` 락 술어에 직접 건다.
+    `detach` 둘 다 `store_id`를 받아 `hubs` 락 술어에 직접 건다.
     """
 
     def test_attach_with_the_wrong_store_id_is_hub_not_found(self, engine):
@@ -892,7 +901,7 @@ class TestStoreBoundaryIsClosedInTheAtomic:
             ).scalar_one()
         assert count == 0, "잘못된 store_id 면 노드 행이 생기면 안 된다"
 
-    def test_delete_if_unreported_with_the_wrong_store_id_is_hub_not_found(self, engine):
+    def test_detach_with_the_wrong_store_id_is_hub_not_found(self, engine):
         mac = _node_mac(51)
         _register_node_device(engine, mac)
         node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
@@ -900,17 +909,15 @@ class TestStoreBoundaryIsClosedInTheAtomic:
         other_store_id = uuid4()
 
         with pytest.raises(AppException) as exc:
-            repo.delete_if_unreported(store_id=other_store_id, hub_id=HUB_A_ID, node_id=node_id)
+            repo.detach(store_id=other_store_id, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
         with engine.connect() as conn:
-            count = conn.execute(
-                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
-            ).scalar_one()
-        assert count == 1, "잘못된 store_id 면 삭제가 일어나면 안 된다"
+            row = conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)}).one()
+        assert row.hub_id == HUB_A_ID, "잘못된 store_id 면 아무것도 안 바뀐다"
 
-    def test_delete_if_unreported_waits_for_the_hub_row_locked_elsewhere(self, engine):
-        """`delete_if_unreported` 가 hubs 행을 실제로 잠그는지 시간으로 증명한다.
+    def test_detach_waits_for_the_hub_row_locked_elsewhere(self, engine):
+        """`detach` 가 hubs 행을 실제로 잠그는지 시간으로 증명한다.
 
         `test_attach_waits_for_the_devices_row_locked_by_a_concurrent_retire` 와 같은
         시간-측정 틀을 쓴다.
@@ -943,17 +950,15 @@ class TestStoreBoundaryIsClosedInTheAtomic:
             assert held.wait(timeout=10), "A 가 hubs 행을 못 잡았다"
             repo = _repo(engine)
             started = time.monotonic()
-            result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
-            elapsed["delete"] = time.monotonic() - started
+            result = repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
+            elapsed["detach"] = time.monotonic() - started
         finally:
             holder.join(timeout=10)
 
         assert failures == [], f"락을 쥔 스레드가 터졌다: {failures}"
-        assert elapsed["delete"] >= _HOLD * 0.6, (
-            "delete_if_unreported 가 `FOR UPDATE` 로 잡힌 hubs 행을 기다리지 않았다"
-            f"(소요 {elapsed['delete']:.3f}s)"
+        assert elapsed["detach"] >= _HOLD * 0.6, (
+            f"detach 가 `FOR UPDATE` 로 잡힌 hubs 행을 기다리지 않았다(소요 {elapsed['detach']:.3f}s)"
         )
-        assert result is not None
         assert result.node_id == node_id
 
 
@@ -1154,9 +1159,7 @@ class TestAttachMovesANodeBetweenHubsInTheSameStore:
                     store_id=STORE_ID,
                     hub_id=HUB_B_ID,
                     mac_address=mac,
-                    decide=lambda facts: _decide_move_if_same_store(
-                        facts, hub_id=HUB_B_ID, mac=mac, now=now
-                    ),
+                    decide=lambda facts: _decide_move_if_same_store(facts, hub_id=HUB_B_ID, mac=mac, now=now),
                 )
                 attach_result["node"] = node
             except BaseException as exc:  # noqa: BLE001
@@ -1196,3 +1199,33 @@ class TestAttachMovesANodeBetweenHubsInTheSameStore:
         )
         assert "error" not in attach_result, attach_result.get("error")
         assert attach_result["node"].hub_id == HUB_B_ID
+
+
+class TestADetachedNodeIsSafeEverywhereItAppears:
+    """`hub_id IS NULL` 노드가 지나가는 조회·명령 게이트가 안 터지는지 실 DB 로 잰다."""
+
+    def test_the_command_gate_cleanly_rejects_it(self, engine):
+        mac = _node_mac(70)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+        repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
+
+        node = repo.find_by(mac_address=mac)
+
+        assert node is not None
+        assert node.hub_id is None
+        assert node.belongs_to_hub(HUB_A_ID) is False  # NodeService 의 명령 게이트가 여기서 막는다
+
+    def test_find_hub_with_nodes_excludes_it_without_crashing(self, engine):
+        mac = _node_mac(71)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+        repo.detach(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id, decide=_decide_detach)
+        queries = PostgresDeviceQueries(sessionmaker(engine))
+
+        view = queries.find_hub_with_nodes(STORE_ID, HUB_A_ID)
+
+        assert view is not None
+        assert all(n.id != node_id for n in view.nodes)  # 무소속이라 그 허브 목록엔 없다

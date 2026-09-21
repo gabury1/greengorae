@@ -318,8 +318,8 @@ class TestAttachToTheSameHubIsIdempotent:
         assert node.id == existing.id
 
 
-class TestUnplaceRemovesAnUnreportedNode:
-    def test_an_unreported_node_is_deleted(self, service, state):
+class TestUnplaceDetachesTheNode:
+    def test_the_row_stays_with_hub_id_cleared(self, service, state):
         hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
         state.hubs[hub.id] = hub
         node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=None)
@@ -328,7 +328,19 @@ class TestUnplaceRemovesAnUnreportedNode:
         result = service.unplace(store_id=STORE_ID, hub_id=hub.id, node_id=node.id, now=_NOW)
 
         assert result.node_id == node.id
-        assert node.id not in state.nodes
+        assert node.id in state.nodes
+        assert state.nodes[node.id].hub_id is None
+
+    def test_a_reported_node_can_also_be_detached(self, service, state):
+        hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=_NOW)
+        state.nodes[node.id] = node
+
+        service.unplace(store_id=STORE_ID, hub_id=hub.id, node_id=node.id, now=_NOW)
+
+        assert state.nodes[node.id].hub_id is None
+        assert state.nodes[node.id].last_seen_at == _NOW  # 이력은 그대로다
 
     def test_unpairing_an_aircon_paired_node_reports_the_unpaired_aircon(self, service, state):
         hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
@@ -340,6 +352,7 @@ class TestUnplaceRemovesAnUnreportedNode:
         result = service.unplace(store_id=STORE_ID, hub_id=hub.id, node_id=node.id, now=_NOW)
 
         assert result.unpaired_aircon_id == aircon_id
+        assert state.nodes[node.id].aircon_id is None
 
     def test_unpairing_a_never_paired_node_reports_no_aircon(self, service, state):
         hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
@@ -350,34 +363,6 @@ class TestUnplaceRemovesAnUnreportedNode:
         result = service.unplace(store_id=STORE_ID, hub_id=hub.id, node_id=node.id, now=_NOW)
 
         assert result.unpaired_aircon_id is None
-
-
-class TestUnplaceRejectsAReportedNode:
-    def test_a_node_that_has_reported_cannot_be_removed(self, service, state):
-        hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
-        state.hubs[hub.id] = hub
-        node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=_NOW)
-        state.nodes[node.id] = node
-
-        with pytest.raises(AppException) as exc:
-            service.unplace(store_id=STORE_ID, hub_id=hub.id, node_id=node.id, now=_NOW)
-
-        assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_REPORTED
-        assert node.id in state.nodes  # 행이 안 지워진다
-
-    def test_a_node_with_history_but_no_last_seen_still_cannot_be_removed(self, service, state):
-        """`last_seen_at` 이 비어도 리딩/명령 이력이 있으면 못 뗀다."""
-        hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
-        state.hubs[hub.id] = hub
-        node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=None)
-        state.nodes[node.id] = node
-        state.reported_node_ids.add(node.id)
-
-        with pytest.raises(AppException) as exc:
-            service.unplace(store_id=STORE_ID, hub_id=hub.id, node_id=node.id, now=_NOW)
-
-        assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_REPORTED
-        assert node.id in state.nodes
 
 
 class TestUnplaceRejectsTheWrongHub:
@@ -409,7 +394,7 @@ class TestStoreBoundaryIsClosedInTheAtomicItself:
     """매장 경계가 usecase 확인만이 아니라 원자 안에서도 닫힌다.
 
     `NodePlacementService` 는 그 재확인을 저장소 원자(`NodeRepository.attach`/
-    `delete_if_unreported`)의 락 술어에 맡긴다 — 이 서비스 레벨에서는 `store_id` 를
+    `detach`)의 락 술어에 맡긴다 — 이 서비스 레벨에서는 `store_id` 를
     그대로 전달만 해도, 저장소(fake 는 `hub.store_id == store_id` 로 흉내낸다)가 안
     맞으면 `HUB_NOT_FOUND` 로 거절한다는 것을 잰다. 실 DB 락 경합까지 재는 자리는
     `tests/integration/test_hub_whitelist_node_repository_db.py` 다.

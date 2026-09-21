@@ -190,9 +190,10 @@ class NodeRow(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    # aircon_id: 노드가 허브에 먼저 붙고 에어컨 페어링은 나중(20260608_0001) — nullable.
+    # aircon_id: 노드가 허브에 먼저 붙고 에어컨 페어링은 나중 — nullable.
     aircon_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("aircons.id"), default=None)
-    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"))
+    # hub_id: 배치가 없으면 None(한 번도 안 붙었거나 떼어졌으면) — nullable.
+    hub_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("hubs.id"), default=None)
     name: Mapped[Optional[str]] = mapped_column(Text, default=None)
     # 단일 FK 는 "대장에 있는 MAC 인가", 위 `__table_args__` 의 복합 FK 는 "종류까지 같은가".
     mac_address: Mapped[str] = mapped_column(Text, ForeignKey("devices.mac_address"))

@@ -478,7 +478,7 @@ class TestUnplaceNodeFromHubUsecase:
         result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
 
         assert result.node_id == node.id
-        assert node.id not in node_repository.nodes
+        assert node_repository.nodes[node.id].hub_id is None
         assert result.whitelist.published is True
 
     @pytest.mark.asyncio
@@ -496,18 +496,18 @@ class TestUnplaceNodeFromHubUsecase:
         assert exc.value.error_code is DeviceErrorCode.NODE_NOT_CONNECTED
 
     @pytest.mark.asyncio
-    async def test_unplacing_an_already_reported_node_is_409(
+    async def test_unplacing_a_reported_node_also_succeeds(
         self, unplace_usecase, hub_repository, node_repository
     ):
         hub = _seeded_hub(hub_repository)
         node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=_NOW)  # 보고했다
         node_repository.nodes[node.id] = node
 
-        with pytest.raises(AppException) as exc:
-            await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
+        result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
 
-        assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_REPORTED
-        assert node.id in node_repository.nodes  # 안 지워졌다
+        assert result.node_id == node.id
+        assert node_repository.nodes[node.id].hub_id is None  # 행은 남고 소속만 빠진다
+        assert node_repository.nodes[node.id].last_seen_at == _NOW  # 이력은 그대로다
 
     @pytest.mark.asyncio
     async def test_unplacing_carries_the_unpaired_aircon_id(
@@ -545,7 +545,7 @@ class TestUnplaceNodeFromHubUsecase:
         result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
 
         assert result.whitelist.published is False  # 남은 1명이 capacity(0)를 넘는다
-        assert node.id not in node_repository.nodes  # 되돌리기 자체는 그대로 커밋됐다
+        assert node_repository.nodes[node.id].hub_id is None  # 되돌리기 자체는 그대로 커밋됐다
 
 
 class TestSyncHubWhitelistUsecase:

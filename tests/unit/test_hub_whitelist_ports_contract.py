@@ -37,7 +37,7 @@ class TestFakesStillSatisfyTheExpandedPorts:
 
     def test_fake_node_repository_has_the_three_new_slots(self):
         fake = FakeNodeRepository(FakeDeviceRepository())
-        for slot in ("list_member_macs", "attach", "delete_if_unreported"):
+        for slot in ("list_member_macs", "attach", "detach"):
             assert hasattr(fake, slot), f"`{slot}` 이 없다 — isinstance 는 통과해도 호출은 못 한다"
 
     def test_fake_hub_repository_has_record_whitelist_report(self):

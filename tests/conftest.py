@@ -64,12 +64,10 @@ class FakeDeviceRepository(AirconRepository):
         self.nodes: dict[UUID, Node] = {}
         self.aircons: dict[UUID, Aircon] = {}
         self._hub_mac_index: dict[str, UUID] = {}
-        # 아래 셋은 허브 화이트리스트 대역 전용 — 실 어댑터(`PostgresNodeRepository`·
-        # `PostgresHubRepository`)는 devices/`sensor_readings`/`device_commands`/
-        # `work_order_devices` 를 조인해서 얻는 사실을, 이 fake 는 그 테이블들을 안 쥐고
-        # 있어 손으로 표시하는 집합·딕셔너리로 대신한다.
+        # 허브 화이트리스트 대역 전용 — 실 어댑터(`PostgresNodeRepository`·
+        # `PostgresHubRepository`)는 devices 를 조인해서 얻는 사실을, 이 fake 는 그
+        # 테이블을 안 쥐고 있어 손으로 표시하는 집합·딕셔너리로 대신한다.
         self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
-        self.reported_node_ids: set[UUID] = set()  # 이 노드가 리딩/명령/작업서 이력을 남겼다
         self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}
         # 409 detail 에 실을 매장 이름. 이 fake 는 `stores` 테이블 자체를 안 쥐므로,
         # 이름이 필요한 테스트만 이 딕셔너리를 채운다(없으면 `None` — 실 어댑터가 없는
@@ -337,26 +335,21 @@ class FakeNodeRepository(NodeRepository):
         self.nodes[result.id] = result
         return result
 
-    def delete_if_unreported(self, *, store_id: UUID, hub_id: UUID, node_id: UUID):
-        """미보고 행만 지운다 — 보고했거나(`last_seen_at`) 이력이 있으면 `None`.
+    def detach(self, *, store_id: UUID, hub_id: UUID, node_id: UUID, decide):
+        """허브에서 뗀다 — 행은 남고 `decide` 가 정한 값으로 갱신한다.
 
-        `reported_node_ids` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) — 실
-        어댑터는 `sensor_readings`·`device_commands` 존재 여부로 잰다.
-
-        매장 경계 실패는 `None` 이 아니라 `HUB_NOT_FOUND` 다 — 그 갈래는 "이력이 있어
-        못 지웠다"와 뜻이 다르다(`NODE_ALREADY_REPORTED` 로 번역되면 안 된다).
+        매장 경계 실패는 `HUB_NOT_FOUND`, 그 허브 소속이 아니면 `NODE_NOT_CONNECTED`.
         """
         hub = self.state.hubs.get(hub_id)
         if hub is None or hub.store_id != store_id:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         node = self.nodes.get(node_id)
         if node is None or node.hub_id != hub_id:
-            return None
-        if node.last_seen_at is not None or node_id in self.state.reported_node_ids:
-            return None
-        unpaired_aircon_id = node.aircon_id
-        del self.nodes[node_id]
-        return NodeUnplacement(node_id=node_id, unpaired_aircon_id=unpaired_aircon_id)
+            raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
+        old_aircon_id = node.aircon_id
+        result = decide(node)
+        self.nodes[node_id] = result
+        return NodeUnplacement(node_id=result.id, unpaired_aircon_id=old_aircon_id)
 
     def unpair_all(self, *, hub_id: UUID) -> int:
         # `aircon_id is not None` 술어 — rowcount 가 곧 응답 본문의 unpaired_nodes 다.

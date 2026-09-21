@@ -118,6 +118,58 @@ class TestBelongsToHub:
         assert _node().belongs_to_hub(str(HUB_ID)) is False
 
 
+class TestPlaceOn:
+    def test_다른_허브로_옮긴_새_인스턴스를_낸다(self):
+        node = _node()
+        other_hub = uuid4()
+        later = NOW + timedelta(hours=1)
+
+        moved = node.place_on(other_hub, now=later)
+
+        assert moved.hub_id == other_hub
+        assert moved.updated_at == later
+        assert node.hub_id == HUB_ID  # 원본은 그대로다
+
+    def test_이력과_페어링은_안_건드린다(self):
+        node = _node(aircon_id=uuid4(), last_seen_at=NOW)
+
+        moved = node.place_on(uuid4(), now=NOW)
+
+        assert moved.aircon_id == node.aircon_id
+        assert moved.last_seen_at == node.last_seen_at
+        assert moved.id == node.id
+
+
+class TestUnplace:
+    def test_허브_소속과_페어링을_함께_비운다(self):
+        node = _node(aircon_id=uuid4())
+        later = NOW + timedelta(hours=1)
+
+        detached = node.unplace(now=later)
+
+        assert detached.hub_id is None
+        assert detached.aircon_id is None
+        assert detached.updated_at == later
+        assert node.hub_id == HUB_ID  # 원본은 그대로다
+        assert node.aircon_id is not None
+
+    def test_이미_무소속이어도_그대로_돌려준다(self):
+        node = _node(hub_id=None, aircon_id=None)
+
+        detached = node.unplace(now=NOW)
+
+        assert detached.hub_id is None
+        assert detached.aircon_id is None
+
+    def test_이력은_안_건드린다(self):
+        node = _node(last_seen_at=NOW)
+
+        detached = node.unplace(now=NOW)
+
+        assert detached.last_seen_at == node.last_seen_at
+        assert detached.id == node.id
+
+
 class TestEffectiveStatus:
     def test_임계는_센서_리포트_세_주기다(self):
         # 30초 주기 × 3 = 90초. 허브(900초)보다 훨씬 짧다 — 보고가 잦기 때문이다.

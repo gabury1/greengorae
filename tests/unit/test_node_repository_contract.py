@@ -434,7 +434,7 @@ class TestAdapterActuallyImplementsEverySlot:
             "find_all",
             "update",
             "attach",
-            "delete_if_unreported",
+            "detach",
             "list_member_macs",
         ],
     )

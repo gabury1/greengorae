@@ -46,7 +46,7 @@ class UnplaceNodeFromHubUsecase:
     async def execute(
         self, *, admin: DashboardSession, store_id: UUID, hub_id: UUID, node_id: UUID
     ) -> UnplaceNodeFromHubResult:
-        """그 허브 밑 노드 하나를 되돌린다 — 한 번도 보고하지 않았을 때만.
+        """그 허브 밑 노드 하나를 뗀다 — 행은 남고 허브 소속·에어컨 페어링이 비워진다.
 
         1. 매장 경계.
         2. 원자 되돌리기 — 판정은 도메인(`NodePlacementService.unplace`)이 진다.
@@ -58,16 +58,15 @@ class UnplaceNodeFromHubUsecase:
             admin: 되돌리는 관리자. `member_id` 가 감사에 실린다.
             store_id: 그 허브가 속해야 하는 매장 — 경계.
             hub_id: 대상 허브.
-            node_id: 되돌릴 노드.
+            node_id: 뗄 노드.
 
         Returns:
-            지운 노드 id, 함께 끊긴 에어컨 페어링(있었다면), 그리고 되돌리기가 트리거한
+            뗀 노드 id, 함께 끊긴 에어컨 페어링(있었다면), 그리고 되돌리기가 트리거한
             발행의 접수증.
 
         Raises:
             AppException: 허브가 없거나 남의 매장 것이면 HUB_NOT_FOUND(404). 그 허브의
-                노드가 아니면 NODE_NOT_CONNECTED(404). 한 번이라도 보고했거나 이력이
-                있으면 NODE_ALREADY_REPORTED(409).
+                노드가 아니면 NODE_NOT_CONNECTED(404).
         """
         # 1 매장 경계.
         hub = self.hub_repository.find(store_id=store_id, hub_id=hub_id)

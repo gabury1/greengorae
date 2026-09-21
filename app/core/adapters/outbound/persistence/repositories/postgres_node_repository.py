@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -17,7 +17,6 @@ from app.core.adapters.outbound.persistence.support.device_row_converters import
     to_displayed_node,
     to_node,
 )
-from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
     DeviceRow,
@@ -25,8 +24,6 @@ from app.core.adapters.outbound.persistence.orm.device import (
     NodeRow,
 )
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
-from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderDeviceRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.node_repository import NodeRepository
@@ -278,10 +275,15 @@ class PostgresNodeRepository(NodeRepository):
             )
             existing = self._node(existing_row) if existing_row is not None else None
 
-            if existing is not None and existing.hub_id not in hub_store_by_id:
+            if (
+                existing is not None
+                and existing.hub_id is not None
+                and existing.hub_id not in hub_store_by_id
+            ):
                 # 엿본 값이 낡았다 — 다른 트랜잭션이 그 사이 이 MAC 을 우리가 안 잠근
                 # 허브로 옮겼다. 그 허브의 store_id 를 안전하게 알 수 없으니(잠근 적이
-                # 없다) 물러난다 — 재시도하면 이번엔 정확한 허브를 엿본다.
+                # 없다) 물러난다 — 재시도하면 이번엔 정확한 허브를 엿본다. `hub_id`
+                # 자체가 `None`(무소속)이면 잠글 다른 허브가 없으므로 이 갈래가 아니다.
                 raise AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT)
             existing_hub_store_id = hub_store_by_id.get(existing.hub_id) if existing is not None else None
             # 409 detail 이 실을 이름 둘 — 허브는 이미 잠갔으니 위 `hub_info_by_id` 에
@@ -359,78 +361,43 @@ class PostgresNodeRepository(NodeRepository):
                 raise AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT)
         return self._node(row)
 
-    def delete_if_unreported(
-        self, *, store_id: UUID, hub_id: UUID, node_id: UUID
-    ) -> Optional[NodeUnplacement]:
-        """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
+    def detach(
+        self, *, store_id: UUID, hub_id: UUID, node_id: UUID, decide: Callable[[Node], Node]
+    ) -> NodeUnplacement:
+        """허브에서 뗀다 — 행은 남기고 `hub_id`·`aircon_id` 를 비우는 UPDATE 한 문장.
 
-        순서(포트 docstring): 대상 `nodes` 행 `FOR UPDATE` → `last_seen_at IS NULL` 이고
-        `sensor_readings`·`device_commands`·`work_order_devices` 에 그 `node_id` 참조가
-        없으면 DELETE, 아니면 아무것도 안 바꾸고 `None`. `hub_id` 는 호출부가 이미
-        확인했다는 전제라 이 슬롯의 락 술어에만 방어적으로 함께 건다(그 사이 소속이
-        바뀌는 극히 좁은 창을 닫는다) — 허브 행을 따로 잠그지 않는다(락 순서를 hubs
-        뒤로 안 미룬다).
-
-        `work_order_devices` 도 함께 본다 — 그 FK(`work_order_devices.node_id`)는
-        `ON DELETE SET NULL` 이라 DB 가 삭제 자체는 안 막지만, 그러면 설치기사가 "이
-        작업서에서 이 노드를 달았다"고 남긴 연결이 조용히 사라진다. `nodes.id` 를
-        참조하는 FK 는 이 레포에 정확히 셋이다 —
-        `sensor_readings.node_id`·`device_commands.node_id`·`work_order_devices.node_id`
-        (재확인 명령: `grep -n 'ForeignKey("nodes.id")' app/core/adapters/outbound/
-        persistence/orm/*.py`). 넷째가 생기면 이 목록과 아래 세 조회를 함께 늘려야 한다.
+        순서: `hubs` 행 `id`·`store_id` 술어로 `FOR UPDATE`(0행이면 `HUB_NOT_FOUND`) →
+        대상 `nodes` 행 `id`·`hub_id` 술어로 `FOR UPDATE`(0행이면 `NODE_NOT_CONNECTED`)
+        → `decide(node)` → 그 결과로 UPDATE. 락 순서는 `claim_slot`(정본,
+        aircons → hubs → nodes)의 부분열(hubs → nodes)이다.
         """
         hubs = HubRow.__table__
         nodes = NodeRow.__table__
-        sensor_readings = SensorReadingRow.__table__
-        device_commands = DeviceCommandRow.__table__
-        work_order_devices = WorkOrderDeviceRow.__table__
         with write_tx(self.session_factory) as session:
-            # hubs 행을 먼저 store_id 술어로 잠근다. 락 순서는 claim_slot(정본,
-            # aircons → hubs → nodes)의 부분열(hubs → nodes)이다.
             locked_hub = session.execute(
                 select(hubs.c.id).where(hubs.c.id == hub_id, hubs.c.store_id == store_id).with_for_update()
             ).first()
             if locked_hub is None:
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
-            locked = (
+            locked_row = (
                 session.execute(
                     select(nodes).where(nodes.c.id == node_id, nodes.c.hub_id == hub_id).with_for_update()
                 )
                 .mappings()
                 .one_or_none()
             )
-            if locked is None:
-                return None
-            if locked["last_seen_at"] is not None:
-                return None
-            has_readings = (
-                session.execute(
-                    select(sensor_readings.c.id).where(sensor_readings.c.node_id == node_id).limit(1)
-                ).first()
-                is not None
+            if locked_row is None:
+                raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
+            node = self._node(locked_row)
+
+            result = decide(node)
+            session.execute(
+                update(nodes)
+                .where(nodes.c.id == node_id)
+                .values(hub_id=result.hub_id, aircon_id=result.aircon_id, updated_at=result.updated_at)
             )
-            if has_readings:
-                return None
-            has_commands = (
-                session.execute(
-                    select(device_commands.c.id).where(device_commands.c.node_id == node_id).limit(1)
-                ).first()
-                is not None
-            )
-            if has_commands:
-                return None
-            has_work_order_reference = (
-                session.execute(
-                    select(work_order_devices.c.id).where(work_order_devices.c.node_id == node_id).limit(1)
-                ).first()
-                is not None
-            )
-            if has_work_order_reference:
-                return None
-            unpaired_aircon_id = locked["aircon_id"]
-            session.execute(delete(nodes).where(nodes.c.id == node_id))
-        return NodeUnplacement(node_id=node_id, unpaired_aircon_id=unpaired_aircon_id)
+        return NodeUnplacement(node_id=node.id, unpaired_aircon_id=node.aircon_id)
 
     def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         """슬롯 점유 — 선점자 축출 + 신규 점유를 한 트랜잭션으로, 경계 술어를 쓰는 문장 안에.

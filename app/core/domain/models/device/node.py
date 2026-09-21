@@ -32,7 +32,7 @@ class Node(ReportingDevice, BaseModel):
 
     id: UUID
     aircon_id: Optional[UUID] = None  # 아직 에어컨에 매핑 안 된 노드 허용 → Optional
-    hub_id: UUID
+    hub_id: Optional[UUID] = None  # 배치가 없으면(한 번도 안 붙었거나 떼어졌으면) None
     name: Optional[str] = None
     mac_address: str
     node_type: NodeType
@@ -155,6 +155,18 @@ class Node(ReportingDevice, BaseModel):
         """에어컨에서 떼어낸다. **멱등이다**(`Hub.release_from_store` 와 같은 근거)."""
         self.aircon_id = None
         self.updated_at = now
+
+    def place_on(self, hub_id: UUID, *, now: datetime) -> "Node":
+        """이 허브 소속으로 정한 새 인스턴스를 낸다. 원본은 그대로다.
+
+        저장소 원자가 멱등·이동을 이 반환값과 원본의 `id`·`hub_id` 비교로 가른다 —
+        그래서 제자리 변경이 아니라 새 인스턴스를 낸다.
+        """
+        return self.model_copy(update={"hub_id": hub_id, "updated_at": now})
+
+    def unplace(self, *, now: datetime) -> "Node":
+        """배치를 뗀다 — 허브 소속과 에어컨 페어링을 함께 비운 새 인스턴스를 낸다."""
+        return self.model_copy(update={"hub_id": None, "aircon_id": None, "updated_at": now})
 
     def change_type(self, node_type: NodeType | str, *, now: datetime) -> None:
         """용도를 바꾼다 — 같은 보드에 펌웨어만 다르게 구우면 센서 ↔ IR 전환이 실제로 일어난다.

@@ -164,42 +164,39 @@ class NodeRepository(Protocol):
         """
         ...
 
-    def delete_if_unreported(
-        self, *, store_id: UUID, hub_id: UUID, node_id: UUID
-    ) -> Optional[NodeUnplacement]:
-        """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
+    def detach(
+        self, *, store_id: UUID, hub_id: UUID, node_id: UUID, decide: Callable[[Node], Node]
+    ) -> NodeUnplacement:
+        """노드를 허브에서 뗀다 — 행은 남기고 `hub_id`·`aircon_id` 를 비우는 원자.
 
-        구현 순서: `hubs` 행
-        `id`·`store_id` 술어로 `FOR UPDATE`(0행이면 `HUB_NOT_FOUND`) → 대상 `nodes` 행
-        `FOR UPDATE` → `last_seen_at IS NULL` 이고 `sensor_readings`·`device_commands`·
-        `work_order_devices` 에 그 `node_id` 참조가 없으면 DELETE, 아니면 아무것도 안
-        바꾸고 `None`. 셋은 `nodes.id` 를 참조하는 FK 전부다(`work_order_devices.node_id`
-        는 `ON DELETE SET NULL` 이라 DB 는 삭제를 막지 않지만, 그러면 작업서의 노드
-        연결 이력이 조용히 사라진다). "지워도 되나"(이력 있음/없음) 판정은 이 슬롯이
-        지는 이유는 그것이 곧 "그 행이 흔적을 남겼나"라는 저장소 상태 질문이라서다 —
-        도메인은 그 답(있다/없다)만 받아 `NODE_ALREADY_REPORTED` 로 번역한다
-        (`NodePlacementService.unplace`). **매장 경계 실패는 다르다** — `None` 이 아니라
-        `AppException(HUB_NOT_FOUND)` 를 그 자리에서 던진다(아래 NOTE).
+        구현 순서: `hubs` 행을 `id`·`store_id` 술어로 `FOR UPDATE`(0행이면
+        `HUB_NOT_FOUND`) → 대상 `nodes` 행 `FOR UPDATE`(그 허브 소속이 아니면
+        `NODE_NOT_CONNECTED`) → `decide(node)` → 그 결과로 `UPDATE`.
 
-        **매장 경계를 이 원자 안에서 닫는다.** `hubs` 행을 먼저 `id`·`store_id` 술어로
-        `FOR UPDATE` 잠근다 — 그러지 않으면 호출부(usecase)가 확인한 매장 경계와
-        `nodes` 행 삭제 사이에 다른 트랜잭션이 허브를 다른 매장으로 옮겨 옛 `store_id`
-        요청이 다른 매장의 노드를 지울 수 있다. 락 순서는 `claim_slot`(정본,
-        aircons → hubs → nodes)의 부분열(hubs → nodes)이라 데드락 방향이 안 바뀐다.
+        **매장 경계를 이 원자 안에서 닫는다** — `hubs` 락 술어가 `id`·`store_id` 둘 다
+        걸어, 호출부가 확인한 뒤 이 락 사이에 허브가 다른 매장으로 옮겨지는 경합을
+        잡는다. 락 순서는 `claim_slot`(정본, aircons → hubs → nodes)의 부분열
+        (hubs → nodes)이다.
+
+        **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService`)이
+        받은 `Node` 를 저장할 `Node` 로 바꾼다(전이는 `Node.unplace`). 이 슬롯은 그
+        전후 차이(`aircon_id`)로 `NodeUnplacement` 를 조립할 뿐이다.
 
         Args:
             store_id: 그 허브가 속해야 하는 매장 — 경계. 이 원자 자신이 락 술어로
-                재확인한다(위 NOTE B) — 부르는 쪽이 먼저 확인했어도 다시 잰다.
+                재확인한다.
             hub_id: 그 노드가 있어야 하는 허브.
-            node_id: 지울 대상.
+            node_id: 뗄 대상.
+            decide: 잠근 `Node` 를 받아 저장할 `Node` 를 정하는 콜백.
 
         Returns:
-            지웠으면 그 행의 `NodeUnplacement`(끊긴 `aircon_id` 포함), 이력이 있어 못
-            지웠으면 `None`.
+            뗀 노드의 `NodeUnplacement`(함께 풀린 `aircon_id` 포함, 없었으면 `None`).
 
         Raises:
             AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않거나
                 `store_id` 가 안 맞으면.
+            AppException(DeviceErrorCode.NODE_NOT_CONNECTED): `node_id` 가 그 허브
+                소속이 아니면.
         """
         ...
 

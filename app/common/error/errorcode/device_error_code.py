@@ -88,11 +88,6 @@ class DeviceErrorCode(BaseErrorCode):
     # 폐기 안 된 노드 수가 이미 한도(`HubWhitelistService.limit_for`)에 닿았다.
     # 관리자가 다른 노드를 먼저 빼야 한다.
     HUB_NODE_LIMIT_EXCEEDED = (HTTPStatus.CONFLICT, "허브에 배치할 수 있는 노드 수를 초과했습니다")
-    # 409: 되돌리기(unplace)가 **한 번이라도 보고한 적 있는** 노드를 대상으로 왔다. 배치
-    # 실수를 되돌리는 창구라 미보고 행에만 되고, 이미 보고한 행은 지우면 그 노드가 쌓은
-    # 리딩·명령 이력의 매장 귀속이 사라진다. 이미 보고한 노드를 다른 허브로 옮기는 것은
-    # 범위 밖이다.
-    NODE_ALREADY_REPORTED = (HTTPStatus.CONFLICT, "이미 보고한 적 있는 노드는 뗄 수 없습니다")
     # 409: 노드가 보고해 온 MAC 이 대장·게이트는 통과했지만, 배치 줄(`nodes`)의 주인이
     # **이미 다른 허브**다. `NodeRepository.announce` 가 이 경우 소속을 안 바꾸고 `None`을
     # 돌려주고, `DeviceAssignmentService.upsert_node` 가 그 `None` 을 이 코드로 번역한다.
