@@ -234,7 +234,7 @@ Response:
 | GET | `/dashboard/stores/{store_id}/nodes/unassigned` | 미배정 노드 목록 (해당 매장 허브 소속) |
 | GET | `/dashboard/hubs/unregistered` | 매장 미등록 허브 목록 |
 | POST | `/dashboard/stores/{store_id}/hubs/{hub_id}/nodes` | 허브 화이트리스트 — 노드를 허브 밑에 배치(BLE 선연결) |
-| DELETE | `/dashboard/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}` | 허브 화이트리스트 — 배치 실수 되돌리기(미보고 노드만) |
+| DELETE | `/dashboard/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}` | 허브 화이트리스트 — 노드를 허브에서 뗀다(행 보존, 재배치 가능) |
 | POST | `/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync` | 허브 화이트리스트 — 지금 목록을 허브에 무조건 다시 발행 |
 | GET | `/dashboard/stores/{store_id}/hubs/{hub_id}/whitelist` | 허브 화이트리스트 — 계산된 목록과 허브 보고 원문 조회 |
 
@@ -665,8 +665,10 @@ Response(이동 — 대상 MAC 이 같은 매장의 다른 허브에, 또는 어
 | 409 | `NODE_PLACEMENT_CONFLICT` | 같은 MAC 을 두 요청이 동시에 배치해 경합에 짐 |
 
 #### DELETE /dashboard/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}
-배치 실수를 되돌린다. **한 번이라도 보고했거나 측정·명령 이력이 있는 노드는 못 뗀다** —
-`nodes.hub_id` 를 NOT NULL 로 유지하는 이 판의 결정이 낳은 제약이다.
+노드를 허브에서 뗀다. 행은 남는다 — `hub_id`·`aircon_id` 가 `null` 로 비워질 뿐,
+측정·명령 이력은 그대로 보존된다. 보고 이력이 있어도 뗄 수 있다. 뗀 노드는 다시
+`POST .../nodes` 로 어느 허브에든 배치할 수 있다 — 소속은 사람의 배치로만 다시
+생기며, 뗀 뒤 그 노드가 보고를 보내도 소속이 저절로 채워지지 않는다.
 
 Response:
 ```json
@@ -687,7 +689,6 @@ Response:
 |--------|------|------|
 | 404 | `HUB_NOT_FOUND` | 허브가 없거나 그 매장 것이 아님 |
 | 404 | `NODE_NOT_CONNECTED` | 그 허브의 노드가 아님 |
-| 409 | `NODE_ALREADY_REPORTED` | 한 번이라도 보고했거나 이력이 있음 |
 
 #### POST /dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync
 지금 계산한 목록을 무조건 다시 발행한다. 목록이 이전과 같아도 발행한다 — 화이트리스트
