@@ -84,8 +84,12 @@ class PlaceNodeOnHubUsecase:
         node = outcome.node
 
         # 4 커밋 뒤 항상 발행 — 이미 커밋됐으니 한도 초과는 예외 대신 published=False 로.
-        #   같은 `now` 를 그대로 쓴다 — 시계는 이 실행에서 한 번만 읽는다.
-        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=now, after_commit=True)
+        #   `now` 를 재사용하지 않고 발행 직전에 시계를 다시 읽는다 — `attach` 가 허브
+        #   락을 기다리는 동안 다른 발행이 먼저 커밋해 더 높은 revision 을 쓰면, 그새
+        #   낡아진 `now` 로 여기서 발행할 값이 그 revision 보다 낮아져 허브가 stale 로
+        #   버린다(`build_publish` 의 "발행하는 순간"). 옛 허브 발행도 같은 이유로
+        #   따로 다시 읽는다 — `unplace` 와 같은 방식.
+        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
 
         moved_from_whitelist: Optional[HubWhitelistPublication] = None
         moved_from_hub_mac: Optional[str] = None
@@ -95,7 +99,7 @@ class PlaceNodeOnHubUsecase:
             if old_hub is not None:
                 moved_from_hub_mac = old_hub.mac_address
                 moved_from_whitelist = await self.hub_whitelist_service.publish(
-                    hub=old_hub, now=now, after_commit=True
+                    hub=old_hub, now=self.clock(), after_commit=True
                 )
             else:
                 # 옛 허브 자체를 못 찾았다 — 발행 시도조차 못 한다. `skip_publish` 가
@@ -103,7 +107,7 @@ class PlaceNodeOnHubUsecase:
                 moved_from_whitelist = self.hub_whitelist_service.skip_publish(
                     hub_id=outcome.moved_from_hub_id,
                     hub_mac=None,
-                    now=now,
+                    now=self.clock(),
                     reason="OLD_HUB_NOT_FOUND",
                 )
 

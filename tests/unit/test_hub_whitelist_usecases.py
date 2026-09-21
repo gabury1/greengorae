@@ -6,7 +6,7 @@
 않는다는 것을 잰다.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -135,6 +135,38 @@ class TestPlaceNodeOnHubUsecase:
         assert len(publisher.published) == 1
         _, sent_message = publisher.published[0]
         assert sent_message.addresses == (NODE_MAC.lower(),)
+
+    @pytest.mark.asyncio
+    async def test_publish_re_reads_the_clock_after_attach(
+        self, hub_repository, node_placement_service, hub_whitelist_service, ledger
+    ):
+        """`attach` 가 허브 락을 기다리는 동안 시각이 밀렸을 수 있어 발행 직전에 다시 잰다.
+
+        가짜 시계가 부를 때마다 1초씩 늘어난다. `now` 를 한 번만 읽어 재사용하면
+        발행 revision 이 `attach` 호출(첫 번째) 때의 값과 같다 — 다시 읽으면 더 크다.
+        """
+        hub = _seeded_hub(hub_repository)
+        _register_node_device(ledger)
+
+        class _IncrementingClock:
+            def __init__(self):
+                self.calls = 0
+
+            def __call__(self):
+                self.calls += 1
+                return _NOW + timedelta(seconds=self.calls)
+
+        clock = _IncrementingClock()
+        usecase = PlaceNodeOnHubUsecase(hub_repository, hub_whitelist_service, node_placement_service, clock=clock)
+
+        result = await usecase.execute(
+            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
+        )
+
+        # attach 용으로 한 번, 발행 직전 재-읽기로 한 번 — 최소 두 번은 불려야 한다.
+        assert clock.calls >= 2
+        attach_time_revision = int((_NOW + timedelta(seconds=1)).timestamp())
+        assert result.whitelist.revision > attach_time_revision
 
     @pytest.mark.asyncio
     async def test_a_hub_outside_the_store_boundary_is_404(self, place_usecase, hub_repository, ledger):
