@@ -46,8 +46,8 @@ class DeleteDeviceUsecase:
         if device is None:
             raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
 
-        # 2 배치 판정. 창(판정과 삭제 사이에 announce 가 배치를 만드는 것)은 남지만 그때는
-        #   FK 가 막는다 — 조용히 배치를 지우는 것보다 시끄러운 실패가 낫다(포트 NOTE).
+        # 2 배치 판정. 판정과 삭제 사이에 노드가 배치되면 저장소가 잠금 안에서 다시 가려
+        #   409 로 막는다. 허브는 FK 가 막는다 — 조용히 배치를 지우는 것보다 낫다(포트 NOTE).
         ensure_not_deployed(self.device_queries, mac, action="삭제")
 
         self.device_repository.delete(mac_address=mac)

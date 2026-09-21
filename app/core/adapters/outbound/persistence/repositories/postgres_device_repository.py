@@ -215,10 +215,7 @@ class PostgresDeviceRepository(DeviceRepository):
         device_commands = DeviceCommandRow.__table__
         with write_tx(self.session_factory) as session:
             # (1) devices 행을 가장 먼저 잠근다 — `NodePlacementService.attach` 의 잠금
-            #     순서(devices `FOR SHARE` → nodes `FOR UPDATE`)와 맞추기 위해서다.
-            #     옛 코드는 이 순서가 반대(nodes 를 먼저, devices 는 맨 끝에 DELETE 로만)
-            #     라 attach 와 정확히 AB-BA 였다 — 실 DB 로 재현된 교착(attach 쪽이
-            #     DeadlockDetected → 500)이 그 증거다.
+            #     순서(devices `FOR SHARE` → nodes `FOR UPDATE`)와 같아야 교착이 없다.
             locked = session.execute(
                 select(devices.c.mac_address)
                 .where(devices.c.mac_address == mac_address.value)
@@ -227,14 +224,9 @@ class PostgresDeviceRepository(DeviceRepository):
             if locked is None:
                 raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
 
-            # (2) devices 를 잠근 **뒤에** 그 MAC 의 nodes 행을 hub_id 와 무관하게 다시
-            #     읽고 잠근다. 옛 코드는 이 SELECT 에 `hub_id IS NULL` 을 술어로 걸어
-            #     잠갔는데, 그 사이 attach 가 먼저 커밋해 hub_id 를 채우면 그 술어에
-            #     안 맞아 **아무것도 안 잠그고**(0행 락) 뗀 노드인 줄 알고 지나쳤다 —
-            #     그 뒤 devices DELETE 가 방금 생긴 FK 로 시끄럽게 막혔다(재현 30/30).
-            #     지금은 행이 있으면 hub_id 값과 무관하게 무조건 잠그고, 배치 여부는
-            #     그 값으로 여기서 직접 가른다 — "엿본 뒤 새로 읽는" 게 아니라 애초에
-            #     엿보지 않는다.
+            # (2) 그 MAC 의 nodes 행을 hub_id 와 무관하게 잠그고, 배치 여부는 잠근 값으로
+            #     가른다. `hub_id IS NULL` 을 술어로 걸면 그 사이 배치된 행이 0행 락이 되어
+            #     뗀 노드로 오인한다.
             node_row = (
                 session.execute(
                     select(nodes.c.id, nodes.c.hub_id)

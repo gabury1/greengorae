@@ -214,8 +214,7 @@ class DeviceRepository(Protocol):
 
         **락 순서 — devices 먼저, 그다음 nodes.** `NodePlacementService.attach` 가
         같은 두 테이블을 devices(`FOR SHARE`) → nodes(`FOR UPDATE`) 순으로 잠근다 —
-        이 슬롯이 반대 순서(nodes 먼저)로 잠그면 정확히 AB-BA 라 실 DB 로 교착이
-        재현된다(구현 파일 docstring). **`nodes` 를 `hub_id IS NULL` 술어로 걸어
+        이 슬롯이 반대 순서(nodes 먼저)로 잠그면 AB-BA 교착이다. **`nodes` 를 `hub_id IS NULL` 술어로 걸어
         잠그지 않는다** — 술어가 안 맞는 행은 0행 락(아무것도 안 잠근다)이라, attach
         가 그 사이 커밋해 hub_id 를 채우면 뗀 노드인 줄 알고 지나쳐 아래 devices
         삭제가 FK 로 터진다. 행이 있으면 hub_id 값과 무관하게 잠그고, 배치 여부는

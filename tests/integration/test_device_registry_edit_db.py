@@ -560,9 +560,8 @@ class TestDeleteVsAttachRace:
             assert attach_holds_devices_lock.wait(timeout=10), "attach 가 devices 락을 못 잡았다"
 
             deleter.start()
-            # attach 가 devices 를 쥔 동안 delete 는 그 뒤에서 기다려야 한다 — 옛 코드
-            # (nodes 먼저)라면 이 자리에서 대신 AB-BA 교착이 났거나, 안 막힌 채로
-            # 지나가 나중에 FK 500 이 났다.
+            # attach 가 devices 를 쥔 동안 delete 는 그 뒤에서 기다린다. 이 테스트가 가르는
+            # 것은 결말(아래 DEVICE_DEPLOYED)이다 — 잠금 순서가 틀리면 FK 오류로 끝난다.
             assert not delete_done.wait(timeout=1.5), "delete 가 attach 의 devices 락을 안 기다렸다"
         finally:
             release_attach.set()
