@@ -190,6 +190,7 @@ from tests.wire.conftest import (
     MEMBER_UUID,
     MEMBERSHIP_ID,
     MEMBERSHIP_UUID,
+    OLD_HUB_UUID,
     SENSOR_NODE_ID,
     SENSOR_NODE_UUID,
     STORE_ID,
@@ -1207,6 +1208,34 @@ def test_wire_dashboard_place_node_on_hub(wire_app, client):
     )
 
     assert_wire("dashboard_place_node_on_hub", response)
+
+
+def test_wire_dashboard_place_node_on_hub_moved(wire_app, client):
+    """최종 검수 지적(높음, 1번) — 이동 응답 하나를 계약으로 고정한다.
+
+    `moved_from_hub_id`·`moved_from_whitelist` 가 실제로 wire 에 실리는지를 이
+    스냅샷이 재는 유일한 자리다 — 이동이 아닌 배치 스냅샷(위)은 둘 다 `null` 이라
+    필드 존재만 잡고 값은 못 잡는다.
+    """
+    astub(
+        wire_app,
+        get_place_node_on_hub_usecase,
+        PlaceNodeOnHubResult(
+            node=NodeDetailResult.of(SENSOR_NODE),
+            whitelist=HubWhitelistPublishResult(revision=1758434561, request_id=1758434561, published=True),
+            moved_from_hub_id=OLD_HUB_UUID,
+            moved_from_whitelist=HubWhitelistPublishResult(
+                revision=1758434561, request_id=1758434561, published=True
+            ),
+        ),
+    )
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}/nodes",
+        json={"mac_address": "AA:BB:CC:DD:EE:11"},
+    )
+
+    assert_wire("dashboard_place_node_on_hub_moved", response)
 
 
 def test_wire_dashboard_unplace_node_from_hub(wire_app, client):

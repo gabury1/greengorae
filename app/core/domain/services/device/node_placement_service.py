@@ -111,8 +111,12 @@ class NodePlacementService:
             if facts.existing is not None and facts.existing.hub_id == hub_id:
                 return facts.existing  # 같은 허브 — 멱등, 그대로 돌려준다(한도도 안 잰다)
             if facts.existing is not None:
-                # 다른 허브에 있다 — 같은 매장이면 옮기고(최종 검수 결정 C), 아니면 거절.
-                if facts.existing_hub_store_id != store_id:
+                # 다른 허브에 있다 — 같은 매장이거나 **어느 매장에도 안 속했으면**(최종
+                # 검수 지적 2번, 2026-09-21) 옮기고, 다른 매장 것이면 거절한다.
+                # `existing_hub_store_id is None` 은 그 허브가 `HubService.unassign` 으로
+                # 매장에서 떨어진 상태(§`hubs.store_id` nullable, 20260608_0001)라는 뜻이지
+                # "다른 매장"이 아니다 — 어느 매장도 안 침범하므로 옮겨도 안전하다.
+                if facts.existing_hub_store_id is not None and facts.existing_hub_store_id != store_id:
                     raise AppException(
                         DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB,
                         detail=(

@@ -251,6 +251,35 @@ class TestAttachToAnotherHubsNode:
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
         assert state.nodes[existing.id].hub_id == old_hub.id  # 거절됐으니 그대로다
 
+    def test_a_node_under_an_unassigned_hub_is_moved_not_rejected(self, service, state, ledger):
+        """최종 검수 지적(높음, 2번) — 매장에서 뗀 허브(`store_id IS NULL`)의 노드도 옮긴다.
+
+        `HubService.unassign` 은 노드 행을 남긴 채 허브만 매장에서 뗀다. 그 상태에서
+        `existing_hub_store_id`(=None) 를 `!= store_id`(항상 참, `store_id` 는 절대
+        None 이 아니다)로 접으면 "다른 매장"으로 오판해 409 가 나고, 그 노드는 새
+        허브에 배치도(409) 되돌리기도(HUB_NOT_FOUND, 미보고가 아니라도) 안 되는
+        교착에 빠진다. 미배정 허브는 **어느 매장에도 안 속하므로** 다른 매장을
+        침범하지 않는다 — 그래서 이동을 허용한다.
+        """
+        old_hub = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:99")  # 매장에서 뗀 허브
+        new_hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
+        state.hubs[old_hub.id] = old_hub
+        state.hubs[new_hub.id] = new_hub
+        aircon_id = uuid4()
+        existing = make_node(old_hub.id, mac_address=NODE_MAC, aircon_id=aircon_id, last_seen_at=_NOW)
+        state.nodes[existing.id] = existing
+        _register_node(ledger)
+
+        outcome = service.attach(
+            store_id=STORE_ID, hub_id=new_hub.id, mac_address=NODE_MAC, limit=12, now=_NOW
+        )
+
+        assert outcome.moved_from_hub_id == old_hub.id
+        assert outcome.node.id == existing.id
+        assert outcome.node.hub_id == new_hub.id
+        assert outcome.node.aircon_id == aircon_id
+        assert state.nodes[existing.id].hub_id == new_hub.id
+
 
 class TestAttachToTheSameHubIsIdempotent:
     def test_re_attaching_to_the_same_hub_returns_the_existing_row_without_error(

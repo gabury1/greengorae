@@ -46,6 +46,10 @@ _MAC_PREFIX = "AA:11:00:00:01:"
 OTHER_STORE_ID = UUID("019701ce-0000-7000-8000-0000001a0004")
 HUB_C_ID = UUID("019701ce-0000-7000-8000-0000001a0005")
 HUB_C_MAC = "AA:11:00:00:00:03"
+# 최종 검수 지적(높음, 2번) — 매장에서 뗀 허브(`store_id IS NULL`)도 재현하려면
+# 네 번째 허브가 필요하다(A/B/C 는 전부 매장이 있다).
+HUB_D_ID = UUID("019701ce-0000-7000-8000-0000001a0006")
+HUB_D_MAC = "AA:11:00:00:00:04"
 
 
 def _node_mac(i: int) -> str:
@@ -87,11 +91,12 @@ def _seed(engine) -> None:
             ),
             {"id": str(OTHER_STORE_ID)},
         )
-        seed_devices(conn, (HUB_A_MAC, "HUB"), (HUB_B_MAC, "HUB"), (HUB_C_MAC, "HUB"))
+        seed_devices(conn, (HUB_A_MAC, "HUB"), (HUB_B_MAC, "HUB"), (HUB_C_MAC, "HUB"), (HUB_D_MAC, "HUB"))
         for hub_id, mac, name, store_id in (
             (HUB_A_ID, HUB_A_MAC, "허브 A", STORE_ID),
             (HUB_B_ID, HUB_B_MAC, "허브 B", STORE_ID),
             (HUB_C_ID, HUB_C_MAC, "허브 C(다른 매장)", OTHER_STORE_ID),
+            (HUB_D_ID, HUB_D_MAC, "허브 D(무소속)", None),
         ):
             conn.execute(
                 text(
@@ -100,7 +105,12 @@ def _seed(engine) -> None:
                     values (:id, :store_id, :name, :mac, '1.0.0', 'ONLINE')
                     """
                 ),
-                {"id": str(hub_id), "store_id": str(store_id), "name": name, "mac": mac},
+                {
+                    "id": str(hub_id),
+                    "store_id": str(store_id) if store_id is not None else None,
+                    "name": name,
+                    "mac": mac,
+                },
             )
 
 
@@ -128,32 +138,32 @@ def _cleanup(engine) -> None:
             text(
                 """
                 delete from sensor_readings
-                where node_id in (select id from nodes where hub_id in (:a, :b, :c))
+                where node_id in (select id from nodes where hub_id in (:a, :b, :c, :d))
                 """
             ),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
         )
         conn.execute(
             text(
                 """
                 delete from device_commands
-                where node_id in (select id from nodes where hub_id in (:a, :b, :c))
+                where node_id in (select id from nodes where hub_id in (:a, :b, :c, :d))
                 """
             ),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
         )
         conn.execute(
-            text("delete from nodes where hub_id in (:a, :b, :c)"),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
+            text("delete from nodes where hub_id in (:a, :b, :c, :d)"),
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
         )
         conn.execute(
-            text("delete from hubs where id in (:a, :b, :c)"),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
+            text("delete from hubs where id in (:a, :b, :c, :d)"),
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID), "d": str(HUB_D_ID)},
         )
         conn.execute(
             text("delete from devices where mac_address like :prefix"), {"prefix": f"{_MAC_PREFIX}%"}
         )
-        purge_devices(conn, HUB_A_MAC, HUB_B_MAC, HUB_C_MAC)
+        purge_devices(conn, HUB_A_MAC, HUB_B_MAC, HUB_C_MAC, HUB_D_MAC)
         conn.execute(
             text("delete from stores where id in (:store_id, :other_store_id)"),
             {"store_id": str(STORE_ID), "other_store_id": str(OTHER_STORE_ID)},
@@ -844,14 +854,19 @@ class TestStoreBoundaryIsClosedInTheAtomic:
 
 
 def _decide_move_if_same_store(facts: NodeAttachFacts, *, hub_id: UUID, mac: str, now) -> Node:
-    """`NodePlacementService.attach` 의 이동 판정(최종 검수 결정 C)을 실 DB 로 재현한다."""
+    """`NodePlacementService.attach` 의 이동 판정(최종 검수 결정 C·지적 2번)을 실 DB 로 재현한다.
+
+    지적 2번(2026-09-21) — `existing_hub_store_id is None`(무소속 허브, `HUB_D`)도
+    "다른 매장"이 아니라 이동 허용으로 접는다. 실 도메인
+    (`NodePlacementService.attach` 의 `decide`)과 같은 조건이다.
+    """
     if facts.existing is not None and facts.existing.hub_id == hub_id:
         return facts.existing
     if facts.existing is not None:
-        if facts.existing_hub_store_id != STORE_ID and facts.existing_hub_store_id != OTHER_STORE_ID:
+        if facts.existing_hub_store_id not in (None, STORE_ID, OTHER_STORE_ID):
             raise AssertionError("테스트 헬퍼가 예상 못한 store_id 를 받았다")
         target_store = STORE_ID if hub_id in (HUB_A_ID, HUB_B_ID) else OTHER_STORE_ID
-        if facts.existing_hub_store_id != target_store:
+        if facts.existing_hub_store_id is not None and facts.existing_hub_store_id != target_store:
             raise AppException(DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB)
         return facts.existing.model_copy(update={"hub_id": hub_id, "updated_at": now})
     return Node.place(hub_id=hub_id, mac_address=mac, node_type="SENSOR_NODE", now=now)
@@ -894,6 +909,31 @@ class TestAttachMovesANodeBetweenHubsInTheSameStore:
         # 옛 허브(A) 목록에서 빠지고 새 허브(B) 목록에 들어갔다.
         assert mac.upper() not in [m.mac_address for m in repo.list_member_macs(HUB_A_ID)]
         assert mac.upper() in [m.mac_address for m in repo.list_member_macs(HUB_B_ID)]
+
+    def test_moving_from_an_unassigned_hub_is_allowed(self, engine):
+        """최종 검수 지적(높음, 2번) — `store_id IS NULL`인 허브의 노드도 옮길 수 있다.
+
+        고치기 전에는 `existing_hub_store_id`(None)를 목표 `store_id`(NULL 아님)와
+        `!=` 로 접어 "다른 매장"으로 오판했다 — 그러면 그 노드는 새 허브에 배치도
+        (409) 되돌리기도(미보고가 아니면 안 됨) 안 되는 교착에 빠졌다.
+        """
+        mac = _node_mac(64)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_D_ID, mac=mac, last_seen_at=datetime.now(timezone.utc))
+        repo = _repo(engine)
+        now = datetime.now(timezone.utc)
+
+        node = repo.attach(
+            store_id=STORE_ID,
+            hub_id=HUB_A_ID,
+            mac_address=mac,
+            decide=lambda facts: _decide_move_if_same_store(facts, hub_id=HUB_A_ID, mac=mac, now=now),
+        )
+
+        assert node.id == node_id
+        assert node.hub_id == HUB_A_ID
+        assert mac.upper() not in [m.mac_address for m in repo.list_member_macs(HUB_D_ID)]
+        assert mac.upper() in [m.mac_address for m in repo.list_member_macs(HUB_A_ID)]
 
     def test_moving_across_stores_is_rejected_by_decide_and_nothing_changes(self, engine):
         """`decide` 가 다른 매장이라고 판단해 거절하면 hub_id 가 안 바뀐다."""
