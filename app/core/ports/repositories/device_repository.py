@@ -196,18 +196,24 @@ class DeviceRepository(Protocol):
         하고 되돌릴 수 있어야 하지만, 삭제는 "애초에 잘못 적었다"라 남을 이력이 없다.
         그래서 D 와 U 가 둘 다 열려 있고 서로를 대신하지 않는다.
 
-        **자식을 정리하지 않는다.** `AirconRepository.delete` 가 노드 해제·제어 흔적
-        정리를 자기 트랜잭션 안에 두는 것과 갈리는 자리다 — 거기서는 자식을 안 치우면
-        FK 위반이 **번역 없는 500** 이 되지만, 여기서는 배치 줄이 있는 물건을 지우는 것
-        자체가 업무상 금지다(설계 결정 Q3: 배치 줄이 있으면 409). 저장소가 자식을
-        치우면 그 금지를 저장소가 조용히 뚫는 셈이고, "폐기 대신 삭제를 눌러 배치가
-        사라지는" 사고가 열린다.
-        → 배치 유무 판정은 위층이 먼저 하고, 여기 도달하는 것은 미배치 물건뿐이다.
+        **배치 중인 물건은 안 치운다.** `hubs` 행이 있거나 `nodes` 행의 `hub_id` 가 찼으면
+        그 물건은 배치 중이고, 배치 중인 물건을 지우는 것 자체가 업무상 금지다(설계 결정
+        Q3: 배치 줄이 있으면 409). 저장소가 그 자식을 치우면 그 금지를 조용히 뚫는 셈이고,
+        "폐기 대신 삭제를 눌러 배치가 사라지는" 사고가 열린다 — 배치 유무 판정은 위층이
+        먼저 하고, 여기 도달하는 것은 위층 기준으로 미배치인 물건뿐이다.
 
-        NOTE **그 판정과 이 삭제 사이가 창이다.** 그 사이에 announce 가 배치 줄을 만들면
-        아래 FK 가 막아 `IntegrityError` 가 된다 — 조용히 배치를 지우는 것보다는 시끄러운
-        실패가 낫다는 판단이다. 창을 닫으려면 판정이 이 슬롯 안으로 들어와야 하고, 그때는
-        `409` 판정 규칙이 저장소로 내려온다.
+        **뗀 노드(창고, `hub_id IS NULL`)는 이 슬롯이 직접 정리한다.** 그 행 자체가
+        `devices` 를 FK 로 참조하고 있어(`fk_nodes_mac_address_devices` 등) 그냥 두면
+        `devices` 삭제가 항상 FK 위반이다. 이력(`sensor_readings`·`device_commands`, 둘
+        다 FK `NO ACTION`)이 없으면 그 노드 행을 이 트랜잭션에서 함께 지운다
+        (`work_order_devices.node_id` 는 `ON DELETE SET NULL` 이라 스스로 정리된다).
+        이력이 있으면 조용히 지우는 대신 거절한다 — 삭제 한 번에 "언제 뭘 쟀고 뭘
+        시켰나"가 사라지면 안 된다.
+
+        NOTE **위층 판정과 이 삭제 사이가 여전히 창이다.** 그 사이에 announce 가 배치
+        줄을 (다시) 만들면 아래 FK 가 막아 `IntegrityError` 가 된다 — 조용히 배치를 지우는
+        것보다는 시끄러운 실패가 낫다는 판단이다. 뗀 노드 경로는 이 창 밖이다 — 그쪽은
+        상시 도달하는 정상 경로이고 이 슬롯이 직접 판정한다.
 
         반환형은 `-> None` 이다. 에어컨 D 가 `-> int` 인 것은 해제된 노드 수가 그대로
         응답 본문(`unpaired_nodes`)이 되는 wire 계약이라서인데, 여기서는 셀 자식이 없다.
@@ -216,8 +222,10 @@ class DeviceRepository(Protocol):
             AppException(DeviceErrorCode.DEVICE_NOT_FOUND): 그 MAC 의 대장 줄이 없을 때.
                 **조용한 성공을 만들지 않는다** — 0행 삭제를 성공으로 접으면 오타 MAC 을
                 지운 사람이 지운 줄 안다.
-            sqlalchemy.exc.IntegrityError: 배치 줄이 그 MAC 을 가리키고 있을 때
-                (`fk_hubs_mac_address_devices` · `fk_nodes_mac_address_devices` 와 종류
-                복합 FK 둘). 위 NOTE 의 창에서만 도달한다.
+            AppException(DeviceErrorCode.DEVICE_HAS_HISTORY): 뗀 노드가 `sensor_readings`
+                또는 `device_commands` 이력을 남기고 있을 때.
+            sqlalchemy.exc.IntegrityError: 배치 중인 물건이 그 MAC 을 가리키고 있을 때
+                (`fk_hubs_mac_address_devices` · 종류 복합 FK). 위 NOTE 의 창에서만
+                도달한다.
         """
         ...

@@ -33,7 +33,10 @@ class DeleteDeviceUsecase:
 
         Raises:
             AppException: 그 MAC 의 대장 줄이 없으면 DEVICE_NOT_FOUND(404), 배치 줄이
-                있으면 DEVICE_DEPLOYED(409).
+                있으면 DEVICE_DEPLOYED(409). 뗀 노드(창고 취급)가 남긴
+                이력(sensor_readings·device_commands)이 있으면
+                DEVICE_HAS_HISTORY(409) — 저장소가 던진다(`PostgresDeviceRepository.
+                delete`).
         """
         mac = MacAddress.model_validate(mac_address)
 

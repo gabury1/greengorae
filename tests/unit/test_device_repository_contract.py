@@ -45,6 +45,9 @@ class _Result:
     def one_or_none(self) -> None:
         return None
 
+    def scalar_one_or_none(self) -> None:
+        return None
+
     def first(self) -> None:
         return None
 
@@ -305,16 +308,32 @@ class TestEmittedStatementsMatchTheContract:
         assert factory.statements[0].startswith("SELECT")
         assert "FOR UPDATE" in factory.statements[0]
 
-    def test_delete_does_not_touch_placement_tables(self):
-        """자식(배치 줄)을 치우지 않는다 — 치우면 "배치 있으면 409" 를 저장소가 뚫는다."""
+    def test_delete_does_not_touch_the_hubs_table(self):
+        """`hubs` 는 안 건드린다 — 배치 중인 허브를 조용히 지우면 "배치 있으면 409" 를
+        저장소가 뚫는다. (뗀 노드 정리는 `nodes` 를 직접 보므로 별도 테스트가 잰다.)
+        """
         repo, factory = _repo()
         with pytest.raises(AppException) as exc:
             repo.delete(mac_address=MAC)
         assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_FOUND
-        assert len(factory.statements) == 1
-        assert factory.statements[0].startswith("DELETE FROM devices")
         joined = " ".join(factory.statements)
-        assert "hubs" not in joined and "nodes" not in joined
+        assert "hubs" not in joined
+
+    def test_delete_checks_for_a_detached_node_before_deleting_the_device(self):
+        """뗀 노드(hub_id NULL) 존재를 먼저 SELECT 로 확인한 뒤에야 devices 를 지운다.
+
+        `_Result` 가 항상 "행 없음"을 돌려주는 대역이라(모듈 docstring), 여기서는 그
+        노드 확인 SELECT 가 devices DELETE **보다 먼저** 발행되는지만 잰다 — 역할이
+        갈리는 순서를 재는 것이지 판정 결과(있다/없다)를 재는 것이 아니다.
+        """
+        repo, factory = _repo()
+        with pytest.raises(AppException) as exc:
+            repo.delete(mac_address=MAC)
+        assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_FOUND
+        assert len(factory.statements) == 2
+        assert factory.statements[0].startswith("SELECT")
+        assert "nodes" in factory.statements[0]
+        assert factory.statements[1].startswith("DELETE FROM devices")
 
 
 class TestReadsJoinTheAmbientTransaction:
