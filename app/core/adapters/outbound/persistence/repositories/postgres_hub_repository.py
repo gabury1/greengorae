@@ -186,8 +186,7 @@ class PostgresHubRepository(HubRepository):
         if for_update:
             # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다는 것이 포트 계약이다.
             # NOTE 아래는 `read_tx()` 가 아니라 자기 읽기 세션이라 주변 `UnitOfWork` 밖에서
-            #      열린다 — `with` 가 끝나며 락이 풀리므로 오늘 이 켜기는 무효다
-            #      (모듈 docstring 의 NOTE).
+            #      열린다 — `with` 가 끝나며 락이 풀리므로 오늘 이 켜기는 무효다.
             statement = statement.with_for_update()
         with self.session_factory() as session:
             # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로

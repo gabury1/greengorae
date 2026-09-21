@@ -544,7 +544,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 주입한다. 한때 `ZoneReadingQueries`·`PostgresZoneReadingQueries` 를 따로 세웠지만
     # SQL 이 `aircons.zone_id IS NOT NULL` 조건 하나만 빼고 이 조회와 글자까지 같았고,
     # 그 조건은 소비자(`ZoneTemperatureService`)가 이미 `zone_id is None` 을 걸러 내며
-    # 지고 있어 중복이었다(2026-09-21 검수로 걷어 냈다).
+    # 지고 있어 중복이었다.
     # 실온 평균과 조건 판정도 도메인 서비스다 — 존 목록(`list_zones_usecase`)과 이 인스턴스를
     # 나눠 쓴다. 두 벌이면 화면과 실제가 갈린다(각 서비스 docstring).
     zone_schedule_rule_judgement_service = ZoneScheduleRuleJudgementService()

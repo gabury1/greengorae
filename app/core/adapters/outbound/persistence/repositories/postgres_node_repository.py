@@ -41,7 +41,6 @@ class PostgresNodeRepository(NodeRepository):
     그쪽이 아니다: 잠그지 않는 UPDATE 한 문장이고, 그래도 되는 근거는 그 슬롯
     docstring 에 있다(`Node.unpair` 에 판정이 없다 · 부르는 쪽이 허브 행을 이미 잠갔다).
 
-    배선·협력자·이 파일의 주의사항은 모듈 docstring 이 진다.
     """
 
     def __init__(
@@ -49,7 +48,11 @@ class PostgresNodeRepository(NodeRepository):
         session_factory: sessionmaker[Session],
         offline_threshold_seconds: int = Node.OFFLINE_THRESHOLD_SECONDS,
     ):
+        # 쓰기는 write_tx(session_factory) 로 열어 커밋하고, 읽기는 session_factory() 를
+        # 직접 연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다.
         self.session_factory = session_factory
+        # 오프라인 표시 판정의 임계. 기본값·판정 규칙 자체는 `Node` 엔티티가 진다 —
+        # 여기서 세우는 엔티티는 `Node` 뿐이라 허브 임계는 안 받는다.
         self.offline_threshold_seconds = offline_threshold_seconds
 
     # ------------------------------------------------------------------ #
@@ -144,8 +147,9 @@ class PostgresNodeRepository(NodeRepository):
         with write_tx(self.session_factory) as session:
             row = session.execute(stmt).mappings().first()
         if row is None:
-            # 다른 허브가 이미 이 MAC 의 주인이다 — 소속을 안 바꿨다. 번역은 호출부
-            # (`DeviceAssignmentService.upsert_node`)의 몫이다.
+            # 다른 허브가 이미 이 MAC 의 주인이다 — 무소속(hub_id IS NULL, 관리자가
+            # 뗀 노드)이어도 지금 보고한 hub_id 와 다르므로 여기 온다. 소속을 안
+            # 바꿨다. 번역은 호출부(`DeviceAssignmentService.upsert_node`)의 몫이다.
             return None
         # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.

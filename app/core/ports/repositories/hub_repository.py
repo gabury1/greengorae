@@ -231,7 +231,7 @@ class HubRepository(Protocol):
     def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
         """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다.
 
-        **`update(mutate)` 왕복과 다른, 전용 원자다**(위 모듈 docstring). `Hub` 엔티티는
+        **`update(mutate)` 왕복과 다른, 전용 원자다.** `Hub` 엔티티는
         `whitelist_report` 필드를 안 갖는다 — 정본이 아니라 관측이라서다.
         구현은 단순하다: `UPDATE hubs SET whitelist_report = :report, whitelist_reported_at
         = :observed_at WHERE id = :hub_id`. 행 upsert 가 아니다 — 허브 행 자체는

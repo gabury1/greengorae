@@ -5,9 +5,10 @@
 - `list_member_macs`: 그 허브 밑 멤버 전체를 **판정 없이**(폐기 포함) 돌려준다. "다른 허브
   노드 안 섞임"은 여기서 실 DB 로 잰다 — 가짜 저장소를 쓰는 단위 테스트는 이 사실을 못 잰다.
 - `attach`: 신규 배치 · 같은 허브 재배치(멱등, 안 씀) · 다른 허브 거부 · 허브 부재 ·
-  동시 배치 경합(같은 MAC 두 허브·같은 허브 용량 한도) · `announce` 와의 경합.
-- `delete_if_unreported`: 미보고 행만 지운다. `last_seen_at`·`sensor_readings`·
-  `device_commands` 세 이력 축을 각각 잰다.
+  같은 매장 안 이동 · 동시 배치 경합(같은 MAC 두 허브·같은 허브 용량 한도) ·
+  `announce` 와의 경합.
+- `detach`: 행은 지우지 않고 `hub_id`·`aircon_id` 를 비운다. 미보고 행·보고 이력이
+  있는 행 둘 다 같은 방식으로 떼어지고 이력이 남는지를 잰다.
 - `announce`: 다른 허브가 이미 주인인 MAC 의 재보고는 소속을 안 바꾸고 `None`.
 
 로컬 Postgres 가 없으면 skip. 가드 계약은 `tests/integration/conftest.py` 한 곳에 있다.

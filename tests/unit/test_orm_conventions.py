@@ -1907,11 +1907,11 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 경계가 맨 앞인 것이 여기서도 실해다: 리딩 표에 매장 컬럼이 없어 경계가 `aircons` 조인으로만
 # 걸리고, 인자가 빠지면 남의 매장 구역의 실측이 그래프로 딸려 나간다.
 # 2026-09-21: 57 → 65. 허브 화이트리스트 슬롯 넷의 포트·어댑터 짝(+8) —
-# `NodeRepository.attach`·`delete_if_unreported`, `HubRepository.record_whitelist_report`
+# `NodeRepository.attach`·`detach`, `HubRepository.record_whitelist_report`
 # ·`get_whitelist_report`. 넷 다 `hub_id` 를 첫 키워드 전용 인자로 받는다: `attach` 는
-# 그 허브 밑에 배치하는 원자라 `hub_id` 가 무엇을 잠글지 정하고, `delete_if_unreported`
-# 는 그 허브 소속인지가 삭제 판정의 전제이며, 관측 칸은 그 허브 것만 쓰고 읽어야 한다 —
-# 인자가 빠지면 남의 허브를 잠그거나 지우거나 덮어쓰거나 읽는다. `list_member_macs` 는
+# 그 허브 밑에 배치하는 원자라 `hub_id` 가 무엇을 잠글지 정하고, `detach` 는 그 허브
+# 소속인지가 뗄 대상의 전제이며, 관측 칸은 그 허브 것만 쓰고 읽어야 한다 —
+# 인자가 빠지면 남의 허브를 잠그거나 떼거나 덮어쓰거나 읽는다. `list_member_macs` 는
 # `hub_id` 가 **위치 인자**라 이 스캐너 밖이다(위 NOTE "위치 인자로 받으면 여기 안
 # 걸린다").
 _EXPECTED_BOUNDARY_SLOTS = 65

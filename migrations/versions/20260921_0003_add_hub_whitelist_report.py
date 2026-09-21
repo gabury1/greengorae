@@ -19,12 +19,12 @@ Create Date: 2026-09-21
 잃는다. 도메인이 특정 필드를 읽어야 할 때만 `HubWhitelistReport` VO 로 그 자리에서 느슨하게
 복원한다(읽기용 렌즈이지 저장 스키마가 아니다).
 
-**둘 다 nullable, 백필 없음.** 기존 허브는 첫 보고 때 채워진다. `Hub` 도메인 엔티티에는 이
-필드를 안 넣는다 — `HubRepository.record_whitelist_report`(다음 판)가 엔티티 왕복
-(`update(mutate)`)을 안 타는 전용 원자라서다. `test_orm_conventions.py` 의 "저장 컬럼 ↔
-엔티티 필드 1:1" 래칫은 ORM 선언(`HubRow.__table__`)과 엔티티를 대조할 뿐 라이브 DB 스키마를
-안 보므로, `HubRow` 에 이 칼럼을 아직 안 얹은 지금 단계(포트 선언만, 정본 문서 1단계 범위)에서는
-그 래칫이 이 칼럼을 보지 않는다 — 얹는 것은 다음 판(영속 어댑터 슬라이스)의 일이다.
+**둘 다 nullable, 백필 없음.** 기존 허브는 첫 보고 때 채워진다. `Hub` 도메인 엔티티에도
+`HubRow` ORM 선언에도 이 두 칼럼을 싣지 않는다 — `HubRepository.record_whitelist_report`/
+`get_whitelist_report` 가 `HubRow.__table__` 대신 가벼운 Core `table()` 표현
+(`postgres_hub_repository.py` 의 `_hubs_whitelist_columns`)으로 직접 읽고 쓴다.
+`test_orm_conventions.py` 의 "저장 컬럼 ↔ 엔티티 필드 1:1" 래칫은 `HubRow.__table__` 과
+엔티티를 대조할 뿐이라, 그쪽에 없는 이 두 칼럼은 애초에 그 래칫의 대상이 아니다.
 
 **적용 안전성.** 둘 다 nullable 이고 `server_default` 가 없다 — 기존 행 전부가 `NULL`
 그대로 남는다. `ADD COLUMN` 두 개와 CHECK 하나뿐이라 데이터 이관이 없다.

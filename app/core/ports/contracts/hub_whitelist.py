@@ -136,7 +136,7 @@ class NodePlacementOutcome(BaseModel):
 
 
 class NodeUnplacement(BaseModel):
-    """되돌리기(unplace) 한 건의 결과 — 지운 노드와, 함께 끊긴 에어컨 페어링."""
+    """되돌리기(unplace) 한 건의 결과 — 뗀 노드(행은 남고 소속만 비운다)와, 함께 끊긴 에어컨 페어링."""
 
     model_config = ConfigDict(frozen=True)
 
