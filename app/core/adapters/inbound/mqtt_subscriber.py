@@ -16,6 +16,10 @@ payload 라우팅 (전부 같은 토픽, JSON의 "type" 필드로 구분 — 펌
 한 토픽에 실어 보낸다):
     type == "hub_status"  → 허브 자체 상태 스냅샷(5분 주기 heartbeat). Loki 로깅 후
                             hub_status_callback으로 위임 → 허브 last_seen_at 갱신.
+                            **그 뒤 `whitelist` 객체가 있으면**(허브 화이트리스트 설계
+                            §8.2) 별도로 hub_whitelist_report_callback 에 원문 그대로
+                            위임한다 — 판정·재발행 없이 저장만 한다(§3 D5). 설정
+                            응답·관측이 바뀔 때만 붙고 정기 하트비트에는 없다.
     type == "cmd_ack"     → 명령 수행 결과. ack_callback으로 위임 (명령 상태 갱신).
     그 외 (node_id 있음)   → 센서 리포트. SensorReport로 파싱 후 report_callback으로
                             위임 → report_service → DB 저장 + last_seen_at 갱신.
@@ -24,17 +28,18 @@ payload 라우팅 (전부 같은 토픽, JSON의 "type" 필드로 구분 — 펌
 저장·비즈니스 로직은 콜백 너머(application/domain 레이어)에 있고, 콜백 조립은
 container.py(build_app_container)가 담당한다.
 
-주요 협력자: 콜백 3개(on_report/on_ack/on_hub_status)는 생성 시점엔 비어 있고
-container.py가 조립 단계에서 꽂는다 — subscriber는 저장 로직을 몰라야 하므로.
-hub_status 콜백의 반환형을 `object`로 둔 것도 같은 이유다 — 실제 배선은
-`device_assignment.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인 모델
-(`Hub`)을 import하지 않으면서 반환값 있는 함수도 받으려면 `None` 대신 `object`여야
-한다(`Callable` 반환형은 공변이라 `Hub`도 허용된다).
+주요 협력자: 콜백 4개(on_report/on_ack/on_hub_status/on_hub_whitelist_report)는
+생성 시점엔 비어 있고 container.py가 조립 단계에서 꽂는다 — subscriber는 저장
+로직을 몰라야 하므로. hub_status 콜백의 반환형을 `object`로 둔 것도 같은 이유다 —
+실제 배선은 `device_assignment.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인
+모델(`Hub`)을 import하지 않으면서 반환값 있는 함수도 받으려면 `None` 대신
+`object`여야 한다(`Callable` 반환형은 공변이라 `Hub`도 허용된다).
 """
 
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Callable
 
 import aiomqtt
@@ -53,6 +58,7 @@ class MqttSubscriber:
         self._callback: Callable[[SensorReport], None] | None = None
         self._ack_callback: Callable[[str, int, bool], None] | None = None
         self._hub_status_callback: Callable[[str], object] | None = None
+        self._hub_whitelist_report_callback: Callable[[str, dict, datetime], object] | None = None
 
     def on_report(self, callback: Callable[[SensorReport], None]) -> None:
         self._callback = callback
@@ -64,6 +70,15 @@ class MqttSubscriber:
         # hub_status(heartbeat) 수신 시 canonical hub_id 하나만 넘긴다 —
         # liveness 갱신에는 발신자 식별이면 충분하다 (payload 필드는 로깅으로 소비).
         self._hub_status_callback = callback
+
+    def on_hub_whitelist_report(self, callback: Callable[[str, dict, datetime], object]) -> None:
+        """`hub_status` 에 붙는 `whitelist` 객체를 저장만 하는 콜백을 꽂는다(허브
+        화이트리스트 설계 §8.2). **판정·재발행은 여기서도 콜백 쪽에서도 안 한다** — 실
+        배선은 `HubRepository.record_whitelist_report` 를 그대로 감싼 람다다(container.py).
+        `datetime` 은 이 어댑터가 수신 시각으로 한 번 찍어 내린다(clock 규약 §2 — 콜백이
+        따로 또 찍으면 같은 보고가 두 시각으로 갈린다).
+        """
+        self._hub_whitelist_report_callback = callback
 
     async def run(self) -> None:
         # 바깥 while True = 재접속 루프. 브로커 연결이 살아있는 동안은 안쪽
@@ -170,6 +185,56 @@ class MqttSubscriber:
                 # 않도록 to_thread로 감싼다 (cmd_ack와 동일 패턴).
                 if self._hub_status_callback:
                     await asyncio.to_thread(self._hub_status_callback, hub_id)
+
+                # ── 화이트리스트 상태 보고(있으면) ────────────────
+                # 허브 설정 응답·관측이 바뀔 때만 붙는다(5분 하트비트에는 없음).
+                # **판정·재발행 없음**(설계 §3 D5) — 원문을 그대로 저장만 한다. 위
+                # 생존 콜백을 반드시 먼저 부른 뒤에 오는 자리다 — 이 블록이 실패해도
+                # 생존 갱신은 이미 끝나 있어야 한다.
+                whitelist_report = data.get("whitelist")
+                if whitelist_report is not None:
+                    if isinstance(whitelist_report, dict):
+                        if self._hub_whitelist_report_callback:
+                            try:
+                                await asyncio.to_thread(
+                                    self._hub_whitelist_report_callback,
+                                    hub_id,
+                                    whitelist_report,
+                                    datetime.now(timezone.utc),
+                                )
+                            except Exception as exc:
+                                # 별도 try — 기존 처리(위 생존 콜백)에 영향을 안 준다.
+                                # 이미 return 하기 직전이라 여기서 흡수해도 아래로
+                                # 흘러들 다른 분기가 없다.
+                                logger.warning(
+                                    "hub whitelist report recording failed: %s",
+                                    exc,
+                                    extra={
+                                        "_obs": {
+                                            "event": "hub_whitelist_report_record_failed",
+                                            "log_group": "telemetry",
+                                            "payload": {
+                                                "hub_id": hub_id,
+                                                "error_type": type(exc).__name__,
+                                            },
+                                        }
+                                    },
+                                )
+                    else:
+                        logger.warning(
+                            "hub_status.whitelist가 object가 아니다: %r",
+                            whitelist_report,
+                            extra={
+                                "_obs": {
+                                    "event": "hub_whitelist_report_invalid",
+                                    "log_group": "telemetry",
+                                    "payload": {
+                                        "hub_id": hub_id,
+                                        "type": type(whitelist_report).__name__,
+                                    },
+                                }
+                            },
+                        )
                 return
 
             # ── 분기 2: 명령 ACK ─────────────────────────────
