@@ -690,6 +690,9 @@ Response:
 | 404 | `HUB_NOT_FOUND` | 허브가 없거나 그 매장 것이 아님 |
 | 404 | `NODE_NOT_CONNECTED` | 그 허브의 노드가 아님 |
 
+뗀 노드의 대장 삭제(`DELETE /dashboard/devices/{mac}`)는 보고 이력이 없으면 함께 지워지고,
+있으면 409 `DEVICE_HAS_HISTORY` — 폐기를 쓴다.
+
 #### POST /dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync
 지금 계산한 목록을 무조건 다시 발행한다. 목록이 이전과 같아도 발행한다 — 화이트리스트
 `whitelist` 객체는 정기 하트비트에는 안 실리고 설정 응답·관측이 바뀔 때만 붙으므로(예:
