@@ -816,6 +816,97 @@ class TestAttachHubLockDoesNotDeadlockWithAnnounce:
         assert count == 2
 
 
+class TestAttachVsAnnounceSameMacRace:
+    """같은 새 MAC 을 두고 `attach` 와 `announce` 가 겹치면 결말이 결정적이다.
+
+    `TestAttachHubLockDoesNotDeadlockWithAnnounce` 는 서로 다른 MAC 으로 교착이
+    안 남을 재는데, 이 클래스는 **같은** MAC 으로 겹칠 때 누가 이기는지를 잰다.
+    `attach` 는 허브 락을 잡은 뒤 그 MAC 의 `nodes` 행을 `FOR UPDATE` 로 거는데,
+    아직 없는 행이라 0행 락(아무것도 안 잠근다)이다 — 그래서 `announce` 의 INSERT
+    는 안 막히고 먼저 커밋될 수 있다. 그 뒤 `attach` 가 자기 몫 `INSERT … ON CONFLICT
+    (mac_address) DO NOTHING` 을 시도하면 이미 있는 행이라 0행이 되어
+    `NODE_PLACEMENT_CONFLICT` 다 — `announce` 는 성공하고 행은 하나만 남는다.
+    """
+
+    def test_attach_loses_to_announce_on_the_same_new_mac(self, engine):
+        mac = _node_mac(92)
+        _register_node_device(engine, mac)
+
+        attach_holds_the_lock = threading.Event()
+        release_attach = threading.Event()
+        attach_result: dict[str, object] = {}
+
+        def _decide_and_hold(facts: NodeAttachFacts) -> Node:
+            # attach 가 허브 락을 이미 잡은 뒤 announce 를 풀어준다 — announce 의
+            # INSERT 가 그 사이 커밋되게 하려는 것이다.
+            attach_holds_the_lock.set()
+            release_attach.wait(timeout=15)
+            return Node.place(
+                hub_id=HUB_A_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+
+        def _attach():
+            try:
+                repo = _repo(engine)
+                node = repo.attach(
+                    store_id=STORE_ID, hub_id=HUB_A_ID, mac_address=mac, decide=_decide_and_hold
+                )
+                attach_result["node"] = node
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                attach_result["error"] = exc
+            finally:
+                attach_holds_the_lock.set()
+
+        attacher = threading.Thread(target=_attach)
+        attacher.start()
+        try:
+            assert attach_holds_the_lock.wait(timeout=10), "attach 가 허브 락을 못 잡았다"
+
+            announce_done = threading.Event()
+            announce_result: dict[str, object] = {}
+
+            def _announce():
+                try:
+                    repo = _repo(engine)
+                    result = repo.announce(
+                        Node.provision(
+                            hub_id=HUB_A_ID,
+                            mac_address=mac,
+                            node_type="SENSOR_NODE",
+                            now=datetime.now(timezone.utc),
+                        )
+                    )
+                    announce_result["node"] = result
+                except BaseException as exc:  # noqa: BLE001
+                    announce_result["error"] = exc
+                finally:
+                    announce_done.set()
+
+            announcer = threading.Thread(target=_announce)
+            announcer.start()
+            announcer.join(timeout=5)
+
+            assert announce_done.is_set(), (
+                "announce 가 attach 의 허브 락이 풀리기 전에 안 끝났다 — 아직 없는 MAC 의 "
+                "`FOR UPDATE` 가 0행 락이 아니게 됐다는 뜻이다"
+            )
+            assert "error" not in announce_result, f"announce 가 실패했다: {announce_result['error']!r}"
+            assert announce_result["node"] is not None
+        finally:
+            release_attach.set()
+            attacher.join(timeout=15)
+
+        assert "error" in attach_result, "attach 가 경합에서 졌어야 하는데 성공했다"
+        assert attach_result["error"].error_code is DeviceErrorCode.NODE_PLACEMENT_CONFLICT
+
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text("select hub_id from nodes where mac_address = :mac"), {"mac": mac}
+            ).all()
+        assert len(rows) == 1, "같은 MAC 으로 행이 두 개 생기면 안 된다"
+        assert rows[0].hub_id == HUB_A_ID  # announce 가 심은 행 그대로
+
+
 class TestDetach:
     def test_a_never_reported_node_is_detached_not_deleted(self, engine):
         mac = _node_mac(30)
