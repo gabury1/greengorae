@@ -500,6 +500,10 @@ class FakeHubRepository(HubRepository):
     ) -> Optional[Hub]:
         # `for_update` 는 dict 대역에 잠글 것이 없어 무시한다 — 받는 것 자체가 계약이라
         # 시그니처만 맞춘다(실 어댑터의 `with_for_update()` 자리).
+        # `hub_id` 는 포트 시그니처가 `UUID`(Optional 아님)라 None 이 오면 그 자체가
+        # 호출부 가드 누락이다 — dict.get(None) 이 우연히 None 을 돌려주는 것에 기대면
+        # 그 가드가 지워져도 이 대역이 계속 초록으로 남는다.
+        assert hub_id is not None, "hub_id=None 은 호출부가 조회 전에 걸렀어야 한다"
         hub = self.hubs.get(hub_id)
         if hub is None:
             return None

@@ -77,6 +77,10 @@ class FakeHubRepo:
 
     def find(self, *, store_id, hub_id):
         assert store_id is not ANY_STORE, "작업서 생성은 경계 안에서만 읽는다"
+        # `hub_id` 는 포트 시그니처가 UUID(Optional 아님)다 — None 이 오면 그 자체가
+        # 호출부(usecase)의 무소속 가드 누락이다. dict.get(None) 이 우연히 None 을
+        # 돌려주는 것에 기대면 그 가드를 지워도 이 대역이 계속 초록으로 남는다.
+        assert hub_id is not None, "hub_id=None 은 호출부가 조회 전에 걸렀어야 한다"
         owner = self._HUBS.get(hub_id)
         if owner is None or owner != store_id:
             return None
