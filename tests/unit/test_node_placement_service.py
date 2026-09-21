@@ -116,7 +116,9 @@ class TestAttachPlacesANewNode:
         state.hubs[hub.id] = hub
         _register_node(ledger)
 
-        node = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+        outcome = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+
+        node = outcome.node
 
         assert node.hub_id == hub.id
         assert node.mac_address == NODE_MAC
@@ -129,7 +131,9 @@ class TestAttachPlacesANewNode:
         state.hubs[hub.id] = hub
         _register_node(ledger, device_type="IR_NODE")
 
-        node = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+        outcome = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+
+        node = outcome.node
 
         assert node.node_type == "IR_NODE"
 
@@ -156,7 +160,9 @@ class TestAttachEnforcesTheCapacityLimit:
         hub = self._hub_with_n_nodes(state, 11)
         _register_node(ledger)
 
-        node = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+        outcome = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+
+        node = outcome.node
 
         assert node.hub_id == hub.id
 
@@ -181,8 +187,11 @@ class TestAttachEnforcesTheCapacityLimit:
 
 
 class TestAttachToAnotherHubsNode:
-    def test_a_node_already_under_a_different_hub_is_rejected(self, service, state, ledger):
-        other_hub = make_hub(store_id=STORE_ID, mac_address="AA:BB:CC:DD:EE:99")
+    """다른 허브에 이미 있는 노드 — 다른 매장이면 거부, 같은 매장이면 이동(최종 검수 결정 C)."""
+
+    def test_a_node_under_a_different_store_hub_is_rejected(self, service, state, ledger):
+        other_store_id = uuid4()
+        other_hub = make_hub(store_id=other_store_id, mac_address="AA:BB:CC:DD:EE:99")
         target_hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
         state.hubs[other_hub.id] = other_hub
         state.hubs[target_hub.id] = target_hub
@@ -201,6 +210,47 @@ class TestAttachToAnotherHubsNode:
         assert str(other_hub.id) in exc.value.detail
         assert str(existing.id) in exc.value.detail
 
+    def test_a_node_under_a_same_store_hub_is_moved_not_rejected(self, service, state, ledger):
+        """최종 검수 결정(C) — 같은 매장의 다른 허브에 있으면 409 대신 옮긴다."""
+        old_hub = make_hub(store_id=STORE_ID, mac_address="AA:BB:CC:DD:EE:99")
+        new_hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
+        state.hubs[old_hub.id] = old_hub
+        state.hubs[new_hub.id] = new_hub
+        aircon_id = uuid4()
+        existing = make_node(old_hub.id, mac_address=NODE_MAC, aircon_id=aircon_id, last_seen_at=_NOW)
+        state.nodes[existing.id] = existing
+        _register_node(ledger)
+
+        outcome = service.attach(
+            store_id=STORE_ID, hub_id=new_hub.id, mac_address=NODE_MAC, limit=12, now=_NOW
+        )
+
+        assert outcome.moved_from_hub_id == old_hub.id
+        assert outcome.node.id == existing.id  # 같은 행 — 새로 만든 게 아니다
+        assert outcome.node.hub_id == new_hub.id
+        assert outcome.node.aircon_id == aircon_id  # 에어컨 페어링은 안 건드린다
+        assert outcome.node.last_seen_at == _NOW  # 이력(보고 시각)도 그대로
+        assert state.nodes[existing.id].hub_id == new_hub.id
+
+    def test_moving_still_enforces_the_new_hubs_capacity_limit(self, service, state, ledger):
+        """옛 허브 쪽은 줄어들 뿐이므로 상관없지만, 새 허브 쪽 한도는 여전히 잰다."""
+        old_hub = make_hub(store_id=STORE_ID, mac_address="AA:BB:CC:DD:EE:99")
+        new_hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
+        state.hubs[old_hub.id] = old_hub
+        state.hubs[new_hub.id] = new_hub
+        existing = make_node(old_hub.id, mac_address=NODE_MAC)
+        state.nodes[existing.id] = existing
+        for i in range(12):
+            full = make_node(new_hub.id, mac_address=f"AA:BB:CC:DD:EE:{10 + i:02X}")
+            state.nodes[full.id] = full
+        _register_node(ledger)
+
+        with pytest.raises(AppException) as exc:
+            service.attach(store_id=STORE_ID, hub_id=new_hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+
+        assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
+        assert state.nodes[existing.id].hub_id == old_hub.id  # 거절됐으니 그대로다
+
 
 class TestAttachToTheSameHubIsIdempotent:
     def test_re_attaching_to_the_same_hub_returns_the_existing_row_without_error(
@@ -212,7 +262,9 @@ class TestAttachToTheSameHubIsIdempotent:
         state.nodes[existing.id] = existing
         _register_node(ledger)
 
-        node = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+        outcome = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=12, now=_NOW)
+
+        node = outcome.node
 
         assert node.id == existing.id
         assert node.hub_id == hub.id
@@ -225,7 +277,9 @@ class TestAttachToTheSameHubIsIdempotent:
         state.nodes[existing.id] = existing
         _register_node(ledger)
 
-        node = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=0, now=_NOW)
+        outcome = service.attach(store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC, limit=0, now=_NOW)
+
+        node = outcome.node
 
         assert node.id == existing.id
 

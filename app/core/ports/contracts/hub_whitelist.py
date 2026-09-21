@@ -1,6 +1,6 @@
 """ports · Contract — 허브 화이트리스트 발행 계약과 노드 배치 원자가 주고받는 데이터.
 
-네 타입이 산다.
+다섯 타입이 산다.
 
 - `WhitelistReplaceMessage`: 서버 → 허브로 나가는 Replace 메시지의 wire 모양(허브 화이트리스트
   설계 §2.1). `HubWhitelistService.build_publish` 가 조립하고, MQTT 발행 어댑터가 그대로
@@ -16,6 +16,9 @@
   이 허브 밑의 전체 멤버 목록)을 판정 콜백(`NodePlacementService.attach`)에 넘기는 봉투다.
   "몇 명이 활성인가"라는 셈은 여기 없다 — 그 셈은 `addresses_of(members)` 의 길이로만
   하고(정본 하나), 이 봉투는 그 계산의 재료(`members`)만 나른다.
+- `NodePlacementOutcome`: `NodePlacementService.attach` 가 돌려주는 결과 — 배치된 노드와,
+  같은 매장 안에서 다른 허브로 옮겨진 경우 그 옛 허브(최종 검수 결정 C). 옛 허브가
+  있으면 usecase 가 그 허브에도 화이트리스트를 다시 발행해야 한다.
 - `NodeUnplacement`: `NodeRepository.delete_if_unreported` 와 `NodePlacementService.unplace`
   가 돌려주는 결과 — 지워진 노드와, 지워지며 함께 끊긴 에어컨 페어링(있었다면)을 함께
   알린다. 라우터가 `unpaired_aircon_id` 로 그대로 응답에 싣는다(§9.2).
@@ -112,6 +115,12 @@ class NodeAttachFacts(BaseModel):
     원자의 락 사이에 다른 트랜잭션이 그 물건을 폐기하면 이미 폐기된 물건이 배치될 수
     있다. 이 원자가 대장(`devices`) 행을 **다시** 잠그고 읽은 값을 여기 실어, 그 창을
     락으로 닫는다(`NodePlacementService.attach` 가 이 값으로 재판정한다).
+
+    `existing_hub_store_id` 는 최종 검수 결정(C, 2026-09-21)으로 추가됐다 — `existing`
+    이 이 허브(target) 가 아닌 다른 허브 밑에 있을 때, 그 다른 허브가 **같은 매장인지**를
+    판정 콜백이 알아야 "옮긴다"와 "거부한다"를 가른다. 저장소는 그 다른 허브의 매장을
+    여기 실어만 준다(판정은 여전히 도메인의 몫) — 그래서 이 원자는 대상 노드가 다른
+    허브에 있을 때 그 허브도 함께 잠근다(락 순서는 두 허브 id 오름차순, 교착 방지).
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -119,6 +128,23 @@ class NodeAttachFacts(BaseModel):
     existing: Optional[Node] = None
     members: tuple[NodeMacView, ...] = ()
     device_retired: bool = False
+    existing_hub_store_id: Optional[UUID] = None
+
+
+class NodePlacementOutcome(BaseModel):
+    """`NodePlacementService.attach` 의 반환 — 배치된 노드와, 이동이었다면 그 옛 허브.
+
+    최종 검수 결정(C, 2026-09-21) — 같은 매장 안에서는 배치가 노드를 다른 허브로
+    "옮기는" 것도 허용한다(다른 매장이면 여전히 409 `NODE_PLACED_ON_OTHER_HUB`). 옮긴
+    경우 `moved_from_hub_id` 에 옛 허브가 실린다 — 호출부(usecase)가 그 옛 허브에도
+    화이트리스트를 다시 발행해야 한다는 신호다(옛 허브 목록에서 이 노드가 빠졌으므로).
+    새 배치·같은 허브 재배치(멱등)면 `None` 이다.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    node: Node
+    moved_from_hub_id: Optional[UUID] = None
 
 
 class NodeUnplacement(BaseModel):

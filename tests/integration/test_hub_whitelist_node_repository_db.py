@@ -40,6 +40,12 @@ HUB_B_ID = UUID("019701ce-0000-7000-8000-0000001a0003")
 HUB_A_MAC = "AA:11:00:00:00:01"
 HUB_B_MAC = "AA:11:00:00:00:02"
 _MAC_PREFIX = "AA:11:00:00:01:"
+# 최종 검수 결정(C, 같은 매장 안 이동) — "다른 매장" 을 재현하려면 세 번째 허브가
+# 필요하다. HUB_A/HUB_B 는 이미 같은 매장(STORE_ID)이라 "같은 매장 이동"은 그 둘로
+# 재현하고, "다른 매장 거부"는 별도 매장의 HUB_C 로 재현한다.
+OTHER_STORE_ID = UUID("019701ce-0000-7000-8000-0000001a0004")
+HUB_C_ID = UUID("019701ce-0000-7000-8000-0000001a0005")
+HUB_C_MAC = "AA:11:00:00:00:03"
 
 
 def _node_mac(i: int) -> str:
@@ -72,8 +78,21 @@ def _seed(engine) -> None:
             ),
             {"id": str(STORE_ID)},
         )
-        seed_devices(conn, (HUB_A_MAC, "HUB"), (HUB_B_MAC, "HUB"))
-        for hub_id, mac, name in ((HUB_A_ID, HUB_A_MAC, "허브 A"), (HUB_B_ID, HUB_B_MAC, "허브 B")):
+        conn.execute(
+            text(
+                """
+                insert into stores (id, name, address, region, store_type, status)
+                values (:id, '화이트리스트 노드저장소 다른 매장', '주소', '지역', 'CAFE', 'ACTIVE')
+                """
+            ),
+            {"id": str(OTHER_STORE_ID)},
+        )
+        seed_devices(conn, (HUB_A_MAC, "HUB"), (HUB_B_MAC, "HUB"), (HUB_C_MAC, "HUB"))
+        for hub_id, mac, name, store_id in (
+            (HUB_A_ID, HUB_A_MAC, "허브 A", STORE_ID),
+            (HUB_B_ID, HUB_B_MAC, "허브 B", STORE_ID),
+            (HUB_C_ID, HUB_C_MAC, "허브 C(다른 매장)", OTHER_STORE_ID),
+        ):
             conn.execute(
                 text(
                     """
@@ -81,7 +100,7 @@ def _seed(engine) -> None:
                     values (:id, :store_id, :name, :mac, '1.0.0', 'ONLINE')
                     """
                 ),
-                {"id": str(hub_id), "store_id": str(STORE_ID), "name": name, "mac": mac},
+                {"id": str(hub_id), "store_id": str(store_id), "name": name, "mac": mac},
             )
 
 
@@ -94,39 +113,51 @@ def _cleanup(engine) -> None:
             text(
                 """
                 delete from work_order_devices
-                where work_order_id in (select id from work_orders where store_id = :store_id)
+                where work_order_id in (
+                    select id from work_orders where store_id in (:store_id, :other_store_id)
+                )
                 """
             ),
-            {"store_id": str(STORE_ID)},
+            {"store_id": str(STORE_ID), "other_store_id": str(OTHER_STORE_ID)},
         )
-        conn.execute(text("delete from work_orders where store_id = :store_id"), {"store_id": str(STORE_ID)})
+        conn.execute(
+            text("delete from work_orders where store_id in (:store_id, :other_store_id)"),
+            {"store_id": str(STORE_ID), "other_store_id": str(OTHER_STORE_ID)},
+        )
         conn.execute(
             text(
                 """
                 delete from sensor_readings
-                where node_id in (select id from nodes where hub_id in (:a, :b))
+                where node_id in (select id from nodes where hub_id in (:a, :b, :c))
                 """
             ),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID)},
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
         )
         conn.execute(
             text(
                 """
                 delete from device_commands
-                where node_id in (select id from nodes where hub_id in (:a, :b))
+                where node_id in (select id from nodes where hub_id in (:a, :b, :c))
                 """
             ),
-            {"a": str(HUB_A_ID), "b": str(HUB_B_ID)},
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
         )
         conn.execute(
-            text("delete from nodes where hub_id in (:a, :b)"), {"a": str(HUB_A_ID), "b": str(HUB_B_ID)}
+            text("delete from nodes where hub_id in (:a, :b, :c)"),
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
         )
-        conn.execute(text("delete from hubs where id in (:a, :b)"), {"a": str(HUB_A_ID), "b": str(HUB_B_ID)})
+        conn.execute(
+            text("delete from hubs where id in (:a, :b, :c)"),
+            {"a": str(HUB_A_ID), "b": str(HUB_B_ID), "c": str(HUB_C_ID)},
+        )
         conn.execute(
             text("delete from devices where mac_address like :prefix"), {"prefix": f"{_MAC_PREFIX}%"}
         )
-        purge_devices(conn, HUB_A_MAC, HUB_B_MAC)
-        conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
+        purge_devices(conn, HUB_A_MAC, HUB_B_MAC, HUB_C_MAC)
+        conn.execute(
+            text("delete from stores where id in (:store_id, :other_store_id)"),
+            {"store_id": str(STORE_ID), "other_store_id": str(OTHER_STORE_ID)},
+        )
 
 
 def _register_node_device(engine, mac: str, *, retired: bool = False) -> None:
@@ -810,3 +841,116 @@ class TestStoreBoundaryIsClosedInTheAtomic:
         )
         assert result is not None
         assert result.node_id == node_id
+
+
+def _decide_move_if_same_store(facts: NodeAttachFacts, *, hub_id: UUID, mac: str, now) -> Node:
+    """`NodePlacementService.attach` 의 이동 판정(최종 검수 결정 C)을 실 DB 로 재현한다."""
+    if facts.existing is not None and facts.existing.hub_id == hub_id:
+        return facts.existing
+    if facts.existing is not None:
+        if facts.existing_hub_store_id != STORE_ID and facts.existing_hub_store_id != OTHER_STORE_ID:
+            raise AssertionError("테스트 헬퍼가 예상 못한 store_id 를 받았다")
+        target_store = STORE_ID if hub_id in (HUB_A_ID, HUB_B_ID) else OTHER_STORE_ID
+        if facts.existing_hub_store_id != target_store:
+            raise AppException(DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB)
+        return facts.existing.model_copy(update={"hub_id": hub_id, "updated_at": now})
+    return Node.place(hub_id=hub_id, mac_address=mac, node_type="SENSOR_NODE", now=now)
+
+
+class TestAttachMovesANodeBetweenHubsInTheSameStore:
+    """최종 검수 결정(C) — 같은 매장 안에서는 배치가 노드를 옮긴다(실 DB)."""
+
+    def test_moving_updates_hub_id_in_place_and_preserves_history(self, engine):
+        mac = _node_mac(60)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=datetime.now(timezone.utc))
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into sensor_readings (id, node_id, temperature, measured_at) "
+                    "values (:id, :node_id, 24.0, now())"
+                ),
+                {"id": str(uuid4()), "node_id": str(node_id)},
+            )
+        repo = _repo(engine)
+        now = datetime.now(timezone.utc)
+
+        node = repo.attach(
+            store_id=STORE_ID,
+            hub_id=HUB_B_ID,
+            mac_address=mac,
+            decide=lambda facts: _decide_move_if_same_store(facts, hub_id=HUB_B_ID, mac=mac, now=now),
+        )
+
+        assert node.id == node_id  # 같은 행 — 새로 만든 게 아니다
+        assert node.hub_id == HUB_B_ID
+        with engine.connect() as conn:
+            row = conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)}).one()
+            reading_count = conn.execute(
+                text("select count(*) from sensor_readings where node_id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+        assert row.hub_id == HUB_B_ID
+        assert reading_count == 1  # 이력이 안 사라졌다
+        # 옛 허브(A) 목록에서 빠지고 새 허브(B) 목록에 들어갔다.
+        assert mac.upper() not in [m.mac_address for m in repo.list_member_macs(HUB_A_ID)]
+        assert mac.upper() in [m.mac_address for m in repo.list_member_macs(HUB_B_ID)]
+
+    def test_moving_across_stores_is_rejected_by_decide_and_nothing_changes(self, engine):
+        """`decide` 가 다른 매장이라고 판단해 거절하면 hub_id 가 안 바뀐다."""
+        mac = _node_mac(61)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+        now = datetime.now(timezone.utc)
+
+        with pytest.raises(AppException) as exc:
+            repo.attach(
+                store_id=OTHER_STORE_ID,
+                hub_id=HUB_C_ID,
+                mac_address=mac,
+                decide=lambda facts: _decide_move_if_same_store(facts, hub_id=HUB_C_ID, mac=mac, now=now),
+            )
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
+        with engine.connect() as conn:
+            row = conn.execute(text("select hub_id from nodes where id = :id"), {"id": str(node_id)}).one()
+        assert row.hub_id == HUB_A_ID  # 안 옮겨졌다
+
+    def test_two_opposite_direction_moves_do_not_deadlock(self, engine):
+        """A→B 이동과 B→A 이동이 동시에 와도 교착 없이 둘 다 끝난다(id 오름차순 락)."""
+        mac_1, mac_2 = _node_mac(62), _node_mac(63)
+        _register_node_device(engine, mac_1)
+        _register_node_device(engine, mac_2)
+        _insert_node(engine, hub_id=HUB_A_ID, mac=mac_1, last_seen_at=None)
+        _insert_node(engine, hub_id=HUB_B_ID, mac=mac_2, last_seen_at=None)
+        start = threading.Barrier(2)
+        results: dict[str, object] = {}
+
+        def _move(key: str, mac: str, target_hub: UUID):
+            repo = _repo(engine)
+            now = datetime.now(timezone.utc)
+            start.wait(timeout=10)
+            try:
+                node = repo.attach(
+                    store_id=STORE_ID,
+                    hub_id=target_hub,
+                    mac_address=mac,
+                    decide=lambda facts: _decide_move_if_same_store(
+                        facts, hub_id=target_hub, mac=mac, now=now
+                    ),
+                )
+                results[key] = ("ok", node.hub_id)
+            except AppException as exc:
+                results[key] = ("error", exc.error_code)
+
+        threads = [
+            threading.Thread(target=_move, args=("t1", mac_1, HUB_B_ID)),  # A → B
+            threading.Thread(target=_move, args=("t2", mac_2, HUB_A_ID)),  # B → A
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        assert results["t1"] == ("ok", HUB_B_ID)
+        assert results["t2"] == ("ok", HUB_A_ID)

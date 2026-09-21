@@ -172,8 +172,10 @@ class TestPlaceNodeOnHubUsecase:
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
     @pytest.mark.asyncio
-    async def test_a_node_on_another_hub_is_409(self, place_usecase, hub_repository, node_repository, ledger):
-        hub_a = _seeded_hub(hub_repository)
+    async def test_a_node_on_another_stores_hub_is_409(
+        self, place_usecase, hub_repository, node_repository, ledger
+    ):
+        hub_a = _seeded_hub(hub_repository, store_id=uuid4())  # 다른 매장
         hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
         _register_node_device(ledger)
         existing = make_node(hub_a.id, mac_address=NODE_MAC)
@@ -183,6 +185,29 @@ class TestPlaceNodeOnHubUsecase:
             await place_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC)
 
         assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
+
+    @pytest.mark.asyncio
+    async def test_a_node_on_the_same_stores_other_hub_is_moved_and_both_hubs_are_published(
+        self, place_usecase, hub_repository, node_repository, ledger, publisher
+    ):
+        """최종 검수 결정(C) — 같은 매장이면 409 대신 옮기고, 옛 허브에도 발행한다."""
+        hub_a = _seeded_hub(hub_repository)  # 같은 매장(STORE_ID)
+        hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
+        _register_node_device(ledger)
+        existing = make_node(hub_a.id, mac_address=NODE_MAC)
+        node_repository.nodes[existing.id] = existing
+
+        result = await place_usecase.execute(
+            admin=ADMIN, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
+        )
+
+        assert result.moved_from_hub_id == hub_a.id
+        assert result.node.hub_id == hub_b.id
+        assert result.node.id == existing.id
+        assert result.whitelist.published is True
+        # 두 허브 모두에 발행했다 — 새 허브(target)와 옛 허브(hub_a) 각각 한 번씩.
+        published_hub_macs = {mac for mac, _ in publisher.published}
+        assert published_hub_macs == {hub_a.mac_address, hub_b.mac_address}
 
     @pytest.mark.asyncio
     async def test_a_retired_device_is_409(self, place_usecase, hub_repository, ledger):

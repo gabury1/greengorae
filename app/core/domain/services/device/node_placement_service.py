@@ -20,6 +20,16 @@
   그 물건을 폐기하면 이미 폐기된 물건이 배치될 수 있는 창이 있었다. 원자가 대장 행을
   다시 잠그고 읽은 `facts.device_retired` 로 이 서비스가 재판정해 그 창을 닫는다 —
   판정(무엇을 거절하는가)은 여전히 도메인이 지고, 원자는 사실(잠근 값)만 나른다.
+  NOTE **최종 검수 결정(C, 2026-09-21) — 같은 매장 안에서는 배치가 노드를 옮긴다.**
+  처음엔 다른 허브에 이미 있는 노드를 무조건 409 `NODE_PLACED_ON_OTHER_HUB` 로 거절
+  했는데, 그러면 이미 보고한 노드를 운영 중 다른 허브로 옮길 길이 없었다(조건부
+  `announce` 가 소속을 못 바꾸고, 배치는 409, 되돌리기도 409 — 교착). 그래서 대상이
+  **같은 매장**의 다른 허브에 있으면 409 대신 `hub_id` 를 이 허브로 바꾼다(행·이력은
+  그대로 — 같은 매장이라 이력의 매장 귀속이 안 바뀐다). **다른 매장**이면 여전히 409
+  다. 옮긴 경우는 `NodePlacementOutcome.moved_from_hub_id` 에 옛 허브를 실어 돌려준다
+  — 그 옛 허브에도 화이트리스트를 다시 발행해야 한다는 신호이고, 그 발행은 usecase
+  몫이다(옛 허브 쪽 한도 판정은 필요 없다 — 노드가 빠져 목록이 줄어들 뿐이다).
+  에어컨 페어링(`aircon_id`)은 건드리지 않는다 — 같은 매장이라 그대로 유효하다.
 - `unplace`: 그 허브 노드가 맞는지 먼저 확인하고, 저장소의 원자 `delete_if_unreported` 에
   넘긴다. **한 번이라도 보고했으면 못 뗀다**(§3 D4) — `nodes.hub_id` 를 NOT NULL 로
   유지하기로 한 이 판의 결정이 낳은 제약이다.
@@ -35,7 +45,11 @@ from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.registry_gate import RegistryGate
-from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeUnplacement
+from app.core.ports.contracts.hub_whitelist import (
+    NodeAttachFacts,
+    NodePlacementOutcome,
+    NodeUnplacement,
+)
 from app.core.ports.repositories.node_repository import NodeRepository
 
 # 배치 API 는 노드 종류를 구체적으로 지정받지 않는다 — 대장(`devices`)이 이미 아는 값을
@@ -56,22 +70,28 @@ class NodePlacementService:
         self.registry_gate = registry_gate
         self.hub_whitelist_service = hub_whitelist_service
 
-    def attach(self, *, store_id: UUID, hub_id: UUID, mac_address: str, limit: int, now: datetime) -> Node:
+    def attach(
+        self, *, store_id: UUID, hub_id: UUID, mac_address: str, limit: int, now: datetime
+    ) -> NodePlacementOutcome:
         """노드를 허브 밑에 붙인다. 대장 게이트를 지난 뒤 저장소 원자에 판정을 맡긴다.
 
         같은 허브로의 재배치는 **멱등**이다 — 기존 행을 그대로 돌려준다(발행 여부는
-        호출부인 유즈케이스의 몫이다, §3 D6).
+        호출부인 유즈케이스의 몫이다, §3 D6). **같은 매장의 다른 허브에 있으면 옮긴다**
+        (최종 검수 결정 C, 모듈 docstring 참조) — `NodePlacementOutcome.moved_from_hub_id`
+        가 그 옛 허브를 싣는다.
 
         `store_id` 는 그대로 저장소 원자(`NodeRepository.attach`)에 넘긴다 — 매장 경계
         재확인은 이 서비스가 아니라 그 원자의 락 술어가 진다(최종 검수 정정 B, 그 포트
-        docstring 참조).
+        docstring 참조). 같은 원자가 "다른 허브에 있다면 그 허브가 같은 매장인가"도
+        `facts.existing_hub_store_id` 로 함께 알려준다.
 
         Raises:
             AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED
                 (게이트에서 걸리거나, 게이트 통과 뒤 원자 락 안에서 재확인돼 걸린다 —
                 검수 #2), 대장이 노드 종류가 아니면 DEVICE_TYPE_MISMATCH(이상
-                `require_in_registry`) · 다른 허브에 이미 있으면 NODE_PLACED_ON_OTHER_HUB
-                · 허브의 활성 노드 수가 `limit` 에 닿았으면 HUB_NODE_LIMIT_EXCEEDED.
+                `require_in_registry`) · **다른 매장**의 다른 허브에 이미 있으면
+                NODE_PLACED_ON_OTHER_HUB · 허브의 활성 노드 수가 `limit` 에 닿았으면
+                HUB_NODE_LIMIT_EXCEEDED.
         """
         device = self.registry_gate.require_in_registry(mac_address, expected=_NODE_KINDS, role="node")
         # 검수 정정 — 게이트가 돌려준 **정규형**(`device.mac_address.value`, canonical
@@ -81,13 +101,18 @@ class NodePlacementService:
         # 걸려 번역 없는 IntegrityError(500)로 샜다. 대장의 PK 라 표기가 흔들리면 같은
         # 물건이 두 줄로 갈리는 것과 같은 값의 문제다(`MacAddress` 값객체 docstring).
         canonical_mac = device.mac_address.value
+        moved_from_hub_id: UUID | None = None
 
         def decide(facts: NodeAttachFacts) -> Node:
+            nonlocal moved_from_hub_id
             # 원자가 대장 행을 다시 잠그고 읽은 값 — 게이트 통과 이후의 동시 폐기를 잡는다.
             if facts.device_retired:
                 raise AppException(DeviceErrorCode.DEVICE_RETIRED)
+            if facts.existing is not None and facts.existing.hub_id == hub_id:
+                return facts.existing  # 같은 허브 — 멱등, 그대로 돌려준다(한도도 안 잰다)
             if facts.existing is not None:
-                if facts.existing.hub_id != hub_id:
+                # 다른 허브에 있다 — 같은 매장이면 옮기고(최종 검수 결정 C), 아니면 거절.
+                if facts.existing_hub_store_id != store_id:
                     raise AppException(
                         DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB,
                         detail=(
@@ -95,13 +120,18 @@ class NodePlacementService:
                             f"(node_id={facts.existing.id})"
                         ),
                     )
-                return facts.existing  # 같은 허브 — 멱등, 그대로 돌려준다
-            # 활성 노드 수 == addresses_of(members) 의 길이. 폐기 제외 규칙이 여기 말고
-            # 다른 곳에 또 있으면 안 된다 — `HubWhitelistService.addresses_of` 가 그 규칙의
-            # 유일한 정본이다(포트 `NodeAttachFacts` docstring).
+                moved_from_hub_id = facts.existing.hub_id
+            # 여기 도달하면 "새로 들어옴"(existing 없음) 이거나 "이동"(다른 허브 소속,
+            # 같은 매장)이다 — 둘 다 이 허브 입장에서는 노드가 새로 더해지는 것이라
+            # 한도를 같은 자리에서 잰다(한도가 두 벌로 갈리지 않게). "몇 명이 활성인가"
+            # == `addresses_of(members)` 의 길이 — 폐기 제외 규칙의 유일한 정본이다
+            # (포트 `NodeAttachFacts` docstring).
             active = self.hub_whitelist_service.addresses_of(facts.members)
             if len(active) >= limit:
                 raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
+            if facts.existing is not None:
+                # 이동 — 행·이력·페어링(aircon_id)은 그대로 두고 hub_id 만 바꾼다.
+                return facts.existing.model_copy(update={"hub_id": hub_id, "updated_at": now})
             return Node.place(
                 hub_id=hub_id,
                 mac_address=canonical_mac,
@@ -109,9 +139,10 @@ class NodePlacementService:
                 now=now,
             )
 
-        return self.node_repository.attach(
+        node = self.node_repository.attach(
             store_id=store_id, hub_id=hub_id, mac_address=canonical_mac, decide=decide
         )
+        return NodePlacementOutcome(node=node, moved_from_hub_id=moved_from_hub_id)
 
     def unplace(self, *, store_id: UUID, hub_id: UUID, node_id: UUID, now: datetime) -> NodeUnplacement:
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 노드에 한해서만.**

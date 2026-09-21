@@ -296,14 +296,32 @@ class FakeNodeRepository(NodeRepository):
         `RegistryGate` 가 이 원자보다 먼저 잠금 없이 읽은 값과 달리, 여기 값은 지금
         이 순간의 것이라 게이트 통과 이후의 동시 폐기를 잡는다 — 대역은 경합이 없으니
         `retired_node_macs` 를 그 자리에서 다시 읽는 것으로 "재잠금·재확인"을 흉내낸다.
+
+        `existing_hub_store_id` 는 최종 검수 결정(C) — 대상이 다른 허브에 있으면 그
+        허브의 매장을 함께 실어, `decide` 가 "같은 매장이니 옮긴다"를 판정할 수 있게
+        한다. `decide` 가 같은 `id` · 다른 `hub_id` 를 돌려주면(이동) 그대로
+        `self.nodes[result.id] = result` 로 덮어써 옮긴다 — 실 어댑터처럼 멱등/이동을
+        갈라 쓰기를 건너뛸 필요가 없다(대역은 쓰기 비용을 안 잰다).
         """
         hub = self.state.hubs.get(hub_id)
         if hub is None or hub.store_id != store_id:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         existing = next((n for n in self.nodes.values() if n.mac_address == mac_address), None)
+        existing_hub_store_id = (
+            self.state.hubs[existing.hub_id].store_id
+            if existing is not None and existing.hub_id in self.state.hubs
+            else None
+        )
         members = self.list_member_macs(hub_id)
         device_retired = mac_address in self.state.retired_node_macs
-        result = decide(NodeAttachFacts(existing=existing, members=members, device_retired=device_retired))
+        result = decide(
+            NodeAttachFacts(
+                existing=existing,
+                members=members,
+                device_retired=device_retired,
+                existing_hub_store_id=existing_hub_store_id,
+            )
+        )
         self.nodes[result.id] = result
         return result
 

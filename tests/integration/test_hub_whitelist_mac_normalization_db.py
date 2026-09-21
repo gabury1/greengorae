@@ -122,13 +122,14 @@ class TestAttachAcceptsAnyInputCase:
         _register_node_device(engine, canonical_mac)
         service = _service(engine)
 
-        node = service.attach(
+        outcome = service.attach(
             store_id=STORE_ID,
             hub_id=HUB_ID,
             mac_address=canonical_mac.lower(),
             limit=12,
             now=datetime.now(timezone.utc),
         )
+        node = outcome.node
 
         assert node.hub_id == HUB_ID
         # 저장값은 입력 그대로(소문자)가 아니라 대장의 canonical 표기(대문자)다.
@@ -141,9 +142,10 @@ class TestAttachAcceptsAnyInputCase:
         service = _service(engine)
         mixed = "".join(c.lower() if i % 2 else c for i, c in enumerate(canonical_mac))
 
-        node = service.attach(
+        outcome = service.attach(
             store_id=STORE_ID, hub_id=HUB_ID, mac_address=mixed, limit=12, now=datetime.now(timezone.utc)
         )
+        node = outcome.node
 
         assert _stored_mac(engine, node.id) == canonical_mac
 
@@ -168,7 +170,7 @@ class TestAttachAcceptsAnyInputCase:
             now=datetime.now(timezone.utc),
         )
 
-        assert second.id == first.id
+        assert second.node.id == first.node.id
         with engine.connect() as conn:
             count = conn.execute(
                 text("select count(*) from nodes where mac_address = :mac"), {"mac": canonical_mac}

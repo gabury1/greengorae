@@ -149,10 +149,20 @@ class NodeRepository(Protocol):
         `hubs` 락 술어에 `store_id` 를 함께 건다 — `HubService.unassign`/`assign` 도
         같은 `hubs` 행을 `FOR UPDATE` 로 잠그므로 두 경로가 직렬화된다.
 
-        구현 순서(설계 §6, 2단계 정리 + 검수 정정 #2·최종 검수 정정 B): `hubs FOR UPDATE`
-        (`id`·`store_id` 둘 다 술어) → 대장 존재 확인 → 그 MAC 의 `devices` 행
-        `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes` 행 `FOR UPDATE` → 이 허브 밑
-        멤버 전체(대장 조인, 폐기 포함 — **안 거른다**) → `decide(facts)` → 그 결과로
+        NOTE **최종 검수 결정(C) — 같은 매장 안의 이동을 지원한다.** 대상 MAC 이 이미
+        다른 허브에 있으면, 그 다른 허브도 함께(`id` 오름차순으로) 잠그고 그 허브의
+        `store_id` 를 `NodeAttachFacts.existing_hub_store_id` 로 `decide` 에 실어
+        넘긴다. `decide` 가 "같은 매장이니 옮긴다"고 판단하면(같은 `id`, 다른
+        `hub_id` 를 돌려주면) 이 원자는 `INSERT` 대신 `UPDATE` 한 문장으로 `hub_id`
+        만 바꾼다 — 행·이력·에어컨 페어링은 그대로다. 자세한 락 순서·낡은-엿봄 처리는
+        구현 파일의 docstring 이 진다.
+
+        구현 순서(설계 §6, 2단계 정리 + 검수 정정 #2·최종 검수 정정 B·최종 검수 결정 C):
+        대상 MAC 의 기존 `hub_id` 를 잠금 없이 엿본다 → target(과 다르면 엿본 허브도)
+        `id` 오름차순 `FOR UPDATE`(`id`·`store_id` 술어) → 대장 존재 확인 → 그 MAC 의
+        `devices` 행 `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes` 행 `FOR UPDATE`
+        → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**) → `decide(facts)`
+        → 그 결과로 멱등이면 무시, 이동이면 `UPDATE`, 신규면
         `INSERT … ON CONFLICT (mac_address) DO NOTHING`.
         **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService.attach`)이
         사실을 보고 반환할 `Node` 를 정하거나 도메인 예외를 던진다. "몇 명이 활성인가"도
@@ -189,7 +199,10 @@ class NodeRepository(Protocol):
 
         Returns:
             `decide` 가 돌려준 `Node` — 새로 배치됐거나, 이미 그 허브 밑이라 그대로
-            돌아온 기존 행(멱등)이다.
+            돌아온 기존 행(멱등)이거나, 같은 매장의 다른 허브에서 옮겨진 행(최종 검수
+            결정 C)이다. 이동 여부·옛 허브는 이 포트가 아니라
+            `NodePlacementService.attach` 의 반환값(`NodePlacementOutcome`)이 싣는다 —
+            이 포트는 `decide` 콜백과의 계약(`Node` 하나)을 그대로 지킨다.
 
         Raises:
             AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않거나
@@ -197,9 +210,11 @@ class NodeRepository(Protocol):
                 그 확인과 이 락 사이의 경합(허브가 다른 매장으로 옮겨짐)은 이 재확인만
                 잡는다.
             AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT): 같은 MAC 을 두 허브가
-                동시에 배치해 이 트랜잭션의 INSERT 가 0행일 때(위 문단).
-            그 밖: `decide` 가 던진 도메인 예외가 그대로 올라간다(예:
-                `NODE_PLACED_ON_OTHER_HUB`·`HUB_NODE_LIMIT_EXCEEDED`).
+                동시에 배치해 이 트랜잭션의 INSERT 가 0행일 때(위 문단), 또는 엿본
+                기존 허브가 낡아 우리가 안 잠근 허브를 가리킬 때(구현 파일 docstring).
+            그 밖: `decide` 가 던진 도메인 예외가 그대로 올라간다(예: **다른 매장**의
+                다른 허브에 이미 있으면 `NODE_PLACED_ON_OTHER_HUB`·
+                `HUB_NODE_LIMIT_EXCEEDED`).
         """
         ...
 
