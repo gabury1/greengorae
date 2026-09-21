@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
@@ -1017,3 +1018,104 @@ class TestAttachMovesANodeBetweenHubsInTheSameStore:
 
         assert results["t1"] == ("ok", HUB_B_ID)
         assert results["t2"] == ("ok", HUB_A_ID)
+
+    def test_the_lower_id_hub_is_locked_before_the_higher_id_one_regardless_of_which_is_the_target(
+        self, engine
+    ):
+        """Claude 검수 지적(낮음, 5번) — 위 교착 테스트는 실제로 잠금 **순서**를 못 잰다.
+
+        `threading.Barrier` 로 두 스레드를 "거의 동시에" 출발시키는 것만으로는, 한
+        문장짜리 `SELECT ... WHERE id IN (...) FOR UPDATE` 가 두 행을 순식간에 다
+        잠가버려서 순서 버그(대상 허브를 먼저 잠그고 엿본 허브를 나중에 잠그는 것)가
+        내는 교착이 타이밍에 따라 재현되지 않을 수 있다 — 실제로 Claude 검수가 그
+        순서를 "대상 먼저, 엿본 허브 나중"으로 바꾸는 몽키패치를 넣고 6회 돌렸는데
+        6회 모두 통과했다(타이밍에 우연히 안 걸렸을 뿐 버그는 그대로였다는 뜻).
+
+        이 테스트는 타이밍에 기대지 않는다. HUB_A < HUB_B(id 값)이므로, 보조 스레드가
+        **HUB_B(높은 id)를 먼저 잠그고 쥐고 있는 동안** HUB_A→HUB_B 이동(target=HUB_B,
+        peeked=HUB_A)을 시작시킨다. 오름차순으로 잠근다면 이 이동은 **HUB_A 를 먼저
+        잠그고**(경합 없음, 바로 성공) 그다음 HUB_B 를 기다리며 블록돼야 한다 — 그래서
+        이동이 블록된 그 순간 HUB_A 는 이미 그 이동의 트랜잭션이 쥐고 있어야 한다.
+        제3의 연결로 HUB_A 를 `FOR UPDATE NOWAIT` 로 찔러 그것을 직접 확인한다:
+        이미 잠겨 있으면(NOWAIT 실패) 오름차순이 맞다는 뜻이고, 안 잠겨 있으면
+        (NOWAIT 성공) 이동이 HUB_B(대상)를 먼저 잡으려 했다는 뜻이다 — 그것이 바로
+        검수가 넣었던 회귀다.
+        """
+        assert HUB_A_ID < HUB_B_ID  # 아래 추론 전체가 이 대소 관계에 기댄다
+        mac = _node_mac(66)
+        _register_node_device(engine, mac)
+        _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        holding_high = threading.Event()
+        release_high = threading.Event()
+        holder_failures: list[BaseException] = []
+
+        def _hold_the_higher_id_hub():
+            try:
+                with engine.connect() as conn:
+                    with conn.begin():
+                        conn.execute(
+                            text("select id from hubs where id = :id for update"),
+                            {"id": str(HUB_B_ID)},
+                        )
+                        holding_high.set()
+                        release_high.wait(timeout=10)
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                holder_failures.append(exc)
+                holding_high.set()
+
+        holder = threading.Thread(target=_hold_the_higher_id_hub)
+        holder.start()
+
+        attach_done = threading.Event()
+        attach_result: dict[str, object] = {}
+
+        def _move_low_to_high():
+            try:
+                repo = _repo(engine)
+                now = datetime.now(timezone.utc)
+                node = repo.attach(
+                    store_id=STORE_ID,
+                    hub_id=HUB_B_ID,
+                    mac_address=mac,
+                    decide=lambda facts: _decide_move_if_same_store(
+                        facts, hub_id=HUB_B_ID, mac=mac, now=now
+                    ),
+                )
+                attach_result["node"] = node
+            except BaseException as exc:  # noqa: BLE001
+                attach_result["error"] = exc
+            finally:
+                attach_done.set()
+
+        try:
+            assert holding_high.wait(timeout=10), "보조 스레드가 HUB_B 를 못 잠갔다"
+            mover = threading.Thread(target=_move_low_to_high)
+            mover.start()
+            # 이동이 (오름차순이든 아니든) HUB_B 대기 상태에 들어갈 시간을 준다 — HUB_A
+            # 락 시도는 같은 문장 안에서 그보다 훨씬 먼저 끝나므로 이 정도면 충분하다.
+            time.sleep(0.3)
+            assert not attach_done.is_set(), "이동이 HUB_B 대기 없이 끝나 버렸다 — 보조 락이 안 걸렸다"
+
+            with engine.connect() as probe_conn:
+                with probe_conn.begin():
+                    try:
+                        probe_conn.execute(
+                            text("select id from hubs where id = :id for update nowait"),
+                            {"id": str(HUB_A_ID)},
+                        )
+                        hub_a_was_free = True
+                    except OperationalError:
+                        hub_a_was_free = False
+        finally:
+            release_high.set()
+            holder.join(timeout=10)
+            attach_done.wait(timeout=10)
+            mover.join(timeout=10)
+
+        assert holder_failures == [], f"보조 락 스레드가 터졌다: {holder_failures}"
+        assert not hub_a_was_free, (
+            "이동이 HUB_B(높은 id) 를 기다리는 동안에도 HUB_A(낮은 id) 를 안 잠그고 "
+            "있었다 — 락 순서가 id 오름차순이 아니라 대상 허브를 먼저 잠그고 있다는 뜻이다"
+        )
+        assert "error" not in attach_result, attach_result.get("error")
+        assert attach_result["node"].hub_id == HUB_B_ID
