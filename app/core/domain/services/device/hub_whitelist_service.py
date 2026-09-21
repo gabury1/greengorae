@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
+from pydantic import ValidationError
+
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
@@ -112,19 +114,36 @@ class HubWhitelistService:
         보고 자체가 없으면(허브가 한 번도 알려오지 않음) 무조건 `False` 다 — "아직 모른다"를
         "맞다"로 접으면 실제로는 안 맞는 허브가 화면에서 맞는 것처럼 보인다.
 
-        **비교할 때만 소문자·정렬로 접는다.** `report.applied_addresses` 는 허브가 보낸
-        원문 그대로다(`HubWhitelistReport.from_raw` 가 강한 스키마로 재포장하지 않는다) —
-        실제 허브(펌웨어 버그·옛 버전)가 대소문자를 안 지켜 보낼 수 있다. `addresses`(이
-        서비스가 계산한 `desired`)는 이미 `addresses_of` 가 소문자·정렬로 접었으므로, 그
-        값과 그대로 비교하면 표기만 다른데 "안 맞다"로 잘못 판정한다. `reported` 원문(GET
-        응답)은 이 정규화를 거치지 않는다 — 관측 그대로를 보여주는 자리라서다.
+        **비교할 때만 `addresses_of` 와 같은 정규화로 접는다** — `MacAddress` 로 접어
+        소문자로 편다. `report.applied_addresses` 는 허브가 보낸 원문 그대로다
+        (`HubWhitelistReport.from_raw` 가 강한 스키마로 재포장하지 않는다) — 실제
+        허브(펌웨어 버그·옛 버전)가 콜론을 빼거나 대소문자를 안 지켜 보낼 수 있다.
+        `addresses`(이 서비스가 계산한 `desired`)는 이미 `addresses_of` 가 이 정규화로
+        접었으므로, 그 값과 그대로 비교하면 표기만 다른데 "안 맞다"로 잘못 판정한다.
+        `MacAddress` 조차 못 접는 값(MAC 형식이 아예 아님)은 원문을 소문자로만 접어
+        비교값을 만든다 — 비교 자체를 못 하게 만들기보다 "안 맞다"로 갈리게 둔다.
+        `reported` 원문(GET 응답)은 이 정규화를 거치지 않는다 — 관측 그대로를 보여주는
+        자리라서다.
         """
         if report is None:
             return False
         if report.applied_addresses is None:
             return False
-        normalized_applied = tuple(sorted(addr.lower() for addr in report.applied_addresses))
+        normalized_applied = tuple(sorted(self._fold_reported_mac(addr) for addr in report.applied_addresses))
         return report.phase == _APPLIED_PHASE and normalized_applied == addresses
+
+    @staticmethod
+    def _fold_reported_mac(raw: str) -> str:
+        """허브 보고 원문 하나를 `desired` 목록과 같은 표기로 접는다.
+
+        `MacAddress` 가 거부하면(콜론 유무와 무관하게 MAC 형식 자체가 아님) 원문을
+        소문자로만 접는다 — `is_in_sync` 의 비교가 예외로 죽는 대신 "안 맞다"로 갈리게
+        둔다.
+        """
+        try:
+            return MacAddress(value=raw).value.lower()
+        except ValidationError:
+            return raw.lower()
 
     async def publish(
         self, *, hub: Hub, now: datetime, after_commit: bool = False

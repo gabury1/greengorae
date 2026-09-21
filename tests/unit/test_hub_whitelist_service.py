@@ -198,3 +198,15 @@ class TestIsInSync:
         report = HubWhitelistReport(phase="applied_saved", applied_addresses=None)
 
         assert service.is_in_sync((), report) is False
+
+    def test_a_hub_reporting_without_colons_still_matches(self, service):
+        """콜론 없이 보고해도(`addresses_of` 와 같은 `MacAddress` 정규화) 맞다고 본다."""
+        report = HubWhitelistReport(phase="applied_saved", applied_addresses=("aabbccddee01",))
+
+        assert service.is_in_sync(("aa:bb:cc:dd:ee:01",), report) is True
+
+    def test_a_report_with_a_malformed_address_falls_back_to_lowercase_and_does_not_match(self, service):
+        """`MacAddress` 조차 못 접는 값은 소문자로만 접혀 비교되고, 예외 없이 '안 맞다'로 갈린다."""
+        report = HubWhitelistReport(phase="applied_saved", applied_addresses=("NOT-A-MAC",))
+
+        assert service.is_in_sync(("aa:bb:cc:dd:ee:01",), report) is False
