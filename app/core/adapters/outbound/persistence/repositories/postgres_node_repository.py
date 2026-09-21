@@ -28,6 +28,7 @@ from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
+from app.core.domain.models.device.device import is_retired_state
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
 
@@ -169,7 +170,9 @@ class PostgresNodeRepository(NodeRepository):
                 .select_from(nodes.join(devices, devices.c.mac_address == nodes.c.mac_address))
                 .where(nodes.c.hub_id == hub_id)
             ).all()
-        return tuple(NodeMacView(mac_address=mac, retired=retired_at is not None) for mac, retired_at in rows)
+        return tuple(
+            NodeMacView(mac_address=mac, retired=is_retired_state(retired_at)) for mac, retired_at in rows
+        )
 
     def attach(
         self,
@@ -266,7 +269,7 @@ class PostgresNodeRepository(NodeRepository):
                 .where(devices.c.mac_address == mac_address)
                 .with_for_update(read=True)
             ).first()
-            device_retired = retired_device_row is not None and retired_device_row[0] is not None
+            device_retired = retired_device_row is not None and is_retired_state(retired_device_row[0])
 
             existing_row = (
                 session.execute(select(nodes).where(nodes.c.mac_address == mac_address).with_for_update())
@@ -308,7 +311,7 @@ class PostgresNodeRepository(NodeRepository):
             # `.upper()` 로 다시 안 접는다 — `list_member_macs` NOTE 와 같은 불변식
             # (저장값은 이미 canonical 대문자다).
             members = tuple(
-                NodeMacView(mac_address=mac, retired=retired_at is not None)
+                NodeMacView(mac_address=mac, retired=is_retired_state(retired_at))
                 for mac, retired_at in member_rows
             )
 
