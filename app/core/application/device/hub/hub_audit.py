@@ -50,3 +50,42 @@ def emit_hub_audit(
             }
         },
     )
+
+
+def emit_hub_whitelist_sync_audit(
+    *,
+    admin: DashboardSession,
+    store_id: UUID,
+    hub_id: UUID,
+    hub_mac: str,
+    revision: int,
+    published: bool,
+) -> None:
+    """수동 동기화(허브 화이트리스트 설계 §7 `SyncHubWhitelistUsecase`) 한 번을 남긴다.
+
+    배치·해제(`emit_node_placement_audit`)와 달리 노드 대상이 없다 — 이 사건의 주어는
+    허브 하나이고, 무엇을 시켰는지는 "지금 계산한 목록을 다시 보내라"뿐이다.
+
+    Args:
+        admin: 동기화를 누른 관리자. `member_id` 가 이 감사의 존재 이유다.
+        store_id, hub_id, hub_mac: 대상.
+        revision, published: 그 발행의 결과(`HubWhitelistPublishResult`) — 발행이
+            실패해도(브로커 다운) 감사는 "눌렀다"는 사실 자체를 남긴다.
+    """
+    logger.info(
+        "허브 화이트리스트 수동 동기화",
+        extra={
+            "_obs": {
+                "event": "hub_whitelist_sync_requested",
+                "log_group": "audit",
+                "payload": {
+                    "member_id": admin.member_id,
+                    "store_id": str(store_id),
+                    "hub_id": str(hub_id),
+                    "hub_mac": hub_mac,
+                    "revision": revision,
+                    "published": published,
+                },
+            }
+        },
+    )

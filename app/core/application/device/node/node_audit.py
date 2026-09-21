@@ -45,3 +45,41 @@ def emit_node_pairing_audit(
             }
         },
     )
+
+
+def emit_node_placement_audit(
+    *,
+    event: str,
+    message: str,
+    admin: DashboardSession,
+    hub_id: UUID,
+    node_id: UUID,
+    **detail: object,
+) -> None:
+    """허브 밑 노드 배치·되돌리기 하나를 감사 한 줄로 남긴다(허브 화이트리스트 설계 §7).
+
+    `emit_node_pairing_audit`(노드-에어컨 매핑)과 다른 축이다 — 이쪽은 "누가 어느 노드를
+    어느 허브에 붙이고 뗐나"를 남긴다.
+
+    Args:
+        event: `node_placed_on_hub` · `node_unplaced_from_hub`.
+        message: 사람이 읽을 한 줄.
+        admin: 그 일을 시킨 관리자. `member_id` 가 이 감사의 존재 이유다.
+        hub_id, node_id: 어느 배치가 움직였나.
+        detail: 사건마다 다른 것 — 배치면 `mac_address`, 되돌리기면 `unpaired_aircon_id`.
+    """
+    logger.info(
+        message,
+        extra={
+            "_obs": {
+                "event": event,
+                "log_group": "audit",
+                "payload": {
+                    "member_id": admin.member_id,
+                    "hub_id": str(hub_id),
+                    "node_id": str(node_id),
+                    **detail,
+                },
+            }
+        },
+    )
