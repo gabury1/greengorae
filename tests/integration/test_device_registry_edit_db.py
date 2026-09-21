@@ -17,7 +17,8 @@
 
 from __future__ import annotations
 
-from uuid import UUID
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -50,13 +51,24 @@ STORE_ID = UUID("019700ff-0000-7000-8000-0000000000e1")
 HUB_ID = UUID("019700ff-0000-7000-8000-0000000000e2")
 NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e3")
 AIRCON_ID = UUID("019700ff-0000-7000-8000-0000000000e4")
+DETACHED_NO_HISTORY_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e6")
+DETACHED_WITH_HISTORY_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e7")
 
 # canonical 표기만 쓴다 — 대장의 PK 는 값객체를 지나므로 다른 표기는 복원이 거절된다.
 HUB_MAC = "FD:00:00:00:00:E2"
 NODE_MAC = "FD:00:00:00:00:E3"
 SPARE_MAC = "FD:00:00:00:00:E4"  # 창고 — 배치 줄이 없는 대장 줄
 OTHER_MAC = "FD:00:00:00:00:E5"  # 일련번호 충돌 상대
-ALL_MACS = (HUB_MAC, NODE_MAC, SPARE_MAC, OTHER_MAC)
+DETACHED_NO_HISTORY_MAC = "FD:00:00:00:00:E6"  # 뗀 노드 — 이력 없음
+DETACHED_WITH_HISTORY_MAC = "FD:00:00:00:00:E7"  # 뗀 노드 — sensor_readings 이력 있음
+ALL_MACS = (
+    HUB_MAC,
+    NODE_MAC,
+    SPARE_MAC,
+    OTHER_MAC,
+    DETACHED_NO_HISTORY_MAC,
+    DETACHED_WITH_HISTORY_MAC,
+)
 
 ADMIN = DashboardSession(member_id="admin-it", email="it@test.local", is_platform_admin=True)
 
@@ -92,6 +104,8 @@ def _seed(engine) -> None:
             (NODE_MAC, "SENSOR_NODE"),
             (SPARE_MAC, "IR_NODE"),
             (OTHER_MAC, "IR_NODE"),
+            (DETACHED_NO_HISTORY_MAC, "SENSOR_NODE"),
+            (DETACHED_WITH_HISTORY_MAC, "SENSOR_NODE"),
         )
         conn.execute(
             text("update devices set serial_no = :serial where mac_address = :mac"),
@@ -130,10 +144,51 @@ def _seed(engine) -> None:
                 "mac": NODE_MAC,
             },
         )
+        # 뗀 노드 둘 — 행은 남고 hub_id 만 NULL(관리자가 허브에서 뗐다). 하나는 이력이
+        # 없고, 하나는 sensor_readings 이력이 있다 — 삭제 창구가 그 둘을 갈라야 한다.
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(DETACHED_NO_HISTORY_NODE_ID), "mac": DETACHED_NO_HISTORY_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(DETACHED_WITH_HISTORY_NODE_ID), "mac": DETACHED_WITH_HISTORY_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into sensor_readings (id, measured_at, node_id, temperature)
+                values (:id, :measured_at, :node_id, 21.5)
+                """
+            ),
+            {
+                "id": str(uuid4()),
+                "measured_at": datetime.now(timezone.utc),
+                "node_id": str(DETACHED_WITH_HISTORY_NODE_ID),
+            },
+        )
 
 
 def _cleanup(engine) -> None:
     with engine.begin() as conn:
+        conn.execute(
+            text("delete from sensor_readings where node_id in (:a, :b)"),
+            {"a": str(DETACHED_NO_HISTORY_NODE_ID), "b": str(DETACHED_WITH_HISTORY_NODE_ID)},
+        )
+        conn.execute(
+            text("delete from nodes where id in (:a, :b)"),
+            {"a": str(DETACHED_NO_HISTORY_NODE_ID), "b": str(DETACHED_WITH_HISTORY_NODE_ID)},
+        )
         conn.execute(text("delete from nodes where id = :id"), {"id": str(NODE_ID)})
         conn.execute(text("delete from aircons where id = :id"), {"id": str(AIRCON_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
@@ -327,3 +382,50 @@ def test_warehouse_thing_can_be_deleted(engine):
             text("select count(*) from devices where mac_address = :mac"), {"mac": SPARE_MAC}
         ).scalar_one()
     assert remaining == 0
+
+
+def test_a_detached_node_with_no_history_is_deleted_together_with_the_device(engine):
+    """뗀 노드(hub_id NULL)에 이력이 없으면 노드 행과 대장을 한 트랜잭션에서 함께 지운다."""
+    factory = sessionmaker(engine)
+    DeleteDeviceUsecase(PostgresDeviceRepository(factory), PostgresDeviceQueries(factory)).execute(
+        admin=ADMIN, mac_address=DETACHED_NO_HISTORY_MAC
+    )
+
+    with engine.begin() as conn:
+        remaining_devices = conn.execute(
+            text("select count(*) from devices where mac_address = :mac"),
+            {"mac": DETACHED_NO_HISTORY_MAC},
+        ).scalar_one()
+        remaining_nodes = conn.execute(
+            text("select count(*) from nodes where id = :id"), {"id": str(DETACHED_NO_HISTORY_NODE_ID)}
+        ).scalar_one()
+    assert remaining_devices == 0
+    assert remaining_nodes == 0
+
+
+def test_a_detached_node_with_history_is_rejected_with_409(engine):
+    """뗀 노드에 sensor_readings 이력이 있으면 지우지 않고 DEVICE_HAS_HISTORY(409)."""
+    factory = sessionmaker(engine)
+
+    with pytest.raises(AppException) as exc:
+        DeleteDeviceUsecase(PostgresDeviceRepository(factory), PostgresDeviceQueries(factory)).execute(
+            admin=ADMIN, mac_address=DETACHED_WITH_HISTORY_MAC
+        )
+
+    assert exc.value.error_code is DeviceErrorCode.DEVICE_HAS_HISTORY
+    # 거절했으면 아무것도 안 지워져야 한다 — 대장·노드·이력 셋 다.
+    with engine.begin() as conn:
+        remaining_devices = conn.execute(
+            text("select count(*) from devices where mac_address = :mac"),
+            {"mac": DETACHED_WITH_HISTORY_MAC},
+        ).scalar_one()
+        remaining_nodes = conn.execute(
+            text("select count(*) from nodes where id = :id"), {"id": str(DETACHED_WITH_HISTORY_NODE_ID)}
+        ).scalar_one()
+        remaining_readings = conn.execute(
+            text("select count(*) from sensor_readings where node_id = :id"),
+            {"id": str(DETACHED_WITH_HISTORY_NODE_ID)},
+        ).scalar_one()
+    assert remaining_devices == 1
+    assert remaining_nodes == 1
+    assert remaining_readings == 1

@@ -9,7 +9,9 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.adapters.outbound.persistence.orm.device import DeviceRow
+from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
+from app.core.adapters.outbound.persistence.orm.device import DeviceRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.support.device_row_converters import to_device
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.device.device import Device
@@ -208,10 +210,49 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def delete(self, *, mac_address: MacAddress) -> None:
         devices = DeviceRow.__table__
+        nodes = NodeRow.__table__
+        sensor_readings = SensorReadingRow.__table__
+        device_commands = DeviceCommandRow.__table__
         with write_tx(self.session_factory) as session:
-            # 자식(배치 줄)을 안 치운다 — 배치가 있는 물건을 지우는 것 자체가 업무상
-            # 금지라, 저장소가 치우면 그 금지를 조용히 뚫는다(포트 docstring).
-            # 배치 줄이 남아 있으면 FK 가 막아 IntegrityError 로 시끄럽게 터진다.
+            # 배치 중인 물건(hubs 행, 또는 hub_id 가 찬 nodes 행)은 안 치운다 — 배치가
+            # 있는 물건을 지우는 것 자체가 업무상 금지라, 저장소가 치우면 그 금지를
+            # 조용히 뚫는다(포트 docstring). 위층 판정(ensure_not_deployed)을 지나고도
+            # 그 사이 announce 가 새로 배치했으면 아래 devices 삭제가 FK 로 시끄럽게
+            # 막힌다 — 그 창은 여기서도 그대로 둔다.
+            #
+            # 뗀 노드(hub_id IS NULL)는 창고로 본다 — 배치가 아니라서 안 막지만, 그
+            # 행 자체는 devices 를 FK 로 참조하고 있어(`fk_nodes_mac_address_devices`
+            # 등) 그대로 두면 아래 devices 삭제가 무조건 FK 위반이다. 이력(NO ACTION
+            # FK 인 sensor_readings·device_commands)이 없으면 그 행을 이 트랜잭션에서
+            # 함께 지운다 — `work_order_devices.node_id` 는 ON DELETE SET NULL 이라
+            # 이 DELETE 가 스스로 정리한다. 이력이 있으면 조용히 지우는 대신 거절한다 —
+            # "그 노드가 언제 뭘 쟀고 뭘 시켰나"가 삭제 한 번에 사라지면 안 된다.
+            detached_node_id = session.execute(
+                select(nodes.c.id)
+                .where(nodes.c.mac_address == mac_address.value, nodes.c.hub_id.is_(None))
+                .with_for_update()
+            ).scalar_one_or_none()
+            if detached_node_id is not None:
+                has_readings = (
+                    session.execute(
+                        select(sensor_readings.c.id)
+                        .where(sensor_readings.c.node_id == detached_node_id)
+                        .limit(1)
+                    ).first()
+                    is not None
+                )
+                has_commands = (
+                    session.execute(
+                        select(device_commands.c.id)
+                        .where(device_commands.c.node_id == detached_node_id)
+                        .limit(1)
+                    ).first()
+                    is not None
+                )
+                if has_readings or has_commands:
+                    raise AppException(DeviceErrorCode.DEVICE_HAS_HISTORY)
+                session.execute(delete(nodes).where(nodes.c.id == detached_node_id))
+
             # 모듈 최상위 `delete`(SQLAlchemy Core)다 — 클래스 속성은 메서드 스코프에
             # 안 들어오므로 같은 이름의 이 슬롯과 섞이지 않는다(`AirconRepository.delete`
             # 가 같은 철자를 쓰는 선례).

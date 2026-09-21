@@ -70,6 +70,14 @@ class DeviceErrorCode(BaseErrorCode):
     # 되돌림이 반쪽이 된다 — 오폭 한 번에 "어느 매장 어느 허브였나"가 사라진다.
     # 어느 매장·허브인지는 `AppException.detail` 이 실어 다음 행동을 알린다.
     DEVICE_DEPLOYED = (HTTPStatus.CONFLICT, "매장에 배치돼 있는 기기입니다")
+    # 409: 뗀 노드(hub_id IS NULL, 배치 줄은 없어 창고로 본다)의 삭제 요청인데, 그 노드가
+    # 남긴 이력(sensor_readings·device_commands — FK NO ACTION, 삭제를 막는다)이 있다.
+    # 이력을 조용히 지우면 "그 노드가 언제 뭘 쟀고 뭘 시켰나"가 사라지므로 거절하고
+    # 폐기(`POST /{mac}/retire`)로 안내한다 — 폐기는 이력을 그대로 두고 되돌릴 수 있다.
+    DEVICE_HAS_HISTORY = (
+        HTTPStatus.CONFLICT,
+        "센서 측정·명령 이력이 남아 있어 삭제할 수 없습니다 — 폐기를 사용하세요",
+    )
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")
