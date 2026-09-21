@@ -85,6 +85,35 @@ class Node(ReportingDevice, BaseModel):
             updated_at=now,
         )
 
+    @classmethod
+    def place(
+        cls,
+        *,
+        hub_id: UUID,
+        mac_address: str,
+        node_type: NodeType | str,
+        now: datetime,
+    ) -> Node:
+        """관리자가 허브 밑에 배치해서 태어난다. **수신 준비 중으로 시작한다.**
+
+        `provision`(보고로 태어남, `ONLINE`)과 뜻이 갈려 팩토리를 따로 둔다 — 그쪽
+        docstring 이 이미 적어 뒀듯 *"보고가 왔다는 것 자체가 살아 있다는 증거"* 인데,
+        이 팩토리는 아직 그 증거(첫 보고)가 없다. 관리자가 화이트리스트에 올렸을 뿐 노드가
+        스스로 말을 건 적은 없으므로 `ONLINE` 이라 적으면 거짓말이 된다(허브 화이트리스트
+        설계 §5.1, 1판 D1 과 같은 근거).
+        """
+        return cls(
+            id=uuid7(),
+            hub_id=hub_id,
+            mac_address=mac_address,
+            node_type=NodeType(node_type),
+            firmware_version="unknown",
+            status=DeviceStatus.PROVISIONING,
+            last_seen_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+
     # ── 질문 — 저장된 것과 보이는 것은 다르다 ────────────────────────────
     #
     # `effective_status`·`is_online` 은 `ReportingDevice` 가 진다(허브와 같은 판정).

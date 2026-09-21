@@ -13,6 +13,7 @@ from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeUnplacement
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -60,6 +61,12 @@ class FakeDeviceRepository(AirconRepository):
         self.nodes: dict[UUID, Node] = {}
         self.aircons: dict[UUID, Aircon] = {}
         self._hub_mac_index: dict[str, UUID] = {}
+        # 아래 셋은 허브 화이트리스트(1단계) 대역 전용 — 실 어댑터는 devices/`sensor_readings`/
+        # `device_commands` 를 조인해서 얻는 사실을, 이 fake 는 그 테이블들을 안 쥐고 있어
+        # 손으로 표시하는 집합·딕셔너리로 대신한다(다음 판에서 실 SQL 로 교체된다).
+        self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
+        self.reported_node_ids: set[UUID] = set()  # 이 노드가 리딩/명령 이력을 남겼다
+        self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}
 
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
         hub = self.hubs.get(hub_id)
@@ -247,6 +254,50 @@ class FakeNodeRepository(NodeRepository):
         self.nodes[node_id] = claimed
         return claimed
 
+    def list_active_macs(self, hub_id: UUID) -> tuple[str, ...]:
+        """그 허브의 폐기 안 된 노드 MAC(대문자 canonical), 정렬.
+
+        `retired_node_macs` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) — 실
+        어댑터는 `devices.retired_at` 을 조인해서 잰다.
+        """
+        macs = {
+            node.mac_address.upper()
+            for node in self.nodes.values()
+            if node.hub_id == hub_id and node.mac_address not in self.state.retired_node_macs
+        }
+        return tuple(sorted(macs))
+
+    def attach(self, *, hub_id: UUID, mac_address: str, decide) -> Node:
+        """허브 노드 수를 세어 판정 콜백에 넘기고, 그 결과를 그대로 저장한다.
+
+        실 어댑터는 hubs 행 락 → 그 MAC 의 nodes 행 락 → 카운트 순으로 원자로 묶는다
+        (포트 docstring). fake 에는 경합이 없으므로 그 순서를 딕셔너리 조회로 대신한다.
+        """
+        existing = next((n for n in self.nodes.values() if n.mac_address == mac_address), None)
+        active_count = sum(
+            1
+            for n in self.nodes.values()
+            if n.hub_id == hub_id and n.mac_address not in self.state.retired_node_macs
+        )
+        result = decide(NodeAttachFacts(existing=existing, active_node_count=active_count))
+        self.nodes[result.id] = result
+        return result
+
+    def delete_if_unreported(self, *, hub_id: UUID, node_id: UUID):
+        """미보고 행만 지운다 — 보고했거나(`last_seen_at`) 이력이 있으면 `None`.
+
+        `reported_node_ids` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) — 실
+        어댑터는 `sensor_readings`·`device_commands` 존재 여부로 잰다.
+        """
+        node = self.nodes.get(node_id)
+        if node is None or node.hub_id != hub_id:
+            return None
+        if node.last_seen_at is not None or node_id in self.state.reported_node_ids:
+            return None
+        unpaired_aircon_id = node.aircon_id
+        del self.nodes[node_id]
+        return NodeUnplacement(node_id=node_id, unpaired_aircon_id=unpaired_aircon_id)
+
     def unpair_all(self, *, hub_id: UUID) -> int:
         # `aircon_id is not None` 술어 — rowcount 가 곧 응답 본문의 unpaired_nodes 다.
         # 매장 경계도 락도 없다. 부르는 쪽이 허브 행을 이미 잡았다는 전제이고, 그 전제는
@@ -367,6 +418,14 @@ class FakeHubRepository(HubRepository):
     # `release` 슬롯은 없다 — 소속 해제는 U(`Hub.release_from_store` 콜백)이고
     # 자식 노드 해제는 `FakeNodeRepository.unpair_all` 이다. 둘을 묶는 것은
     # `HubService.unassign` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
+
+    def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
+        """허브가 보낸 원문을 그대로 덮어쓴다 — `Hub` 엔티티 왕복을 안 타는 전용 원자.
+
+        `Hub` 는 이 값을 필드로 안 갖는다(§4.1) — fake 도 같은 이유로 `hubs` 딕셔너리가
+        아니라 별도 저장소(`state.hub_whitelist_reports`)에 둔다.
+        """
+        self.state.hub_whitelist_reports[hub_id] = (report, observed_at)
 
     # -- R --
 

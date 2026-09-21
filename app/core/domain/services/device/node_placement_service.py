@@ -1,0 +1,94 @@
+"""domain · Service — "이 노드를 이 허브에 붙여도 되나 / 뗄 수 있나"를 소유한다.
+
+관리자가 대장(`devices`)의 노드 MAC 을 허브 밑에 붙이는 것(배치, place)과 배치 실수를
+되돌리는 것(unplace)의 판정을 진다. `DeviceAssignmentService`(기기가 스스로 보고할 때의
+존재 보장)에 넣지 않는 이유는 그 서비스 docstring 이 이미 적어 뒀다 — *"스스로 보고해 온
+기기의 배치 줄을 존재 보장"* 하는 자리이고, 사람이 만드는 배치를 거기 들이면 같은 혼동이
+또 생긴다. 이 서비스는 반대로 **사람의 창구**(관리자가 대시보드에서 누르는 배치·되돌리기)
+전용이다.
+
+허브 화이트리스트 설계(2판) §5.4 가 정본이다.
+
+- `attach`: 저장소의 원자 `NodeRepository.attach` 에 판정 콜백을 넘긴다. 대장 게이트
+  (`registry_gate.require_in_registry`)가 이 서비스보다 먼저 서서 미등록·폐기·종류불일치를
+  거른다 — 그 뒤에야 원자가 락 안에서 모은 사실(기존 행·허브 노드 수)로 배치를 판정한다.
+- `unplace`: 그 허브 노드가 맞는지 먼저 확인하고, 저장소의 원자 `delete_if_unreported` 에
+  넘긴다. **한 번이라도 보고했으면 못 뗀다**(§3 D4) — `nodes.hub_id` 를 NOT NULL 로
+  유지하기로 한 이 판의 결정이 낳은 제약이다.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.enums.device_type import DeviceType
+from app.core.domain.models.device.node import Node
+from app.core.domain.services.device.registry_gate import require_in_registry
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeUnplacement
+from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.node_repository import NodeRepository
+
+# 배치 API 는 노드 종류를 구체적으로 지정받지 않는다 — 대장(`devices`)이 이미 아는 값을
+# 그대로 쓴다. 게이트는 "노드 종류 중 아무거나인가"만 묻는다(설계 §3 D9).
+_NODE_KINDS = frozenset({DeviceType.SENSOR_NODE, DeviceType.IR_NODE})
+
+
+class NodePlacementService:
+    """사람이 만드는 노드-허브 배치·되돌리기의 판정."""
+
+    def __init__(self, node_repository: NodeRepository, device_repository: DeviceRepository):
+        self.node_repository = node_repository
+        self.device_repository = device_repository
+
+    def attach(self, *, hub_id: UUID, mac_address: str, limit: int, now: datetime) -> Node:
+        """노드를 허브 밑에 붙인다. 대장 게이트를 지난 뒤 저장소 원자에 판정을 맡긴다.
+
+        같은 허브로의 재배치는 **멱등**이다 — 기존 행을 그대로 돌려준다(발행 여부는
+        호출부인 유즈케이스의 몫이다, §3 D6).
+
+        Raises:
+            AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED,
+                대장이 노드 종류가 아니면 DEVICE_TYPE_MISMATCH(이상 `require_in_registry`) ·
+                다른 허브에 이미 있으면 NODE_ASSIGNED_TO_OTHER_HUB · 허브의 노드 수가
+                `limit` 에 닿았으면 HUB_NODE_LIMIT_EXCEEDED.
+        """
+        device = require_in_registry(self.device_repository, mac_address, expected=_NODE_KINDS, role="node")
+
+        def decide(facts: NodeAttachFacts) -> Node:
+            if facts.existing is not None:
+                if facts.existing.hub_id != hub_id:
+                    raise AppException(DeviceErrorCode.NODE_ASSIGNED_TO_OTHER_HUB)
+                return facts.existing  # 같은 허브 — 멱등, 그대로 돌려준다
+            if facts.active_node_count >= limit:
+                raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
+            return Node.place(
+                hub_id=hub_id,
+                mac_address=mac_address,
+                node_type=device.device_type.value,
+                now=now,
+            )
+
+        return self.node_repository.attach(hub_id=hub_id, mac_address=mac_address, decide=decide)
+
+    def unplace(self, *, hub_id: UUID, node_id: UUID, now: datetime) -> NodeUnplacement:
+        """배치 실수를 되돌린다 — **한 번도 보고하지 않은 노드에 한해서만.**
+
+        `now` 는 이 슬롯이 스스로 쓰지 않는다(삭제라 갱신할 시각이 없다) — 형제
+        슬롯(`attach`)과 시그니처를 맞추고, 호출부(유즈케이스)가 감사 로그 등에 같은
+        시각을 쓸 수 있게 받아 둔다.
+
+        Raises:
+            AppException: 그 허브의 노드가 아니면 NODE_NOT_CONNECTED(404). 한 번이라도
+                보고했거나(`last_seen_at is not None`) 이력이 있으면
+                NODE_ALREADY_REPORTED(409) — 저장소가 그 판정 결과로 `None` 을 돌려주면
+                이 코드로 번역한다.
+        """
+        node = self.node_repository.find(node_id)
+        if node is None or not node.belongs_to_hub(hub_id):
+            raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
+        result = self.node_repository.delete_if_unreported(hub_id=hub_id, node_id=node_id)
+        if result is None:
+            raise AppException(DeviceErrorCode.NODE_ALREADY_REPORTED)
+        return result

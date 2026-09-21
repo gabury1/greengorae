@@ -87,6 +87,20 @@ class DeviceErrorCode(BaseErrorCode):
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")
+    # 409: 허브 화이트리스트 배치(`NodePlacementService.attach`)가 그 MAC 을 다른 허브 밑에서
+    # 찾았다. 옮기려면 먼저 그 허브에서 떼야 한다 — 한 노드가 동시에 두 허브 밑에 있을 수
+    # 없다(허브 화이트리스트 설계 §3 D4). `NODE_ALREADY_PAIRED`(에어컨 페어링)와는 축이
+    # 다르다 — 저쪽은 "노드-에어컨", 이쪽은 "노드-허브" 소속이다.
+    NODE_ASSIGNED_TO_OTHER_HUB = (HTTPStatus.CONFLICT, "다른 허브에 이미 배치된 노드입니다")
+    # 409: 허브가 보고한(또는 기본) capacity 한도를 넘겨 배치하려 했다 — 그 허브의
+    # 폐기 안 된 노드 수가 이미 한도(`HubWhitelistService.limit_for`)에 닿았다
+    # (허브 화이트리스트 설계 §3 D7). 관리자가 다른 노드를 먼저 빼야 한다.
+    HUB_NODE_LIMIT_EXCEEDED = (HTTPStatus.CONFLICT, "허브에 배치할 수 있는 노드 수를 초과했습니다")
+    # 409: 되돌리기(unplace)가 **한 번이라도 보고한 적 있는** 노드를 대상으로 왔다. 배치
+    # 실수를 되돌리는 창구라 미보고 행에만 되고, 이미 보고한 행은 지우면 그 노드가 쌓은
+    # 리딩·명령 이력의 매장 귀속이 사라진다(허브 화이트리스트 설계 §3 D4). 이미 보고한
+    # 노드를 다른 허브로 옮기는 것은 이번 판의 범위 밖이다.
+    NODE_ALREADY_REPORTED = (HTTPStatus.CONFLICT, "이미 보고한 적 있는 노드는 뗄 수 없습니다")
     # 정본 U(`DeviceCommandRepository.update`)의 대상 부재. U 규약이 `-> E` 고정이라
     # 없는 행을 0행 갱신으로 삼키지 못하고 도메인 예외로 말한다.
     COMMAND_NOT_FOUND = (HTTPStatus.NOT_FOUND, "명령을 찾을 수 없습니다")

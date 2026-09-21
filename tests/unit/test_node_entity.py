@@ -50,6 +50,48 @@ class TestProvision:
         assert _node().hub_id == HUB_ID
 
 
+class TestPlace:
+    """관리자가 허브에 배치해서 태어나는 경로 — `provision`(보고로 태어남)과 뜻이 갈린다."""
+
+    def test_수신_준비_상태로_태어난다(self):
+        # `provision` 은 보고 자체가 살아있음의 증거라 ONLINE 으로 태어나지만, `place` 는
+        # 아직 아무 보고도 오지 않은 채 관리자가 붙였을 뿐이다 — 살아 있다고 말할 근거가 없다.
+        node = Node.place(hub_id=HUB_ID, mac_address=MAC, node_type=NodeType.SENSOR_NODE, now=NOW)
+
+        assert node.status is DeviceStatus.PROVISIONING
+
+    def test_아직_한_번도_보고하지_않았다(self):
+        node = Node.place(hub_id=HUB_ID, mac_address=MAC, node_type=NodeType.SENSOR_NODE, now=NOW)
+
+        assert node.last_seen_at is None
+
+    def test_상위_허브를_그대로_받는다(self):
+        node = Node.place(hub_id=HUB_ID, mac_address=MAC, node_type=NodeType.SENSOR_NODE, now=NOW)
+
+        assert node.hub_id == HUB_ID
+
+    def test_문자열_노드_종류도_어휘로_접는다(self):
+        node = Node.place(hub_id=HUB_ID, mac_address=MAC, node_type="IR_NODE", now=NOW)
+
+        assert node.node_type is NodeType.IR_NODE
+
+    def test_아직_에어컨에_안_물렸다(self):
+        node = Node.place(hub_id=HUB_ID, mac_address=MAC, node_type=NodeType.SENSOR_NODE, now=NOW)
+
+        assert node.aircon_id is None
+
+    def test_펌웨어를_모른다고_적는다(self):
+        node = Node.place(hub_id=HUB_ID, mac_address=MAC, node_type=NodeType.SENSOR_NODE, now=NOW)
+
+        assert node.firmware_version == "unknown"
+
+    def test_생성_시각과_갱신_시각이_같은_시점이다(self):
+        node = Node.place(hub_id=HUB_ID, mac_address=MAC, node_type=NodeType.SENSOR_NODE, now=NOW)
+
+        assert node.created_at == NOW
+        assert node.updated_at == NOW
+
+
 class TestBelongsToHub:
     """명령이 엉뚱한 노드로 가는 것을 막는 판정.
 
