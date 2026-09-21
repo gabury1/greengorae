@@ -6,10 +6,9 @@
 고치면 조정이 거기서 끊긴다.
 
 - 밟는 순서: 존 소속 확인 → 조정 대상 고르기(읽기) → 한 경계 안에서 저장 → 감사.
-- 값 규칙은 남이 진다 — 조정 폭과 방향은 `FeedbackAdjustService`, 안전 범위는
-  `ZoneSchedule`, 연속 입력 제한은 `FeedbackGuardService`, 지금 구간과 그 뒤에 남은
-  전환점을 찾는 것은 `ZoneScheduleService` 다. 이 파일은 그들이 낸 실패를 채널 어휘로
-  옮기고 호출 순서를 정한다.
+- 값 규칙은 남이 진다 — 조정 폭과 방향, 연속 입력 제한은 둘 다 `ZoneScheduleFeedbackService`
+  (§1·§2)가 지고, 안전 범위는 `ZoneSchedule`, 지금 구간과 그 뒤에 남은 전환점을 찾는 것은
+  `ZoneScheduleService` 다. 이 파일은 그들이 낸 실패를 채널 어휘로 옮기고 호출 순서를 정한다.
 - **`comfort_feedback`·시간표·이력이 한 트랜잭션이다.** 전환점 N+1 개를 건드려도 전부
   아니면 전무이고, 그 전부가 한 묶음(`group_id`)이다. 거절된 누름은 아무 행도 안 남긴다.
 - ⚠️ 꺼진 구간에서 누르면 전환점을 안 찍는다. 그 판정이 제일 먼저다 — 안 하면 영업이
@@ -43,8 +42,7 @@ from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
-from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_edit_service import (
     ZoneScheduleEditService,
@@ -190,8 +188,7 @@ class CreateFeedbackUsecase:
         zone_repository: ZoneRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
         zone_schedule_service: ZoneScheduleService,
-        feedback_adjust_service: FeedbackAdjustService,
-        feedback_guard_service: FeedbackGuardService,
+        zone_schedule_feedback_service: ZoneScheduleFeedbackService,
         zone_schedule_edit_service: ZoneScheduleEditService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
@@ -200,8 +197,7 @@ class CreateFeedbackUsecase:
         self.zone_repository = zone_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
         self.zone_schedule_service = zone_schedule_service
-        self.feedback_adjust_service = feedback_adjust_service
-        self.feedback_guard_service = feedback_guard_service
+        self.zone_schedule_feedback_service = zone_schedule_feedback_service
         self.zone_schedule_edit_service = zone_schedule_edit_service
         self.unit_of_work = unit_of_work
         self.clock = clock
@@ -438,7 +434,7 @@ class CreateFeedbackUsecase:
             `None` 이라 이 가드에 먼저 걸린다 — RULE 구간 피드백은 S4 가 다룬다).
             """
             try:
-                new_c = self.feedback_adjust_service.adjusted_setpoint(current_c, feedback_type)
+                new_c = self.zone_schedule_feedback_service.adjusted_setpoint(current_c, feedback_type)
                 return ZoneSchedule(
                     zone_id=schedule.zone_id,
                     iso_weekday=schedule.iso_weekday,
@@ -480,7 +476,7 @@ class CreateFeedbackUsecase:
                 zone_id=plan.zone_id
             )
             try:
-                self.feedback_guard_service.ensure_cooldown_passed(last_adjusted_at, now)
+                self.zone_schedule_feedback_service.ensure_cooldown_passed(last_adjusted_at, now)
             except ValueError as error:
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
             run = self.zone_schedule_service.run_of(

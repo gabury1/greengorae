@@ -1,14 +1,20 @@
-"""피드백 가드들의 경계 테스트.
+"""domain/services/zone — 버튼 하나가 설정 온도를 **얼마나** 조정하고, 그 조정이 시간표를
+**고쳐도 되는지**를 함께 재는 경계 테스트.
 
-여기서 못박는 것은 넷이다.
+여기서 못박는 것은 여섯이다.
 
-1. **쿨다운 경계가 통과 쪽인가** — *"10분 뒤에 다시"* 라고 안내해 놓고 그 10분째에 또 거절하면
+1. **대칭이다** — 내리기와 올리기의 조정 폭이 크기가 같고 방향만 반대다. 그 대칭이 일일
+   상한을 뺀 근거의 한 축이라(반대로 누르면 원위치), 한쪽만 커지는 순간 그 근거가 사라진다.
+2. **범위를 안 잰다** — 조정 후 값이 18~30 밖일 수 있다. 재는 자리는 `ZoneSchedule`
+   생성자(필드 검증)이고, 그 결과를 유즈케이스가 채널 어휘("이미 가장 낮습니다")로
+   옮긴다.
+3. **쿨다운 경계가 통과 쪽인가** — *"10분 뒤에 다시"* 라고 안내해 놓고 그 10분째에 또 거절하면
    안내가 거짓말이 된다.
-2. **확장이 지금 구간을 안 집는가 · 꺼진 구간에서 아무것도 안 집는가** — 지금 구간은 이미 민
+4. **확장이 지금 구간을 안 집는가 · 꺼진 구간에서 아무것도 안 집는가** — 지금 구간은 이미 민
    자리이고, 꺼진 구간까지 집으면 *"안 켜는 시간대를 한꺼번에 켜자"* 가 된다.
-3. **확장이 요일을 안 넘어 좁혀지지 않는가** — 본죽 평일이 월~금 같은 값을 드는 모양이라,
+5. **확장이 요일을 안 넘어 좁혀지지 않는가** — 본죽 평일이 월~금 같은 값을 드는 모양이라,
    요일로 좁히면 확장이 번져야 할 자리의 대부분을 못 찾는다.
-4. **기준값을 목록에서 읽지 않고 인자로 받는가** — 확장은 피드백이 이미 조정한 **뒤**에
+6. **기준값을 목록에서 읽지 않고 인자로 받는가** — 확장은 피드백이 이미 조정한 **뒤**에
    오므로, 목록에서 그 구간의 값을 읽으면 조정 후 값이 나와 형제 구간이 하나도 안 잡힌다.
 
 NOTE **"누른 시각이 어느 구간인가" 를 재는 테스트가 여기 없는 것이 정상이다**(2026-08-24).
@@ -17,7 +23,7 @@ NOTE **"누른 시각이 어느 구간인가" 를 재는 테스트가 여기 없
 이제 부르는 쪽(피드백 창구)이 하고, 그 자리의 테스트는 창구 테스트에 있다.
 
 NOTE **일일 상한을 재는 테스트가 여기 없는 것이 정상이다** — 그 가드를 만들지 않기로 했다.
-근거는 `feedback_guard_service` 모듈 docstring 에 있다.
+근거는 `zone_schedule_feedback_service` 모듈 docstring 에 있다.
 
 NOTE **하드리밋(18~30 경계) 을 재는 테스트도 여기 없다.** 예전엔 `ensure_within_hard_limit`
 가 그 범위를 손으로 다시 비교했는데, 규칙 소유자는 이미 `ZoneSchedule` 하나라 그 검사가
@@ -35,10 +41,12 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.services.zone.feedback_guard_service import (
+from app.core.domain.services.zone.zone_schedule_feedback_service import (
     DEFAULT_FEEDBACK_COOLDOWN_SECONDS,
-    FeedbackGuardService,
+    FEEDBACK_STEP_C,
+    ZoneScheduleFeedbackService,
 )
 
 
@@ -69,8 +77,13 @@ class FakeZoneScheduleRepository:
         return sorted(self.schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
 
 
-def _guard(schedules: list[ZoneSchedule] | None = None) -> FeedbackGuardService:
-    return FeedbackGuardService(FakeZoneScheduleRepository(schedules))
+# §1(`adjusted_setpoint`)은 포트를 안 쓰는 판정이라 대역이 비어 있어도 답이 갈리지 않는다 —
+# 한 인스턴스를 파일 전체가 나눠 써도 된다.
+SERVICE = ZoneScheduleFeedbackService(FakeZoneScheduleRepository())
+
+
+def _guard(schedules: list[ZoneSchedule] | None = None) -> ZoneScheduleFeedbackService:
+    return ZoneScheduleFeedbackService(FakeZoneScheduleRepository(schedules))
 
 
 def _ensure_cooldown_passed(*args) -> None:
@@ -102,6 +115,34 @@ def _weekday_schedule(iso_weekday: int = MONDAY) -> list[ZoneSchedule]:
         _switch(time(16, 0), 23, iso_weekday=iso_weekday),
         _switch(time(14, 30), None, iso_weekday=iso_weekday),
     ]
+
+
+class TestAdjustedSetpoint:
+    def test_내리기는_내린다(self):
+        assert SERVICE.adjusted_setpoint(23, FeedbackType.STEP_DOWN) == 23 - FEEDBACK_STEP_C
+
+    def test_올리기는_올린다(self):
+        assert SERVICE.adjusted_setpoint(23, FeedbackType.STEP_UP) == 23 + FEEDBACK_STEP_C
+
+    def test_반대로_누르면_원위치다(self):
+        # 편집이 대칭이라는 사실 자체를 잰다 — 상한을 뺀 근거가 여기 걸려 있다.
+        once = SERVICE.adjusted_setpoint(23, FeedbackType.STEP_DOWN)
+        assert SERVICE.adjusted_setpoint(once, FeedbackType.STEP_UP) == 23
+
+    @pytest.mark.parametrize(
+        ("current_c", "feedback_type", "expected_c"),
+        [(18, FeedbackType.STEP_DOWN, 17), (30, FeedbackType.STEP_UP, 31)],
+    )
+    def test_안전_범위_밖으로도_조정한다(self, current_c, feedback_type, expected_c):
+        # 재는 자리가 여기가 아니다. 함께 재면 "조정할 수 없다" 와 "조정했더니 범위 밖" 이
+        # 한 예외로 뭉쳐 채널이 어휘를 못 고른다.
+        assert SERVICE.adjusted_setpoint(current_c, feedback_type) == expected_c
+
+    @pytest.mark.parametrize("feedback_type", list(FeedbackType))
+    def test_어휘의_모든_값이_조정_방향을_가진다(self, feedback_type):
+        # 방향이 없는 값이 어휘에 들어오면 여기가 먼저 빨개진다 — 그날은 창구가 "조정하는
+        # 값인가" 를 다시 물어야 한다는 신호다.
+        assert SERVICE.adjusted_setpoint(23, feedback_type) != 23
 
 
 class TestEnsureCooldownPassed:
@@ -219,7 +260,7 @@ class TestReadsItself:
         # 매장 경계가 중간에서 사라지면 남의 매장 존의 시간표로 확장 대상이 정해진다.
         repository = FakeZoneScheduleRepository(_weekday_schedule())
 
-        FeedbackGuardService(repository).expandable_runs(
+        ZoneScheduleFeedbackService(repository).expandable_runs(
             store_id=STORE_ID, zone_id=ZONE_ID, setpoint_c=23, origin=(MONDAY, time(7, 0))
         )
 
@@ -229,7 +270,7 @@ class TestReadsItself:
         # 답이 이미 빈 목록이라 읽을 이유가 없다.
         repository = FakeZoneScheduleRepository(_weekday_schedule())
 
-        runs = FeedbackGuardService(repository).expandable_runs(
+        runs = ZoneScheduleFeedbackService(repository).expandable_runs(
             store_id=STORE_ID, zone_id=ZONE_ID, setpoint_c=None, origin=(MONDAY, time(14, 30))
         )
 

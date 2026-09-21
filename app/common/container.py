@@ -79,8 +79,7 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queri
 from app.core.adapters.outbound.persistence.queries.postgres_reading_series_queries import (
     PostgresReadingSeriesQueries,
 )
-from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
-from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
     ZoneScheduleRuleJudgementService,
 )
@@ -503,9 +502,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 둘 다 그 존의 전환점 전량이 있어야 답이 나온다. 창구가 목록을 손에 쥐고 넘기던 자리를
     # 서비스가 스스로 읽게 두면, 같은 `find_all` 한 줄이 창구마다 늘어서지 않는다.
     zone_schedule_service = ZoneScheduleService(zone_schedule_repo)
-    feedback_guard_service = FeedbackGuardService(zone_schedule_repo)
-    # 조정 폭과 방향(*"덥다 → 1도 낮춘다"*)의 소유자. 재료가 값뿐이라 포트를 안 든다.
-    feedback_adjust_service = FeedbackAdjustService()
+    # 조정 폭·방향(*"덥다 → 1도 낮춘다"*)과 쿨다운·확장 대상 판정을 함께 진다(그 서비스
+    # docstring §1·§2). 포트는 §2 가 쓴다 — §1 은 재료가 값뿐이다.
+    zone_schedule_feedback_service = ZoneScheduleFeedbackService(zone_schedule_repo)
     zone_schedule_change_queries = PostgresZoneScheduleChangeQueries(session_factory)
     # 시간표에도 조회 구현이 따로 선다 — 정본(`PostgresZoneScheduleRepository`)은 존 하나의
     # 전환점을 주고받는 자리라, 존 N개의 지금 구간을 목록 화면에 실으려면 N+1 이 된다.
@@ -690,19 +689,18 @@ def build_app_container(settings: Settings) -> AppContainer:
             savings_estimate_service,
         ),
         # 존 저장소를 함께 받는다 — 앱이 실어 보낸 `zone_id` 가 이 매장 것인지 묻는 R
-        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 판정 둘과 이력 저장소·UoW 는
+        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 판정과 이력 저장소·UoW 는
         # *"더워요·추워요"* 가 지금 구간의 설정 온도를 1도 조정하는 경로가 쓴다 —
         # `comfort_feedback` 한 줄과 시간표·이력이 한 트랜잭션이라야 설명할 수 없는 변경이
         # 안 생긴다. 시간표와 이력을 묶는 것은 `zone_schedule_edit_service` 가 진다.
         # 시간표 저장소는 **직접 안 받는다** — 지금 구간을 찾는 것은 `zone_schedule_service`,
-        # 쿨다운은 `feedback_guard_service` 가 지고 그 둘이 포트를 대신 든다.
+        # 조정 폭과 쿨다운은 `zone_schedule_feedback_service` 가 지고 그 둘이 포트를 대신 든다.
         create_feedback_usecase=CreateFeedbackUsecase(
             feedback_repository,
             zone_repo,
             zone_schedule_change_repo,
             zone_schedule_service,
-            feedback_adjust_service,
-            feedback_guard_service,
+            zone_schedule_feedback_service,
             zone_schedule_edit_service,
             unit_of_work,
         ),
@@ -814,11 +812,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 확장은 **존 저장소를 안 받는다** — 존 실재 확인이 필요 없어서다: 피드백 행이
         # (그 행의 존 귀속이 곧 대상) 대상 존을 정하고, 존이 사라졌으면 쓰기 슬롯이 부재를
         # 값으로 답해 그 자리에서 접힌다. 시간표 저장소도 안 받는다 — 번질 대상을 고르는
-        # `feedback_guard_service` 가 그 포트를 든다.
+        # `zone_schedule_feedback_service` 가 그 포트를 든다.
         expand_feedback_usecase=ExpandFeedbackUsecase(
             feedback_repository,
             zone_schedule_change_repo,
-            feedback_guard_service,
+            zone_schedule_feedback_service,
             zone_schedule_edit_service,
             unit_of_work,
         ),

@@ -1,8 +1,7 @@
 """`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 그 뜻대로 시간표가 조정된다.
 
 어휘 매핑은 여기서 안 잰다 — 그건 `FeedbackType` 이 지므로 `test_feedback_type.py` 자리다.
-조정 폭·가드의 경계도 여기가 아니다(`test_feedback_adjust_service.py` ·
-`test_feedback_guard_service.py`). 여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로
+조정 폭·가드의 경계도 여기가 아니다(`test_zone_schedule_feedback_service.py`). 여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로
 나가는가** 둘이고, 2026-08-14 로 셋째가 붙었다: **존 귀속이 매장 경계를 넘지 못한다**
 (`zone_id` 는 선택이지만, 오면 세션의 매장 것이어야 한다).
 
@@ -41,8 +40,7 @@ from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.ports.repositories.zone_schedule_change_repository import FEEDBACK_CAUSES
-from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
-from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_edit_service import (
     ZoneScheduleEditService,
@@ -386,7 +384,7 @@ def usecase(
     쓰기가 저장되는 세상이 달라져, 조정 뒤에 다시 읽는 자리가 전부 거짓이 된다.
 
     창구는 시간표 저장소를 직접 안 받는다 — 지금 구간을 찾는 것은 `ZoneScheduleService`,
-    쿨다운·확장 대상은 `FeedbackGuardService` 가 지고 그 둘이 포트를 대신 든다.
+    조정 폭·쿨다운·확장 대상은 `ZoneScheduleFeedbackService` 가 지고 그 둘이 포트를 대신 든다.
     """
     schedules = schedules if schedules is not None else FakeZoneScheduleRepository()
     changes = changes if changes is not None else FakeZoneScheduleChangeRepository()
@@ -396,8 +394,7 @@ def usecase(
         zones or FakeZoneLookup(),
         changes,
         ZoneScheduleService(schedules),
-        FeedbackAdjustService(),
-        FeedbackGuardService(schedules),
+        ZoneScheduleFeedbackService(schedules),
         ZoneScheduleEditService(schedules, changes, uow),
         uow,
         clock=lambda: now,
@@ -1190,7 +1187,7 @@ def test_an_operator_edit_does_not_start_the_cooldown():
     """**운영자가 고친 직후의 누름은 통과한다.** 사장님은 누른 적이 없다.
 
     쿨다운이 막는 것은 *"설정을 1℃ 옮긴 결과가 실내에 나타나기 전의 재조작"*
-    (`FeedbackGuardService` 모듈 docstring)이고, 사장님이 안 누른 편집에는 그 근거가
+    (`ZoneScheduleFeedbackService` 모듈 docstring)이고, 사장님이 안 누른 편집에는 그 근거가
     없다. 설치 기사가 현장에서 시간표를 손보는 동안 사장님이 더워서 누르면 바로 이
     자리이고, 하필 온보딩 때다.
     """
@@ -1332,7 +1329,7 @@ def test_세우는_값도_락이_잡은_값에서_한_걸음이다():
     손님이 23 을 읽고 누르는 사이에 운영자가 지금 구간을 27 로 고쳤다. 계획할 때 읽은 값으로
     세우면 새 전환점이 22 로 서고, 운영자의 27 이 −5℃ 걸음으로 조용히 사라진다. 그러면
     *"반대로 누르면 원위치"* 라는 ±1℃ 대칭이 깨지고, 일일 상한을 뺀 근거의 한 축이 함께
-    무너진다(`feedback_adjust_service` 모듈 docstring).
+    무너진다(`zone_schedule_feedback_service` 모듈 docstring).
 
     **세우는 갈래가 특히 이 자리다** — 재료가 이 요청이 잠그는 행이 아니라 **앞선 전환점**에
     있어서, 락 안에서 다시 읽지 않으면 그 값을 영영 못 본다.

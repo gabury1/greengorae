@@ -46,8 +46,7 @@ from app.core.domain.models.zone.schedule_change import (
     ZoneScheduleChange,
     kind_of,
 )
-from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
-from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_edit_service import (
     ZoneScheduleEditService,
@@ -402,7 +401,7 @@ def _wiring(schedules: FakeZoneScheduleRepository) -> dict:
     **같은 쓰기 서비스를 나눠 든다** — 실물 배선과 같다. 편집 하나가 시간표와 이력을 한
     덩어리로 저장하는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
 
-    확장 창구는 시간표 저장소를 직접 안 든다 — 번질 대상을 고르는 `FeedbackGuardService`
+    확장 창구는 시간표 저장소를 직접 안 든다 — 번질 대상을 고르는 `ZoneScheduleFeedbackService`
     가 같은 대역을 대신 든다. 갈라 주면 고르는 세상과 저장되는 세상이 달라진다.
     """
     changes = FakeZoneScheduleChangeRepository()
@@ -422,8 +421,7 @@ def _wiring(schedules: FakeZoneScheduleRepository) -> dict:
             zones,
             changes,
             ZoneScheduleService(schedules),
-            FeedbackAdjustService(),
-            FeedbackGuardService(schedules),
+            ZoneScheduleFeedbackService(schedules),
             write,
             unit_of_work,
             clock=lambda: NOW,
@@ -431,7 +429,7 @@ def _wiring(schedules: FakeZoneScheduleRepository) -> dict:
         "expand": ExpandFeedbackUsecase(
             feedbacks,
             changes,
-            FeedbackGuardService(schedules),
+            ZoneScheduleFeedbackService(schedules),
             write,
             unit_of_work,
             clock=lambda: NOW,

@@ -435,7 +435,7 @@ class TestTheFeedbackCooldownMaterialIsATimeNotAGroup:
         """어휘 다섯 중 둘(`FEEDBACK`·`FEEDBACK_EXPAND`)만 술어에 실린다.
 
         운영자·점주가 편집 창구로 고친 것과 이관이 깐 것은 사장님이 누른 적이 없어 기다릴
-        근거가 없다(`FeedbackGuardService` 모듈 docstring).
+        근거가 없다(`ZoneScheduleFeedbackService` 모듈 docstring).
         """
         repo, factory = _repo([_row()])
         repo.find_last_feedback_adjusted_at(zone_id=ZONE_ID)
