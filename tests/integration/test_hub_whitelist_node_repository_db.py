@@ -214,6 +214,7 @@ class TestAttachPlacesANewNode:
         repo = _repo(engine)
 
         node = repo.attach(
+            store_id=STORE_ID,
             hub_id=HUB_A_ID,
             mac_address=mac,
             decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
@@ -228,12 +229,14 @@ class TestAttachPlacesANewNode:
         _register_node_device(engine, mac)
         repo = _repo(engine)
         first = repo.attach(
+            store_id=STORE_ID,
             hub_id=HUB_A_ID,
             mac_address=mac,
             decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
         )
 
         second = repo.attach(
+            store_id=STORE_ID,
             hub_id=HUB_A_ID,
             mac_address=mac,
             decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
@@ -249,6 +252,7 @@ class TestAttachPlacesANewNode:
 
         with pytest.raises(AppException) as exc:
             repo.attach(
+                store_id=STORE_ID,
                 hub_id=uuid4(),
                 mac_address=mac,
                 decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
@@ -269,7 +273,7 @@ class TestAttachPlacesANewNode:
             raise AppException(DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB)
 
         with pytest.raises(AppException) as exc:
-            repo.attach(hub_id=HUB_B_ID, mac_address=mac, decide=_reject_other_hub)
+            repo.attach(store_id=STORE_ID, hub_id=HUB_B_ID, mac_address=mac, decide=_reject_other_hub)
 
         assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
         with engine.connect() as conn:
@@ -308,7 +312,10 @@ class TestAttachConcurrency:
             start.wait(timeout=10)
             try:
                 node = repo.attach(
-                    hub_id=HUB_A_ID, mac_address=mac, decide=lambda f: _decide_with_limit_one(f, mac=mac)
+                    store_id=STORE_ID,
+                    hub_id=HUB_A_ID,
+                    mac_address=mac,
+                    decide=lambda f: _decide_with_limit_one(f, mac=mac),
                 )
                 results[key] = ("ok", node.id)
             except AppException as exc:
@@ -349,6 +356,7 @@ class TestAttachConcurrency:
             start.wait(timeout=10)
             try:
                 node = repo.attach(
+                    store_id=STORE_ID,
                     hub_id=hub_id,
                     mac_address=mac,
                     decide=lambda facts: _decide_place_or_reject_other_hub(facts, hub_id=hub_id, mac=mac),
@@ -398,6 +406,7 @@ class TestAttachConcurrency:
             start.wait(timeout=10)
             try:
                 node = repo.attach(
+                    store_id=STORE_ID,
                     hub_id=HUB_A_ID,
                     mac_address=mac,
                     decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
@@ -489,7 +498,9 @@ class TestAttachConcurrency:
             repo = _repo(engine)
             started = time.monotonic()
             try:
-                repo.attach(hub_id=HUB_A_ID, mac_address=mac, decide=_decide_reject_if_retired)
+                repo.attach(
+                    store_id=STORE_ID, hub_id=HUB_A_ID, mac_address=mac, decide=_decide_reject_if_retired
+                )
                 outcome = ("ok", None)
             except AppException as exc:
                 outcome = ("error", exc.error_code)
@@ -519,7 +530,7 @@ class TestDeleteIfUnreported:
         node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
 
         assert result is not None
         assert result.node_id == node_id
@@ -535,7 +546,7 @@ class TestDeleteIfUnreported:
         node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=datetime.now(timezone.utc))
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
 
         assert result is None
         with engine.connect() as conn:
@@ -560,7 +571,7 @@ class TestDeleteIfUnreported:
             )
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
 
         assert result is None
 
@@ -580,7 +591,7 @@ class TestDeleteIfUnreported:
             )
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
 
         assert result is None
 
@@ -624,7 +635,7 @@ class TestDeleteIfUnreported:
             )
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(hub_id=HUB_A_ID, node_id=node_id)
+        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
 
         assert result is None
         with engine.connect() as conn:
@@ -639,7 +650,7 @@ class TestDeleteIfUnreported:
         node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
         repo = _repo(engine)
 
-        result = repo.delete_if_unreported(hub_id=HUB_B_ID, node_id=node_id)
+        result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_B_ID, node_id=node_id)
 
         assert result is None
         with engine.connect() as conn:
@@ -702,3 +713,100 @@ class TestAnnounceDoesNotStealAnotherHubsNode:
                 .one()
             )
         assert row["hub_id"] == HUB_A_ID  # 소속이 안 바뀌었다
+
+
+class TestStoreBoundaryIsClosedInTheAtomic:
+    """최종 검수 정정(B) — 매장 경계가 usecase 확인만이 아니라 원자 안에서도 닫힌다.
+
+    처음엔 `attach`가 hub_id만으로, `delete_if_unreported`는 hub_id를 방어적으로만
+    잠금 술어에 걸고 store_id는 아예 안 받았다 — usecase의 사전 확인과 원자의 락
+    획득 사이에 허브가 다른 매장으로 옮겨지면 옛 store_id 요청이 다른 매장 상태를
+    바꿀 수 있는 창이 있었다. 이제 두 원자 다 `store_id`를 받아 `hubs` 락 술어에
+    직접 건다.
+    """
+
+    def test_attach_with_the_wrong_store_id_is_hub_not_found(self, engine):
+        mac = _node_mac(50)
+        _register_node_device(engine, mac)
+        repo = _repo(engine)
+        other_store_id = uuid4()
+
+        with pytest.raises(AppException) as exc:
+            repo.attach(
+                store_id=other_store_id,
+                hub_id=HUB_A_ID,
+                mac_address=mac,
+                decide=lambda facts: _place_or_return_existing(facts, hub_id=HUB_A_ID, mac=mac),
+            )
+
+        assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
+        with engine.connect() as conn:
+            count = conn.execute(
+                text("select count(*) from nodes where mac_address = :mac"), {"mac": mac}
+            ).scalar_one()
+        assert count == 0, "잘못된 store_id 면 노드 행이 생기면 안 된다"
+
+    def test_delete_if_unreported_with_the_wrong_store_id_is_hub_not_found(self, engine):
+        mac = _node_mac(51)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        repo = _repo(engine)
+        other_store_id = uuid4()
+
+        with pytest.raises(AppException) as exc:
+            repo.delete_if_unreported(store_id=other_store_id, hub_id=HUB_A_ID, node_id=node_id)
+
+        assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
+        with engine.connect() as conn:
+            count = conn.execute(
+                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+        assert count == 1, "잘못된 store_id 면 삭제가 일어나면 안 된다"
+
+    def test_delete_if_unreported_waits_for_the_hub_row_locked_elsewhere(self, engine):
+        """`delete_if_unreported` 가 이제 hubs 행을 실제로 잠그는지 시간으로 증명한다.
+
+        처음엔 이 슬롯이 hubs 행을 아예 안 잠갔다("호출부가 이미 확인했다"는 전제) —
+        그래서 이 테스트가 고치기 전엔 즉시 끝났을 것이다. `test_attach_waits_for_the_
+        devices_row_locked_by_a_concurrent_retire` 와 같은 시간-측정 틀을 쓴다.
+        """
+        _HOLD = 0.5
+        mac = _node_mac(52)
+        _register_node_device(engine, mac)
+        node_id = _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        held = threading.Event()
+        failures: list[BaseException] = []
+        elapsed: dict[str, float] = {}
+
+        def _hold_the_hub_row():
+            try:
+                with engine.connect() as conn:
+                    with conn.begin():
+                        conn.execute(
+                            text("select id from hubs where id = :id for update"),
+                            {"id": str(HUB_A_ID)},
+                        )
+                        held.set()
+                        time.sleep(_HOLD)
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                failures.append(exc)
+                held.set()
+
+        holder = threading.Thread(target=_hold_the_hub_row)
+        holder.start()
+        try:
+            assert held.wait(timeout=10), "A 가 hubs 행을 못 잡았다"
+            repo = _repo(engine)
+            started = time.monotonic()
+            result = repo.delete_if_unreported(store_id=STORE_ID, hub_id=HUB_A_ID, node_id=node_id)
+            elapsed["delete"] = time.monotonic() - started
+        finally:
+            holder.join(timeout=10)
+
+        assert failures == [], f"락을 쥔 스레드가 터졌다: {failures}"
+        assert elapsed["delete"] >= _HOLD * 0.6, (
+            "delete_if_unreported 가 `FOR UPDATE` 로 잡힌 hubs 행을 기다리지 않았다"
+            f"(소요 {elapsed['delete']:.3f}s)"
+        )
+        assert result is not None
+        assert result.node_id == node_id

@@ -129,6 +129,7 @@ class NodeRepository(Protocol):
     def attach(
         self,
         *,
+        store_id: UUID,
         hub_id: UUID,
         mac_address: str,
         decide: Callable[[NodeAttachFacts], Node],
@@ -140,10 +141,19 @@ class NodeRepository(Protocol):
         두 왕복으로 하면 그 사이에 다른 배치가 끼어 한도를 두 배로 넘길 수 있다
         (허브 화이트리스트 설계 §12 "동시 배치 경합").
 
-        구현 순서(설계 §6, 2단계 정리 + 검수 정정 #2): `hubs FOR UPDATE` → 대장 존재
-        확인 → 그 MAC 의 `devices` 행 `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes`
-        행 `FOR UPDATE` → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**)
-        → `decide(facts)` → 그 결과로 `INSERT … ON CONFLICT (mac_address) DO NOTHING`.
+        NOTE **최종 검수 정정(B) — 매장 경계를 이 원자 안에서 닫는다.** 처음엔
+        `store_id` 를 안 받고 "호출부(usecase)가 `hub_repository.find(store_id, hub_id)`
+        로 이미 확인했다"는 전제로만 지었는데, 그 확인과 이 원자의 락 획득 사이에
+        다른 트랜잭션이 허브를 다른 매장으로 옮기면(`HubService.assign`/`unassign`)
+        옛 `store_id` 요청이 다른 매장의 허브 상태를 바꾸는 창이 있었다. 그래서 이제
+        `hubs` 락 술어에 `store_id` 를 함께 건다 — `HubService.unassign`/`assign` 도
+        같은 `hubs` 행을 `FOR UPDATE` 로 잠그므로 두 경로가 직렬화된다.
+
+        구현 순서(설계 §6, 2단계 정리 + 검수 정정 #2·최종 검수 정정 B): `hubs FOR UPDATE`
+        (`id`·`store_id` 둘 다 술어) → 대장 존재 확인 → 그 MAC 의 `devices` 행
+        `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes` 행 `FOR UPDATE` → 이 허브 밑
+        멤버 전체(대장 조인, 폐기 포함 — **안 거른다**) → `decide(facts)` → 그 결과로
+        `INSERT … ON CONFLICT (mac_address) DO NOTHING`.
         **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService.attach`)이
         사실을 보고 반환할 `Node` 를 정하거나 도메인 예외를 던진다. "몇 명이 활성인가"도
         이 포트가 안 센다 — `HubWhitelistService.addresses_of(facts.members)` 의 길이가
@@ -170,6 +180,8 @@ class NodeRepository(Protocol):
         번역하는 것은 이 슬롯이다 — 도메인은 "경합에서 졌다"만 알면 된다.
 
         Args:
+            store_id: 그 허브가 속해야 하는 매장 — 경계. 락 술어에 직접 걸려 이 원자
+                자신이 재확인한다(위 NOTE B).
             hub_id: 배치 대상 허브.
             mac_address: 배치할 노드의 MAC(대장 표기 그대로).
             decide: `NodeAttachFacts` (기존 행·허브 멤버 전체)를 보고 저장할 `Node` 를
@@ -180,9 +192,10 @@ class NodeRepository(Protocol):
             돌아온 기존 행(멱등)이다.
 
         Raises:
-            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않으면(1단계
-                락이 0행) — 정상 경로에서는 호출측 usecase 가 먼저 확인하므로 실질적으로
-                도달하지 않는다.
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않거나
+                `store_id` 가 안 맞으면(락이 0행) — 호출측 usecase 가 먼저 확인하지만,
+                그 확인과 이 락 사이의 경합(허브가 다른 매장으로 옮겨짐)은 이 재확인만
+                잡는다.
             AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT): 같은 MAC 을 두 허브가
                 동시에 배치해 이 트랜잭션의 INSERT 가 0행일 때(위 문단).
             그 밖: `decide` 가 던진 도메인 예외가 그대로 올라간다(예:
@@ -190,27 +203,44 @@ class NodeRepository(Protocol):
         """
         ...
 
-    def delete_if_unreported(self, *, hub_id: UUID, node_id: UUID) -> Optional[NodeUnplacement]:
+    def delete_if_unreported(
+        self, *, store_id: UUID, hub_id: UUID, node_id: UUID
+    ) -> Optional[NodeUnplacement]:
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
 
-        구현 순서(설계 §6, 2단계 검수 정정 #3): 대상 `nodes` 행 `FOR UPDATE` →
-        `last_seen_at IS NULL` 이고 `sensor_readings`·`device_commands`·
+        구현 순서(설계 §6, 2단계 검수 정정 #3·최종 검수 정정 B): `hubs` 행
+        `id`·`store_id` 술어로 `FOR UPDATE`(0행이면 `HUB_NOT_FOUND`) → 대상 `nodes` 행
+        `FOR UPDATE` → `last_seen_at IS NULL` 이고 `sensor_readings`·`device_commands`·
         `work_order_devices` 에 그 `node_id` 참조가 없으면 DELETE, 아니면 아무것도 안
         바꾸고 `None`. 셋은 `nodes.id` 를 참조하는 FK 전부다(`work_order_devices.node_id`
         는 `ON DELETE SET NULL` 이라 DB 는 삭제를 막지 않지만, 그러면 작업서의 노드
-        연결 이력이 조용히 사라진다). 판정을 이 슬롯이 지는 이유는 "지워도 되나"가 곧
-        "그 행이 흔적을 남겼나"라는 저장소 상태 질문이라서다 — 도메인은 그 답(있다/
-        없다)만 받아 `NODE_ALREADY_REPORTED` 로 번역한다(`NodePlacementService.unplace`).
+        연결 이력이 조용히 사라진다). "지워도 되나"(이력 있음/없음) 판정은 이 슬롯이
+        지는 이유는 그것이 곧 "그 행이 흔적을 남겼나"라는 저장소 상태 질문이라서다 —
+        도메인은 그 답(있다/없다)만 받아 `NODE_ALREADY_REPORTED` 로 번역한다
+        (`NodePlacementService.unplace`). **매장 경계 실패는 다르다** — `None` 이 아니라
+        `AppException(HUB_NOT_FOUND)` 를 그 자리에서 던진다(아래 NOTE).
+
+        NOTE **최종 검수 정정(B) — 매장 경계를 이 원자 안에서 닫는다.** 처음엔 `hub_id`
+        하나만 받고 "그 노드가 이 허브 밑에 있다는 것과 매장 경계는 호출부(usecase)가
+        이미 확인했다"는 전제로 `hubs` 행을 아예 안 잠갔는데, 그 확인과 `nodes` 행
+        삭제 사이에 다른 트랜잭션이 허브를 다른 매장으로 옮기면 옛 `store_id` 요청이
+        다른 매장의 노드를 지울 수 있는 창이 있었다. 이제 `hubs` 행을 먼저
+        `id`·`store_id` 술어로 `FOR UPDATE` 잠근다 — 락 순서는 `claim_slot`(정본,
+        aircons → hubs → nodes)의 부분열(hubs → nodes)이라 데드락 방향이 안 바뀐다.
 
         Args:
-            hub_id: 그 노드가 이 허브 밑에 있다는 것을 부르는 쪽이 이미 확인했다는
-                전제다(매장 경계까지 포함해서). 이 슬롯 자신은 그 확인을 다시 안 한다 —
-                `nodes` 행을 잠그기 전 락 순서를 hubs 락 뒤로 두지 않기 위해서다.
+            store_id: 그 허브가 속해야 하는 매장 — 경계. 이 원자 자신이 락 술어로
+                재확인한다(위 NOTE B) — 부르는 쪽이 먼저 확인했어도 다시 잰다.
+            hub_id: 그 노드가 있어야 하는 허브.
             node_id: 지울 대상.
 
         Returns:
-            지웠으면 그 행의 `NodeUnplacement`(끊긴 `aircon_id` 포함), 못 지웠으면
-            `None`.
+            지웠으면 그 행의 `NodeUnplacement`(끊긴 `aircon_id` 포함), 이력이 있어 못
+            지웠으면 `None`.
+
+        Raises:
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않거나
+                `store_id` 가 안 맞으면.
         """
         ...
 

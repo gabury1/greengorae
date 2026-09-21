@@ -281,22 +281,24 @@ class FakeNodeRepository(NodeRepository):
             if node.hub_id == hub_id
         )
 
-    def attach(self, *, hub_id: UUID, mac_address: str, decide) -> Node:
+    def attach(self, *, store_id: UUID, hub_id: UUID, mac_address: str, decide) -> Node:
         """허브 멤버 전체를 모아 판정 콜백에 넘기고, 그 결과를 그대로 저장한다.
 
-        실 어댑터는 hubs 행 락 → 그 MAC 의 nodes 행 락 → 멤버 조회 순으로 원자로 묶는다
-        (포트 docstring). fake 에는 경합이 없으므로 그 순서를 딕셔너리 조회로 대신한다.
+        실 어댑터는 hubs 행 락(`id`·`store_id` 술어) → 그 MAC 의 nodes 행 락 → 멤버
+        조회 순으로 원자로 묶는다(포트 docstring). fake 에는 경합이 없으므로 그 순서를
+        딕셔너리 조회로 대신한다.
 
-        **허브가 없으면 `HUB_NOT_FOUND` 다** — 실 DB 는 `hubs FOR UPDATE` 가 0행이라
-        여기서도 같은 실패 형태를 낸다(실 DB 라면 `nodes.hub_id` FK 가 어차피 막지만,
-        그건 번역 없는 `IntegrityError` 라 이 슬롯이 먼저 걸러 도메인 에러로 말한다).
+        **허브가 없거나 그 매장 것이 아니면 `HUB_NOT_FOUND` 다**(최종 검수 정정 B) —
+        실 DB 는 `hubs FOR UPDATE` 가(`id`·`store_id` 둘 다 술어라) 0행이라 여기서도
+        같은 실패 형태를 낸다.
 
         `device_retired` 는 원자가 대장 행을 **다시** 잠그고 읽은 값이다(검수 #2, 2단계).
         `RegistryGate` 가 이 원자보다 먼저 잠금 없이 읽은 값과 달리, 여기 값은 지금
         이 순간의 것이라 게이트 통과 이후의 동시 폐기를 잡는다 — 대역은 경합이 없으니
         `retired_node_macs` 를 그 자리에서 다시 읽는 것으로 "재잠금·재확인"을 흉내낸다.
         """
-        if hub_id not in self.state.hubs:
+        hub = self.state.hubs.get(hub_id)
+        if hub is None or hub.store_id != store_id:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         existing = next((n for n in self.nodes.values() if n.mac_address == mac_address), None)
         members = self.list_member_macs(hub_id)
@@ -305,12 +307,19 @@ class FakeNodeRepository(NodeRepository):
         self.nodes[result.id] = result
         return result
 
-    def delete_if_unreported(self, *, hub_id: UUID, node_id: UUID):
+    def delete_if_unreported(self, *, store_id: UUID, hub_id: UUID, node_id: UUID):
         """미보고 행만 지운다 — 보고했거나(`last_seen_at`) 이력이 있으면 `None`.
 
         `reported_node_ids` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) — 실
         어댑터는 `sensor_readings`·`device_commands` 존재 여부로 잰다.
+
+        **매장 경계 실패는 `None` 이 아니라 `HUB_NOT_FOUND` 다**(최종 검수 정정 B) — 그
+        갈래는 "이력이 있어 못 지웠다"와 뜻이 다르다(`NODE_ALREADY_REPORTED` 로 번역되면
+        안 된다).
         """
+        hub = self.state.hubs.get(hub_id)
+        if hub is None or hub.store_id != store_id:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         node = self.nodes.get(node_id)
         if node is None or node.hub_id != hub_id:
             return None

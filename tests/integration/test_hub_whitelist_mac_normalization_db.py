@@ -62,6 +62,15 @@ def engine():
 
 def _seed(engine) -> None:
     with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into stores (id, name, address, region, store_type, status)
+                values (:id, 'MAC 정규화 확인 매장', '주소', '지역', 'CAFE', 'ACTIVE')
+                """
+            ),
+            {"id": str(STORE_ID)},
+        )
         seed_devices(conn, (HUB_MAC, "HUB"))
         conn.execute(
             text(
@@ -70,7 +79,7 @@ def _seed(engine) -> None:
                 values (:id, :store_id, '허브', :mac, '1.0.0', 'ONLINE')
                 """
             ),
-            {"id": str(HUB_ID), "store_id": None, "mac": HUB_MAC},
+            {"id": str(HUB_ID), "store_id": str(STORE_ID), "mac": HUB_MAC},
         )
 
 
@@ -82,6 +91,7 @@ def _cleanup(engine) -> None:
             text("delete from devices where mac_address like :prefix"), {"prefix": f"{_MAC_PREFIX}%"}
         )
         purge_devices(conn, HUB_MAC)
+        conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 
 def _service(engine) -> NodePlacementService:
@@ -113,7 +123,11 @@ class TestAttachAcceptsAnyInputCase:
         service = _service(engine)
 
         node = service.attach(
-            hub_id=HUB_ID, mac_address=canonical_mac.lower(), limit=12, now=datetime.now(timezone.utc)
+            store_id=STORE_ID,
+            hub_id=HUB_ID,
+            mac_address=canonical_mac.lower(),
+            limit=12,
+            now=datetime.now(timezone.utc),
         )
 
         assert node.hub_id == HUB_ID
@@ -127,7 +141,9 @@ class TestAttachAcceptsAnyInputCase:
         service = _service(engine)
         mixed = "".join(c.lower() if i % 2 else c for i, c in enumerate(canonical_mac))
 
-        node = service.attach(hub_id=HUB_ID, mac_address=mixed, limit=12, now=datetime.now(timezone.utc))
+        node = service.attach(
+            store_id=STORE_ID, hub_id=HUB_ID, mac_address=mixed, limit=12, now=datetime.now(timezone.utc)
+        )
 
         assert _stored_mac(engine, node.id) == canonical_mac
 
@@ -138,10 +154,18 @@ class TestAttachAcceptsAnyInputCase:
         service = _service(engine)
 
         first = service.attach(
-            hub_id=HUB_ID, mac_address=canonical_mac, limit=12, now=datetime.now(timezone.utc)
+            store_id=STORE_ID,
+            hub_id=HUB_ID,
+            mac_address=canonical_mac,
+            limit=12,
+            now=datetime.now(timezone.utc),
         )
         second = service.attach(
-            hub_id=HUB_ID, mac_address=canonical_mac.lower(), limit=12, now=datetime.now(timezone.utc)
+            store_id=STORE_ID,
+            hub_id=HUB_ID,
+            mac_address=canonical_mac.lower(),
+            limit=12,
+            now=datetime.now(timezone.utc),
         )
 
         assert second.id == first.id
@@ -155,6 +179,12 @@ class TestAttachAcceptsAnyInputCase:
         service = _service(engine)
 
         with pytest.raises(AppException) as exc:
-            service.attach(hub_id=HUB_ID, mac_address="not-a-mac", limit=12, now=datetime.now(timezone.utc))
+            service.attach(
+                store_id=STORE_ID,
+                hub_id=HUB_ID,
+                mac_address="not-a-mac",
+                limit=12,
+                now=datetime.now(timezone.utc),
+            )
 
         assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_REGISTERED

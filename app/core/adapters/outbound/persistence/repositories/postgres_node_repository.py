@@ -209,6 +209,7 @@ class PostgresNodeRepository(NodeRepository):
     def attach(
         self,
         *,
+        store_id: UUID,
         hub_id: UUID,
         mac_address: str,
         decide: Callable[[NodeAttachFacts], Node],
@@ -246,8 +247,12 @@ class PostgresNodeRepository(NodeRepository):
         nodes = NodeRow.__table__
         devices = DeviceRow.__table__
         with write_tx(self.session_factory) as session:
+            # 최종 검수 정정(B) — `store_id` 를 락 술어에 함께 건다. 호출부(usecase)가
+            # 이미 확인했어도, 그 확인과 이 락 사이에 허브가 다른 매장으로 옮겨지는
+            # 경합을 이 재확인만 잡는다(`HubService.assign`/`unassign` 도 같은 hubs
+            # 행을 FOR UPDATE 로 잠그므로 두 경로가 직렬화된다).
             locked_hub = session.execute(
-                select(hubs.c.id).where(hubs.c.id == hub_id).with_for_update()
+                select(hubs.c.id).where(hubs.c.id == hub_id, hubs.c.store_id == store_id).with_for_update()
             ).first()
             if locked_hub is None:
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
@@ -316,7 +321,9 @@ class PostgresNodeRepository(NodeRepository):
                 raise AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT)
         return self._node(row)
 
-    def delete_if_unreported(self, *, hub_id: UUID, node_id: UUID) -> Optional[NodeUnplacement]:
+    def delete_if_unreported(
+        self, *, store_id: UUID, hub_id: UUID, node_id: UUID
+    ) -> Optional[NodeUnplacement]:
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 행에 한해서만** 지운다.
 
         순서(포트 docstring): 대상 `nodes` 행 `FOR UPDATE` → `last_seen_at IS NULL` 이고
@@ -334,11 +341,20 @@ class PostgresNodeRepository(NodeRepository):
         (재확인 명령: `grep -n 'ForeignKey("nodes.id")' app/core/adapters/outbound/
         persistence/orm/*.py`). 넷째가 생기면 이 목록과 아래 세 조회를 함께 늘려야 한다.
         """
+        hubs = HubRow.__table__
         nodes = NodeRow.__table__
         sensor_readings = SensorReadingRow.__table__
         device_commands = DeviceCommandRow.__table__
         work_order_devices = WorkOrderDeviceRow.__table__
         with write_tx(self.session_factory) as session:
+            # 최종 검수 정정(B) — hubs 행을 먼저 store_id 술어로 잠근다. 락 순서는
+            # claim_slot(정본, aircons → hubs → nodes)의 부분열(hubs → nodes)이다.
+            locked_hub = session.execute(
+                select(hubs.c.id).where(hubs.c.id == hub_id, hubs.c.store_id == store_id).with_for_update()
+            ).first()
+            if locked_hub is None:
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
             locked = (
                 session.execute(
                     select(nodes).where(nodes.c.id == node_id, nodes.c.hub_id == hub_id).with_for_update()

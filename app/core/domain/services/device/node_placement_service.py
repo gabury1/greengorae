@@ -56,11 +56,15 @@ class NodePlacementService:
         self.registry_gate = registry_gate
         self.hub_whitelist_service = hub_whitelist_service
 
-    def attach(self, *, hub_id: UUID, mac_address: str, limit: int, now: datetime) -> Node:
+    def attach(self, *, store_id: UUID, hub_id: UUID, mac_address: str, limit: int, now: datetime) -> Node:
         """노드를 허브 밑에 붙인다. 대장 게이트를 지난 뒤 저장소 원자에 판정을 맡긴다.
 
         같은 허브로의 재배치는 **멱등**이다 — 기존 행을 그대로 돌려준다(발행 여부는
         호출부인 유즈케이스의 몫이다, §3 D6).
+
+        `store_id` 는 그대로 저장소 원자(`NodeRepository.attach`)에 넘긴다 — 매장 경계
+        재확인은 이 서비스가 아니라 그 원자의 락 술어가 진다(최종 검수 정정 B, 그 포트
+        docstring 참조).
 
         Raises:
             AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED
@@ -105,17 +109,23 @@ class NodePlacementService:
                 now=now,
             )
 
-        return self.node_repository.attach(hub_id=hub_id, mac_address=canonical_mac, decide=decide)
+        return self.node_repository.attach(
+            store_id=store_id, hub_id=hub_id, mac_address=canonical_mac, decide=decide
+        )
 
-    def unplace(self, *, hub_id: UUID, node_id: UUID, now: datetime) -> NodeUnplacement:
+    def unplace(self, *, store_id: UUID, hub_id: UUID, node_id: UUID, now: datetime) -> NodeUnplacement:
         """배치 실수를 되돌린다 — **한 번도 보고하지 않은 노드에 한해서만.**
 
         `now` 는 이 슬롯이 스스로 쓰지 않는다(삭제라 갱신할 시각이 없다) — 형제
         슬롯(`attach`)과 시그니처를 맞추고, 호출부(유즈케이스)가 감사 로그 등에 같은
         시각을 쓸 수 있게 받아 둔다.
 
+        `store_id` 는 그대로 저장소 원자(`NodeRepository.delete_if_unreported`)에
+        넘긴다 — 매장 경계 재확인은 그 원자의 락 술어가 진다(최종 검수 정정 B).
+
         Raises:
-            AppException: 그 허브의 노드가 아니면 NODE_NOT_CONNECTED(404). 한 번이라도
+            AppException: 그 허브의 노드가 아니면 NODE_NOT_CONNECTED(404). 허브가 없거나
+                `store_id` 가 안 맞으면 HUB_NOT_FOUND(404, 원자의 재확인). 한 번이라도
                 보고했거나(`last_seen_at is not None`) 이력이 있으면
                 NODE_ALREADY_REPORTED(409) — 저장소가 그 판정 결과로 `None` 을 돌려주면
                 이 코드로 번역한다.
@@ -123,7 +133,7 @@ class NodePlacementService:
         node = self.node_repository.find(node_id)
         if node is None or not node.belongs_to_hub(hub_id):
             raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
-        result = self.node_repository.delete_if_unreported(hub_id=hub_id, node_id=node_id)
+        result = self.node_repository.delete_if_unreported(store_id=store_id, hub_id=hub_id, node_id=node_id)
         if result is None:
             raise AppException(DeviceErrorCode.NODE_ALREADY_REPORTED)
         return result
