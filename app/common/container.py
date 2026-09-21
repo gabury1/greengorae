@@ -81,9 +81,11 @@ from app.core.adapters.outbound.persistence.queries.postgres_reading_series_quer
 )
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import ZoneScheduleWriteService
+from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository import (
     PostgresZoneScheduleChangeRepository,
 )
@@ -480,6 +482,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # (모드 전환은 방금 저장한 행 전부, 목록은 일부러 빈 목록). 여기에 저장소를 물리면
     # 한쪽은 방금 쓴 것을 다시 읽고, 다른 한쪽은 넘길 존 자체가 없다.
     zone_mode_service = ZoneModeService()
+    # 존 대표 실온 판정. 목록 창구와 발사기(시간표 틱)가 같은 인스턴스를 나눠 쓴다 —
+    # 규칙 판정이 두 벌이 되면 화면과 실제가 갈린다(그 서비스 docstring).
+    zone_temperature_service = ZoneTemperatureService()
     # 시간표 변경 이력도 별도 포트다. 정본이 이력 한 줄을 쌓고, 조회가 존·회원 이름을 붙여
     # 추적 목록을 낸다 — 엮은 투영이라 정본으로는 못 낸다(그 조회 포트 docstring).
     # 소비자 셋(피드백 반영 · 확장 · 추적 창구)이 전부 유즈케이스라 지역변수로만
@@ -507,6 +512,15 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 정본(`PostgresTelemetryRepository`)은 원측정을 한 줄씩 내는 자리라 한 달 창을 그리면
     # 수만 행이 앱으로 나간다. 눈금으로 접는 문장이 이 어댑터다.
     reading_series_queries = PostgresReadingSeriesQueries(session_factory)
+    # 규칙 구간(S4) 판정의 재료는 별도 포트를 안 든다 — `store_queries.
+    # list_store_aircon_snapshots`(존 목록도 쓰는 바로 그 조회)를 발사기에도 그대로
+    # 주입한다. 한때 `ZoneReadingQueries`·`PostgresZoneReadingQueries` 를 따로 세웠지만
+    # SQL 이 `aircons.zone_id IS NOT NULL` 조건 하나만 빼고 이 조회와 글자까지 같았고,
+    # 그 조건은 소비자(`ZoneTemperatureService`)가 이미 `zone_id is None` 을 걸러 내며
+    # 지고 있어 중복이었다(2026-09-21 검수로 걷어 냈다).
+    # 실온 평균과 조건 판정도 도메인 서비스다 — 존 목록(`list_zones_usecase`)과 이 인스턴스를
+    # 나눠 쓴다. 두 벌이면 화면과 실제가 갈린다(각 서비스 docstring).
+    rule_judgement_service = RuleJudgementService()
     # 페어링 판정의 정본. 포트를 안 든다 — 조회는 `NodeService` 가 하고 여기는 그 결과와
     # 요청 목록만 본다(그 서비스 docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에
     # 넘긴다: 단건 판정은 `NodeService` 가 조회와 엮어 부르고, 배치 판정은 창구가 직접 묻는다.
@@ -609,6 +623,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             device_command_queries,
             device_command_repo,
             command_service,
+            store_queries,
+            zone_temperature_service,
+            rule_judgement_service,
         ),
         settings.zone_schedule_tick_seconds,
     )
@@ -817,6 +834,8 @@ def build_app_container(settings: Settings) -> AppContainer:
             store_queries,
             zone_schedule_queries,
             zone_mode_service,
+            zone_temperature_service,
+            rule_judgement_service,
         ),
         # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
         # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.

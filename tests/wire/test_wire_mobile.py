@@ -83,7 +83,13 @@ from app.core.application.device.result.aircon_detail_result import AirconDetail
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
+from app.core.domain.models.zone.values.rule_judgement import RuleJudgement
+from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgementState
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
 
@@ -169,7 +175,8 @@ def test_wire_mobile_home(wire_app, client):
 
 def test_wire_mobile_feedback(wire_app, client):
     # 조정까지 간 누름을 싣는다 — 이 엔드포인트의 계약은 `schedule` 봉투가 지고, 그 안의
-    # 두 요약(`effective_until`·`interrupted_by_off_run`)으로 화면이 문장을 고른다.
+    # 세 요약(`effective_until`·`interrupted_by_off_run`·`stopped_by_rule`)으로 화면이
+    # 문장을 고른다.
     stub(
         wire_app,
         get_create_feedback_usecase,
@@ -183,6 +190,7 @@ def test_wire_mobile_feedback(wire_app, client):
                 group_id=ZONE_UUID,
                 effective_until=time(20, 0),
                 interrupted_by_off_run=True,
+                stopped_by_rule=False,
             ),
         ),
     )
@@ -192,6 +200,29 @@ def test_wire_mobile_feedback(wire_app, client):
     # NOTE 유즈케이스 Result 가 그대로 나간다 — `success()` 가 JSONResponse 를 직접 돌려주므로
     # 라우터의 `response_model` 은 명세용이지 필터가 아니다. 좁히는 책임은 Result 에 있다.
     assert_wire("mobile_feedback", response)
+
+
+def test_wire_mobile_feedback_rule_run(wire_app, client):
+    """`outcome:"RULE_RUN"` 의 와이어 모양 — 기존 스냅샷(`mobile_feedback`)은 `APPLIED`
+    뿐이라, 규칙 구간에서 누른 접수증(문서 §2 #4)이 실제로 어떤 바이트로 나가는지가 한 번도
+    안 잡혀 있었다. 기존 스냅샷은 덮지 않고 케이스를 하나 더한다(`mobile_get_zone_schedule_
+    with_a_rule` 과 같은 방식)."""
+    stub(
+        wire_app,
+        get_create_feedback_usecase,
+        FeedbackReceiptResult(
+            feedback_id=str(AIRCON_UUID),
+            created_at=DT.isoformat(),
+            schedule=ScheduleAdjustResult(
+                outcome="RULE_RUN",
+                zone_id=ZONE_UUID,
+            ),
+        ),
+    )
+
+    response = client.post("/api/v1/mobile/feedback", json={"type": "up"})
+
+    assert_wire("mobile_feedback_rule_run", response)
 
 
 class _FakeRecentEventSources:
@@ -369,6 +400,9 @@ def test_wire_mobile_list_zones(wire_app, client):
                     temperature_c=24.5,
                     setpoint_c=26,
                     next_switch_at=time(22, 0),
+                    # 기본값(`OFF`)이 아닌 값을 먹인다 — 그래야 이 칸이 실제로 접혀 나오는지
+                    # 못 잰다는 사고를 피한다(`unassigned_aircon_count` 와 같은 근거).
+                    schedule_kind=ScheduleKind.SETPOINT,
                 )
             ],
             # 0 이 아닌 값을 먹인다 — 기본값 그대로면 이 칸이 실제로 접혀 나오는지 못 잰다.
@@ -384,6 +418,79 @@ def test_wire_mobile_list_zones(wire_app, client):
     assert "protocol" not in response.text
     # 매장 경계는 세션이 진다 — 경로에 매장이 없고, 라우터가 세션의 매장을 접어 넘긴다.
     assert usecase.calls[0][1]["store_id"] == STORE_UUID
+
+
+def test_wire_mobile_list_zones_with_a_rule(wire_app, client):
+    """`rule`·`rule_status` 가 `null` 이 아니라 실제 값으로 나가는 자리 — 기존 스냅샷은
+    전부 `"rule":null,"rule_status":null` 이라, 앱이 실제로 파싱할 `rule_status:
+    {state, rule_id, setpoint_c}` 객체의 와이어 모양이 한 번도 안 잡혀 있었다. 기존
+    스냅샷은 덮지 않고 케이스를 하나 더한다(`mobile_get_zone_schedule_with_a_rule` 과
+    같은 방식)."""
+    stub(
+        wire_app,
+        get_mobile_list_zones_usecase,
+        ZoneListResult(
+            items=[
+                ZoneListItemResult(
+                    zone=ZoneResult(
+                        id=ZONE_UUID,
+                        store_id=STORE_UUID,
+                        name="주방",
+                        status=ZoneStatus.ACTIVE,
+                        created_at=DT,
+                        updated_at=DT2,
+                    ),
+                    aircons=[
+                        AirconDetailResult(
+                            id=AIRCON_UUID,
+                            store_id=STORE_UUID,
+                            name="주방 에어컨",
+                            brand="WINIA",
+                            protocol="TCL112AC",
+                            rated_kw=Decimal("2.5"),
+                            install_location="주방",
+                            status=AirconStatus.ACTIVE,
+                            created_at=DT,
+                            updated_at=DT2,
+                        )
+                    ],
+                    operation_mode=ZoneModeBadgeResult(
+                        mode=OperationMode.AUTO, effective_at=None, until=None
+                    ),
+                    temperature_c=25.5,
+                    setpoint_c=None,
+                    next_switch_at=time(9, 0),
+                    schedule_kind=ScheduleKind.RULE,
+                    rule=ZoneScheduleRule(
+                        rules=[
+                            RuleCondition(
+                                id="high-temp",
+                                comparison=RuleComparison.AT_LEAST,
+                                threshold_c=25,
+                                action=RuleAction.SETPOINT,
+                                setpoint_c=23,
+                            ),
+                            RuleCondition(
+                                id="low-temp",
+                                comparison=RuleComparison.AT_MOST,
+                                threshold_c=22,
+                                action=RuleAction.SETPOINT,
+                                setpoint_c=26,
+                            ),
+                        ]
+                    ),
+                    rule_status=RuleJudgement(
+                        state=RuleJudgementState.FIRED, rule_id="high-temp", setpoint_c=23
+                    ),
+                )
+            ],
+            unassigned_aircon_count=0,
+        ),
+    )
+
+    response = client.get("/api/v1/mobile/zones")
+
+    assert_wire("mobile_list_zones_with_rule", response)
 
 
 # 모드 전환은 존 자원 아래 한 자리다. 이 스냅샷의 계약은 `mode` 가 어휘 글자꼴 그대로
@@ -414,9 +521,15 @@ def test_wire_mobile_get_zone_schedule(wire_app, client):
             zone_id=ZONE_UUID,
             entries=[
                 ZoneScheduleEntryResult(
-                    iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+                    iso_weekday=1,
+                    at=time(7, 0),
+                    kind=ScheduleKind.SETPOINT,
+                    setpoint_c=23,
+                    memo="점심 손님 몰릴 때라 1도 낮춤",
                 ),
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
+                ZoneScheduleEntryResult(
+                    iso_weekday=1, at=time(20, 0), kind=ScheduleKind.OFF, setpoint_c=None, memo=None
+                ),
             ],
         ),
     )
@@ -424,6 +537,50 @@ def test_wire_mobile_get_zone_schedule(wire_app, client):
     response = client.get(f"/api/v1/mobile/zones/{ZONE_ID}/schedule")
 
     assert_wire("mobile_get_zone_schedule", response)
+
+
+def test_wire_mobile_get_zone_schedule_with_a_rule(wire_app, client):
+    """`rule` 이 `null` 이 아니라 실제 값으로 나가는 자리 — 기존 스냅샷은 전부
+    `"rule": null` 이라, 여기서 조건 목록이 그대로 실리는 것을 새 스냅샷으로 잡아 둔다
+    (기존 스냅샷은 덮지 않고 케이스를 하나 더한다)."""
+    stub(
+        wire_app,
+        get_zone_schedule_usecase,
+        ZoneScheduleResult(
+            zone_id=ZONE_UUID,
+            entries=[
+                ZoneScheduleEntryResult(
+                    iso_weekday=1,
+                    at=time(13, 0),
+                    kind=ScheduleKind.RULE,
+                    setpoint_c=None,
+                    rule=ZoneScheduleRule(
+                        rules=[
+                            RuleCondition(
+                                id="hot",
+                                comparison=RuleComparison.AT_LEAST,
+                                threshold_c=28,
+                                action=RuleAction.SETPOINT,
+                                setpoint_c=24,
+                            ),
+                            RuleCondition(
+                                id="cool-enough",
+                                comparison=RuleComparison.AT_MOST,
+                                threshold_c=26,
+                                action=RuleAction.OFF,
+                                setpoint_c=None,
+                            ),
+                        ]
+                    ),
+                    memo=None,
+                ),
+            ],
+        ),
+    )
+
+    response = client.get(f"/api/v1/mobile/zones/{ZONE_ID}/schedule")
+
+    assert_wire("mobile_get_zone_schedule_with_rule", response)
 
 
 def test_wire_mobile_save_zone_schedule(wire_app, client):
@@ -435,9 +592,15 @@ def test_wire_mobile_save_zone_schedule(wire_app, client):
             zone_id=ZONE_UUID,
             entries=[
                 ZoneScheduleEntryResult(
-                    iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+                    iso_weekday=1,
+                    at=time(7, 0),
+                    kind=ScheduleKind.SETPOINT,
+                    setpoint_c=23,
+                    memo="점심 손님 몰릴 때라 1도 낮춤",
                 ),
-                ZoneScheduleEntryResult(iso_weekday=1, at=time(15, 50), setpoint_c=24, memo=None),
+                ZoneScheduleEntryResult(
+                    iso_weekday=1, at=time(15, 50), kind=ScheduleKind.SETPOINT, setpoint_c=24, memo=None
+                ),
             ],
         ),
     )
@@ -553,8 +716,12 @@ def test_wire_mobile_expand_feedback(wire_app, client):
             group_id=GROUP_UUID,
             setpoint_c=24,
             entries=[
-                ZoneScheduleEntryResult(iso_weekday=2, at=time(7, 0), setpoint_c=24, memo=None),
-                ZoneScheduleEntryResult(iso_weekday=3, at=time(7, 0), setpoint_c=24, memo=None),
+                ZoneScheduleEntryResult(
+                    iso_weekday=2, at=time(7, 0), kind=ScheduleKind.SETPOINT, setpoint_c=24, memo=None
+                ),
+                ZoneScheduleEntryResult(
+                    iso_weekday=3, at=time(7, 0), kind=ScheduleKind.SETPOINT, setpoint_c=24, memo=None
+                ),
             ],
         ),
     )

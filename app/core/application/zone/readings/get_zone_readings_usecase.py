@@ -40,7 +40,8 @@ MAX_SAMPLES = 1000
 
 # 표본 값을 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
 # 남긴다 — 더 내면 화면에 `24.333333` 이 뜨고, 덜 내면 눈금 사이 차이가 뭉개진다
-# (`ListZonesUsecase.TEMPERATURE_DECIMALS` 와 같은 잣대).
+# (`zone_temperature_service` 모듈의 `TEMPERATURE_DECIMALS` 와 같은 잣대 — 모듈 상수라
+# `ZoneTemperatureService` 클래스 속성이 아니다).
 READING_DECIMALS = 1
 
 

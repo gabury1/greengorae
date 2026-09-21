@@ -100,9 +100,11 @@ _ZONE_SCHEDULE_MAX_OPS = 1008
 class MobileZoneScheduleOpRequest(BaseModel):
     """편집 하나 — *"이 좌표를 세워라 · 고쳐라 · 지워라"*.
 
-    `setpoint_c` 를 **생략하면 끄기**다(`null` 도 같다). 그래서 `UPDATE` 는 *"안 바꿈"* 을
-    표현하지 못하고, 바꾼 뒤의 상태를 통째로 싣는다 — `memo` 도 같은 자리라, 메모만 고치는
-    편집도 그 행의 설정 온도를 함께 실어야 한다.
+    `setpoint_c`·`rule` 이 **둘 다 없으면 끄기**다(S3 — 둘 다 `null` 도 같다). 그래서
+    `UPDATE` 는 *"안 바꿈"* 을 표현하지 못하고, 바꾼 뒤의 상태를 통째로 싣는다 — `memo` 도
+    같은 자리라, 메모만 고치는 편집도 그 행의 설정 온도(또는 규칙)를 함께 실어야 한다.
+
+    `kind` 는 싣지 않는다 — `setpoint_c`·`rule` 의 모양에서 서버가 정한다(정본 문서 §2).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -116,14 +118,26 @@ class MobileZoneScheduleOpRequest(BaseModel):
     to_at: Optional[time] = Field(default=None, description="UPDATE 가 옮길 시각. 생략하면 제자리.")
     setpoint_c: Optional[int] = Field(
         default=None,
-        description="CREATE·UPDATE 가 저장할 설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다.",
+        description=(
+            "CREATE·UPDATE 가 저장할 설정 온도(℃). `rule` 과 함께 실을 수 없다. 둘 다 "
+            "생략하거나 null 이면 그 시각부터 끈다."
+        ),
+    )
+    # 모양만 본다 — 조건 개수·비교·범위 같은 값 규칙은 여기서 안 잰다. 그 규칙의 주인은
+    # 도메인 `ZoneScheduleRule` 하나이고, 여기서 재면 두 벌이 된다(모듈 docstring).
+    rule: Optional[dict] = Field(
+        default=None,
+        description=(
+            'CREATE·UPDATE 가 저장할 규칙(S3) — `{"rules": [...]}` 모양. `setpoint_c` 와 '
+            "함께 실을 수 없다. 조건은 1~2개이고 AT_LEAST·AT_MOST 각 최대 1개다."
+        ),
     )
     # 길이 상한을 여기서 안 건다 — 그 규칙의 주인은 `ZoneSchedule` 하나이고, 상한을 넘기면
     # 유즈케이스가 그 거절을 400 으로 옮긴다. 여기 베끼면 규칙이 채널 수만큼 갈린다.
     memo: Optional[str] = Field(
         default=None,
         description=(
-            "CREATE·UPDATE 가 저장할 메모 — 그 전환점에 이 온도를 고른 까닭. "
+            "CREATE·UPDATE 가 저장할 메모 — 그 전환점에 이 값을 고른 까닭. "
             "생략하거나 null 이면 안 적은 것이고, UPDATE 에서는 적혀 있던 메모를 지운다."
         ),
     )

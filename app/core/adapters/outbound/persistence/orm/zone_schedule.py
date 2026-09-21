@@ -10,8 +10,22 @@
   가리키는 FK 가 없고(이력은 좌표를 FK 가 아니라 값으로 복사한다), 좌표가 곧 신원이라
   채번한 id 를 두면 그 유일성을 UNIQUE 로 한 벌 더 걸어야 한다. `DeviceRow` 가 같은
   모양이다(그쪽은 MAC).
-- **`setpoint_c IS NULL` 이 곧 "끄기" 다** — 별도 플래그 컬럼을 두지 않는다. 그래서 아래
-  온도 CHECK 가 `IS NULL OR` 로 시작한다: NULL 까지 범위로 재면 "끄기" 를 적을 값이 사라진다.
+- **`setpoint_c IS NULL` 은 "끄기 또는 규칙" 이다 — 더 이상 "끄기" 와 동의어가 아니다**
+  (S3 정정, 2026-09-21). `OFF`·`RULE` 둘 다 이 칸을 비운다. 아래 온도 CHECK 가 여전히
+  `IS NULL OR` 로 시작하는 이유는 그대로다 — NULL 까지 범위로 재면 두 값 다 적을 수
+  없어진다. **어느 쪽인지는 `setpoint_c` 가 아니라 `kind` 가 가른다** — 바로 아랫줄.
+- **`kind` 는 `setpoint_c`·`rule` 이 못 가르는 것을 명시로 적는 칸이다**(NOT NULL).
+  `SETPOINT`·`OFF`·`RULE` 세 값이고(S3), 도메인 `ZoneSchedule.kind` 가 이제 독립 필드다 —
+  `RULE` 도 `setpoint_c IS NULL` 이라 그 값 하나로는 `OFF` 와 못 가른다.
+  `ck_zone_schedules_kind_value` 가 `kind`·`setpoint_c`·`rule` 세 칸의 짝을 강제한다.
+  마이그레이션 정본은 `20260920_0001`(칼럼 신설) · `20260921_0001`(`RULE` 확장).
+- **`rule` 은 `kind=RULE` 일 때만 값이 있는 jsonb 다**(nullable). `JSONB(none_as_null=True)`
+  로 선언한다 — 기본값 그대로면 파이썬 `None` 이 `'null'::jsonb` 로 나가
+  `rule IS NULL`/`rule IS NOT NULL` 로 재는 CHECK 와 조회가 SQL 층에서 조용히 깨진다
+  (선례: `stores.business_hours`, `orm/store.py`). 모양은
+  `ck_zone_schedules_rule_shape` 가 잰다(jsonpath) — 정본은 도메인
+  `ZoneScheduleRule`·마이그레이션 `20260921_0001`(`RULE` 확장) ·
+  `20260921_0002`(`action` 멤버십 추가).
 - **`memo` 는 전환점에 붙는 메모다**(nullable). 저장 단위가 전환점이라 붙을 자리가 여기다 —
   사장님이 온도 바꾸기 시트에서 적고, 그 값을 실어 나르는 것은 이미 있던 시간표 조회·저장
   창구다(새 표도 새 창구도 서지 않는다). 마이그레이션 정본은 `20260915_0002`.
@@ -34,7 +48,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, time
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import (
     CheckConstraint,
@@ -46,8 +60,10 @@ from sqlalchemy import (
     Time,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import (
     MAX_ISO_WEEKDAY,
     MAX_MEMO_LENGTH,
@@ -57,6 +73,18 @@ from app.core.domain.models.zone.schedule import (
 )
 
 from app.core.adapters.outbound.persistence.orm.base import Base
+
+
+def _sql_values(enum_type) -> str:
+    """도메인 enum 의 값 목록을 CHECK 제약에 넣을 SQL 리터럴로 만든다.
+
+    값 목록을 손으로 베끼면 도메인과 스키마가 갈린다 — enum 에 값이 하나 늘 때 한쪽만
+    고치는 사고가 난다. `orm/zone.py`·`orm/zone_operation_mode.py`·`orm/member.py`·
+    `orm/zone_schedule_change.py` 가 같은 이유로 같은 helper 를 든다(어댑터가 도메인을
+    참조하는 방향이라 헥사고날 레이어 계약 `adapters → domain.models` 에 어긋나지
+    않는다). 실제 DB 반영은 마이그레이션이 별도로 진다.
+    """
+    return ", ".join(f"'{member.value}'" for member in enum_type)
 
 
 class ZoneScheduleRow(Base):
@@ -97,6 +125,54 @@ class ZoneScheduleRow(Base):
             f"memo IS NULL OR char_length(memo) <= {MAX_MEMO_LENGTH}",
             name="ck_zone_schedules_memo_length",
         ),
+        # 멤버십 — 어휘에 값이 늘면 `_sql_values` 가 이 목록을 자동으로 늘린다(형제 다섯
+        # ORM 과 같은 관행). `RULE` 은 이미 `ScheduleKind` 의 멤버다(S3, `20260921_0001`) —
+        # 그 값이 더해질 때 이 CHECK 는 손대지 않고도 세 값을 받았다. 손대야 했던 것은
+        # 아래 짝 CHECK 쪽이다.
+        CheckConstraint(f"kind IN ({_sql_values(ScheduleKind)})", name="ck_zone_schedules_kind"),
+        # 짝 — `kind` 와 `setpoint_c`·`rule` 의 **관계**를 재는 것이라 멤버십과 다른
+        # 조건이고, `_sql_values` 로 못 조립한다(S3 — 세 갈래로 늘어났다. 정본은 설계 문서
+        # `ck_zone_schedules_kind_value`).
+        CheckConstraint(
+            f"(kind = '{ScheduleKind.SETPOINT.value}' AND setpoint_c IS NOT NULL AND rule IS NULL)"
+            f" OR (kind = '{ScheduleKind.OFF.value}' AND setpoint_c IS NULL AND rule IS NULL)"
+            f" OR (kind = '{ScheduleKind.RULE.value}' AND setpoint_c IS NULL AND rule IS NOT NULL)",
+            name="ck_zone_schedules_kind_value",
+        ),
+        # `rule` 의 모양 — 조건 1~2개, 비교·행동 멤버십·기준값·행동·값 칸이 규칙을 지키는지
+        # jsonpath 로 잰다. NULL 은 통과다(`kind != RULE` 인 행). 실측(2026-09-20 최초,
+        # `action` 멤버십은 2026-09-21 추가 — 둘 다 로컬 PostgreSQL 17)으로 검증된 식을
+        # 그대로 쓴다 — ⚠️ **도메인만 잡는 것은 셋이 아니라 열하나다**(S5 검수 4번
+        # 재실측, 2026-09-21). `threshold_c` 소수·하한(AT_MOST) ≥ 상한(AT_LEAST) 역전·
+        # 조건 키 누락 외에도 `AT_LEAST`/`AT_MOST` 각 둘·`id` 빈 문자열·`id` 중복·조건
+        # 안의 모르는 키·`setpoint_c` 소수·`id` 가 문자열이 아님·`rules` 원소가 객체가
+        # 아님을 이 CHECK 가 못 잡는다 — 전부 도메인(`ZoneScheduleRule`·`RuleCondition`)
+        # 의 몫이다. 목록의 정본은 `tests/integration/test_zone_schedules_migration_db.py`
+        # 의 `test_rule_shape_lets_the_eleven_domain_only_cases_through`.
+        # 온도 상수(18·30)는 이 파일이 이미 든 `MIN/MAX_SETPOINT_C` 에서 조립한다 — 규칙
+        # 조건의 `setpoint_c` 도 같은 사람이 고르는 값의 상식 범위라서다.
+        #
+        # `"AT_LEAST"`·`"AT_MOST"`·`"SETPOINT"`·`"OFF"` 를 `RuleComparison`·`RuleAction`
+        # enum 을 거치지 않고 리터럴 문자열로 박는다 — `_sql_values(enum_type)` 는 `IN
+        # (...)` 멤버십 목록만 조립하는데, 여기는 jsonpath 필터 식 안에서 `!=`/`==` 비교
+        # 항으로 쓰여 그 helper 가 조립하는 모양과 다르다. `kind` 멤버십 CHECK(위)가 짝인
+        # 이유는 그쪽은 평범한 `IN (...)` 이라 `_sql_values` 가 그대로 맞기 때문이다.
+        CheckConstraint(
+            "rule IS NULL OR ("
+            "jsonb_typeof(rule) = 'object'"
+            " AND rule ?& array['rules'] AND rule - 'rules' = '{}'::jsonb"
+            " AND jsonb_typeof(rule->'rules') = 'array'"
+            " AND jsonb_array_length(rule->'rules') BETWEEN 1 AND 2"
+            ' AND NOT rule @? \'$.rules[*] ? (@.comparison != "AT_LEAST" && @.comparison != "AT_MOST")\''
+            ' AND NOT rule @? \'$.rules[*] ? (@.action != "SETPOINT" && @.action != "OFF")\''
+            " AND NOT rule @? '$.rules[*] ? (@.threshold_c.type() != \"number\")'"
+            ' AND NOT rule @? \'$.rules[*] ? (@.action == "SETPOINT" && !(@.setpoint_c.type() == "number"))\''
+            ' AND NOT rule @? \'$.rules[*] ? (@.action == "OFF" && @.setpoint_c.type() == "number")\''
+            f' AND NOT rule @? \'$.rules[*] ? (@.setpoint_c.type() == "number"'
+            f" && (@.setpoint_c < {MIN_SETPOINT_C} || @.setpoint_c > {MAX_SETPOINT_C}))'"
+            ")",
+            name="ck_zone_schedules_rule_shape",
+        ),
     )
 
     zone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"))
@@ -107,6 +183,16 @@ class ZoneScheduleRow(Base):
     # 접는 것은 `now` 를 쥔 바깥의 일이다.
     at: Mapped[time] = mapped_column(Time)
     setpoint_c: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
+    # 전환점 종류 — `SETPOINT`·`OFF`·`RULE`(S3). 도메인 `ZoneSchedule.kind` 가 독립 필드로
+    # 승격했으니 이 칼럼도 저장값 그대로 왕복한다(계산으로 되짚지 않는다). `Text` 인
+    # 이유는 이 레포의 문자열 컬럼이 전부 `Text` 라서다(`varchar(n)` 이 한 자리도 없다).
+    kind: Mapped[str] = mapped_column(Text)
+    # `kind=RULE` 일 때만 값이 있다(S3). `none_as_null=True` — 파이썬 `None` 을 JSONB
+    # `null` 리터럴이 아니라 SQL NULL 로 내보낸다(근거는 `orm/store.py` 의
+    # `business_hours` 같은 선언 — 안 그러면 `rule IS NULL` CHECK·조회가 SQL 층에서
+    # 조용히 깨진다). NULL 표현 선언의 정본은 `tests/unit/test_orm_conventions.py` 의
+    # `_NULLABLE_JSONB_NULL_SPELLING` 이다.
+    rule: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True), default=None)
     # 사장님이 *"왜 이 온도인가"* 를 적는 칸. NULL 이 **안 적었다**이고 빈 문자열과 갈린다 —
     # 저장이 그 둘을 접지 않는 것은 도메인 `ZoneSchedule.memo` 와 같은 근거다.
     memo: Mapped[Optional[str]] = mapped_column(Text, default=None)

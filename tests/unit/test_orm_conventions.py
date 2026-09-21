@@ -2325,6 +2325,13 @@ _NULLABLE_JSONB_NULL_SPELLING: dict[str, bool] = {
     # 안 센다. **2026-08-01 합류가 만든 자리가 아니라 그 전부터 양쪽 트리에 있던 표현이라
     # 그대로 둔다**(바꾸면 기존 행과 새 행의 표현이 갈린다). 바꾸려면 백필이 함께 간다.
     "sensor_readings.extra": False,
+    # S3 — `RULE` 이 아닌 행은 `rule` 이 없다(nullable). `CHECK(ck_zone_schedules_kind_value)`
+    # 가 `rule IS NULL` 을 `SETPOINT`·`OFF` 짝 조건으로 재는데, `None` 이 `'null'::jsonb`
+    # 로 나가면 `rule IS NULL` 이 **거짓**이 된다(칼럼에 SQL NULL 이 아니라 JSON null 값이
+    # 들었으므로) — 그러면 `SETPOINT`·`OFF` 행이 그 CHECK 자체를 통과하지 못해 저장이
+    # 거절된다(무번역 500). `kind='RULE'` 행이 `rule` 없이 저장되는 것이 아니라, `RULE`
+    # 이 아닌 정상 행이 막히는 쪽이 1차 피해다.
+    "zone_schedules.rule": True,
 }
 
 

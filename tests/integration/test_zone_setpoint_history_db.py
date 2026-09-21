@@ -120,8 +120,8 @@ def _seed(engine) -> None:
             conn.execute(
                 text(
                     """
-                    insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
-                    values (:zone_id, :iso_weekday, :at, :setpoint_c)
+                    insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind)
+                    values (:zone_id, :iso_weekday, :at, :setpoint_c, :kind)
                     """
                 ),
                 {
@@ -129,6 +129,9 @@ def _seed(engine) -> None:
                     "iso_weekday": iso_weekday,
                     "at": at,
                     "setpoint_c": setpoint_c,
+                    # `kind` 은 `20260920_0001` 이 세운 NOT NULL 칼럼이다 — 이 파일이 재는
+                    # 것(설정 계단 펼치기)과 무관해 `setpoint_c` 에서 계산해서 채운다.
+                    "kind": "OFF" if setpoint_c is None else "SETPOINT",
                 },
             )
 

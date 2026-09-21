@@ -170,12 +170,11 @@ GET  /api/v1/mobile/zones/{zone_id}/setpoint-history
 그 응답이 싣는 값이 TG-265 로 넷 늘었다. 존 한 줄(`MobileZoneListItemResult`)에 셋이 붙는다.
 `temperature_c` 는 구역 대표 온도(℃)로, 그 존에 배정된 에어컨들의 **stale 아닌** 최신 리딩을
 산술평균해 소수 첫째 자리에서 반올림한 값이다 — 셀 것이 하나도 없으면 `null` 이고 앱이 그
-자리에 `--` 를 그린다. `setpoint_c` 는 지금 도는 시간표 구간의 설정 온도(℃), `next_switch_at`
-은 그 요일에 올 다음 전환점의 시각(매장 벽시계 KST · 날짜가 안 붙는다)이다. **뒤의 두 칸은
-비는 뜻이 서로 다르다** — `setpoint_c` 가 `null` 이면 *"지금은 냉방을 안 하는 구간"*,
-`next_switch_at` 이 `null` 이면 *"그 요일 끝까지 안 바뀜"* 이라 한 칸으로 합치지 않는다.
-네 번째는 봉투(`MobileZoneListResult`)에 붙는 `unassigned_aircon_count` — 어느 존에도 안 걸린
-매장 에어컨 대수이고, 앱은 0이면 그 줄을 감춘다.
+자리에 `--` 를 그린다. `setpoint_c` 는 지금 도는 시간표 구간이 설정 온도로 돌고 있을 때 그
+값(℃), `next_switch_at` 은 그 요일에 올 다음 전환점의 시각(매장 벽시계 KST · 날짜가 안
+붙는다)이다. `next_switch_at` 이 `null` 이면 *"그 요일 끝까지 안 바뀜"* 이다. 네 번째는
+봉투(`MobileZoneListResult`)에 붙는 `unassigned_aircon_count` — 어느 존에도 안 걸린 매장
+에어컨 대수이고, 앱은 0이면 그 줄을 감춘다.
 
 이 넷은 **점주 앱 갈래에만 실린다.** 대시보드 `GET /dashboard/stores/{store_id}/zones` 의 응답
 모양은 그대로다 — 채널을 모르는 한 벌(`ZoneListItemResult`·`ZoneListResult`)이 같은 이름의 칸을
@@ -183,6 +182,19 @@ GET  /api/v1/mobile/zones/{zone_id}/setpoint-history
 담는다. 존마다 묻는 질의는 없다: 대표 온도와 미배정 대수는 이미 내던 매장 에어컨 스냅샷 한
 문장에서 나오고(`list_store_aircon_snapshots` 에 `aircons.zone_id` 한 칼럼이 붙었다), 시간표만
 매장 단위 조회 한 번(`ZoneScheduleQueries`)을 새로 낸다.
+
+**시간표 규칙 판(`zone-schedule-rule`, S1~S4)이 이 자리를 셋 더 넓혔다** — 존 한 줄에
+`schedule_kind`·`rule`·`rule_status` 가 붙는다(대시보드도 같은 이름의 칸을 들되
+`exclude=True` 라 여전히 안 나간다). `schedule_kind` 는 지금 구간의 종류(`SETPOINT`·`OFF`·
+`RULE`)로 늘 실리고, **`setpoint_c` 가 `null` 인 것은 더 이상 "지금은 냉방을 안 하는 구간"
+만 뜻하지 않는다** — `OFF` 구간과 `RULE` 구간이 둘 다 `setpoint_c` 를 비운다. 둘을 가르는
+것이 `schedule_kind` 다. `RULE` 구간에서 지금 실제로 몇 도로 도는지는 `rule_status` 가 답한다
+(`FIRED` 면 걸린 조건과 그 설정값, `IDLE` 이면 직전 결정 유지라 값을 모름, `NO_READING` 이면
+센서 부재) — 운영 모드가 `MANUAL` 인 존은 발사기가 건너뛰므로 `rule_status` 가 `null` 이다.
+같은 판이 `GET`·`PATCH /mobile/zones/{zone_id}/schedule` 의 전환점(`ZoneScheduleEntryResult`)
+에도 `kind`·`rule` 을 더하고, `POST /mobile/feedback` 의 `outcome` 에 `RULE_RUN` 을 더한다
+(`RULE` 구간에서 누르면 접수만 하고 조정하지 않는다 — `create_feedback_usecase` 참조).
+스키마·판정 규칙의 정본은 팀 메모리 `desk/euns/greengorae/시간표 규칙 스키마·API.md` 다.
 
 통계 탭 그래프의 재료로 존 창구 둘이 TG-265 로 더 열렸다(`GET .../readings` ·
 `GET .../setpoint-history`). 둘은 창을 같은 철자로 받는다 — `from`·`to` 가 오프셋 붙은 ISO

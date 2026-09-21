@@ -53,10 +53,15 @@ from app.core.ports.unit_of_work import UnitOfWork
 
 # 엔티티 필드 이름 → 사장님이 읽는 말. 값 규칙 거절이 어느 칸에서 났는지만 옮긴다
 # (`_to_schedule`). 여기 없는 칸은 필드 이름 그대로 나가므로, 엔티티에 칸을 더하면 여기도 더한다.
+# `kind` 는 요청이 못 싣는 칸이라(서버가 정한다) 사람이 직접 걸릴 일이 거의 없지만,
+# `of_value` 가 파생한 kind 가 rule/setpoint_c 와 어긋나는 모델 전체 검증자 오류의 loc 가
+# 여기로 떨어질 수 있어 같이 둔다.
 _FIELD_NAMES = {
     "iso_weekday": "요일",
     "at": "시각",
     "setpoint_c": "설정 온도",
+    "rule": "규칙",
+    "kind": "종류",
     "memo": "메모",
 }
 
@@ -104,8 +109,12 @@ class ZoneScheduleOp(BaseModel):
     # `UPDATE` 가 옮길 좌표. 안 보내면 제자리다(값만 바뀐 편집).
     to_iso_weekday: int | None = None
     to_at: time | None = None
-    # `CREATE`·`UPDATE` 가 저장할 값. `None` 은 끄기다.
+    # `CREATE`·`UPDATE` 가 저장할 값. `None` 은 끄기다(단, `rule` 이 실리면 규칙 구간이다).
     setpoint_c: int | None = None
+    # `CREATE`·`UPDATE` 가 저장할 규칙(S3). `setpoint_c` 와 완전 배타적이다(정본 문서 §3) —
+    # 둘 다 오면 `validate_shape` 가 거절한다. 모양(조건 개수·비교·범위)은 여기서 안 잰다 —
+    # 값 규칙의 주인은 `ZoneScheduleRule` 하나다(`_to_schedule` 이 그 검증을 통과시킨다).
+    rule: dict | None = None
     # 그 전환점에 적는 까닭. `None` 은 안 적었다(그리고 `UPDATE` 에서는 지운다)이고,
     # 길이 상한은 여기서 안 잰다 — 그 규칙의 주인은 `ZoneSchedule` 하나다.
     memo: str | None = None
@@ -117,6 +126,12 @@ class ZoneScheduleOp(BaseModel):
         `DELETE` 에 값이나 옮길 좌표가 실려 오면 화면과 서버가 서로 다른 일을 하고 있다는
         뜻이다 — 조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다. 메모도
         같은 자리다: 지우는 편집에 메모가 실려 오면 화면은 *"고쳤다"* 를 보낸 것이다.
+        `rule` 도 같은 자리다(S3) — 지우는 편집에 규칙이 실려 오면 화면은 *"규칙으로
+        바꿨다"* 를 보낸 것이다.
+
+        **`setpoint_c` 와 `rule` 은 완전 배타적이다**(정본 문서 §3). 둘 다 오면 서버가 어느
+        쪽을 따를지 조용히 고르는 대신 거절한다 — 화면과 서버가 다른 종류를 생각하고 있다는
+        뜻이라서다.
 
         🔴 **새로 앉히는 좌표는 분 눈금이어야 한다.** 점주가 화면에서 고르는 눈금이 분이고,
         피드백이 세우는 좌표도 분으로 자른다(`create_feedback_usecase`). 초가 실린 좌표를
@@ -129,18 +144,22 @@ class ZoneScheduleOp(BaseModel):
         지우거나 고치려면 그 좌표를 그대로 보내야 한다. 막으면 손댈 수 없는 행이 된다.
 
         Raises:
-            ValueError: `DELETE` 가 `to_*` 나 `setpoint_c`·`memo` 를, `CREATE` 가 `to_*` 를
-                실었으면. 새로 앉히는 좌표에 초·마이크로초가 실렸으면.
+            ValueError: `DELETE` 가 `to_*` 나 `setpoint_c`·`rule`·`memo` 를, `CREATE` 가
+                `to_*` 를 실었으면. `setpoint_c`·`rule` 이 함께 왔으면. 새로 앉히는 좌표에
+                초·마이크로초가 실렸으면.
         """
         if self.op is ScheduleOpKind.DELETE and (
             self.to_iso_weekday is not None
             or self.to_at is not None
             or self.setpoint_c is not None
+            or self.rule is not None
             or self.memo is not None
         ):
-            raise ValueError("DELETE 편집은 옮길 좌표나 설정 온도·메모를 싣지 않습니다")
+            raise ValueError("DELETE 편집은 옮길 좌표나 설정 온도·규칙·메모를 싣지 않습니다")
         if self.op is ScheduleOpKind.CREATE and (self.to_iso_weekday is not None or self.to_at is not None):
             raise ValueError("CREATE 편집은 옮길 좌표를 싣지 않습니다 — 세울 자리가 곧 좌표입니다")
+        if self.setpoint_c is not None and self.rule is not None:
+            raise ValueError("설정 온도와 규칙을 함께 실을 수 없습니다")
         planted = self.at if self.op is ScheduleOpKind.CREATE else self.to_at
         if planted is not None and (planted.second or planted.microsecond):
             raise ValueError("전환점은 분 단위로만 세웁니다 — 초를 뺀 HH:MM 으로 보내 주세요")
@@ -312,7 +331,7 @@ class SaveZoneScheduleUsecase:
             return
 
         if op.op is ScheduleOpKind.CREATE:
-            schedule = self._to_schedule(zone_id, op.iso_weekday, op.at, op.setpoint_c, op.memo)
+            schedule = self._to_schedule(zone_id, op.iso_weekday, op.at, op.setpoint_c, op.rule, op.memo)
             try:
                 created = self.zone_schedule_write_service.create(schedule=schedule, **common)
             except ValueError as error:
@@ -336,13 +355,16 @@ class SaveZoneScheduleUsecase:
             )
         # 바꾼 뒤 상태를 **콜백 밖에서 먼저** 세운다. 값 규칙 거절을 여기서 400 으로 접기
         # 위해서다 — 콜백 안에서 터지면 저장소가 낸 충돌과 같은 `ValueError` 로 섞인다.
-        moved = self._to_schedule(zone_id, to_iso_weekday, to_at, op.setpoint_c, op.memo)
+        moved = self._to_schedule(zone_id, to_iso_weekday, to_at, op.setpoint_c, op.rule, op.memo)
 
-        def move_and_set(schedule: ZoneSchedule) -> None:
-            schedule.iso_weekday = moved.iso_weekday
-            schedule.at = moved.at
-            schedule.setpoint_c = moved.setpoint_c
-            schedule.memo = moved.memo
+        def move_and_set(schedule: ZoneSchedule) -> ZoneSchedule:
+            # `schedule` 은 저장소가 존 락 안에서 복원한 살아있는 엔티티다 — `moved` 는
+            # 이미 값 규칙을 통과한 완성 인스턴스라 그대로 돌려주면 갈아 끼워진다(S3).
+            # `ZoneSchedule` 이 `frozen=True` 라 필드를 하나씩 대입하는 통로가 없다 —
+            # 옛 방식(`schedule.iso_weekday = moved.iso_weekday` 류 순차 대입)은 교차
+            # 검증자가 대입을 먼저 저장하고 나서 거절해, 거절 뒤에도 인스턴스가 깨진 채
+            # 남을 수 있었다(`ZoneSchedule` 모듈 docstring).
+            return moved
 
         try:
             updated = self.zone_schedule_write_service.update(
@@ -355,9 +377,18 @@ class SaveZoneScheduleUsecase:
 
     @staticmethod
     def _to_schedule(
-        zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None, memo: str | None
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+        setpoint_c: int | None,
+        rule: dict | None,
+        memo: str | None,
     ) -> ZoneSchedule:
         """전환점 하나를 엔티티로 세운다 — 값 규칙 거절을 채널 어휘로 옮기는 것이 창구 몫이라서.
+
+        `ZoneSchedule.of_value` 로 만든다 — `setpoint_c`·`rule` 의 모양에서 `kind` 를 스스로
+        고른다(S3). 그 판정을 여기서 다시 하면(예: `rule is not None` 이면 RULE) 규칙이
+        도메인과 두 벌이 된다(R10).
 
         거절 메시지에 **좌표와 어느 칸이 걸렸는지만** 싣고 범위·길이 숫자는 안 싣는다 — 그
         숫자들의 정본이 엔티티라(`MIN/MAX_SETPOINT_C` · `MAX_MEMO_LENGTH`), 여기 베끼면 상한을
@@ -370,14 +401,14 @@ class SaveZoneScheduleUsecase:
         새어 나갔다).
         """
         try:
-            return ZoneSchedule(
-                zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
+            return ZoneSchedule.of_value(
+                zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, rule=rule, memo=memo
             )
         except ValidationError as error:
             fields = {
-                _FIELD_NAMES.get(str(first), str(first))
+                _FIELD_NAMES.get(str(first), str(first)) if first is not None else "종류"
                 for entry in error.errors()
-                for first in entry["loc"][:1]
+                for first in (entry["loc"][:1] or (None,))
             }
             raise AppException(
                 ZoneErrorCode.ZONE_SCHEDULE_INVALID,

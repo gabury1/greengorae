@@ -39,6 +39,7 @@ from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import (
     Coordinate,
@@ -161,9 +162,10 @@ class FakeZoneScheduleRepository:
             return None
         if self._at(schedule.iso_weekday, schedule.at) is not None:
             raise ValueError("그 좌표에 전환점이 이미 있습니다")
-        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 확장은 안 넘긴다.
+        # 세울 값을 락 안에서 정하는 호출자를 위한 자리 — 확장은 안 넘긴다. 콜백은 검증을
+        # 마친 **새 인스턴스**를 돌려준다(S3 — `frozen=True` 라 제자리 대입이 없다).
         if mutate is not None:
-            mutate(schedule)
+            schedule = mutate(schedule)
         # 좌표의 존 축은 인자가 정한다 — 실물과 같다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         self.schedules.append(stored)
@@ -177,7 +179,7 @@ class FakeZoneScheduleRepository:
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-        mutate: Callable[[ZoneSchedule], None],
+        mutate: Callable[[ZoneSchedule], ZoneSchedule],
     ) -> ZoneSchedule | None:
         if self.on_lock is not None:
             # 존 락을 잡는 순간 — 그 앞의 저장은 이미 끝나 있다.
@@ -187,10 +189,9 @@ class FakeZoneScheduleRepository:
         index = self._index(iso_weekday, at)
         if index is None:
             return None
-        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 엔티티가
-        # 그 자리에서 거절하고, 아래 문장은 발행되지 않는다.
-        draft = self.schedules[index].model_copy()
-        mutate(draft)
+        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 새
+        # 인스턴스 구성이 그 자리에서 거절하고(S3), 아래 문장은 발행되지 않는다.
+        draft = mutate(self.schedules[index].model_copy())
         moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
         if moved and self._at(draft.iso_weekday, draft.at) is not None:
             raise ValueError("옮긴 좌표에 전환점이 이미 있습니다")
@@ -320,7 +321,7 @@ class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
 
 
 def _switch(iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:
-    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
 
 
 def _change(
@@ -665,6 +666,27 @@ def test_확장은_쿨다운을_재지_않는다(world):
 # ---------------------------------------------------------------------------
 
 
+def _with(schedule: ZoneSchedule, **changes) -> ZoneSchedule:
+    """테스트 전용 새 인스턴스 헬퍼 — `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring)
+    `model_copy(update=...)` 로 대역을 세우면 검증을 건너뛴다(pydantic v2). `setpoint_c` 만
+    갈아 끼우고 `kind` 를 그대로 두면 `kind=SETPOINT` 인데 `setpoint_c=None` 인 것처럼
+    도메인도 DB 도 거절할 조합이 생길 수 있다 — 이 헬퍼는 `kind` 를 명시로 안 주면 바뀐
+    `setpoint_c`·`rule` 에서 다시 고른다(`ZoneSchedule.of_value` 와 같은 규칙). 같은 헬퍼가
+    `tests/unit/test_zone_schedule_repository_contract.py` ·
+    `tests/integration/test_postgres_zone_schedule_repository_db.py` 에도 있다.
+    """
+    merged = schedule.model_dump()
+    merged.update(changes)
+    if "kind" not in changes and ("setpoint_c" in changes or "rule" in changes):
+        if merged.get("rule") is not None:
+            merged["kind"] = ScheduleKind.RULE
+        elif merged.get("setpoint_c") is not None:
+            merged["kind"] = ScheduleKind.SETPOINT
+        else:
+            merged["kind"] = ScheduleKind.OFF
+    return ZoneSchedule(**merged)
+
+
 def _operator_edit(world, *, iso_weekday: int, at: time, setpoint_c: int | None):
     """존 락을 잡는 순간 이미 끝나 있는 운영자 저장 — 대역의 손잡이 하나."""
     schedules = world["schedules"]
@@ -672,7 +694,7 @@ def _operator_edit(world, *, iso_weekday: int, at: time, setpoint_c: int | None)
     def edit() -> None:
         for index, schedule in enumerate(schedules.schedules):
             if (schedule.iso_weekday, schedule.at) == (iso_weekday, at):
-                schedules.schedules[index] = schedule.model_copy(update={"setpoint_c": setpoint_c})
+                schedules.schedules[index] = _with(schedule, setpoint_c=setpoint_c)
                 return
 
     return edit

@@ -157,6 +157,10 @@ from app.core.application.zone.result.zone_schedule_result import (
     ZoneScheduleResult,
 )
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
@@ -866,6 +870,9 @@ def test_wire_dashboard_list_zones(wire_app, client):
                     temperature_c=24.5,
                     setpoint_c=26,
                     next_switch_at=time(22, 0),
+                    # 기본값(`OFF`)이 아닌 값을 먹인다 — 그래야 아래 `not in` 이 "애초에
+                    # 안 실은" 것과 "실었는데 빠뜨렸다" 를 못 가르는 사고를 피한다.
+                    schedule_kind=ScheduleKind.SETPOINT,
                 )
             ]
         ),
@@ -877,6 +884,7 @@ def test_wire_dashboard_list_zones(wire_app, client):
     assert "temperature_c" not in response.text
     assert "setpoint_c" not in response.text
     assert "next_switch_at" not in response.text
+    assert "schedule_kind" not in response.text
 
 
 def test_wire_dashboard_create_zone(wire_app, client):
@@ -947,9 +955,15 @@ ZONE_SCHEDULE = ZoneScheduleResult(
     entries=[
         # 메모는 점주 앱이 적지만 시간표를 내는 유즈케이스가 하나라 이 갈래에도 실린다.
         ZoneScheduleEntryResult(
-            iso_weekday=1, at=time(7, 0), setpoint_c=23, memo="점심 손님 몰릴 때라 1도 낮춤"
+            iso_weekday=1,
+            at=time(7, 0),
+            kind=ScheduleKind.SETPOINT,
+            setpoint_c=23,
+            memo="점심 손님 몰릴 때라 1도 낮춤",
         ),
-        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None, memo=None),
+        ZoneScheduleEntryResult(
+            iso_weekday=1, at=time(20, 0), kind=ScheduleKind.OFF, setpoint_c=None, memo=None
+        ),
     ],
 )
 
@@ -960,6 +974,50 @@ def test_wire_dashboard_get_zone_schedule(wire_app, client):
     response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule")
 
     assert_wire("dashboard_get_zone_schedule", response)
+
+
+def test_wire_dashboard_get_zone_schedule_with_a_rule(wire_app, client):
+    """`rule` 이 `null` 이 아니라 실제 값으로 나가는 자리 — 기존 다섯 스냅샷은 전부
+    `"rule": null` 이라, 여기서 조건 목록이 그대로 실리는 것을 새 스냅샷으로 잡아 둔다
+    (기존 스냅샷은 덮지 않고 케이스를 하나 더한다)."""
+    stub(
+        wire_app,
+        get_zone_schedule_usecase,
+        ZoneScheduleResult(
+            zone_id=ZONE_UUID,
+            entries=[
+                ZoneScheduleEntryResult(
+                    iso_weekday=1,
+                    at=time(13, 0),
+                    kind=ScheduleKind.RULE,
+                    setpoint_c=None,
+                    rule=ZoneScheduleRule(
+                        rules=[
+                            RuleCondition(
+                                id="hot",
+                                comparison=RuleComparison.AT_LEAST,
+                                threshold_c=28,
+                                action=RuleAction.SETPOINT,
+                                setpoint_c=24,
+                            ),
+                            RuleCondition(
+                                id="cool-enough",
+                                comparison=RuleComparison.AT_MOST,
+                                threshold_c=26,
+                                action=RuleAction.OFF,
+                                setpoint_c=None,
+                            ),
+                        ]
+                    ),
+                    memo=None,
+                ),
+            ],
+        ),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule")
+
+    assert_wire("dashboard_get_zone_schedule_with_rule", response)
 
 
 def test_wire_dashboard_save_zone_schedule(wire_app, client):

@@ -44,7 +44,9 @@ from sqlalchemy.orm import sessionmaker
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
     PostgresZoneScheduleRepository,
 )
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 
 from tests.integration.conftest import DB_URL, make_integration_engine
 
@@ -147,7 +149,28 @@ def _schedule(
     zone_id: UUID = ZONE_ID,
     memo: str | None = None,
 ):
-    return ZoneSchedule(zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo)
+    return ZoneSchedule.of_value(
+        zone_id=zone_id, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
+    )
+
+
+def _with(schedule: ZoneSchedule, **changes) -> ZoneSchedule:
+    """테스트 전용 새 인스턴스 헬퍼 — `mutate` 콜백이 이제 이 모양으로 값을 갈아 끼운다(S3).
+
+    `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring) 이 파일의 옛 `setattr(s, ...)`
+    콜백들을 전부 이 헬퍼로 바꾼다. `kind` 를 명시로 안 주면 바뀐 `setpoint_c`·`rule` 에서
+    다시 고른다(`ZoneSchedule.of_value` 와 같은 규칙).
+    """
+    merged = schedule.model_dump()
+    merged.update(changes)
+    if "kind" not in changes and ("setpoint_c" in changes or "rule" in changes):
+        if merged.get("rule") is not None:
+            merged["kind"] = ScheduleKind.RULE
+        elif merged.get("setpoint_c") is not None:
+            merged["kind"] = ScheduleKind.SETPOINT
+        else:
+            merged["kind"] = ScheduleKind.OFF
+    return ZoneSchedule(**merged)
 
 
 def _memos(engine, zone_id: UUID) -> list[tuple]:
@@ -179,6 +202,29 @@ def _rows(engine, zone_id: UUID) -> list[tuple]:
                 text(
                     """
                     select iso_weekday, at, setpoint_c from zone_schedules
+                    where zone_id = :zone_id order by iso_weekday, at
+                    """
+                ),
+                {"zone_id": str(zone_id)},
+            )
+        ]
+
+
+def _kinds(engine, zone_id: UUID) -> list[tuple]:
+    """저장된 `kind` 를 좌표와 함께 뜬다 — 엔티티를 안 거치고 행을 직접 본다.
+
+    S3 — `kind` 는 독립 필드라(`ZoneSchedule.kind`) 저장소가 계산으로 되짚지 않고 엔티티가
+    든 값을 그대로 싣는다. 그래도 반환 엔티티만 보면 `UPDATE` 의 SET 절에서 `kind` 자체가
+    빠지는 회귀(옛 값이 조용히 남는 것)는 안 잡힌다 — 되읽기(`RETURNING`)가 커밋된 행을
+    그대로 읽어서다. 행을 직접 읽어야 SET 절 누락이 갈린다(`_memos` 와 같은 근거).
+    """
+    with engine.connect() as conn:
+        return [
+            (row.iso_weekday, row.at, row.kind)
+            for row in conn.execute(
+                text(
+                    """
+                    select iso_weekday, at, kind from zone_schedules
                     where zone_id = :zone_id order by iso_weekday, at
                     """
                 ),
@@ -219,6 +265,58 @@ def test_create_then_find_all_round_trips_every_field(engine):
         (1, time(14, 30), None),
         (6, time(10, 0), 23),
     ]
+
+
+def test_a_rule_switch_round_trips_as_rule_not_off(engine):
+    """S3 — `RULE` 행이 `find_all` 에서도 `RULE` 로 돌아온다. **C3-b 핵심 회귀.**
+
+    `RULE` 도 `setpoint_c IS NULL` 이라, 복원 매핑이 `row["kind"]` 를 안 읽고 옛 S1 방식
+    (`setpoint_c` 의 널 여부에서 계산)으로 되돌아가면 이 행은 조용히 `OFF` 로 복원된다.
+    그러면 같은 행을 존 목록(`kind` 를 DB 컬럼에서 직접 읽는 별도 조회 경로, S2)은
+    `RULE` 이라 답하고 시간표 조회(`GetZoneScheduleUsecase` → 이 저장소)는 `OFF` 라고
+    답해 화면이 서로 다른 이야기를 듣는다. `rule` 값 자체가 손실 없이 돌아오는지도
+    함께 잰다 — 조건 목록이 깎이면 발사기(S4)가 존재하지 않는 규칙을 판정하게 된다.
+    """
+    repo = _repo(engine)
+    rule = ZoneScheduleRule.model_validate(
+        {
+            "rules": [
+                {
+                    "id": "high-temp",
+                    "comparison": "AT_LEAST",
+                    "threshold_c": 25,
+                    "action": "SETPOINT",
+                    "setpoint_c": 23,
+                },
+                {
+                    "id": "low-temp",
+                    "comparison": "AT_MOST",
+                    "threshold_c": 22,
+                    "action": "OFF",
+                    "setpoint_c": None,
+                },
+            ]
+        }
+    )
+    switch = ZoneSchedule(
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(23, 0),
+        kind=ScheduleKind.RULE,
+        setpoint_c=None,
+        rule=rule,
+    )
+
+    repo.create(store_id=STORE_ID, zone_id=ZONE_ID, schedule=switch)
+    listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+
+    assert len(listed) == 1
+    restored = listed[0]
+    assert restored.kind is ScheduleKind.RULE, (
+        f"RULE 행이 {restored.kind} 로 복원됐다 — 존 목록과 시간표 조회가 서로 다른 종류를 답한다"
+    )
+    assert restored.setpoint_c is None
+    assert restored.rule == rule
 
 
 def test_the_returned_entity_comes_from_the_stored_row(engine):
@@ -305,7 +403,7 @@ def test_the_create_callback_decides_the_stored_value(engine):
         store_id=STORE_ID,
         zone_id=ZONE_ID,
         schedule=_schedule(1, time(7, 0), None),
-        mutate=lambda s: setattr(s, "setpoint_c", 24),
+        mutate=lambda s: _with(s, setpoint_c=24),
     )
 
     assert created.setpoint_c == 24
@@ -321,7 +419,7 @@ def test_a_create_callback_that_raises_stops_before_the_insert(engine):
             store_id=STORE_ID,
             zone_id=ZONE_ID,
             schedule=_schedule(1, time(7, 0), None),
-            mutate=lambda s: setattr(s, "setpoint_c", 99),
+            mutate=lambda s: _with(s, setpoint_c=99),
         )
 
     assert _rows(engine, ZONE_ID) == []
@@ -366,7 +464,7 @@ def test_editing_only_the_memo_leaves_the_setpoint_alone(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "memo", "손님이 춥다고 해서 그대로 둠"),
+        mutate=lambda s: _with(s, memo="손님이 춥다고 해서 그대로 둠"),
     )
 
     assert updated is not None
@@ -386,7 +484,7 @@ def test_clearing_the_memo_actually_empties_the_column(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "memo", None),
+        mutate=lambda s: _with(s, memo=None),
     )
 
     assert _memos(engine, ZONE_ID) == [(1, time(7, 0), None)]
@@ -402,7 +500,7 @@ def test_a_moved_switch_carries_its_memo(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "at", time(6, 50)),
+        mutate=lambda s: _with(s, at=time(6, 50)),
     )
 
     assert _memos(engine, ZONE_ID) == [(1, time(6, 50), "오픈 10분 전부터 돌림")]
@@ -423,12 +521,89 @@ def test_update_changes_the_value_in_place(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "setpoint_c", 26),
+        mutate=lambda s: _with(s, setpoint_c=26),
     )
 
     assert updated is not None
     assert (updated.iso_weekday, updated.at, updated.setpoint_c) == (1, time(7, 0), 26)
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 26), (1, time(14, 30), 25)]
+
+
+def test_update_flipping_to_off_round_trips_the_stored_kind(engine):
+    """설정 온도가 있던 전환점을 끄기로 바꾸는 왕복 — 반환 엔티티만 보면 안 잡힌다.
+
+    S3 — `kind` 는 독립 필드라 `_with` 가 `setpoint_c=None` 에서 `kind=OFF` 를 스스로
+    고른 새 인스턴스를 돌려준다(`ZoneSchedule.of_value` 와 같은 규칙). 실제로 재야 하는
+    것은 `UPDATE` 의 SET 절에 그 `kind` 가 실제로 실렸는가다 — 빠지면 옛 값(`SETPOINT`)이
+    남아 새 행이 `kind='SETPOINT' AND setpoint_c IS NULL` 이 되고,
+    `ck_zone_schedules_kind_value` 위반으로 `CheckViolation` 500 이 난다.
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    updated = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: _with(s, setpoint_c=None),
+    )
+
+    assert updated is not None
+    assert updated.setpoint_c is None
+    assert _kinds(engine, ZONE_ID) == [(1, time(7, 0), "OFF")]
+
+
+def test_update_changing_a_setpoint_switch_into_a_rule_round_trips_the_stored_kind_and_rule(engine):
+    """설정 온도로 서 있던 행을 규칙으로 바꾸는 왕복 — **C3-b·C4 의 UPDATE 갈래**.
+
+    C3-b·C4 가 실은 것은 `create` 경로였다(`test_a_rule_switch_round_trips_as_rule_not_off`).
+    이 판이 여는 것은 **기존 행을 규칙으로 바꾸는** 편집이라 다른 SQL 경로다 — `create`
+    는 INSERT 한 번이지만 `update` 는 옛 값을 지우고 새 값을 SET 절에 싣는다. `setpoint_c`
+    를 `NULL` 로 되돌리면서 동시에 `kind` 를 `RULE` 로, `rule` 을 값으로 채우는 SET 절
+    세 칸이 한 문장에서 함께 나가야 한다 — 하나라도 빠지면 `ck_zone_schedules_kind_value`
+    위반으로 번역 없는 `CheckViolation` 500 이 난다(반환 엔티티만 보면 그 위반은 안 보인다
+    — SET 절이 실제로 나갔는지는 되읽어야 안다).
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+    rule = ZoneScheduleRule.model_validate(
+        {
+            "rules": [
+                {
+                    "id": "high-temp",
+                    "comparison": "AT_LEAST",
+                    "threshold_c": 25,
+                    "action": "SETPOINT",
+                    "setpoint_c": 23,
+                }
+            ]
+        }
+    )
+
+    updated = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: _with(s, setpoint_c=None, rule=rule),
+    )
+
+    assert updated is not None
+    assert updated.kind is ScheduleKind.RULE
+    assert updated.setpoint_c is None
+    assert updated.rule == rule
+
+    # 반환 엔티티가 아니라 **되읽어서** 재확인한다 — SET 절 누락은 반환값만 보면 안 잡힌다.
+    reread = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+    assert len(reread) == 1
+    restored = reread[0]
+    assert restored.kind is ScheduleKind.RULE, (
+        f"UPDATE 뒤 kind 가 {restored.kind} 로 남았다 — SET 절에서 kind 갱신이 빠졌다"
+    )
+    assert restored.setpoint_c is None
+    assert restored.rule == rule
+    assert _kinds(engine, ZONE_ID) == [(1, time(7, 0), "RULE")]
 
 
 def test_update_moves_the_row_when_the_callback_moves_the_coordinate(engine):
@@ -446,7 +621,7 @@ def test_update_moves_the_row_when_the_callback_moves_the_coordinate(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "at", time(6, 50)),
+        mutate=lambda s: _with(s, at=time(6, 50)),
     )
 
     assert moved is not None
@@ -464,7 +639,7 @@ def test_update_moves_across_the_weekday_axis_too(engine):
         zone_id=ZONE_ID,
         iso_weekday=1,
         at=time(7, 0),
-        mutate=lambda s: setattr(s, "iso_weekday", 6),
+        mutate=lambda s: _with(s, iso_weekday=6),
     )
 
     assert moved is not None
@@ -485,7 +660,7 @@ def test_update_moving_onto_a_taken_coordinate_raises_value_error_and_writes_not
             zone_id=ZONE_ID,
             iso_weekday=1,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "at", time(14, 30)),
+            mutate=lambda s: _with(s, at=time(14, 30)),
         )
 
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23), (1, time(14, 30), 25)]
@@ -502,7 +677,7 @@ def test_update_on_a_missing_coordinate_returns_none(engine):
             zone_id=ZONE_ID,
             iso_weekday=2,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "setpoint_c", 26),
+            mutate=lambda s: _with(s, setpoint_c=26),
         )
         is None
     )
@@ -510,10 +685,12 @@ def test_update_on_a_missing_coordinate_returns_none(engine):
 
 
 def test_a_callback_that_breaks_the_value_rule_stops_before_the_update(engine):
-    """범위 밖 대입은 **엔티티가** 거절하고 UPDATE 는 발행되지 않는다.
+    """범위 밖 값은 **새 인스턴스 구성이** 거절하고 UPDATE 는 발행되지 않는다.
 
     저장소가 그 판정의 사본을 SET 절에 두지 않는다는 뜻이다 — 무엇이 옳은지는
-    `ZoneSchedule` 의 필드 검증 하나가 정한다(그 모델은 `validate_assignment` 가 켜져 있다).
+    `ZoneSchedule` 의 필드 검증 하나가 정한다. S3 부터 그 모델은 `frozen=True` 라 제자리
+    대입이 없고, 콜백(`_with`)이 범위 밖 값으로 새 인스턴스를 만들려 하면 생성자가 그
+    자리에서 거절한다.
     """
     repo = _repo(engine)
     _seed_switches(repo, _schedule(1, time(7, 0), 23))
@@ -524,7 +701,7 @@ def test_a_callback_that_breaks_the_value_rule_stops_before_the_update(engine):
             zone_id=ZONE_ID,
             iso_weekday=1,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "setpoint_c", 99),
+            mutate=lambda s: _with(s, setpoint_c=99),
         )
 
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
@@ -631,7 +808,7 @@ def test_update_on_a_foreign_zone_changes_nothing(engine):
             zone_id=FOREIGN_ZONE_ID,
             iso_weekday=1,
             at=time(7, 0),
-            mutate=lambda s: setattr(s, "setpoint_c", 30),
+            mutate=lambda s: _with(s, setpoint_c=30),
         )
         is None
     )
@@ -730,6 +907,78 @@ def _create_holding_the_zone_lock():
     assert not failure, f"락을 쥔 쪽이 터졌다 — {failure[0]!r}"
 
 
+def _rule(rules_spec: list[dict]) -> ZoneScheduleRule:
+    """조건 목록 리터럴에서 `ZoneScheduleRule` 을 세운다 — 규칙 락 테스트 전용 축약."""
+    return ZoneScheduleRule.model_validate({"rules": rules_spec})
+
+
+# 규칙 락 테스트가 씨앗으로 심고 고치는 좌표. 다른 락 테스트의 `_HELD_SWITCH` 와 요일이
+# 갈려 있어(`create` 씨앗 좌표 `(1, 07:00)`과 안 겹친다) 두 테스트가 같은 파일 안에서
+# 서로의 좌표를 밟지 않는다.
+_HELD_RULE_SWITCH_COORDS = (1, time(23, 0))
+
+
+@contextmanager
+def _update_holding_the_zone_lock():
+    """`update` 를 **존 락을 쥔 지점에서 멈춰 세운 채** 본문을 돌린다 — 규칙 편집판.
+
+    `_create_holding_the_zone_lock` 과 지연 지점이 같다 — `create`·`update`·`delete` 셋 다
+    첫 단계가 `_lock_zone`(`FROM zones`)이라서다(모듈 docstring의 "쓰기 슬롯마다 하나다").
+    `RULE` 전용 지름길이 생겨 이 공통 첫 단계를 건너뛰면 여기서 지연이 안 걸려 이 파일이
+    바로 그것을 잡는다.
+
+    씨앗 행은 이미 `RULE` 이고(`test_it_still_serializes_a_concurrent_rule_edit_on_the_same_zone`
+    가 심는다), 홀더는 그 행을 **다른 규칙 값**으로 고쳐 커밋한다.
+    """
+    lag_engine = create_engine(DB_URL)
+    locked = threading.Event()
+    release = threading.Event()
+
+    @event.listens_for(lag_engine, "after_cursor_execute")
+    def _hold_after_the_zone_lock(conn, cursor, statement, params, context, executemany):
+        if "FROM zones" in statement:
+            locked.set()
+            release.wait(timeout=_HOLD_TIMEOUT_SECONDS)
+
+    failure: list[BaseException] = []
+    winning_rule = _rule(
+        [
+            {
+                "id": "holder-wins",
+                "comparison": "AT_LEAST",
+                "threshold_c": 25,
+                "action": "SETPOINT",
+                "setpoint_c": 23,
+            }
+        ]
+    )
+
+    def _run():
+        try:
+            PostgresZoneScheduleRepository(sessionmaker(lag_engine)).update(
+                store_id=STORE_ID,
+                zone_id=ZONE_ID,
+                iso_weekday=_HELD_RULE_SWITCH_COORDS[0],
+                at=_HELD_RULE_SWITCH_COORDS[1],
+                mutate=lambda entity: _with(entity, rule=winning_rule),
+            )
+        except BaseException as exc:  # noqa: BLE001 - 스레드 안에서 삼키면 원인이 사라진다
+            failure.append(exc)
+        finally:
+            locked.set()  # 락 SELECT 전에 터졌어도 본문이 영원히 기다리지 않게
+
+    holder = threading.Thread(target=_run)
+    holder.start()
+    assert locked.wait(timeout=_HOLD_TIMEOUT_SECONDS), "존 락을 잡는 SELECT 가 안 나갔다"
+    try:
+        yield winning_rule
+    finally:
+        release.set()
+        holder.join(timeout=_HOLD_TIMEOUT_SECONDS)
+        lag_engine.dispose()
+    assert not failure, f"락을 쥔 쪽이 터졌다 — {failure[0]!r}"
+
+
 @contextmanager
 def _probe_engine():
     """막히면 기다리지 않고 바로 에러를 내는 엔진 — "줄 섰나" 를 결정적으로 가른다."""
@@ -744,8 +993,12 @@ class TestTheZoneLockStrength:
     """`FOR NO KEY UPDATE` 가 무엇을 막고 무엇을 안 막는지 — 실 Postgres 로만 보이는 자리.
 
     단위 계약 테스트는 *"그 강도가 렌더된다"* 까지만 잰다. 강도를 바꾸는 변경이 안전한지는
-    행 락 충돌표가 정하고, 그 표를 여기서 실물로 확인한다. 셋 중 하나라도 뒤집히면 강도
+    행 락 충돌표가 정하고, 그 표를 여기서 실물로 확인한다. 앞 셋 중 하나라도 뒤집히면 강도
     선택의 근거(두 저장소 모듈 docstring 의 "락 강도" 절)가 거짓이 된다.
+
+    **넷째(`test_it_still_serializes_a_concurrent_rule_edit_on_the_same_zone`, S5)는
+    강도가 아니라 경로를 잰다** — `RULE`(S3~S4)도 `create`·`delete` 와 같은 `update` 슬롯을
+    지나 이 락을 공유하는지, 별도 지름길로 새지 않았는지를 확인한다.
     """
 
     def test_it_does_not_block_a_child_foreign_key_insert(self, engine):
@@ -802,4 +1055,70 @@ class TestTheZoneLockStrength:
         assert "lock timeout" in str(exc.value).lower(), f"막힌 것이 아니라 다른 이유로 터졌다 — {exc.value}"
         assert _rows(engine, ZONE_ID) == [_HELD_SWITCH], (
             "존이 지워졌거나 세움이 되감겼다 — 락을 쥔 쪽이 이겨야 한다"
+        )
+
+    def test_it_still_serializes_a_concurrent_rule_edit_on_the_same_zone(self, engine):
+        """**S5 C1** — 규칙 편집도 같은 존 락을 탄다. 동시에 들어온 두 규칙 편집이 줄을 선다.
+
+        위 두 검사는 `RULE`(S3~S4)이 서기 전에 `create` 하나로 직렬화를 쟀다 — 쓰기 셋이
+        `_lock_zone` 을 공유해서 그것으로 충분했다. 이 테스트는 그 공유 경로를 `RULE` 전용
+        `update` 편집으로 다시 잰다 — `RULE` 판정·조회에 별도 지름길이 생겨 이 공통 첫
+        단계를 건너뛰면, 좌표가 그대로인 두 규칙 편집 사이에 PK 충돌조차 없어(SET 절만
+        다시 쓰는 통짜 UPDATE 다) 뒤엣것이 앞엣것을 조용히 덮어써도 `IntegrityError` 조차
+        안 난다 — 아무도 못 챈다.
+        """
+        repo = _repo(engine)
+        seed = ZoneSchedule(
+            zone_id=ZONE_ID,
+            iso_weekday=_HELD_RULE_SWITCH_COORDS[0],
+            at=_HELD_RULE_SWITCH_COORDS[1],
+            kind=ScheduleKind.RULE,
+            setpoint_c=None,
+            rule=_rule(
+                [
+                    {
+                        "id": "seed",
+                        "comparison": "AT_MOST",
+                        "threshold_c": 22,
+                        "action": "OFF",
+                        "setpoint_c": None,
+                    }
+                ]
+            ),
+        )
+        repo.create(store_id=STORE_ID, zone_id=ZONE_ID, schedule=seed)
+        losing_rule = _rule(
+            [
+                {
+                    "id": "loser-must-not-land",
+                    "comparison": "AT_MOST",
+                    "threshold_c": 20,
+                    "action": "OFF",
+                    "setpoint_c": None,
+                }
+            ]
+        )
+
+        with _update_holding_the_zone_lock() as winning_rule:
+            with _probe_engine() as probe:
+                with pytest.raises(OperationalError) as exc:
+                    PostgresZoneScheduleRepository(sessionmaker(probe)).update(
+                        store_id=STORE_ID,
+                        zone_id=ZONE_ID,
+                        iso_weekday=_HELD_RULE_SWITCH_COORDS[0],
+                        at=_HELD_RULE_SWITCH_COORDS[1],
+                        mutate=lambda entity: _with(entity, rule=losing_rule),
+                    )
+        assert "lock timeout" in str(exc.value).lower(), (
+            f"줄을 선 것이 아니라 다른 이유로 터졌다 — {exc.value}"
+        )
+
+        # 뒤쳐진 편집은 존 락 SELECT 단계에서 막혀 UPDATE 문장 자체를 못 냈다 — 홀더가
+        # 커밋한 규칙이 그대로 남아야 한다. 두 규칙이 뒤섞이거나 뒤엣것이 이긴 어긋난
+        # 상태가 저장되지 않는다는 것이 이 테스트가 보이는 것이다.
+        listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+        assert len(listed) == 1
+        assert listed[0].kind is ScheduleKind.RULE
+        assert listed[0].rule == winning_rule, (
+            f"규칙 편집이 존 락을 안 거쳤다 — 저장된 값이 홀더의 것과 다르다: {listed[0].rule!r}"
         )

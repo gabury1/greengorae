@@ -43,6 +43,7 @@ from app.core.application.zone.schedule.save_zone_schedule_usecase import (
 from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import (
     DAY_START,
     MAX_MEMO_LENGTH,
@@ -69,6 +70,14 @@ NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
 MON, SAT = 1, 6
 # `EARLY` 는 격자에 없는 시각이다 — 시각을 옮기는 편집(`MOVED`)이 이 값으로 간다.
 EARLY, OPEN, CLOSE = time(6, 50), time(7, 0), time(20, 0)
+
+# 조건 하나짜리 규칙 — HTTP 모양 검증 테스트가 공유한다(C5·C6). 값 자체의 규칙(조건
+# 개수·비교·범위)은 여기서 안 잰다 — 그 주인은 도메인 `ZoneScheduleRule` 하나다.
+_RULE_BODY = {
+    "rules": [
+        {"id": "hot", "comparison": "AT_LEAST", "threshold_c": 28, "action": "SETPOINT", "setpoint_c": 24}
+    ]
+}
 
 
 class RecordingUnitOfWork:
@@ -127,6 +136,27 @@ class RecordingUnitOfWork:
         # 예외를 삼키지 않는다 — None 반환(실물과 같다).
 
 
+def _with(schedule: ZoneSchedule, **changes) -> ZoneSchedule:
+    """테스트 전용 새 인스턴스 헬퍼 — `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring)
+    `model_copy(update=...)` 로 대역을 세우면 검증을 건너뛴다(pydantic v2). `setpoint_c` 만
+    갈아 끼우고 `kind` 를 그대로 두면 `kind=SETPOINT` 인데 `setpoint_c=None` 인 것처럼
+    도메인도 DB 도 거절할 조합이 생길 수 있다 — 이 헬퍼는 `kind` 를 명시로 안 주면 바뀐
+    `setpoint_c`·`rule` 에서 다시 고른다(`ZoneSchedule.of_value` 와 같은 규칙). 같은 헬퍼가
+    `tests/unit/test_zone_schedule_repository_contract.py` ·
+    `tests/integration/test_postgres_zone_schedule_repository_db.py` 에도 있다.
+    """
+    merged = schedule.model_dump()
+    merged.update(changes)
+    if "kind" not in changes and ("setpoint_c" in changes or "rule" in changes):
+        if merged.get("rule") is not None:
+            merged["kind"] = ScheduleKind.RULE
+        elif merged.get("setpoint_c") is not None:
+            merged["kind"] = ScheduleKind.SETPOINT
+        else:
+            merged["kind"] = ScheduleKind.OFF
+    return ZoneSchedule(**merged)
+
+
 class LateEditedScheduleRepository(FakeZoneScheduleRepository):
     """지우는 슬롯이 **존 락을 잡는 순간** 남의 저장이 이미 끝나 있는 세상.
 
@@ -144,7 +174,7 @@ class LateEditedScheduleRepository(FakeZoneScheduleRepository):
         rows = self.schedules.get(zone_id, [])
         found = self._index_of(rows, iso_weekday, at)
         if found is not None:
-            rows[found] = rows[found].model_copy(update={"setpoint_c": self.late_setpoint_c})
+            rows[found] = _with(rows[found], setpoint_c=self.late_setpoint_c)
         return super().delete(store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at)
 
 
@@ -196,10 +226,20 @@ def audit_records(caplog, event: str) -> list:
 
 
 def _create(
-    iso_weekday: int, at: time, setpoint_c: int | None = None, *, memo: str | None = None
+    iso_weekday: int,
+    at: time,
+    setpoint_c: int | None = None,
+    *,
+    rule: dict | None = None,
+    memo: str | None = None,
 ) -> ZoneScheduleOp:
     return ZoneScheduleOp(
-        op=ScheduleOpKind.CREATE, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c, memo=memo
+        op=ScheduleOpKind.CREATE,
+        iso_weekday=iso_weekday,
+        at=at,
+        setpoint_c=setpoint_c,
+        rule=rule,
+        memo=memo,
     )
 
 
@@ -296,6 +336,67 @@ def test_끄기_전환점이_None_으로_그대로_나온다(world, store_id):
     result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
 
     assert result.entries[0].setpoint_c is None
+
+
+# ---------------------------------------------------------------------------
+# kind — S2: `ZoneScheduleEntryResult` 가 엔티티의 계산 속성을 그대로 낸다
+# ---------------------------------------------------------------------------
+
+
+def test_설정온도_전환점의_kind는_SETPOINT다(world, store_id):
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert result.entries[0].kind is ScheduleKind.SETPOINT
+
+
+def test_끄기_전환점의_kind는_OFF다(world, store_id):
+    _save(world, store_id, [_create(MON, CLOSE, None)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    assert result.entries[0].kind is ScheduleKind.OFF
+
+
+def test_규칙을_실은_CREATE는_kind가_RULE이고_rule이_그대로_왕복한다(world, store_id):
+    """S3(C3-b·C4) — `SaveZoneScheduleUsecase` 가 `rule` 을 받아 `kind=RULE` 로 저장하고,
+    조회가 그 조건 목록을 그대로 되돌려 준다. `setpoint_c` 는 `RULE` 과 완전 배타적이라
+    `None` 이어야 한다(정본 문서 §3)."""
+    rule = {
+        "rules": [
+            {
+                "id": "hot",
+                "comparison": "AT_LEAST",
+                "threshold_c": 28,
+                "action": "SETPOINT",
+                "setpoint_c": 24,
+            },
+            {
+                "id": "cool-enough",
+                "comparison": "AT_MOST",
+                "threshold_c": 26,
+                "action": "OFF",
+                "setpoint_c": None,
+            },
+        ]
+    }
+
+    _save(world, store_id, [_create(MON, OPEN, rule=rule)])
+
+    result = world["get"].execute(store_id=store_id, zone_id=world["zone_id"])
+
+    entry = result.entries[0]
+    assert entry.kind is ScheduleKind.RULE
+    assert entry.setpoint_c is None
+    assert entry.rule is not None
+    assert entry.rule.model_dump() == rule
+
+    stored = _stored(world)[0]
+    assert stored.kind is ScheduleKind.RULE
+    assert stored.setpoint_c is None
+    assert stored.rule is not None
+    assert stored.rule.model_dump() == rule
 
 
 # ---------------------------------------------------------------------------
@@ -1116,6 +1217,18 @@ def test_라우터가_값_규칙_위반을_400으로_낸다(world, store_id):
         ({"op": "DELETE", "iso_weekday": MON, "at": "20:00", "setpoint_c": 22}, "setpoint_c"),
         ({"op": "DELETE", "iso_weekday": MON, "at": "20:00", "to_at": "06:50"}, "to_at"),
         ({"op": "CREATE", "iso_weekday": MON, "at": "07:00", "to_at": "06:50"}, "to_at"),
+        # S3(C5) — DELETE 는 지울 좌표만 말한다. rule 이 실리면 화면이 *"규칙으로 바꿨다"*
+        # 를 보낸 것이고, 조용히 무시하면 지운 줄 알았는데 규칙이 서 있는 사고가 난다.
+        (
+            {"op": "DELETE", "iso_weekday": MON, "at": "20:00", "rule": _RULE_BODY},
+            "rule",
+        ),
+        # S3(C5) — setpoint_c 와 rule 은 완전 배타적이다(정본 문서 §3). 둘 다 오면 서버가
+        # 조용히 한쪽을 고르는 대신 거절한다.
+        (
+            {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23, "rule": _RULE_BODY},
+            "setpoint_c+rule",
+        ),
     ],
 )
 def test_라우터가_모양_규칙_위반을_400으로_낸다(world, store_id, op_body, sent_field):
@@ -1149,7 +1262,7 @@ def test_모양_규칙_거절_문구는_사람이_읽을_한_문장이다(world,
     )
 
     message = response.json()["message"]
-    assert message == "DELETE 편집은 옮길 좌표나 설정 온도·메모를 싣지 않습니다"
+    assert message == "DELETE 편집은 옮길 좌표나 설정 온도·규칙·메모를 싣지 않습니다"
     assert "input_value" not in message and "pydantic" not in message
 
 
@@ -1316,6 +1429,46 @@ def test_모바일_라우터가_모양_규칙_위반을_400으로_막고_아무�
             "ops": [
                 {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23},
                 {"op": "DELETE", "iso_weekday": MON, "at": "20:00", "setpoint_c": 22},
+            ]
+        },
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+    assert _stored(world) == []
+    assert _changes(world) == []
+
+
+def test_모바일_라우터도_DELETE에_실린_rule을_400으로_막는다(world, store_id):
+    """S3(C5) — 점주 앱도 운영자 창구와 같은 모양 규칙을 탄다(`ZoneScheduleOp` 공유)."""
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "DELETE", "iso_weekday": MON, "at": "20:00", "rule": _RULE_BODY}]},
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+    assert _stored(world) == []
+    assert _changes(world) == []
+
+
+def test_모바일_라우터도_setpoint_c와_rule_동시_전송을_400으로_막는다(world, store_id):
+    """S3(C5) — 완전 배타(정본 문서 §3)가 점주 앱 경로에서도 지켜진다."""
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [
+                {
+                    "op": "CREATE",
+                    "iso_weekday": MON,
+                    "at": "07:00",
+                    "setpoint_c": 23,
+                    "rule": _RULE_BODY,
+                }
             ]
         },
     )

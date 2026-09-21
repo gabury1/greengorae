@@ -32,10 +32,14 @@ from app.core.application.feedback.create_feedback_usecase import (
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.ports.repositories.zone_schedule_change_repository import FEEDBACK_CAUSES
 from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
@@ -143,8 +147,10 @@ class FakeZoneScheduleRepository:
         if self._at(schedule.iso_weekday, schedule.at) is not None:
             raise ValueError("그 좌표에 전환점이 이미 있습니다")
         # 세울 값은 콜백이 존 락 안에서 정한다 — 콜백이 예외를 내면 아무것도 안 세워진다.
+        # 콜백은 검증을 마친 **새 인스턴스**를 돌려준다(S3 — `frozen=True` 라 제자리 대입이
+        # 없다).
         if mutate is not None:
-            mutate(schedule)
+            schedule = mutate(schedule)
         # 좌표의 존 축은 인자가 정한다 — 실물과 같다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         self.schedules.append(stored)
@@ -165,10 +171,9 @@ class FakeZoneScheduleRepository:
         found = self._at(iso_weekday, at)
         if found is None:
             return None
-        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 엔티티가
-        # 그 자리에서 거절하고, 아래 문장은 발행되지 않는다.
-        draft = found.model_copy()
-        mutate(draft)
+        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 새
+        # 인스턴스 구성이 그 자리에서 거절하고(S3), 아래 문장은 발행되지 않는다.
+        draft = mutate(found.model_copy())
         moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
         if moved and self._at(draft.iso_weekday, draft.at) is not None:
             raise ValueError("옮긴 좌표에 전환점이 이미 있습니다")
@@ -549,11 +554,29 @@ LATER_AT = time(16, 0)
 def _weekday_schedules(open_c: int | None = 23) -> list[ZoneSchedule]:
     """본죽 평일 한 벌 — 07:00 켜기 · 14:30 끄기 · 16:00 켜기 · 20:00 끄기."""
     return [
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=open_c),
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
-        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=open_c),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
+        ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
     ]
+
+
+def _rule_switch(at: time, rule: ZoneScheduleRule, *, iso_weekday: int = TODAY) -> ZoneSchedule:
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, rule=rule)
+
+
+# 상한 25 이상 → 23도. S4 C6 의 RULE_RUN 테스트가 쓴다.
+SAMPLE_RULE = ZoneScheduleRule(
+    rules=[
+        RuleCondition(
+            id="high-temp",
+            comparison=RuleComparison.AT_LEAST,
+            threshold_c=25,
+            action=RuleAction.SETPOINT,
+            setpoint_c=23,
+        )
+    ]
+)
 
 
 def _known_zone() -> FakeZoneLookup:
@@ -637,7 +660,8 @@ def test_a_press_on_an_existing_switch_moves_it_instead_of_planting_one():
     사장님이 500 을 본다. 세우기와 고치기 중 무엇을 하느냐는 그 좌표가 비었는지가 정한다.
     """
     schedules = FakeZoneScheduleRepository(
-        _weekday_schedules() + [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
+        _weekday_schedules()
+        + [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
     )
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
@@ -658,7 +682,8 @@ def test_a_press_lands_on_the_minute_even_when_the_wall_clock_carries_microsecon
     재현된다), 점주 편집 화면에 마이크로초짜리 전환점이 분 단위 전환점 사이에 선다.
     """
     schedules = FakeZoneScheduleRepository(
-        _weekday_schedules() + [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
+        _weekday_schedules()
+        + [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=PRESS_AT, setpoint_c=25)]
     )
 
     usecase(
@@ -677,7 +702,7 @@ def test_a_press_lands_on_the_minute_even_when_the_wall_clock_carries_microsecon
 def test_a_press_with_nothing_left_today_plants_just_the_one_switch():
     """그날 남은 전환점이 0개면(밤늦게 누름) 새 전환점 하나만 선다."""
     schedules = FakeZoneScheduleRepository(
-        [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
+        [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
     )
 
     usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
@@ -709,8 +734,8 @@ def test_a_press_with_no_off_run_ahead_says_the_stretch_is_whole():
     """끄기가 안 끼면 **같은 끝 시각인데 끊김이 거짓**이다 — 화면이 그때만 시각을 말한다."""
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
         ]
     )
 
@@ -725,7 +750,7 @@ def test_a_press_with_no_off_run_ahead_says_the_stretch_is_whole():
 def test_a_press_with_nothing_left_today_has_no_end_to_say():
     """그날 남은 전환점이 0개면 **끝나는 시각이 없다** — 조정이 그 요일 끝까지 간다."""
     schedules = FakeZoneScheduleRepository(
-        [ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
+        [ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23)]
     )
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
@@ -756,8 +781,12 @@ def test_자정을_넘기는_시각에도_KST_요일에_전환점이_선다():
     """
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23
+            ),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26
+            ),
         ]
     )
 
@@ -781,9 +810,13 @@ def test_자정을_넘기는_시각에_KST_요일의_이력이_남는다():
     changes = FakeZoneScheduleChangeRepository()
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=time(2, 0), setpoint_c=25),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23
+            ),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=time(2, 0), setpoint_c=25),
+            ZoneSchedule.of_value(
+                zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26
+            ),
         ]
     )
 
@@ -925,6 +958,152 @@ def test_a_zone_with_no_schedule_at_all_is_an_off_run():
     assert result.schedule.outcome == "OFF_RUN"
 
 
+# ---------------------------------------------------------------------------
+# RULE_RUN — S4 C6: 규칙 구간에서 누르면 접수만 하고 규칙 값은 안 건드린다(9/18 회의)
+# ---------------------------------------------------------------------------
+
+
+def test_규칙_구간에서_누르면_RULE_RUN이고_시간표를_안_건드린다():
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(
+        [
+            _rule_switch(OPEN_AT, SAMPLE_RULE),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+        ]
+    )
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(repository, _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "RULE_RUN"
+    assert result.schedule.setpoint_c is None
+    assert result.schedule.group_id is None
+    assert result.schedule.effective_until is None
+    assert result.schedule.interrupted_by_off_run is False
+    assert result.schedule.stopped_by_rule is False
+    # 접수는 그대로 간다 — OFF_RUN 과 같은 원칙이다.
+    assert repository.recorded.zone_id == ZONE_ID
+    # 규칙 값은 건드리지 않는다 — 시간표에도 이력에도 아무 행이 안 남는다.
+    assert schedules.writes == []
+    assert changes.recorded == []
+
+
+def test_규칙_전환점을_만나면_민_구간이_거기서_끊기고_stopped_by_rule이_참이다():
+    """정본 문서 §2 #4 — 뒤쪽 전환점을 밀다가 규칙 전환점을 만나면 거기서 멈춘다.
+
+    07:00 SETPOINT · 12:00 누름(`PRESS_AT`) · 14:30 RULE · 16:00 SETPOINT · 20:00 OFF.
+    옛 구현은 `later` 를 `kind is SETPOINT` 로만 걸러 14:30 규칙 전환점을 건너뛰고 그 뒤의
+    16:00 까지 밀었다 — **규칙 구간을 실제로 덮어쓰면서도** 접수증은 "20시까지 안 끊기고
+    간다"(`effective_until=20:00`, `interrupted_by_off_run=False`)고 말했다. 규칙 전환점을
+    `last_at`(16:00) **뒤**에 두는 배치(옛 회귀 테스트)로는 이 결함이 안 갈린다 — 그 배치는
+    고친 코드와 안 고친 코드가 우연히 같은 답(16:00)을 내기 때문이다. 이 배치는 규칙을
+    `last_at` **앞**(14:30 < 16:00)에 두어, 밀 것이 남아 있는데도 멈추는지를 실제로 잰다.
+    """
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            _rule_switch(time(14, 30), SAMPLE_RULE),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+        ]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.effective_until == time(14, 30), "16:00·20:00 까지 밀면 규칙 구간을 덮어쓴 것이다"
+    assert result.schedule.interrupted_by_off_run is False, "규칙에서 멈춘 것은 꺼짐이 아니다"
+    assert result.schedule.stopped_by_rule is True
+    # 14:30 규칙과 그 뒤(16:00·20:00)는 손대지 않는다 — 누른 좌표 하나만 새로 선다.
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
+    assert moved[(TODAY, time(16, 0))] == 23, "규칙 뒤의 16:00 설정 온도는 밀리면 안 된다"
+
+
+def test_규칙_전환점이_없으면_stopped_by_rule은_거짓이다():
+    """꺼짐만 끼는 옛 경로는 `stopped_by_rule` 이 안 켜진다 — 새 칸이 기존 동작을 안 건드린다."""
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.effective_until == time(20, 0)
+    assert result.schedule.interrupted_by_off_run is True
+    assert result.schedule.stopped_by_rule is False
+
+
+def test_규칙_경계_앞의_꺼짐은_last_at_뒤에_있어도_interrupted_by_off_run이_참이다():
+    """S5 검수 1번 — `last_at` 과 규칙 전환점 사이의 꺼짐이 감춰지던 결함.
+
+    07:00 SETPOINT 23 · 12:00 누름 · 14:30 OFF · 16:00 RULE · 20:00 SETPOINT. 이 배치에서
+    밀 수 있는 설정 온도 전환점이 하나도 없어(14:30 은 OFF, 16:00 은 RULE 이라 그 앞에서
+    멈춘다) `last_at` 이 누른 시각(12:00) 자체로 고정된다. 옛 구현은 `switch.at < last_at`
+    으로만 꺼짐을 셌으므로 14:30(> 12:00) 이 범위 밖으로 빠져 `interrupted_by_off_run` 이
+    거짓으로 나갔다 — 그런데 접수증은 `effective_until=16:00` 이라 "12시부터 16시까지 한
+    덩어리로 유효" 라고 말한다. 실제로는 12:00~14:30 만 조정이 살아 있고 14:30~16:00 은
+    꺼져 있으므로, 그 90분이 접수증에서 통째로 감춰지는 것이 이 결함이다.
+
+    올바른 기준은 접수증이 말하는 유효 구간(`effective_until`, 규칙 경계 포함) 안에 꺼짐이
+    있는지다 — `last_at` 이 아니라.
+    """
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
+            _rule_switch(time(16, 0), SAMPLE_RULE),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=24),
+        ]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_DOWN, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.effective_until == time(16, 0)
+    assert result.schedule.interrupted_by_off_run is True, "14:30~16:00 이 꺼진 채로 감춰졌다"
+    assert result.schedule.stopped_by_rule is True
+
+
+def test_규칙_구간_피드백은_앱_문구와_같은_뜻의_outcome을_낸다():
+    """문서 §2 #4 — `outcome` 문자열 자체가 앱이 읽는 계약이다."""
+    schedules = FakeZoneScheduleRepository([_rule_switch(OPEN_AT, SAMPLE_RULE)])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "RULE_RUN"
+
+
+def test_락_안에서_규칙으로_바뀌면_사실에_맞는_문구로_거절한다():
+    """계획할 때는 설정 온도였는데, 락을 잡아 보니 그 사이 규칙으로 바뀌었다.
+
+    옛 문구("이 구간이 꺼져")는 이 경우에 거짓말이다 — 규칙 구간은 꺼진 게 아니다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    schedules.on_lock = _become_rule(schedules, at=OPEN_AT)
+    changes = FakeZoneScheduleChangeRepository()
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.STEP_DOWN, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED
+    assert "규칙" in exc_info.value.detail
+    assert "꺼져" not in exc_info.value.detail
+    assert schedules.writes == []
+    assert changes.recorded == []
+
+
 @pytest.mark.parametrize(
     ("feedback_type", "edge_c", "expected_code"),
     [
@@ -965,8 +1144,8 @@ def test_one_switch_out_of_range_refuses_the_whole_press_and_says_which():
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(
         [
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
-            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=LATER_AT, setpoint_c=30),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=23),
+            ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=LATER_AT, setpoint_c=30),
         ]
     )
     changes = FakeZoneScheduleChangeRepository()
@@ -1100,13 +1279,47 @@ def test_a_press_after_the_cooldown_moves_again():
 # ────────────────────────────────────────────────────────────────────────────
 
 
+def _with(schedule: ZoneSchedule, **changes) -> ZoneSchedule:
+    """테스트 전용 새 인스턴스 헬퍼 — `ZoneSchedule` 이 `frozen=True` 라(그 모듈 docstring)
+    `model_copy(update=...)` 로 대역을 세우면 검증을 건너뛴다(pydantic v2). `setpoint_c` 만
+    갈아 끼우고 `kind` 를 그대로 두면 `kind=SETPOINT` 인데 `setpoint_c=None` 인 것처럼
+    도메인도 DB 도 거절할 조합이 생길 수 있다 — 이 헬퍼는 `kind` 를 명시로 안 주면 바뀐
+    `setpoint_c`·`rule` 에서 다시 고른다(`ZoneSchedule.of_value` 와 같은 규칙). 같은 헬퍼가
+    `tests/unit/test_zone_schedule_repository_contract.py` ·
+    `tests/integration/test_postgres_zone_schedule_repository_db.py` 에도 있다.
+    """
+    merged = schedule.model_dump()
+    merged.update(changes)
+    if "kind" not in changes and ("setpoint_c" in changes or "rule" in changes):
+        if merged.get("rule") is not None:
+            merged["kind"] = ScheduleKind.RULE
+        elif merged.get("setpoint_c") is not None:
+            merged["kind"] = ScheduleKind.SETPOINT
+        else:
+            merged["kind"] = ScheduleKind.OFF
+    return ZoneSchedule(**merged)
+
+
 def _operator_edit(schedules: FakeZoneScheduleRepository, *, at: time, setpoint_c: int | None):
     """존 락을 잡는 순간 이미 끝나 있는 운영자 저장 — 대역의 손잡이 하나."""
 
     def edit() -> None:
         for index, schedule in enumerate(schedules.schedules):
             if (schedule.iso_weekday, schedule.at) == (TODAY, at):
-                schedules.schedules[index] = schedule.model_copy(update={"setpoint_c": setpoint_c})
+                schedules.schedules[index] = _with(schedule, setpoint_c=setpoint_c)
+                return
+        raise AssertionError("고칠 전환점이 없다 — 세상이 시험이 세운 모양과 다르다")
+
+    return edit
+
+
+def _become_rule(schedules: FakeZoneScheduleRepository, *, at: time):
+    """존 락을 잡는 순간, 그 좌표가 규칙 구간으로 바뀌어 있는 운영자 저장(S4 C6)."""
+
+    def edit() -> None:
+        for index, schedule in enumerate(schedules.schedules):
+            if (schedule.iso_weekday, schedule.at) == (TODAY, at):
+                schedules.schedules[index] = _with(schedule, setpoint_c=None, rule=SAMPLE_RULE)
                 return
         raise AssertionError("고칠 전환점이 없다 — 세상이 시험이 세운 모양과 다르다")
 

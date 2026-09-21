@@ -16,21 +16,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.common.clock import to_kst, utc_now
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
-from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
+from app.core.domain.models.zone.values.rule_judgement import RuleJudgement
+from app.core.domain.services.zone.rule_judgement_service import RuleJudgementService
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
-from app.core.ports.contracts.store import StoreAirconSnapshotView
+from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.zone import ZoneScheduleRunView, ZoneWithModeView
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
 from app.core.ports.queries.zone_schedule_queries import ZoneScheduleQueries
-
-
-# 대표 온도를 소수 몇째 자리까지 내는가. 센서가 0.1℃ 단위로 올리므로 평균도 그 자리까지만
-# 남긴다 — 더 내면 화면에 `24.333333` 이 뜨고, 덜 내면 존 사이 차이가 뭉개진다.
-TEMPERATURE_DECIMALS = 1
 
 
 class ZoneModeBadgeResult(BaseModel):
@@ -86,12 +84,30 @@ class ZoneListItemResult(BaseModel):
     # 그쪽 계약이 바뀐다. 이 값을 그리는 화면은 점주 앱뿐이므로, 모바일 갈래가 속성으로
     # 읽어 자기 칸(`MobileZoneListItemResult.temperature_c`)에 옮겨 담는다.
     temperature_c: float | None = Field(default=None, exclude=True)
-    # 지금 도는 시간표 구간의 설정 온도(℃). `None` 은 *"지금은 냉방을 안 하는 구간"* 이다.
+    # 지금 도는 시간표 구간의 설정 온도(℃) — `schedule_kind` 가 `SETPOINT` 일 때만 값이
+    # 있다. **`None` 이 곧 "지금은 냉방을 안 하는 구간" 은 아니다**(S3) — `OFF` 구간과
+    # `RULE` 구간이 둘 다 이 칸을 비우고, 가르는 것은 `schedule_kind` 다.
     # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
     setpoint_c: int | None = Field(default=None, exclude=True)
     # 그 요일에 올 다음 전환점의 시각(매장 벽시계). `None` 은 *"그 요일 끝까지 안 바뀜"* 이다.
     # 역시 직렬화에서 뺀다 — 점주 앱 갈래만 이 값을 그린다.
     next_switch_at: time | None = Field(default=None, exclude=True)
+    # 지금 도는 시간표 구간의 종류(S2) — `setpoint_c` 의 널 여부로 화면이 종류를 역추론하지
+    # 않게 한다. 시간표가 빈 존도 `OFF` 다(`ZoneScheduleRunView.kind` 와 같은 뜻).
+    # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
+    schedule_kind: ScheduleKind = Field(default=ScheduleKind.OFF, exclude=True)
+    # 지금 도는 구간의 규칙(S4) — `schedule_kind` 가 `RULE` 일 때만 값이 있다.
+    # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
+    rule: ZoneScheduleRule | None = Field(default=None, exclude=True)
+    # 그 규칙을 **조회 시점 실온으로 다시 판정한 결과**(S4) — 발사기와 같은 함수
+    # (`RuleJudgementService.judge`)를 쓴다. 서버는 규칙이 마지막에 무엇을 보냈는지
+    # 저장하지 않으므로 `IDLE` 일 때는 에어컨이 지금 몇 도로 도는지 알려줄 수 없다
+    # (정본 문서 §2 #3). `rule` 이 없으면(규칙 구간이 아니면) 이 칸도 `None` 이다.
+    # **운영 모드가 `MANUAL` 이어도 `None` 이다** — 발사기는 `AUTO` 인 존만 판정하므로
+    # (`DispatchZoneScheduleUsecase` 5번 게이트), `MANUAL` 인데 값을 채우면 화면이 발사기가
+    # 한 번도 안 쏜 값을 "지금 냉방 중"으로 보여 준다.
+    # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
+    rule_status: RuleJudgement | None = Field(default=None, exclude=True)
 
     @classmethod
     def of(
@@ -102,11 +118,14 @@ class ZoneListItemResult(BaseModel):
         temperature_c: float | None,
         setpoint_c: int | None,
         next_switch_at: time | None,
+        schedule_kind: ScheduleKind,
+        rule: ZoneScheduleRule | None,
+        rule_status: RuleJudgement | None,
     ) -> "ZoneListItemResult":
-        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 셋을 한 줄로 합친다.
+        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 여섯을 한 줄로 합친다.
 
-        **값 셋은 키워드로 받는다** — 전부 `Optional` 이라 위치로 세면 순서가 어긋나도
-        타입이 안 걸러 준다(온도와 설정값이 자리를 바꾸면 화면만 이상해진다).
+        **값 여섯은 키워드로 받는다** — 전부 `Optional` 이거나 여러 갈래 어휘라 위치로 세면
+        순서가 어긋나도 타입이 안 걸러 준다(온도와 설정값이 자리를 바꾸면 화면만 이상해진다).
         """
         return cls(
             zone=detail.zone,
@@ -115,6 +134,9 @@ class ZoneListItemResult(BaseModel):
             temperature_c=temperature_c,
             setpoint_c=setpoint_c,
             next_switch_at=next_switch_at,
+            schedule_kind=schedule_kind,
+            rule=rule,
+            rule_status=rule_status,
         )
 
 
@@ -194,8 +216,10 @@ class MobileZoneListItemResult(BaseModel):
     # (`ZoneListItemResult.temperature_c` 의 `exclude`).
     temperature_c: float | None = None
     # 지금 도는 시간표 구간의 설정 온도(℃) — 홈 B 의 *"지금 26℃로 돌고 있어요"* 가 이 값이다.
-    # **`None` 은 "지금은 냉방을 안 하는 구간"** 이고, 앱은 그때 그 줄을 *"지금은 꺼져
-    # 있어요"* 로 바꿔 그린다. 아래 칸이 비는 것과 뜻이 다르다.
+    # `schedule_kind` 가 `SETPOINT` 일 때만 값이 있다. **`None` 이 곧 "지금은 냉방을 안
+    # 하는 구간" 은 아니다**(S3) — `OFF` 구간(앱이 *"지금은 꺼져 있어요"* 로 그린다)과
+    # `RULE` 구간이 둘 다 이 칸을 비운다. 가르는 것은 `schedule_kind` 이고, `RULE` 이면
+    # 앱은 `rule_status` 로 지금 실제 값을 읽는다. 아래 칸이 비는 것과도 뜻이 다르다.
     setpoint_c: int | None = None
     # 그 요일에 올 다음 전환점의 시각 — *"오후 10시에 꺼져요"* 가 이 값이다. 매장
     # 벽시계(KST)의 시각이고 날짜가 안 붙는다(전환점은 요일에 매인 값이다).
@@ -203,6 +227,18 @@ class MobileZoneListItemResult(BaseModel):
     # **`None` 은 "그 요일 끝까지 안 바뀜"** 이다 — 위 칸이 비는 것(지금 꺼짐)과 뜻이
     # 다르므로 한 칸으로 합치지 않는다. 자정을 넘겨 찾지 않는다.
     next_switch_at: time | None = None
+    # 지금 도는 시간표 구간의 종류(S2) — *"지금 26℃로 돌고 있어요"* 뒤에 숨어 있던 값을
+    # 화면이 직접 읽을 수 있게 한다. **늘 실린다**: 시간표가 빈 존도 `OFF` 다.
+    # **대시보드 한 줄에는 이 칸이 없다** — 그쪽 응답 계약을 안 건드리기로 한 자리다
+    # (`ZoneListItemResult.schedule_kind` 의 `exclude`).
+    schedule_kind: ScheduleKind = ScheduleKind.OFF
+    # 지금 도는 구간의 규칙(S4) — `schedule_kind` 가 `RULE` 일 때만 값이 있다.
+    # **대시보드 한 줄에는 이 칸이 없다**(`ZoneListItemResult.rule` 의 `exclude`).
+    rule: ZoneScheduleRule | None = None
+    # 그 규칙을 조회 시점 실온으로 다시 판정한 결과 — *"지금 규칙으로 23℃ 냉방 중이에요"*
+    # 가 이 값이다(정본 문서 §2 #3). `rule` 이 없으면 이 칸도 `None` 이다.
+    # **대시보드 한 줄에는 이 칸이 없다**(`ZoneListItemResult.rule_status` 의 `exclude`).
+    rule_status: RuleJudgement | None = None
 
     @classmethod
     def of(cls, item: ZoneListItemResult) -> "MobileZoneListItemResult":
@@ -216,6 +252,9 @@ class MobileZoneListItemResult(BaseModel):
             temperature_c=item.temperature_c,
             setpoint_c=item.setpoint_c,
             next_switch_at=item.next_switch_at,
+            schedule_kind=item.schedule_kind,
+            rule=item.rule,
+            rule_status=item.rule_status,
         )
 
 
@@ -265,6 +304,8 @@ class ListZonesUsecase:
         store_queries: StoreQueries,
         zone_schedule_queries: ZoneScheduleQueries,
         zone_mode_service: ZoneModeService,
+        zone_temperature_service: ZoneTemperatureService,
+        rule_judgement_service: RuleJudgementService,
         clock: Callable[[], datetime] = utc_now,
     ):
         # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
@@ -287,6 +328,14 @@ class ListZonesUsecase:
         self.zone_schedule_queries = zone_schedule_queries
         # 판정도 함께 받는다 — 조회에 없는 존의 배지를 그 판정에게 물어 받는다(`_badge`).
         self.zone_mode_service = zone_mode_service
+        # 존 대표 온도 판정 — 예전엔 이 파일의 비공개 메서드였다. 도메인 서비스로
+        # 승격한 것은 발사기(`DispatchZoneScheduleUsecase`)의 규칙 판정이 같은 계산을
+        # 써야 해서다(`ZoneTemperatureService` 모듈 docstring) — 두 벌이면 화면과 실제가
+        # 갈린다.
+        self.zone_temperature_service = zone_temperature_service
+        # 규칙 조건 판정(S4) — 발사기와 같은 인스턴스를 나눠 쓴다. `rule_status` 가 이
+        # 서비스로 매 조회마다 다시 낸 값이다(저장하지 않는다, 정본 문서 §2 #3).
+        self.rule_judgement_service = rule_judgement_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
         self.clock = clock
 
@@ -313,9 +362,11 @@ class ListZonesUsecase:
         대표 온도는 배정 에어컨의 **stale 아닌** 최신 리딩들의 산술 평균이고 소수 첫째
         자리에서 반올림한다. 셀 것이 하나도 없는 존은 `None` 이다 — 화면이 `--` 를 그린다.
 
-        설정값과 다음 전환은 **비는 뜻이 서로 다르다.** `setpoint_c` 가 비면 *"지금은 냉방을
-        안 하는 구간"* 이고, `next_switch_at` 이 비면 *"그 요일 끝까지 안 바뀜"* 이다 — 한
-        줄에서 둘 다 빌 수 있고 그것도 정상이다(시간표를 아직 안 짠 존).
+        설정값과 다음 전환은 **비는 뜻이 서로 다르다.** `setpoint_c` 가 비면 지금 구간이
+        설정 온도로 도는 중이 아니다 — `OFF`(냉방을 안 하는 구간)이거나 `RULE`(조건이
+        맡는 구간, S4)이고, 둘을 가르는 것은 `schedule_kind` 다. `next_switch_at` 이 비면
+        *"그 요일 끝까지 안 바뀜"* 이다 — 한 줄에서 둘 다 빌 수 있고 그것도 정상이다
+        (시간표를 아직 안 짠 존).
 
         구역 미배정 대수는 존 줄이 아니라 **봉투**에 실린다 — 어느 존에도 안 걸린 에어컨은
         그릴 줄이 없어서다. 배정이 다 끝난 매장은 0 이고, 그것도 정상이다.
@@ -338,20 +389,53 @@ class ListZonesUsecase:
         # 이 목록을 **여기서 한 번** 읽는다 — 대표 온도와 미배정 대수가 같은 재료를 쓰므로
         # 각자 읽게 두면 같은 화면을 그리는 데 문장이 둘이 된다.
         snapshots = self.store_queries.list_store_aircon_snapshots(str(store_id))
-        temperatures = self._temperatures(snapshots, now)
+        temperatures = self.zone_temperature_service.temperatures_by_zone(snapshots, now)
         runs = self._runs(store_id, now)
         items: list[ZoneListItemResult] = []
         for view in views:
             # 시간표가 빈 존은 키가 없다 — 그 존의 답은 *"지금 꺼짐 · 다음 전환 없음"* 이라
             # 두 칸이 모두 빈 줄과 같다(그 계약은 `ZoneScheduleQueries` 가 든다).
             run = runs.get(view.zone.id)
+            badge = self._badge(badges, view.zone.id, now)
+            # `rule` 은 `run.kind` 가 `RULE` 일 때만 값이 있다(`ZoneSchedule` 불변식) —
+            # 그렇지 않은 run(또는 run 자체가 없는 존)은 `None` 이다.
+            rule = run.rule if run is not None else None
+            # `rule_status` 는 **조회할 때마다 다시 낸다**(정본 문서 §2 #3) — 서버는 규칙이
+            # 마지막에 무엇을 보냈는지 저장하지 않는다. 발사기와 같은 함수를 쓴다
+            # (`RuleJudgementService.judge`).
+            #
+            # ⚠️ **`MANUAL` 이거나 존이 `INACTIVE` 면 `None` 이다.** 발사기는 매장
+            # `ACTIVE` → 존 `ACTIVE`(`Zone.is_controllable`) → 모드 `AUTO` 셋을 다 지나야
+            # 규칙을 판정한다(`DispatchZoneScheduleUsecase.execute` 1·2·5번 게이트) —
+            # 그중 하나라도 안 서면 발사기가 그 존을 건너뛰어 아무것도 안 쏜다.
+            # 여기서 게이트를 덜 보고 값을 채우면 화면은 "지금 규칙으로 23℃ 냉방 중이에요"
+            # 로 뜨는데 실제로는 에어컨이 그 값을 받은 적이 없다 — 화면과 실제가 갈리는
+            # 자리를 이 판이 최대 실패로 다룬다(2026-09-21 검수).
+            #
+            # NOTE 매장 축 게이트(`Store.is_controllable`)는 아직 안 본다 — 이 유즈케이스는
+            # `Store` 를 안 읽는다(`execute(store_id)` 가 세션조차 모른다, 모듈 docstring).
+            # 매장이 `ACTIVE` 가 아니면 이 목록 자체가 안 불리는 오늘의 호출 경로에서는
+            # 드러나지 않지만, 매장 축을 안전하게 넣으려면 `StoreQueries` 를 새로 받아야
+            # 하므로 이번 수선(존 축)과 범위를 분리했다. 매장 상태를 직접 들여다보는 호출
+            # 경로가 생기면 이 자리에도 `Store.is_controllable()` 게이트를 더해야 한다.
+            rule_status = (
+                self.rule_judgement_service.judge(rule, temperatures.get(view.zone.id))
+                if rule is not None and badge.mode is OperationMode.AUTO and view.zone.is_controllable()
+                else None
+            )
             items.append(
                 ZoneListItemResult.of(
                     ZoneDetailResult.of(view),
-                    self._badge(badges, view.zone.id, now),
+                    badge,
                     temperature_c=temperatures.get(view.zone.id),
                     setpoint_c=run.setpoint_c if run is not None else None,
                     next_switch_at=run.next_switch_at if run is not None else None,
+                    # 시간표가 빈 존(`run is None`)도 `OFF` 다 — `ZoneScheduleRunView.kind`
+                    # 가 이미 그 뜻으로 채워 나오지만(포트 계약), 답 자체가 없는 존까지
+                    # 그 계약을 지나 여기까지 오지 않으므로 여기서 같은 기본값을 짚는다.
+                    schedule_kind=run.kind if run is not None else ScheduleKind.OFF,
+                    rule=rule,
+                    rule_status=rule_status,
                 )
             )
         return ZoneListResult(
@@ -360,32 +444,6 @@ class ListZonesUsecase:
             # `_temperatures` 에 얹으면 그 함수가 두 가지를 돌려주게 된다.
             unassigned_aircon_count=sum(1 for snapshot in snapshots if snapshot.zone_id is None),
         )
-
-    def _temperatures(self, snapshots: list[StoreAirconSnapshotView], now: datetime) -> dict[UUID, float]:
-        """존별 대표 온도 — 이미 읽어 둔 매장 에어컨 리딩을 존 축으로 접는다.
-
-        본문에 두지 않고 갈라 둔 것은 `execute` 의 조립 식이 읽히지 않게 되기 때문이다.
-        조회를 안 내고 **읽은 것을 받는** 것은 미배정 대수가 같은 목록을 쓰기 때문이다.
-        잴 값이 하나도 없는 존은 **키가 아예 없다** — 부르는 쪽이 `get` 으로 `None` 을 받아
-        그 자리를 비운다. 여기서 `None` 을 담으면 "0대"와 "평균 미상"이 같은 모양이 된다.
-        """
-        readings: dict[UUID, list[float]] = {}
-        for snapshot in snapshots:
-            # 미배정 에어컨(`zone_id` 없음)과 온도가 없는 에어컨은 셈에서 빠진다.
-            if snapshot.zone_id is None or snapshot.latest_temperature_c is None:
-                continue
-            # 오래된 리딩은 빼고 센다 — 임계의 정본은 도메인이고(`SensorReading.STALE_AFTER`),
-            # 판정 시각은 `execute` 가 쥔 것을 그대로 받는다. 여기서 다시 읽으면 배지와
-            # 온도가 한 목록 안에서 다른 시각을 본다.
-            if SensorReading.judge_stale(
-                snapshot.latest_sensor_seen_at, now, stale_after=SensorReading.STALE_AFTER
-            ):
-                continue
-            readings.setdefault(UUID(snapshot.zone_id), []).append(snapshot.latest_temperature_c)
-        return {
-            zone_id: round(sum(values) / len(values), TEMPERATURE_DECIMALS)
-            for zone_id, values in readings.items()
-        }
 
     def _runs(self, store_id: UUID, now: datetime) -> dict[UUID, ZoneScheduleRunView]:
         """존별 지금 구간 — 매장 시간표를 한 번 읽어 존 축으로 접는다. KST 로 접는 자리다.

@@ -126,7 +126,7 @@ class ZoneScheduleWriteService:
         store_id: UUID,
         zone_id: UUID,
         schedule: ZoneSchedule,
-        mutate: Callable[[ZoneSchedule], int | None] | None = None,
+        mutate: Callable[[ZoneSchedule], tuple[ZoneSchedule, int | None]] | None = None,
         group_id: UUID,
         cause: ScheduleChangeCause,
         actor_member_id: UUID | None,
@@ -138,11 +138,13 @@ class ZoneScheduleWriteService:
         달린 호출자를 위한 자리이고(포트 docstring), 안 넘기면 받은 엔티티가 그대로 저장된다.
         이력의 `after_c` 는 어느 쪽이든 저장소가 되읽어 준 값에서 온다.
 
-        **그 콜백이 이력의 `before_c` 도 함께 낸다** — 돌려준 값이 *"이 좌표가 생기기 전에 그
-        시각을 지배하던 설정 온도"* 이고, 모르면 `None` 이다. 세우기에는 고치기의 `before` 가
-        없지만(빈 좌표였다) 그 시각에 유효하던 값은 있고, 그 값을 아는 자리는 **락 안**
-        하나뿐이다 — 밖에서 읽어 넘기면 그 사이의 편집이 이력에서 사라진다. 형제 슬롯
-        `update` 가 잠근 값을 콜백에서 낚아채는 것과 같은 근거다.
+        **콜백은 `(새 인스턴스, before_c)` 짝을 돌려준다**(S3). `ZoneSchedule` 이
+        `frozen=True` 라(그 모듈 docstring) 받은 엔티티를 제자리에서 못 고친다 — 세울
+        값을 담은 **새 인스턴스**와, 이력의 `before_c` 가 될 *"이 좌표가 생기기 전에 그
+        시각을 지배하던 설정 온도"* 를 함께 반환한다. 몰라도 되면 `None` 이다. 세우기에는
+        고치기의 `before` 가 없지만(빈 좌표였다) 그 시각에 유효하던 값은 있고, 그 값을
+        아는 자리는 **락 안** 하나뿐이다 — 밖에서 읽어 넘기면 그 사이의 편집이 이력에서
+        사라진다. 형제 슬롯 `update` 가 잠근 값을 콜백에서 낚아채는 것과 같은 근거다.
 
         Returns:
             저장된 전환점. 존이 없거나 남의 매장 것이면 `None` — 그때는 **이력도 안 남는다.**
@@ -152,8 +154,9 @@ class ZoneScheduleWriteService:
         """
         governing: list[int | None] = [None]
 
-        def mutate_then_capture(target: ZoneSchedule) -> None:
-            governing[0] = mutate(target)
+        def mutate_then_capture(target: ZoneSchedule) -> ZoneSchedule:
+            replacement, governing[0] = mutate(target)
+            return replacement
 
         with self.unit_of_work:
             created = self.zone_schedule_repository.create(
@@ -185,7 +188,7 @@ class ZoneScheduleWriteService:
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-        mutate: Callable[[ZoneSchedule], None],
+        mutate: Callable[[ZoneSchedule], ZoneSchedule],
         group_id: UUID,
         cause: ScheduleChangeCause,
         actor_member_id: UUID | None,
@@ -193,24 +196,29 @@ class ZoneScheduleWriteService:
     ) -> ZoneSchedule | None:
         """전환점 하나를 고치고 그 사실을 남긴다. 값도 좌표도 이 슬롯이 진다.
 
-        **이전 값을 콜백 안에서 낚아챈다.** 이력의 `before_*` 는 *"부르는 쪽이 아까 읽어 둔
+        **이전 값을 콜백 앞에서 낚아챈다.** 이력의 `before_*` 는 *"부르는 쪽이 아까 읽어 둔
         값"* 이 아니라 **저장소가 방금 잠근 값**이어야 한다 — 그 사이에 남이 고쳤으면 아까
         읽은 값은 이미 거짓이고, 그 거짓이 이력에 저장되면 추적 화면이 존재한 적 없는 값을
         *"이 값에서 바뀌었다"* 로 싣는다. 콜백은 잠근 행에서 복원한 엔티티를 받는 유일한
         자리라 여기서 베낀다.
 
+        **콜백은 새 인스턴스를 돌려준다**(S3). `ZoneSchedule` 이 `frozen=True` 라(그 모듈
+        docstring) 받은 엔티티를 제자리에서 못 고친다 — `capture_then_mutate` 가 콜백
+        **앞**에서 옛 참조를 그대로 담아 두고(복사가 필요 없다: `frozen` 이라 그 인스턴스는
+        이후로도 절대 안 바뀐다), 콜백이 돌려준 새 인스턴스를 그대로 저장소에 넘긴다.
+
         Returns:
             고쳐진 전환점. 그 좌표가 없거나 남의 매장 존이면 `None` — 이력도 안 남는다.
 
         Raises:
-            ValueError: 콜백이 값 규칙을 어겼거나(엔티티가 낸다), 옮긴 좌표가 차 있으면
-                (저장소가 낸다). 둘 다 UPDATE 가 발행되기 전이라 남는 것이 없다.
+            ValueError: 콜백이 값 규칙을 어겼거나(새 인스턴스 구성이 낸다), 옮긴 좌표가
+                차 있으면(저장소가 낸다). 둘 다 UPDATE 가 발행되기 전이라 남는 것이 없다.
         """
         captured: list[ZoneSchedule] = []
 
-        def capture_then_mutate(schedule: ZoneSchedule) -> None:
-            captured.append(schedule.model_copy())
-            mutate(schedule)
+        def capture_then_mutate(schedule: ZoneSchedule) -> ZoneSchedule:
+            captured.append(schedule)
+            return mutate(schedule)
 
         with self.unit_of_work:
             updated = self.zone_schedule_repository.update(

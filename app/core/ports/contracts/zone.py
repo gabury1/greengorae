@@ -28,6 +28,8 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
+from app.core.domain.models.zone.values.rule import ZoneScheduleRule
 from app.core.domain.models.zone.zone import Zone
 
 
@@ -77,14 +79,15 @@ class ZoneWithModeView(BaseModel):
 
 
 class ZoneScheduleRunView(BaseModel):
-    """존 하나 + **지금 도는 구간의 설정 온도**, 그리고 그 요일에 올 다음 전환 시각.
+    """존 하나 + **지금 도는 구간의 종류·설정 온도**, 그리고 그 요일에 올 다음 전환 시각.
 
     점주 앱 존 목록 한 줄의 아래 두 줄이 이 모양이다 — *"지금 26℃로 돌고 있어요 / 오후
     10시에 꺼져요"*. `ZoneWithModeView` 와 같은 자리·같은 근거로 `Zone` 엔티티를 안 싣는다:
     이 값을 그리는 데 필요한 것이 존 식별자뿐이다.
 
-    **비어 있는 두 칸의 뜻이 서로 다르다.** 둘을 한 칸으로 합치면 *"지금은 냉방을 안 하는
-    구간"* 과 *"그 요일 끝까지 안 바뀜"* 이 같은 모양이 되어 화면이 두 문장을 못 가른다.
+    **비어 있는 두 칸의 뜻이 서로 다르다.** 둘을 한 칸으로 합치면 *"지금 설정 온도로
+    도는 중이 아님"* 과 *"그 요일 끝까지 안 바뀜"* 이 같은 모양이 되어 화면이 두 문장을
+    못 가른다. `setpoint_c` 가 빈 사정 자체는 `kind` 가 더 갈라 말한다(아래 필드 주석).
 
     **판정은 전환점 목록 전체를 봐야 나온다** — *"앞선 마지막"* 도 *"다음"* 도 형제를 함께
     봐야 정해진다(`ZoneScheduleService` 모듈 docstring). 그 서비스는 존 하나씩 읽으므로
@@ -95,10 +98,18 @@ class ZoneScheduleRunView(BaseModel):
 
     zone_id: UUID
 
-    # 지금 도는 구간의 설정 온도(℃). **`None` 은 "지금은 냉방을 안 하는 구간"** 이다 —
-    # 그 요일의 앞선 전환점이 아예 없거나(각 요일은 00:00 에 꺼진 상태로 시작한다) 앞선
-    # 마지막 전환점이 끄기(`setpoint_c is None`)인 경우다. 둘을 안 가른다: 화면이 그리는
-    # 문장이 어느 쪽이든 *"지금은 꺼져 있어요"* 로 같다.
+    # 지금 도는 구간의 종류(S2). **답이 없는 존(그 요일에 전환점이 아예 없는 존)도 `OFF`
+    # 다** — "지금은 냉방을 안 하는 구간" 이라는 뜻이 전환점의 부재와 끄기 전환점 둘 다에서
+    # 같으므로, 구현(`PostgresZoneScheduleQueries.find_runs_by_store`)이 그 자리를 `OFF` 로
+    # 채운다. 늘 채워진 값이라 `Optional` 이 아니다 — `setpoint_c`·`next_switch_at` 과
+    # 달리 "모른다" 라는 상태가 없다.
+    kind: ScheduleKind
+
+    # 지금 도는 구간의 설정 온도(℃). `SETPOINT` 구간일 때만 값이 있다 — **`None` 이 곧
+    # "지금은 냉방을 안 하는 구간" 은 아니다**(S3). `OFF` 구간(그 요일의 앞선 전환점이
+    # 아예 없거나 앞선 마지막 전환점이 끄기인 경우)과 `RULE` 구간(조건이 맡는 구간, S4) 이
+    # 둘 다 이 칸을 비운다 — 무엇이 비었는지는 `kind` 로 가른다. `RULE` 이면 화면이
+    # "꺼져 있어요" 가 아니라 `rule`·`rule_status` 로 지금 실제 값을 읽는다.
     setpoint_c: Optional[int] = None
 
     # 그 요일에 올 **다음** 전환점의 시각. 매장 벽시계(KST)의 (요일, 시각) 좌표 중 시각
@@ -108,6 +119,12 @@ class ZoneScheduleRunView(BaseModel):
     # **`None` 은 "그 요일 끝까지 안 바뀜"** 이다. 자정을 넘겨 찾지 않는다 — 다음 날은
     # 그 날의 시간표가 연다(`ZoneSchedule` 모듈 docstring).
     next_switch_at: Optional[time] = None
+
+    # 지금 도는 구간의 규칙(S4) — `kind=RULE` 일 때만 값이 있다. 존 목록이 이 값을 조회
+    # 시점 실온으로 다시 판정해 `rule_status` 를 낸다(`RuleJudgementService.judge`) —
+    # 발사기와 같은 함수를 쓴다. `setpoint_c` 와 마찬가지로 신선도 판정의 정본은 도메인
+    # 이지 이 조회가 아니다.
+    rule: Optional[ZoneScheduleRule] = None
 
 
 class ZoneScheduleChangeView(BaseModel):

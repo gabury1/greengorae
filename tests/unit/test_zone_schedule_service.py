@@ -89,7 +89,7 @@ def _next_switch(schedules: list[ZoneSchedule], iso_weekday: int, at: time) -> Z
 
 
 def _switch(at: time, setpoint_c: int | None, *, iso_weekday: int = MONDAY) -> ZoneSchedule:
-    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
 
 
 def _setpoints_in_window(

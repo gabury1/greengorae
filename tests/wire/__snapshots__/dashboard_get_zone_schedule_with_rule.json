@@ -1,0 +1,1 @@
+{"status":200,"data":{"zone_id":"019700aa-0000-7000-8000-000000000041","entries":[{"iso_weekday":1,"at":"13:00:00","kind":"RULE","setpoint_c":null,"rule":{"rules":[{"id":"hot","comparison":"AT_LEAST","threshold_c":28,"action":"SETPOINT","setpoint_c":24},{"id":"cool-enough","comparison":"AT_MOST","threshold_c":26,"action":"OFF","setpoint_c":null}]},"memo":null}]},"message":null}

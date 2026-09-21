@@ -91,7 +91,7 @@ def _expandable_runs(
 
 
 def _switch(at: time, setpoint_c: int | None, *, iso_weekday: int = MONDAY) -> ZoneSchedule:
-    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
 
 
 def _weekday_schedule(iso_weekday: int = MONDAY) -> list[ZoneSchedule]:

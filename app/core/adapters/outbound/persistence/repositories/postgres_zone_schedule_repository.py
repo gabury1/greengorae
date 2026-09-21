@@ -135,14 +135,24 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         갈래가 서는 날 그때 올린다.
 
         `updated_at` 은 엔티티에 없어 버려진다 — 그 컬럼은 "언제 저장됐나" 라는 저장
-        메타이고, 업무 판정이 읽는 값이 아니다(전환점의 뜻은 좌표와 `setpoint_c`·`memo` 가
-        전부다).
+        메타이고, 업무 판정이 읽는 값이 아니다(전환점의 뜻은 좌표와 `setpoint_c`·`rule`·
+        `memo` 가 전부다).
+
+        **S3 전환: `row["kind"]`·`row["rule"]` 을 읽는다.** `ZoneSchedule.kind` 가 계산
+        속성이던 S1 때는 여기서 안 읽었다(읽어도 실을 데가 없었다 — 세터가 없고 생성자
+        키워드로 넘길 통로가 없었다). `kind` 가 독립 필드로 승격한 지금은 저장값을 그대로
+        실어야 한다 — 안 읽으면 `RULE` 행(그 값도 `setpoint_c IS NULL`)이 기본값 `OFF` 로
+        조용히 복원되고, 그 값을 실은 발사기가 규칙 구간에 끄기를 쏜다. `row["rule"]` 은
+        `JSONB(none_as_null=True)` 라 파이썬에 dict 또는 `None` 으로 온다 — `ZoneSchedule`
+        생성자가 dict 를 `ZoneScheduleRule` 로 그대로 코어싱한다.
         """
         return ZoneSchedule(
             zone_id=row["zone_id"],
             iso_weekday=row["iso_weekday"],
             at=row["at"],
+            kind=row["kind"],
             setpoint_c=row["setpoint_c"],
+            rule=row["rule"],
             memo=row["memo"],
         )
 
@@ -238,13 +248,34 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         )
         return found is not None
 
+    @staticmethod
+    def _rule_json(schedule: ZoneSchedule) -> dict | None:
+        """엔티티의 `rule` 값객체를 jsonb 에 실을 평 dict 로 편다.
+
+        `JSONB(none_as_null=True)` 컬럼은 파이썬 dict 나 `None` 을 받는다 — pydantic
+        모델 인스턴스를 그대로 넘기면 드라이버가 못 직렬화한다.
+
+        `mode="json"` 을 쓰는 것은 기본 `model_dump()` 가 중첩 enum(`RuleComparison`·
+        `RuleAction`) 자리에 **enum 멤버 객체**를 남기기 때문이다 — 다만 (정정, S5 검수
+        5번, 2026-09-21) 그 값이 드라이버를 "터뜨린다" 는 옛 표현은 과장이었다.
+        `RuleComparison`·`RuleAction` 이 `StrEnum` 이라 멤버 자체가 `str` 서브클래스라서,
+        기본 덤프로 바꿔도(`schedule.rule.model_dump()`) 전량 초록인 것이 실측됐다 —
+        `json.dumps` 도 psycopg 의 jsonb 바인딩도 `str` 서브클래스를 그냥 문자열로 받는다.
+        **그래도 `mode="json"` 을 쓰는 이유는 조건이 하나 걸려서다**: 두 enum 이 언젠가
+        `StrEnum` 이 아니게 되는 날(예: 값이 문자열이 아닌 enum 으로 바뀌거나 plain
+        `Enum` 으로 되돌아가는 날) 기본 덤프는 그 순간부터 다시 깨진다 — `mode="json"`
+        은 그 전제가 깨져도 안전한 쪽이라 미리 골라 둔 것이지, 지금 당장 안 쓰면 터지는
+        것이 아니다.
+        """
+        return None if schedule.rule is None else schedule.rule.model_dump(mode="json")
+
     def create(
         self,
         *,
         store_id: UUID,
         zone_id: UUID,
         schedule: ZoneSchedule,
-        mutate: Callable[[ZoneSchedule], None] | None = None,
+        mutate: Callable[[ZoneSchedule], ZoneSchedule] | None = None,
     ) -> ZoneSchedule | None:
         rows = ZoneScheduleRow.__table__
         with write_tx(self.session_factory) as session:
@@ -256,12 +287,14 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                 )
             # 존 락 뒤다 — 세울 값이 지금 시간표에 달린 호출자가 여기서 그것을 정한다.
             # 콜백이 예외를 내면 아래 INSERT 는 발행되지 않는다(`update` 의 3단계와 같다).
+            # 콜백은 **검증을 마친 새 인스턴스**를 돌려준다(S3 — `ZoneSchedule` 이
+            # `frozen=True` 라 제자리 대입이 없다. 근거는 `ZoneSchedule` 모듈 docstring).
             if mutate is not None:
-                mutate(schedule)
+                schedule = mutate(schedule)
             # `zone_id` 는 **인자**에서 온다: 엔티티가 든 값을 쓰면 방금 잠근 존 밖으로
             # 행이 저장돼, 경계를 통과한 호출이 남의 존 시간표를 덮는다(포트 docstring).
             # `updated_at` 은 넣지 않는다 — `server_default now()` 가 정하는 저장 메타이고,
-            # 엔티티에 그 필드가 없어 내려보낼 앱 시계 자체가 없다. `memo` 는 반대로
+            # 엔티티에 그 필드가 없어 내려보낼 앱 시계 자체가 없다. `memo`·`rule` 은 반대로
             # **넣는다**: 안 적은 전환점의 `None` 과 적은 문장이 여기서 갈린다.
             inserted = (
                 session.execute(
@@ -271,6 +304,11 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                         iso_weekday=schedule.iso_weekday,
                         at=schedule.at,
                         setpoint_c=schedule.setpoint_c,
+                        # 엔티티가 든 값을 그대로 싣는다 — 손으로 다시 안 잰다(D25 이
+                        # 상수·값의 정본이 도메인이라는 규약과 같은 이유). NOT NULL
+                        # 칼럼이라 빠지면 IntegrityError 로 곧장 터진다.
+                        kind=schedule.kind,
+                        rule=self._rule_json(schedule),
                         memo=schedule.memo,
                     )
                     .returning(*rows.c)
@@ -287,7 +325,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         zone_id: UUID,
         iso_weekday: int,
         at: time,
-        mutate: Callable[[ZoneSchedule], None],
+        mutate: Callable[[ZoneSchedule], ZoneSchedule],
     ) -> ZoneSchedule | None:
         rows = ZoneScheduleRow.__table__
         with write_tx(self.session_factory) as session:
@@ -313,17 +351,19 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
 
             # (2) 저장값 그대로 복원한다 — 표시 판정 금지.
             entity = self._schedule(locked)
-            # (3) 무엇이 옳은지는 엔티티가 판정한다. 범위 밖 대입은 여기서 거절되고
-            #     UPDATE 는 발행되지 않는다(`ZoneSchedule` 의 `validate_assignment`).
-            mutate(entity)
+            # (3) 무엇이 옳은지는 새 인스턴스 구성이 판정한다. 범위 밖 값이나 kind/setpoint_c/
+            #     rule 짝이 어긋난 값은 콜백 안에서 거절되고(`ZoneSchedule` 생성자), UPDATE
+            #     는 발행되지 않는다 — `frozen=True` 라 제자리 대입이 없어(S3) 콜백이
+            #     반환한 **새 인스턴스**로 갈아 끼운다.
+            entity = mutate(entity)
 
             # (4) 좌표를 옮기는 콜백이 정상이므로, 옮긴 자리가 비었는지 먼저 본다.
             moved = (entity.iso_weekday, entity.at) != (iso_weekday, at)
             if moved and self._taken(session, zone_id=zone_id, iso_weekday=entity.iso_weekday, at=entity.at):
                 raise ValueError(f"옮길 좌표에 전환점이 이미 있습니다: {entity.iso_weekday}요일 {entity.at}")
 
-            # (5) 통짜 UPDATE — **좌표 컬럼까지 SET 한다.** WHERE 는 옛 좌표다. `memo` 도
-            #     SET 절에 선다: 콜백이 지운 메모(`None`)가 빠지면 옛 문장이 그대로 남는다.
+            # (5) 통짜 UPDATE — **좌표 컬럼까지 SET 한다.** WHERE 는 옛 좌표다. `memo`·`rule`
+            #     도 SET 절에 선다: 콜백이 지운 값(`None`)이 빠지면 옛 문장이 그대로 남는다.
             updated = (
                 session.execute(
                     sa_update(rows)
@@ -336,6 +376,10 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                         iso_weekday=entity.iso_weekday,
                         at=entity.at,
                         setpoint_c=entity.setpoint_c,
+                        # 콜백이 돌려준 새 인스턴스의 값을 그대로 싣는다 — 계산으로 되짚지
+                        # 않는다(`kind` 가 S3 부터 독립 필드라서다).
+                        kind=entity.kind,
+                        rule=self._rule_json(entity),
                         memo=entity.memo,
                     )
                     .returning(*rows.c)
