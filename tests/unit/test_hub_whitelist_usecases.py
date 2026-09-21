@@ -523,6 +523,32 @@ class TestUnplaceNodeFromHubUsecase:
 
         assert result.unpaired_aircon_id == aircon_id
 
+    @pytest.mark.asyncio
+    async def test_capacity_exceeded_after_commit_does_not_fail_the_request(
+        self, unplace_usecase, hub_repository, node_repository
+    ):
+        """codex 최종 검수 A와 같은 경합이 되돌리기(unplace) 경로에도 있다(낮음 항목).
+
+        되돌리기는 목록을 줄이기만 하지만, 남은 멤버 수가 그 사이 좁아진 capacity 를
+        이미 넘고 있을 수 있다(예: 허브가 그 사이 더 작은 capacity 를 새로 보고했다) —
+        이때도 되돌리기는 이미 커밋됐으므로 예외로 새면 안 되고 `published=false` 로
+        접혀야 한다. `place` 쪽 형제 테스트
+        (`test_capacity_shrinking_between_commit_and_publish_does_not_fail_the_request`)
+        와 같은 계약을 되돌리기 쪽에도 명시적으로 건다 — usecase 코드가 이미 같은
+        `after_commit=True` 를 쓰고 있었지만 그것을 재는 테스트가 없었다.
+        """
+        hub = _seeded_hub(hub_repository)
+        node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=None)
+        node_repository.nodes[node.id] = node
+        staying = make_node(hub.id, mac_address="11:22:33:44:55:03", last_seen_at=_NOW)
+        node_repository.nodes[staying.id] = staying
+        hub_repository.record_whitelist_report(hub_id=hub.id, report={"capacity": 0}, observed_at=_NOW)
+
+        result = await unplace_usecase.execute(admin=ADMIN, store_id=STORE_ID, hub_id=hub.id, node_id=node.id)
+
+        assert result.whitelist.published is False  # 남은 1명이 capacity(0)를 넘는다
+        assert node.id not in node_repository.nodes  # 되돌리기 자체는 그대로 커밋됐다
+
 
 class TestSyncHubWhitelistUsecase:
     @pytest.mark.asyncio

@@ -587,6 +587,93 @@ class TestAttachConcurrency:
             ).scalar_one()
         assert count == 0, "거절됐으므로 노드 행이 생기면 안 된다"
 
+    def test_a_stale_peek_is_detected_as_a_placement_conflict(self, engine):
+        """Claude 검수 지적(낮음) — "엿본 값이 낡았다" 갈래(`NODE_PLACEMENT_CONFLICT`)를
+        실제로 재현한다. 지금까지는 이 갈래에 도달하는 테스트가 없었다(존재만 문서화).
+
+        엿봄(0단계, 잠금 없음) 뒤 실제 락 사이의 창을 보조 스레드로 강제한다 —
+        HUB_B(우리 attach 가 잠글 대상 중 하나)를 미리 잠가 우리 attach 를 "엿본
+        뒤, 락 문장에서" 묶어 두고, 그 사이 다른 트랜잭션이 같은 MAC 을 HUB_D(우리가
+        안 잠근 허브)로 실제로 옮겨 커밋한다. HUB_B 락을 풀어 우리 attach 를 마저
+        진행시키면, 다시 읽은 `nodes` 행의 실제 `hub_id`(HUB_D)가 우리가 잠근 집합
+        ({HUB_A, HUB_B})에 없어 `NODE_PLACEMENT_CONFLICT` 로 물러나야 한다.
+        """
+        mac = _node_mac(24)
+        _register_node_device(engine, mac)
+        _insert_node(engine, hub_id=HUB_A_ID, mac=mac, last_seen_at=None)
+        holding_b = threading.Event()
+        release_b = threading.Event()
+        holder_failures: list[BaseException] = []
+
+        def _hold_hub_b():
+            try:
+                with engine.connect() as conn:
+                    with conn.begin():
+                        conn.execute(
+                            text("select id from hubs where id = :id for update"), {"id": str(HUB_B_ID)}
+                        )
+                        holding_b.set()
+                        release_b.wait(timeout=10)
+            except BaseException as exc:  # noqa: BLE001
+                holder_failures.append(exc)
+                holding_b.set()
+
+        holder = threading.Thread(target=_hold_hub_b)
+        holder.start()
+
+        attach_done = threading.Event()
+        attach_result: dict[str, object] = {}
+
+        def _attach_a_to_b():
+            try:
+                repo = _repo(engine)
+                node = repo.attach(
+                    store_id=STORE_ID,
+                    hub_id=HUB_B_ID,
+                    mac_address=mac,
+                    decide=lambda facts: _decide_move_if_same_store(
+                        facts, hub_id=HUB_B_ID, mac=mac, now=datetime.now(timezone.utc)
+                    ),
+                )
+                attach_result["node"] = node
+            except AppException as exc:
+                attach_result["error"] = exc
+            finally:
+                attach_done.set()
+
+        try:
+            assert holding_b.wait(timeout=10), "보조 스레드가 HUB_B 를 못 잠갔다"
+            mover = threading.Thread(target=_attach_a_to_b)
+            mover.start()
+            time.sleep(0.3)
+            assert not attach_done.is_set(), "attach 가 HUB_B 대기 없이 끝났다 — 보조 락이 안 걸렸다"
+
+            # 그 사이 노드를 HUB_D(우리가 안 잠근 허브)로 실제로 옮겨 커밋한다 — 위
+            # attach 의 (락 이전) 엿본 값을 낡게 만든다. `attach()` 를 다시 부르면 이
+            # 호출도 HUB_A 를 잠가야 하는데 그 행은 이미 위 attach 가 (오름차순 락으로
+            # HUB_B 보다 먼저) 쥐고 있어 서로 물린다 — 그래서 원자를 안 거치고 원시
+            # SQL 로 직접 옮긴다("다른 트랜잭션이 이미 옮겨 놨다"는 사실만 필요하지,
+            # 그 트랜잭션이 이 원자를 통했는지는 이 테스트의 관심사가 아니다).
+            with engine.begin() as conn:
+                conn.execute(
+                    text("update nodes set hub_id = :hub_id, updated_at = now() where mac_address = :mac"),
+                    {"hub_id": str(HUB_D_ID), "mac": mac},
+                )
+        finally:
+            release_b.set()
+            holder.join(timeout=10)
+            attach_done.wait(timeout=10)
+            mover.join(timeout=10)
+
+        assert holder_failures == [], f"보조 락 스레드가 터졌다: {holder_failures}"
+        assert "error" in attach_result, f"낡은 엿봄이 조용히 성공해 버렸다: {attach_result}"
+        assert attach_result["error"].error_code is DeviceErrorCode.NODE_PLACEMENT_CONFLICT
+        with engine.connect() as conn:
+            row = conn.execute(
+                text("select hub_id from nodes where mac_address = :mac"), {"mac": mac}
+            ).one()
+        assert row.hub_id == HUB_D_ID, "물러난 attach 가 실제 소속을 흔들면 안 된다"
+
 
 class TestDeleteIfUnreported:
     def test_deletes_a_never_reported_node(self, engine):

@@ -275,10 +275,17 @@ class FakeNodeRepository(NodeRepository):
         폐기 제외는 이 슬롯이 안 한다 — `HubWhitelistService.addresses_of` 한 곳에서만
         한다(2단계 정리). `retired_node_macs` 는 이 fake 전용 표시(위
         `FakeDeviceRepository` 참조) — 실 어댑터는 `devices.retired_at` 을 조인해서 잰다.
+
+        NOTE **최종 검수 지적(낮음) — `.upper()` 재정규화를 걷어냈다.** 저장값
+        (`node.mac_address`)은 이미 canonical 대문자라는 불변식에 기댄다(`attach` 가
+        게이트의 정규형만 저장한다) — 실 어댑터가 같은 방어적 재정규화를 걷어낸 것과
+        같은 근거다(`postgres_node_repository.list_member_macs`·`attach` NOTE 참조).
+        여기서 `.upper()` 를 남겨 두면 fake 가 실 어댑터보다 관대해져, 소문자가 저장될
+        수 있다는 잘못된 안전감을 준다.
         """
         return tuple(
             NodeMacView(
-                mac_address=node.mac_address.upper(),
+                mac_address=node.mac_address,
                 retired=node.mac_address in self.state.retired_node_macs,
             )
             for node in self.nodes.values()
