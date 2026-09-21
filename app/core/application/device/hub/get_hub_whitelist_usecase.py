@@ -79,7 +79,8 @@ class GetHubWhitelistUsecase:
         # `is_in_sync` 의 "보고 자체가 없다" 갈래는 `report is None` 으로 구분한다 — 허브가
         # 한 번도 보고하지 않았으면 `from_raw` 로 접지 않고 그대로 `None` 을 넘긴다.
         report = HubWhitelistReport.from_raw(raw_report) if raw_report is not None else None
-        limit = self.hub_whitelist_service.limit_for(report)
+        # 한도 조립은 `limit_of` 하나다 — "보고 없음"과 "capacity 없음"을 안 가른다.
+        limit = self.hub_whitelist_service.limit_of(hub.id)
 
         reported = None
         if raw_report is not None:

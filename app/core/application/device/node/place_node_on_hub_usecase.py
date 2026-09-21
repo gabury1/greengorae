@@ -13,7 +13,6 @@ from app.core.application.device.node.node_audit import emit_node_placement_audi
 from app.core.application.device.result.node_detail_result import NodeDetailResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
-from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -56,7 +55,7 @@ class PlaceNodeOnHubUsecase:
         """대장의 `mac_address` 를 그 허브 밑에 배치한다.
 
         1. 매장 경계 — 그 허브가 그 매장 것인가.
-        2. 한도 — 허브가 마지막으로 보고한 capacity 에서(없으면 12).
+        2. 한도 — `HubWhitelistService.limit_of` 가 마지막 보고에서 잰다(없으면 12).
         3. 원자 배치 — 판정은 `NodePlacementService.attach` 가 한다. 이동도 여기서 일어난다.
         4. 커밋 뒤 항상 발행 — 이동이었으면 옛 허브에도.
         5. 감사.
@@ -71,8 +70,7 @@ class PlaceNodeOnHubUsecase:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
         # 2 한도
-        raw_report, _observed_at = self.hub_repository.get_whitelist_report(hub_id=hub.id)
-        limit = self.hub_whitelist_service.limit_for(HubWhitelistReport.from_raw(raw_report))
+        limit = self.hub_whitelist_service.limit_of(hub.id)
 
         # 3 원자 배치
         now = self.clock()

@@ -203,6 +203,23 @@ class TestAfterCommitSwallowsOnlyTheLimitExceededException:
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
 
+class TestLimitOf:
+    """한도 조립 — `limit_of` 하나가 보고를 읽어 `limit_for` 를 재는지."""
+
+    def test_no_report_at_all_defaults_to_the_hard_limit(self, hub_repository):
+        hub = make_hub(mac_address=HUB_MAC)
+        service = _service(None, hub_repository, None)
+
+        assert service.limit_of(hub.id) == 12
+
+    def test_a_reported_capacity_narrows_the_limit(self, hub_repository):
+        hub = make_hub(mac_address=HUB_MAC)
+        hub_repository.record_whitelist_report(hub_id=hub.id, report={"capacity": 5}, observed_at=_NOW)
+        service = _service(None, hub_repository, None)
+
+        assert service.limit_of(hub.id) == 5
+
+
 class TestBrokerFailureIsSwallowedButValidationIsNot:
     @pytest.mark.asyncio
     async def test_broker_failure_returns_published_false(self, state, node_repository, hub_repository):

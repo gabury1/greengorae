@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import ValidationError
 
@@ -70,6 +71,20 @@ class HubWhitelistService:
         if report is None or report.capacity is None:
             return WHITELIST_HARD_LIMIT
         return min(WHITELIST_HARD_LIMIT, max(0, report.capacity))
+
+    def limit_of(self, hub_id: UUID) -> int:
+        """그 허브의 지금 한도 — 마지막 보고를 읽어 `limit_for` 로 잰다.
+
+        한도 조립이 사는 유일한 자리다 — 조회(`GetHubWhitelistUsecase`)·배치
+        (`PlaceNodeOnHubUsecase`)·이 서비스의 `publish` 가 전부 이 메서드를 부른다.
+        `HubRepository.get_whitelist_report` 가 준 원문을 `HubWhitelistReport.from_raw` 로
+        느슨하게 복원한다 — 보고 자체가 없어도(`raw_report is None`) `from_raw(None)` 이
+        capacity 없는 빈 보고를 내므로 `limit_for` 가 기본 상한으로 접는다. "보고가 아예
+        없다"와 "capacity 를 안 실었다"를 한도 계산에서는 같은 값으로 다룬다 — `is_in_sync`
+        처럼 "아예 없다"를 따로 갈라야 하는 판정은 이 메서드가 아니라 호출부가 진다.
+        """
+        raw_report, _observed_at = self.hub_repository.get_whitelist_report(hub_id=hub_id)
+        return self.limit_for(HubWhitelistReport.from_raw(raw_report))
 
     def build_publish(
         self,
@@ -152,8 +167,7 @@ class HubWhitelistService:
 
         1. `list_member_macs` 로 그 허브 밑 멤버 전체(폐기 포함, 판정 없음)를 모은다.
         2. `addresses_of` 로 폐기 제외·canonical 소문자·정렬한 목록을 계산한다.
-        3. `HubRepository.get_whitelist_report` 로 그 허브가 마지막으로 보고한 원문을 읽어
-           `HubWhitelistReport.from_raw` 로 느슨하게 복원하고, `limit_for` 로 한도를 정한다.
+        3. `limit_of` 로 한도를 정한다.
         4. `build_publish` 로 메시지를 조립한다. 원칙적으로 여기서 나는 예외는 삼키지
            않는다 — `len(addresses) > limit` 이면 `AppException(HUB_NODE_LIMIT_EXCEEDED)`,
            잘못된 `now` 면 `ValueError` 다. `after_commit=True` 이고 그 예외가 정확히
@@ -187,9 +201,7 @@ class HubWhitelistService:
         """
         members = self.node_repository.list_member_macs(hub.id)
         addresses = self.addresses_of(members)
-        raw_report, _observed_at = self.hub_repository.get_whitelist_report(hub_id=hub.id)
-        report = HubWhitelistReport.from_raw(raw_report)
-        limit = self.limit_for(report)
+        limit = self.limit_of(hub.id)
         try:
             message = self.build_publish(addresses, limit=limit, now=now)
         except AppException as exc:
