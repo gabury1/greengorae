@@ -24,6 +24,7 @@ HUB_ID = uuid4()
 FOREIGN_HUB_ID = uuid4()
 NODE_ID = uuid4()
 FOREIGN_NODE_ID = uuid4()
+UNASSIGNED_NODE_ID = uuid4()
 _NOW = datetime(2026, 7, 6, tzinfo=timezone.utc)
 
 
@@ -90,6 +91,8 @@ class FakeNodeRepo:
             return _node(NODE_ID, HUB_ID)
         if node_id == FOREIGN_NODE_ID:
             return _node(FOREIGN_NODE_ID, FOREIGN_HUB_ID)
+        if node_id == UNASSIGNED_NODE_ID:
+            return _node(UNASSIGNED_NODE_ID, None)
         return None
 
 
@@ -235,6 +238,17 @@ def test_create_work_order_foreign_node_raises_node_not_found():
     """
     with pytest.raises(AppException) as exc:
         _create(hub_ids=[], node_ids=[FOREIGN_NODE_ID])
+    assert exc.value.error_code.name == "NODE_NOT_FOUND"
+
+
+def test_create_work_order_unassigned_node_raises_node_not_found():
+    """무소속 노드(hub_id IS NULL)도 NODE_NOT_FOUND — 되물을 허브가 없다.
+
+    `hub_repository.find(hub_id=None)` 이 우연히 0행을 돌려주는 것에 기대지 않고
+    유즈케이스가 조회 전에 미리 거른다는 것을 잰다.
+    """
+    with pytest.raises(AppException) as exc:
+        _create(hub_ids=[], node_ids=[UNASSIGNED_NODE_ID])
     assert exc.value.error_code.name == "NODE_NOT_FOUND"
 
 

@@ -95,6 +95,11 @@ class CreateWorkOrderUsecase:
             node = self.node_repository.find(node_id)
             if node is None:
                 raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
+            # 무소속 노드(hub_id IS NULL, 관리자가 뗀 노드)는 되물을 허브 자체가
+            # 없다 — `find(hub_id=None)` 이 우연히 0행을 돌려주는 것에 기대지 않고
+            # 여기서 미리 거절한다.
+            if node.hub_id is None:
+                raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
             # 노드는 store_id 가 없어 소속 허브를 술어로 되물어 역추적한다.
             # 못 찾는 것이 곧 거절이고, 답은 허브 쪽과 같은 404 다 — 아래 §접힘 참조.
             if self.hub_repository.find(store_id=store_id, hub_id=node.hub_id) is None:

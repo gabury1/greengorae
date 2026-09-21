@@ -47,10 +47,13 @@ class NodeService:
         # 경계는 바로 아래에서 친다: 찾은 aircon.store_id 로 hub 를 다시 조회한다.
         aircon = self.aircon_repository.find(store_id=ANY_STORE, aircon_id=aircon_id)
         # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
-        # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
+        # 노드가 무소속(hub_id IS NULL, 관리자가 뗀 노드)이면 조회 없이 바로 None 이다 —
+        # `find(hub_id=None)` 은 "id = NULL" 술어가 항상 거짓이라 우연히도 None 을
+        # 돌려주지만, 그 우연에 기대지 않고 여기서 미리 거른다. 결과는 같다: 아래
+        # `check_placement` 가 NODE_NOT_IN_STORE 로 거절한다.
         hub = (
             self.hub_repository.find(store_id=aircon.store_id, hub_id=node.hub_id)
-            if aircon is not None
+            if aircon is not None and node.hub_id is not None
             else None
         )
         self.pairing_service.check_placement(node, aircon, hub, aircon_id)
