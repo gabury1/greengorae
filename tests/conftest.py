@@ -64,9 +64,12 @@ class FakeDeviceRepository(AirconRepository):
         self.nodes: dict[UUID, Node] = {}
         self.aircons: dict[UUID, Aircon] = {}
         self._hub_mac_index: dict[str, UUID] = {}
-        # 아래 셋은 허브 화이트리스트(1단계) 대역 전용 — 실 어댑터는 devices/`sensor_readings`/
-        # `device_commands` 를 조인해서 얻는 사실을, 이 fake 는 그 테이블들을 안 쥐고 있어
-        # 손으로 표시하는 집합·딕셔너리로 대신한다(다음 판에서 실 SQL 로 교체된다).
+        # 아래 셋은 허브 화이트리스트 대역 전용 — 실 어댑터(`PostgresNodeRepository`·
+        # `PostgresHubRepository`, 2단계 D1/D2 로 이미 구현됨)는 devices/`sensor_readings`/
+        # `device_commands`/`work_order_devices` 를 조인해서 얻는 사실을, 이 fake 는 그
+        # 테이블들을 안 쥐고 있어 손으로 표시하는 집합·딕셔너리로 영구히 대신한다 — fake 는
+        # "다음 판에 실 SQL 로 바뀌는 임시물"이 아니라, 단위 테스트가 실 DB 없이 도는 한
+        # 계속 남는 대역이다.
         self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
         self.reported_node_ids: set[UUID] = set()  # 이 노드가 리딩/명령/작업서 이력을 남겼다
         self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}

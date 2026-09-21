@@ -96,9 +96,13 @@ class HubWhitelistService:
         """계산한 목록이 허브가 마지막으로 적용했다고 보고한 것과 맞아떨어지는가.
 
         둘 다 참이어야 한다 — **주소가 같다** (`report.applied_addresses == addresses`) 그리고
-        **phase 가 `applied_saved`** 다. phase 가 다르면(`rejected`·`busy_commands`·
-        `recovery_required`·아직 처리 전 등) 주소가 우연히 같아 보여도 허브가 그 상태를
-        "적용 완료"로 확정하지 않은 것이므로 맞아떨어진다고 말하지 않는다.
+        **phase 가 `applied_saved`** 다. phase 가 다르면(`rejected`·`failed`·
+        `recovery_required`·아직 처리 전인 `unconfigured`·`restored`·`received`·`accepted`
+        등, 계약의 phase 8종 중 `applied_saved` 를 뺀 나머지) 주소가 우연히 같아 보여도
+        허브가 그 상태를 "적용 완료"로 확정하지 않은 것이므로 맞아떨어진다고 말하지 않는다.
+        NOTE 최종 검수 정정 — `busy_commands` 는 `phase` 값이 아니라 `error_stage` 값이다
+        (mqtt-transport.md §Whitelist configuration status). 이전 버전 docstring 이 이
+        둘을 섞어 phase 예시에 넣었었다.
 
         보고 자체가 없으면(허브가 한 번도 알려오지 않음) 무조건 `False` 다 — "아직 모른다"를
         "맞다"로 접으면 실제로는 안 맞는 허브가 화면에서 맞는 것처럼 보인다.

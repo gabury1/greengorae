@@ -62,9 +62,12 @@ class CommandPublisher(ABC):
 
 # runtime_checkable: `CommandPublisher` 는 명령 발행이라는 기존 계약이고, 화이트리스트
 # 발행은 **다른 창구**다(허브 화이트리스트 설계 §6) — 기존 ABC 에 추상 메서드를 더하면
-# 그 ABC 를 이미 구현한 자리(실제 MQTT 어댑터) 전부가 즉시 미구현으로 깨진다. 새 계약을
-# 별도 Protocol 로 열어, 실제 발행자(MQTT 어댑터)가 **구조적으로**(상속 없이) 두 계약을
-# 동시에 만족하게 한다 — 그 만족은 다음 판(영속·발행 어댑터 슬라이스)에서 실제로 채운다.
+# 그 ABC 를 이미 구현한 자리(실제 MQTT 어댑터) 전부가 즉시 미구현으로 깨진다. 그래서
+# 새 계약을 별도 Protocol 로 열었다. 실제 발행자 `MqttPublisher`
+# (`adapters/outbound/messaging/mqtt_publisher.py`)는 **명시 상속**으로 두 계약
+# (`CommandPublisher`·`HubWhitelistPublisher`)을 동시에 만족한다 — `Protocol` 이 구조적
+# 타이핑을 지원해도, 실제로 두 Protocol 을 한 클래스 선언에 나란히 상속해 "이 클래스가
+# 이 계약들을 만족하려고 한다"는 의도를 명시적으로 남기는 쪽을 이 레포는 선호한다.
 @runtime_checkable
 class HubWhitelistPublisher(Protocol):
     async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:

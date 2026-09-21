@@ -587,7 +587,7 @@ Response:
     "node": {
       "id": "uuid",
       "hub_id": "uuid",
-      "mac_address": "e8:3d:c1:95:58:86",
+      "mac_address": "E8:3D:C1:95:58:86",
       "node_type": "SENSOR_NODE",
       "status": "PROVISIONING",
       "last_seen_at": null,
@@ -640,8 +640,10 @@ Response:
 | 409 | `NODE_ALREADY_REPORTED` | 한 번이라도 보고했거나 이력이 있음 |
 
 #### POST /dashboard/stores/{store_id}/hubs/{hub_id}/whitelist/sync
-지금 계산한 목록을 무조건 다시 발행한다. 목록이 이전과 같아도 발행한다 — 하트비트 유실이
-의심될 때 관리자가 누르는 수동 재전송 손잡이다.
+지금 계산한 목록을 무조건 다시 발행한다. 목록이 이전과 같아도 발행한다 — 화이트리스트
+`whitelist` 객체는 정기 하트비트에는 안 실리고 설정 응답·관측이 바뀔 때만 붙으므로(예:
+허브가 오래 그 상태를 보고하지 않거나, `GET .../whitelist` 로 봤을 때 `desired` 와
+`reported` 가 안 맞을 때), 관리자가 강제로 다시 보내려는 수동 재전송 손잡이다.
 
 Response:
 ```json
@@ -687,9 +689,10 @@ Response:
 ```
 허브가 한 번도 보고하지 않았으면 `reported`가 `null`이고 `in_sync`는 `false`다.
 `reported`는 `hubs.whitelist_report` 원문에 `observed_at`(← `whitelist_reported_at`)을
-얹어 그대로 옮긴 것이다 — 계약에 없는 phase(`rejected`·`busy_commands`·
-`recovery_required` 등)가 와도 강한 스키마로 재포장하지 않고 그대로 보인다. 이 창구는
-**발행하지 않는다**(조회 전용).
+얹어 그대로 옮긴 것이다 — 계약에 있는 phase(`rejected`·`recovery_required` 등, `phase` 8종
+중 `applied_saved` 가 아닌 값)나 error_stage(`busy_commands` 등 — `busy_commands` 는
+`phase` 가 아니라 `error_stage` 값이다)가 와도 서버는 반응하지 않고 강한 스키마로
+재포장하지도 않은 채 그대로 보인다. 이 창구는 **발행하지 않는다**(조회 전용).
 
 에러:
 | status | 코드 | 조건 |

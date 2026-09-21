@@ -365,7 +365,7 @@ class PostgresHubRepository(HubRepository):
         **그렇다고 raw `text()` 는 안 쓴다** — `test_orm_conventions.py::
         test_no_raw_text_calls_in_persistence_repositories` 가 `persistence/` 저장소의
         `text()` 호출을 0으로 잠가 뒀다(C-1e 래칫). 대신 `sqlalchemy.table()`/`column()` 로
-        **이 메서드 전용의 가벼운 Core 표현**(`_hubs_whitelist_columns`, 모듈 하단)을 만들어
+        **이 메서드 전용의 가벼운 Core 표현**(`_hubs_whitelist_columns`, 모듈 상단)을 만들어
         쓴다 — `HubRow.__table__` 과는 별개 객체라 위 1:1 래칫의 대상도 아니고, `text()` 도
         아니라 저 래칫도 안 건드린다.
 

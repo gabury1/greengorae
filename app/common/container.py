@@ -487,7 +487,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # `RegistryGate`(대장 게이트)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기
     # 전에 "대장에 있는 물건인가"를 묻는다. `device_repo` 는 읽기 전용이다(게이트의 R
     # 슬롯 하나만 쓴다). 이 인스턴스는 사람이 노드를 허브에 배치하는 창구
-    # (`NodePlacementService`, 다음 슬라이스)와 공유한다 — 판정이 창구마다 갈리는 것을
+    # (`NodePlacementService`, 아래에서 조립)와 공유한다 — 판정이 창구마다 갈리는 것을
     # 막으려는 게이트 자체의 존재 이유다.
     registry_gate = RegistryGate(device_repo)
     device_assignment = DeviceAssignmentService(hub_repo, node_repo, registry_gate)
