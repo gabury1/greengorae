@@ -40,7 +40,6 @@ class PostgresNodeRepository(NodeRepository):
     `claim_slot`(원자). 둘 다 대상 행을 먼저 잠근 뒤 후속 문장을 낸다. `unpair_all` 은
     그쪽이 아니다: 잠그지 않는 UPDATE 한 문장이고, 그래도 되는 근거는 그 슬롯
     docstring 에 있다(`Node.unpair` 에 판정이 없다 · 부르는 쪽이 허브 행을 이미 잠갔다).
-
     """
 
     def __init__(
@@ -214,11 +213,25 @@ class PostgresNodeRepository(NodeRepository):
         **락 순서 — 두 허브를 id 오름차순으로.** 대상 MAC 이 이미 다른 허브에 있을
         수 있어 이 원자는 허브를 한 개 또는 두 개 잠글 수 있다(target, 그리고 있다면
         기존 소유 허브). 두 개일 때 `id` 오름차순 한 문장(`WHERE id IN (...) ORDER BY
-        id FOR UPDATE`)에 실어 잠근다 — 서로 반대 방향으로 두 허브를 오가는 동시
-        이동이 있어도 같은 순서로 잠가 교착이 안 생긴다. **"엿본" 값이 낡았을 수
+        id FOR NO KEY UPDATE`)에 실어 잠근다 — 서로 반대 방향으로 두 허브를 오가는
+        동시 이동이 있어도 같은 순서로 잠가 교착이 안 생긴다. **"엿본" 값이 낡았을 수
         있다** — 그 사이 다른 트랜잭션이 같은 MAC 을 옮겼다면 실제 `hub_id` 가 엿본
         값과 달라질 수 있다. 그 실제 값이 우리가 잠근 허브 집합 밖이면
         `NODE_PLACEMENT_CONFLICT` 로 물러난다(재시도 가능).
+
+        NOTE **허브 락은 `FOR UPDATE` 가 아니라 `FOR NO KEY UPDATE` 다.** 이 원자는
+        허브 행을 안 바꾼다(읽기 경계일 뿐이다) — `FOR UPDATE`가 주는 배타성 중 "키
+        컬럼도 못 바뀐다"는 보장까지는 필요 없다. `FOR KEY SHARE`(`announce` 가 FK
+        `nodes.hub_id → hubs.id` 때문에 같은 허브 행에 거는 락)와 `FOR NO KEY UPDATE`
+        는 서로 충돌하지 않는다(Postgres 락 호환표) — 이 락을 `FOR UPDATE` 로 두면
+        같은 새 MAC 을 두고 이 원자와 `announce` 가 겹칠 때 AB-BA 교착이 난다: `announce`
+        의 INSERT 는 이 허브 락을 기다리며 멈추기 직전에 이미 `mac_address` 유니크
+        인덱스에 커밋 전 항목을 심어 두고, 그 상태에서 이 원자가 같은 MAC 으로 자기
+        몫 INSERT 를 시도하면 그 항목 때문에 `announce` 의 트랜잭션 종료를 기다리게
+        된다 — 서로가 서로를 기다리는 순환이다. 재현·회귀 방지는
+        `TestAttachHubLockDoesNotDeadlockWithAnnounce` 가 결정적으로 잰다. `HubService.
+        assign`/`unassign` 의 `FOR UPDATE` 와는 여전히 충돌하므로(`NO KEY UPDATE` ×
+        `UPDATE` 는 충돌한다) 매장 이전과의 직렬화는 그대로다.
 
         **`devices` 행을 `FOR SHARE` 로 재잠근다.** `RegistryGateService.require_in_registry`
         가 이 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 `retired_at` 을 읽는다 — 그
@@ -245,6 +258,10 @@ class PostgresNodeRepository(NodeRepository):
             # 호출부(usecase)가 이미 확인했어도, 그 확인과 이 락 사이에 허브가 다른
             # 매장으로 옮겨지는 경합을 이 재확인만 잡는다(`HubService.assign`/
             # `unassign` 도 같은 hubs 행을 FOR UPDATE 로 잠그므로 두 경로가 직렬화된다).
+            # `key_share=True` → `FOR NO KEY UPDATE` — 이 원자는 허브 행을 안 바꾸므로
+            # `FOR UPDATE` 의 "키도 못 바뀐다" 세기까지는 필요 없다. 그 세기였을 때는
+            # 같은 새 MAC 의 `announce`(FK 때문에 `FOR KEY SHARE`)와 AB-BA 교착이
+            # 났다 — 근거는 아래 락 순서 문단의 NOTE.
             lock_ids = sorted({hub_id} | ({peeked_hub_id} if peeked_hub_id is not None else set()))
             # `name` 도 같은 문장으로 함께 읽는다 — 잠그는 문장을 늘리지 않으려는
             # 것이다. 이 이름은 아래에서 다른 허브 충돌(409) detail 에만 쓰인다.
@@ -254,7 +271,7 @@ class PostgresNodeRepository(NodeRepository):
                     select(hubs.c.id, hubs.c.store_id, hubs.c.name)
                     .where(hubs.c.id.in_(lock_ids))
                     .order_by(hubs.c.id)
-                    .with_for_update()
+                    .with_for_update(key_share=True)
                 )
                 .mappings()
                 .all()

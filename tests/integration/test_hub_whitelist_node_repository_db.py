@@ -705,6 +705,117 @@ class TestAttachConcurrency:
         assert row.hub_id == HUB_D_ID, "물러난 attach 가 실제 소속을 흔들면 안 된다"
 
 
+class TestAttachHubLockDoesNotDeadlockWithAnnounce:
+    """`attach` 가 실제로 쥐는 허브 락이 `announce` 의 FK 락과 AB-BA 로 안 물리는가.
+
+    조사 배경 — `attach` 가 대상 허브를 `FOR UPDATE` 로 걸던 옛 코드에서는, 같은 새
+    MAC 으로 `announce` 의 INSERT 가 동시에 오면 실제로 결정적 AB-BA 교착이 났다:
+    `announce` 의 INSERT 는 FK(`nodes.hub_id → hubs.id`) 때문에 그 허브 행을
+    `FOR KEY SHARE` 로 걸려다 `attach` 의 `FOR UPDATE` 에 막혔고(①), 그 INSERT 는
+    막히기 전에 이미 `mac_address` 유니크 인덱스에 커밋 전 항목을 심어 둔 채였다 —
+    인덱스 삽입은 힙 삽입 직후에 일어나고 FK 검사(AFTER ROW 트리거)는 그보다 뒤에 도는
+    같은 문장 내부 단계라서다. 그 상태에서 `attach` 가 같은 MAC 으로 자기 몫 INSERT 를
+    시도하면 그 커밋 전 항목 때문에 `announce` 의 트랜잭션 종료를 기다리게 됐다(②).
+    ①과 ②가 서로를 기다리는 순환이라 Postgres 의 교착 탐지기가 한쪽을 죽였다.
+
+    지금은 `attach` 가 허브를 `FOR NO KEY UPDATE` 로 건다(포트 어댑터의 해당 NOTE 참조) —
+    `FOR KEY SHARE` 와 충돌하지 않으므로 ①이 아예 안 생긴다.
+
+    **`attach()` 자신의 코드로 잰다.** `decide` 콜백은 저장소가 허브 락을 포함한 모든
+    락을 잡은 **뒤**에만 불린다(포트 docstring) — 그래서 콜백 안에서 신호를 보내고
+    풀어줄 때까지 기다리면, 타이밍에 기대지 않고도 "지금 attach 의 트랜잭션이 실제
+    코드가 건 허브 락을 쥐고 있다"는 사실을 확정할 수 있다. 그 창 안에서 `announce`
+    를 (다른 새 MAC 으로) 실행해, 허브 락이 그것을 막는지를 잰다 — 막히면 그 시간
+    안에 못 끝나 단언이 빨개진다. 허브 락은 `finally` 로 반드시 풀어, 단언이 실패해도
+    다음 테스트의 픽스처 정리가 안 걸리게 한다.
+    """
+
+    def test_announce_completes_while_attach_still_holds_the_hub_lock(self, engine):
+        mac_for_attach = _node_mac(90)
+        mac_for_announce = _node_mac(91)
+        _register_node_device(engine, mac_for_attach)
+        _register_node_device(engine, mac_for_announce)
+
+        attach_holds_the_lock = threading.Event()
+        release_attach = threading.Event()
+        attach_result: dict[str, object] = {}
+
+        def _decide_and_hold(facts: NodeAttachFacts) -> Node:
+            # 이 콜백이 불렸다는 것 자체가 `attach()` 의 실제 코드가 허브 락을 이미
+            # 잡았다는 증거다 — 그 순간을 신호로 announce 를 시작시킨다.
+            attach_holds_the_lock.set()
+            release_attach.wait(timeout=15)
+            return Node.place(
+                hub_id=HUB_A_ID,
+                mac_address=mac_for_attach,
+                node_type="SENSOR_NODE",
+                now=datetime.now(timezone.utc),
+            )
+
+        def _attach():
+            try:
+                repo = _repo(engine)
+                node = repo.attach(
+                    store_id=STORE_ID,
+                    hub_id=HUB_A_ID,
+                    mac_address=mac_for_attach,
+                    decide=_decide_and_hold,
+                )
+                attach_result["node"] = node
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                attach_result["error"] = exc
+            finally:
+                # decide 진입 전에 죽었어도 대기 쪽이 안 걸리게 신호는 반드시 켠다.
+                attach_holds_the_lock.set()
+
+        attacher = threading.Thread(target=_attach)
+        attacher.start()
+        try:
+            assert attach_holds_the_lock.wait(timeout=10), "attach 가 허브 락을 못 잡았다"
+
+            announce_done = threading.Event()
+            announce_result: dict[str, object] = {}
+
+            def _announce():
+                try:
+                    repo = _repo(engine)
+                    now = datetime.now(timezone.utc)
+                    result = repo.announce(
+                        Node.provision(
+                            hub_id=HUB_A_ID, mac_address=mac_for_announce, node_type="SENSOR_NODE", now=now
+                        )
+                    )
+                    announce_result["node"] = result
+                except BaseException as exc:  # noqa: BLE001
+                    announce_result["error"] = exc
+                finally:
+                    announce_done.set()
+
+            announcer = threading.Thread(target=_announce)
+            announcer.start()
+            announcer.join(timeout=5)
+
+            assert announce_done.is_set(), (
+                "announce 가 attach 의 허브 락이 풀리기 전에 안 끝났다 — attach 의 허브 락이 "
+                "FOR UPDATE 로 되돌아가 FOR KEY SHARE(FK)와 충돌하고 있다는 뜻이다"
+                "(옛 AB-BA 교착 조건)"
+            )
+            assert "error" not in announce_result, f"announce 가 실패했다: {announce_result['error']!r}"
+        finally:
+            release_attach.set()
+            attacher.join(timeout=15)
+
+        assert "error" not in attach_result, f"attach 가 실패했다: {attach_result['error']!r}"
+        assert attach_result["node"].hub_id == HUB_A_ID
+
+        with engine.connect() as conn:
+            count = conn.execute(
+                text("select count(*) from nodes where mac_address in (:m1, :m2)"),
+                {"m1": mac_for_attach, "m2": mac_for_announce},
+            ).scalar_one()
+        assert count == 2
+
+
 class TestDetach:
     def test_a_never_reported_node_is_detached_not_deleted(self, engine):
         mac = _node_mac(30)
