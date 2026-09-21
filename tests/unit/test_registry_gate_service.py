@@ -1,4 +1,4 @@
-"""`RegistryGate.require_in_registry` 단위 테스트 — 허브·노드 두 창구가 같은 인스턴스를 탄다.
+"""`RegistryGateService.require_in_registry` 단위 테스트 — 허브·노드 두 창구가 같은 인스턴스를 탄다.
 
 이 게이트는 `DeviceAssignmentService`(기기가 스스로 보고할 때)와 `NodePlacementService`
 (사람이 노드를 허브에 배치할 때)가 공유한다. 여기서 재는
@@ -13,7 +13,7 @@ import pytest
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_type import DeviceType
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from tests.conftest import FakeDeviceLedgerRepository, make_device
 
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -28,8 +28,8 @@ def ledger() -> FakeDeviceLedgerRepository:
 
 
 @pytest.fixture()
-def gate(ledger) -> RegistryGate:
-    return RegistryGate(ledger)
+def gate(ledger) -> RegistryGateService:
+    return RegistryGateService(ledger)
 
 
 class TestSharedGateAcceptsTheRightKind:

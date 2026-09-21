@@ -170,7 +170,7 @@ def _validate_mac(v: Any) -> Any:
 class PlaceNodeOnHubRequest(BaseModel):
     """허브 화이트리스트 배치 요청 — `POST /stores/{store_id}/hubs/{hub_id}/nodes`.
 
-    게이트(`RegistryGate.require_in_registry`)는 대장 조회에만 `MacAddress` 로 정규화한
+    게이트(`RegistryGateService.require_in_registry`)는 대장 조회에만 `MacAddress` 로 정규화한
     값을 쓰고, 그 정규화된 값을 돌려주지 않으면 원자(`NodeRepository.attach`)에는
     **입력 문자열이 그대로** 내려간다. 소문자를 넣으면 devices·nodes 조회가 빈손이 되고
     `Node.place(mac_address=소문자)` 의 INSERT 가 `fk_nodes_mac_address_devices`(대장은

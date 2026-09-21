@@ -34,7 +34,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_node_repositor
 )
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 
 from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
 
@@ -97,7 +97,9 @@ def _service(engine) -> NodePlacementService:
     session_factory = sessionmaker(engine)
     node_repo = PostgresNodeRepository(session_factory)
     device_repo = PostgresDeviceRepository(session_factory)
-    return NodePlacementService(node_repo, RegistryGate(device_repo), HubWhitelistService(None, None, None))
+    return NodePlacementService(
+        node_repo, RegistryGateService(device_repo), HubWhitelistService(None, None, None)
+    )
 
 
 def _register_node_device(engine, mac: str) -> None:

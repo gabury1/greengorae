@@ -36,7 +36,7 @@ from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +293,7 @@ class FakeNodeRepository(NodeRepository):
         허브가 없거나 그 매장 것이 아니면 `HUB_NOT_FOUND` 다 — 실 DB 는 `hubs FOR
         UPDATE` 가(`id`·`store_id` 둘 다 술어라) 0행이라 여기서도 같은 실패 형태를 낸다.
 
-        `device_retired` 는 원자가 대장 행을 **다시** 잠그고 읽은 값이다. `RegistryGate`
+        `device_retired` 는 원자가 대장 행을 **다시** 잠그고 읽은 값이다. `RegistryGateService`
         가 이 원자보다 먼저 잠금 없이 읽은 값과 달리, 여기 값은 지금 이 순간의 것이라
         게이트 통과 이후의 동시 폐기를 잡는다 — 대역은 경합이 없으니 `retired_node_macs`
         를 그 자리에서 다시 읽는 것으로 "재잠금·재확인"을 흉내낸다.
@@ -1106,8 +1106,8 @@ def fake_device_ledger() -> FakeDeviceLedgerRepository:
 
 
 @pytest.fixture
-def registry_gate(fake_device_ledger) -> RegistryGate:
-    return RegistryGate(fake_device_ledger)
+def registry_gate(fake_device_ledger) -> RegistryGateService:
+    return RegistryGateService(fake_device_ledger)
 
 
 @pytest.fixture

@@ -88,7 +88,7 @@ class NodeAttachFacts(BaseModel):
     이 타입이 안 센다 — `HubWhitelistService.addresses_of(members)` 의 길이가 유일한
     셈법이고, `NodePlacementService.attach` 가 그 자리에서 그 함수를 부른다.
 
-    `device_retired` 는 `RegistryGate` 의 폐기 판정이 이 원자보다 **먼저**, 별도
+    `device_retired` 는 `RegistryGateService` 의 폐기 판정이 이 원자보다 **먼저**, 별도
     트랜잭션에서(잠금 없이) 읽는 데서 온다 — 그 판정과 이 원자의 락 사이에 다른
     트랜잭션이 그 물건을 폐기하면 이미 폐기된 물건이 배치될 수 있다. 이 원자가
     대장(`devices`) 행을 **다시** 잠그고 읽은 값을 여기 실어, 그 창을 락으로 닫는다

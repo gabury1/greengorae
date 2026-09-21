@@ -11,7 +11,7 @@ from app.core.ports.repositories.device_repository import DeviceRepository
 logger = logging.getLogger(__name__)
 
 
-class RegistryGate:
+class RegistryGateService:
     """대장 게이트 — 미등록·폐기·종류불일치를 한 판정으로 묶는다.
 
     `DeviceAssignmentService`(기기가 스스로 보고할 때)와 `NodePlacementService`(사람이

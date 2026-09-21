@@ -214,7 +214,7 @@ from app.core.application.device import (
     SetProtocolUsecase,
 )
 from app.core.domain.services.device.pairing_service import PairingService
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
 from app.core.domain.services.auth.session_gate_service import SessionGateService
@@ -463,12 +463,12 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 올리면 컨테이너 밖에 소비자가 있는 것처럼 읽힌다.
     savings_estimate_service = SavingsEstimateService()
     feedback_repository = PostgresFeedbackRepository(session_factory)
-    # `RegistryGate`(대장 게이트)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기
+    # `RegistryGateService`(대장 게이트)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기
     # 전에 "대장에 있는 물건인가"를 묻는다. `device_repo` 는 읽기 전용이다(게이트의 R
     # 슬롯 하나만 쓴다). 이 인스턴스는 사람이 노드를 허브에 배치하는 창구
     # (`NodePlacementService`, 아래에서 조립)와 공유한다 — 판정이 창구마다 갈리는 것을
     # 막으려는 게이트 자체의 존재 이유다.
-    registry_gate = RegistryGate(device_repo)
+    registry_gate = RegistryGateService(device_repo)
     device_assignment = DeviceAssignmentService(hub_repo, node_repo, registry_gate)
     # 허브 화이트리스트(사람이 노드를 허브에 배치하는 창구). 위 `registry_gate` 를
     # `device_assignment`(기기가 스스로 보고할 때)와 함께 나눠 쓴다 — 대장 판정이

@@ -216,7 +216,7 @@ class PostgresNodeRepository(NodeRepository):
         값과 달라질 수 있다. 그 실제 값이 우리가 잠근 허브 집합 밖이면
         `NODE_PLACEMENT_CONFLICT` 로 물러난다(재시도 가능).
 
-        **`devices` 행을 `FOR SHARE` 로 재잠근다.** `RegistryGate.require_in_registry`
+        **`devices` 행을 `FOR SHARE` 로 재잠근다.** `RegistryGateService.require_in_registry`
         가 이 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 `retired_at` 을 읽는다 — 그
         판정과 이 원자의 락 획득 사이에 다른 트랜잭션이 같은 물건을 폐기하면
         (`RetireDeviceUsecase` 가 `devices` 행을 `FOR UPDATE` 로 잠근다) 이미 폐기된
@@ -260,7 +260,7 @@ class PostgresNodeRepository(NodeRepository):
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
             # 게이트 통과 이후의 동시 폐기를 잡기 위한 재잠금·재판정. 대장에 아예
-            # 없는 MAC(창고 밖)은 여기 안 걸린다 — 그 경우는 이미 `RegistryGate` 가
+            # 없는 MAC(창고 밖)은 여기 안 걸린다 — 그 경우는 이미 `RegistryGateService` 가
             # DEVICE_NOT_REGISTERED 로 막았어야 하고, 그렇더라도 `retired_device_row
             # is None` 이면 대장 미등록으로 취급해 `device_retired=False` 를 넘긴다 —
             # 폐기 여부를 묻는 자리지 존재 여부를 다시 묻는 자리가 아니다.

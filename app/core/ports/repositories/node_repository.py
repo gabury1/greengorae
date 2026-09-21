@@ -116,7 +116,7 @@ class NodeRepository(Protocol):
         유일한 셈법이고, 그 계산은 `decide` 콜백 쪽(도메인)에 산다(포트 `NodeAttachFacts`
         docstring).
 
-        **`devices` 행 재잠금.** 배치 앞단의 `RegistryGate`
+        **`devices` 행 재잠금.** 배치 앞단의 `RegistryGateService`
         가 이 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기 여부를 읽는다 — 그 판정과
         이 원자의 락 획득 사이에 다른 트랜잭션이 같은 물건을 폐기하면 이미 폐기된 물건이
         배치될 수 있는 창이 있었다. 이 슬롯은 대장 행을 `FOR SHARE` 로 **다시** 잠그고

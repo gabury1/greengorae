@@ -19,7 +19,7 @@ from app.core.application.device.node.unplace_node_from_hub_usecase import Unpla
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
 from tests.conftest import (
     FakeDeviceLedgerRepository,
@@ -81,7 +81,7 @@ def hub_whitelist_service(node_repository, hub_repository, publisher) -> HubWhit
 
 @pytest.fixture()
 def node_placement_service(node_repository, ledger, hub_whitelist_service) -> NodePlacementService:
-    return NodePlacementService(node_repository, RegistryGate(ledger), hub_whitelist_service)
+    return NodePlacementService(node_repository, RegistryGateService(ledger), hub_whitelist_service)
 
 
 @pytest.fixture()

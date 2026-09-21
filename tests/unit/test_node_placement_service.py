@@ -13,7 +13,7 @@ from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from tests.conftest import (
     FakeDeviceLedgerRepository,
     FakeDeviceRepository,
@@ -46,7 +46,9 @@ def ledger() -> FakeDeviceLedgerRepository:
 
 @pytest.fixture()
 def service(node_repository, ledger) -> NodePlacementService:
-    return NodePlacementService(node_repository, RegistryGate(ledger), HubWhitelistService(None, None, None))
+    return NodePlacementService(
+        node_repository, RegistryGateService(ledger), HubWhitelistService(None, None, None)
+    )
 
 
 def _register_node(ledger, mac: str = NODE_MAC, device_type: str = "SENSOR_NODE", **overrides):
@@ -89,7 +91,7 @@ class TestAttachRejectsThroughTheSharedGate:
 class TestAttachRecheckRejectsARaceRetirement:
     """게이트 통과 **뒤** 원자 락 안에서 폐기가 다시 잡힌다.
 
-    게이트(`RegistryGate`)는 대장을 잠금 없이 별도 트랜잭션에서 읽는다 — 그 판정과
+    게이트(`RegistryGateService`)는 대장을 잠금 없이 별도 트랜잭션에서 읽는다 — 그 판정과
     저장소 원자의 락 사이에 다른 트랜잭션이 그 물건을 폐기하면, 게이트만으로는 이미
     폐기된 물건이 배치되는 창이 있었다. 여기서는 그 창을 시뮬레이션한다 — 대장(원장)에는
     아직 "폐기 안 됨"으로 등록해 두어 게이트를 통과시키고, 저장소 원자가 락 안에서 다시

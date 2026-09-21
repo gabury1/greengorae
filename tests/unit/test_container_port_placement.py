@@ -171,7 +171,7 @@ def test_device_assignment_service_receives_the_right_ports(container):
     # 포트 셋)이고, 대장 포트는 그 축의 원소가 아니다 — 넣으면 세 배치 포트의 등식 판정이
     # 함께 흔들린다. 여기서 실제로 막아야 하는 혼동(허브·노드 저장소를 이 자리에 꽂기)은
     # 슬롯 집합이 갈려 있어(`create`·`delete` 유무) `isinstance` 만으로 걸린다.
-    # 대장 포트는 `DeviceAssignmentService` 가 직접 안 쥐고 `RegistryGate` 인스턴스에
+    # 대장 포트는 `DeviceAssignmentService` 가 직접 안 쥐고 `RegistryGateService` 인스턴스에
     # 산다(허브 배정·노드 배정 두 창구가 같은 게이트 인스턴스를 공유한다) — 그래서
     # 이 자리에서 재는 것도 `registry_gate.device_repository` 로 한 단계 내려간다.
     assert isinstance(registration.registry_gate.device_repository, DeviceRepository), (

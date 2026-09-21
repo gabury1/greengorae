@@ -8,7 +8,7 @@ from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 
@@ -20,7 +20,7 @@ class DeviceAssignmentService:
         self,
         hub_repository: HubRepository,
         node_repository: NodeRepository,
-        registry_gate: RegistryGate,
+        registry_gate: RegistryGateService,
     ):
         self.hub_repository = hub_repository
         self.node_repository = node_repository
@@ -35,7 +35,7 @@ class DeviceAssignmentService:
         Raises:
             AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED,
                 대장이 적은 종류가 허브가 아니면 DEVICE_TYPE_MISMATCH
-                (`RegistryGate.require_in_registry`).
+                (`RegistryGateService.require_in_registry`).
         """
         self.registry_gate.require_in_registry(mac_address, expected=DeviceType.HUB, role="hub")
         return self.hub_repository.announce(Hub.provision(mac_address=mac_address, now=now))
@@ -57,7 +57,7 @@ class DeviceAssignmentService:
 
         Raises:
             AppException: 노드 MAC 이 대장에 없거나 폐기됐거나 **대장이 적은 종류와 다르면**
-                게이트 거부(`RegistryGate.require_in_registry`). 상위 허브가 없으면
+                게이트 거부(`RegistryGateService.require_in_registry`). 상위 허브가 없으면
                 HUB_NOT_FOUND. 소속을 못 채우면(다른 허브 소유 또는 무소속) NODE_HUB_MISMATCH.
             ValueError: `node_type` 이 `NodeType` 밖의 어휘면. 게이트가 종류를 재려면 그
                 어휘를 먼저 접어야 해서 `Node.provision` 보다 앞에서 걸린다 — 던지는 예외는
@@ -90,7 +90,7 @@ class DeviceAssignmentService:
         허브에서 뗀 뒤라 무소속**(`hub_id IS NULL` — 소속은 사람의 배치로만 다시
         생긴다)이다. 현재 소속을 다시 읽어 어느 쪽인지 갈라 적는다. `log_group` 이
         `telemetry` 인 이유: 보안 위협이 아니라 배선·운영 신호다 — 거부 자체는
-        `RegistryGate` 의 `device_announce_rejected`(`log_group=security`)와 다른
+        `RegistryGateService` 의 `device_announce_rejected`(`log_group=security`)와 다른
         결이라 섞지 않는다.
         """
         current = self.node_repository.find_by(mac_address=node_mac)

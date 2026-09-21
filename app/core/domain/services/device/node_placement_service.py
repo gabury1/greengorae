@@ -10,7 +10,7 @@ from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
-from app.core.domain.services.device.registry_gate import RegistryGate
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.ports.contracts.hub_whitelist import (
     NodeAttachFacts,
     NodePlacementOutcome,
@@ -44,7 +44,7 @@ class NodePlacementService:
     def __init__(
         self,
         node_repository: NodeRepository,
-        registry_gate: RegistryGate,
+        registry_gate: RegistryGateService,
         hub_whitelist_service: HubWhitelistService,
     ):
         self.node_repository = node_repository

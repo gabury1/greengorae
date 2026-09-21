@@ -540,7 +540,7 @@ class TestAttachConcurrency:
     def test_attach_waits_for_the_devices_row_locked_by_a_concurrent_retire(self, engine):
         """`devices` 재잠금이 진짜인지 **시간**으로 잰다.
 
-        `RegistryGate` 는 `attach` 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기
+        `RegistryGateService` 는 `attach` 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기
         여부를 읽는다. 그 판정과 이 원자의 락 획득 사이에 다른 트랜잭션(폐기)이 끼면
         이미 폐기된 물건이 배치될 수 있는 창이 있었다 — 이 테스트는 `attach` 가 그
         `devices` 행을 **실제로** 재잠그는지(그래서 그 창이 닫히는지) 시간으로 증명한다.
