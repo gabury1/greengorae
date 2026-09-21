@@ -325,6 +325,29 @@ class TestAttachPlacesANewNode:
             )
         assert row["hub_id"] == HUB_A_ID
 
+    def test_the_decide_callback_gets_the_other_hubs_and_stores_names(self, engine):
+        """최종 검수 지적(중간, 3번) — 원자가 허브·매장 이름을 실 조인으로 읽어 넘긴다.
+
+        `decide` 가 이 이름으로 사람이 읽을 409 detail 을 짓는다
+        (`node_placement_service._cross_store_conflict_detail`) — 이 테스트는 그
+        재료(`NodeAttachFacts.existing_hub_name`·`existing_store_name`)가 실 DB 조인
+        결과와 맞는지만 잰다.
+        """
+        mac = _node_mac(14)
+        _register_node_device(engine, mac)
+        _insert_node(engine, hub_id=HUB_A_ID, mac=mac)
+        repo = _repo(engine)
+
+        def _capture_and_reject(facts: NodeAttachFacts) -> Node:
+            assert facts.existing_hub_name == "허브 A"
+            assert facts.existing_store_name == "화이트리스트 노드저장소 매장"
+            raise AppException(DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB)
+
+        with pytest.raises(AppException) as exc:
+            repo.attach(store_id=OTHER_STORE_ID, hub_id=HUB_C_ID, mac_address=mac, decide=_capture_and_reject)
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB
+
 
 class TestAttachConcurrency:
     """동시 배치 경합 — 실 스레드 두 개로 실제 DB 락 순서를 잰다."""

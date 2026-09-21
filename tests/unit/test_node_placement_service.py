@@ -191,10 +191,11 @@ class TestAttachToAnotherHubsNode:
 
     def test_a_node_under_a_different_store_hub_is_rejected(self, service, state, ledger):
         other_store_id = uuid4()
-        other_hub = make_hub(store_id=other_store_id, mac_address="AA:BB:CC:DD:EE:99")
+        other_hub = make_hub(store_id=other_store_id, mac_address="AA:BB:CC:DD:EE:99", name="지점 B 허브")
         target_hub = make_hub(store_id=STORE_ID, mac_address=HUB_MAC)
         state.hubs[other_hub.id] = other_hub
         state.hubs[target_hub.id] = target_hub
+        state.store_names[other_store_id] = "지점 B"
         existing = make_node(other_hub.id, mac_address=NODE_MAC)
         state.nodes[existing.id] = existing
         _register_node(ledger)
@@ -209,6 +210,10 @@ class TestAttachToAnotherHubsNode:
         # detail 에 실려야 화면이 "다른 허브에 있다"만이 아니라 "어디"까지 보여줄 수 있다.
         assert str(other_hub.id) in exc.value.detail
         assert str(existing.id) in exc.value.detail
+        # 최종 검수 지적(중간, 3번) — 사람 말로 어느 매장·허브인지, 다음 행동까지.
+        assert "지점 B" in exc.value.detail
+        assert "지점 B 허브" in exc.value.detail
+        assert "먼저 정리" in exc.value.detail
 
     def test_a_node_under_a_same_store_hub_is_moved_not_rejected(self, service, state, ledger):
         """최종 검수 결정(C) — 같은 매장의 다른 허브에 있으면 409 대신 옮긴다."""

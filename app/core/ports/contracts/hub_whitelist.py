@@ -121,6 +121,15 @@ class NodeAttachFacts(BaseModel):
     판정 콜백이 알아야 "옮긴다"와 "거부한다"를 가른다. 저장소는 그 다른 허브의 매장을
     여기 실어만 준다(판정은 여전히 도메인의 몫) — 그래서 이 원자는 대상 노드가 다른
     허브에 있을 때 그 허브도 함께 잠근다(락 순서는 두 허브 id 오름차순, 교착 방지).
+    `None` 은 "어느 매장에도 안 속함"(`hubs.store_id IS NULL`)이지 "모른다"가 아니다 —
+    그 경우도 이동 허용이다(최종 검수 지적 2번, `NodePlacementService.attach` 의 `decide`).
+
+    `existing_hub_name`·`existing_store_name` 은 최종 검수 지적(중간, 3번, 2026-09-21)으로
+    추가됐다 — **다른 매장** 충돌(409 `NODE_PLACED_ON_OTHER_HUB`)의 에러 메시지가 "어느
+    허브·어느 매장인지"를 사람 말로 대야 한다(선례 `placement_conflict._placement_detail`
+    과 같은 근거). `existing_store_name` 은 그 다른 허브가 무소속이면(`existing_hub_store_id`
+    가 `None`) 같이 `None` 이다 — 그 경우는 애초에 거부 갈래에 안 오지만(지적 2번), 방어적으로
+    없는 매장 이름을 지어내지 않는다.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -129,6 +138,8 @@ class NodeAttachFacts(BaseModel):
     members: tuple[NodeMacView, ...] = ()
     device_retired: bool = False
     existing_hub_store_id: Optional[UUID] = None
+    existing_hub_name: Optional[str] = None
+    existing_store_name: Optional[str] = None
 
 
 class NodePlacementOutcome(BaseModel):

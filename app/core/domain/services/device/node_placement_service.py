@@ -30,6 +30,17 @@
   — 그 옛 허브에도 화이트리스트를 다시 발행해야 한다는 신호이고, 그 발행은 usecase
   몫이다(옛 허브 쪽 한도 판정은 필요 없다 — 노드가 빠져 목록이 줄어들 뿐이다).
   에어컨 페어링(`aircon_id`)은 건드리지 않는다 — 같은 매장이라 그대로 유효하다.
+  NOTE **최종 검수 지적(높음, 2번, 2026-09-21) — 무소속 허브(`store_id IS NULL`)도
+  이동 허용이다.** `existing_hub_store_id is None` 은 그 허브가 매장에서 이미 떨어진
+  상태(`HubService.unassign`)라는 뜻이지 "다른 매장"이 아니다 — 어느 매장도 안
+  침범하므로 위 "같은 매장" 규칙과 같은 자리에서 이동을 허용한다. 이걸 놓치면 그
+  노드는 새 허브에 배치도(409) 되돌리기도(보고 이력이 있으면 안 됨) 안 되는 교착에
+  빠진다.
+  NOTE **최종 검수 지적(중간, 3번, 2026-09-21) — 다른 매장 충돌 메시지에 허브·매장
+  이름과 다음 행동을 싣는다.** 처음엔 hub_id·node_id 숫자만 넣었는데(검수 항목 2),
+  현장 작업자는 그것만으로 다음 행동(그 매장에서 먼저 정리)을 못 골랐다 — 선례
+  `placement_conflict._placement_detail`(기기 삭제·폐기 충돌)과 같은 근거로
+  `_cross_store_conflict_detail`(이 모듈 하단, 밖으로 안 내보낸다)을 새로 뒀다.
 - `unplace`: 그 허브 노드가 맞는지 먼저 확인하고, 저장소의 원자 `delete_if_unreported` 에
   넘긴다. **한 번이라도 보고했으면 못 뗀다**(§3 D4) — `nodes.hub_id` 를 NOT NULL 로
   유지하기로 한 이 판의 결정이 낳은 제약이다.
@@ -38,6 +49,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Optional
 from uuid import UUID
 
 from app.common.error import AppException, DeviceErrorCode
@@ -55,6 +67,32 @@ from app.core.ports.repositories.node_repository import NodeRepository
 # 배치 API 는 노드 종류를 구체적으로 지정받지 않는다 — 대장(`devices`)이 이미 아는 값을
 # 그대로 쓴다. 게이트는 "노드 종류 중 아무거나인가"만 묻는다(설계 §3 D9).
 _NODE_KINDS = frozenset({DeviceType.SENSOR_NODE, DeviceType.IR_NODE})
+
+
+def _cross_store_conflict_detail(
+    *, hub_id: UUID, node_id: UUID, hub_name: Optional[str], store_name: Optional[str]
+) -> str:
+    """409 `NODE_PLACED_ON_OTHER_HUB`(다른 매장 충돌) 한 줄 — 어디인지 · 다음 행동.
+
+    최종 검수 지적(중간, 3번, 2026-09-21). 선례는 `placement_conflict._placement_detail`
+    (기기 삭제·폐기가 배치 줄에 막힐 때)이고 같은 근거를 쓴다 — **매장이 빌 수 있다**는
+    점도 같다(그 매장에 방어적으로 대응한다: 없으면 이름을 지어내지 않고 허브만 댄다).
+    다만 그 함수를 그대로 빌려 쓰지 않는다 — 이쪽 축은 "노드-허브" 소속이라 재료
+    (`DevicePlacementView`)가 다르고, 그 함수 docstring 이 "모듈 밖으로 안 내보낸다"고
+    이미 못박았다. 이 함수도 같은 이유로 이 모듈 밖에 안 나간다 — 이 메시지의 소유자는
+    `NodePlacementService.attach` 의 `decide` 하나뿐이다.
+
+    `hub_id`·`node_id` 는 이름이 없어도(대역·구버전 데이터) 항상 실린다 — 라우터
+    테스트(`test_node_placed_on_other_hub_detail_carries_the_existing_hub_and_node`)가
+    이 두 값의 문자열 포함을 계약으로 잰다.
+    """
+    where = f"허브 '{hub_name}'" if hub_name is not None else f"허브({hub_id})"
+    if store_name is not None:
+        where = f"매장 '{store_name}' 의 {where}"
+    return (
+        f"이미 {where} 에 배치된 노드입니다(hub_id={hub_id}, node_id={node_id})"
+        " — 다른 매장에 배치된 노드입니다. 그 매장에서 먼저 정리해야 이 허브로 옮길 수 있습니다"
+    )
 
 
 class NodePlacementService:
@@ -119,9 +157,11 @@ class NodePlacementService:
                 if facts.existing_hub_store_id is not None and facts.existing_hub_store_id != store_id:
                     raise AppException(
                         DeviceErrorCode.NODE_PLACED_ON_OTHER_HUB,
-                        detail=(
-                            f"이미 다른 허브({facts.existing.hub_id})에 배치된 노드입니다"
-                            f"(node_id={facts.existing.id})"
+                        detail=_cross_store_conflict_detail(
+                            hub_id=facts.existing.hub_id,
+                            node_id=facts.existing.id,
+                            hub_name=facts.existing_hub_name,
+                            store_name=facts.existing_store_name,
                         ),
                     )
                 moved_from_hub_id = facts.existing.hub_id

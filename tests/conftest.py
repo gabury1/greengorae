@@ -73,6 +73,10 @@ class FakeDeviceRepository(AirconRepository):
         self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
         self.reported_node_ids: set[UUID] = set()  # 이 노드가 리딩/명령/작업서 이력을 남겼다
         self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}
+        # 최종 검수 지적(중간, 3번) — 409 detail 에 실을 매장 이름. 이 fake 는 `stores`
+        # 테이블 자체를 안 쥐므로, 이름이 필요한 테스트만 이 딕셔너리를 채운다(없으면
+        # `None` — 실 어댑터가 없는 매장 이름을 지어내지 않는 것과 같다).
+        self.store_names: dict[UUID, str] = {}
 
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
         hub = self.hubs.get(hub_id)
@@ -307,10 +311,17 @@ class FakeNodeRepository(NodeRepository):
         if hub is None or hub.store_id != store_id:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         existing = next((n for n in self.nodes.values() if n.mac_address == mac_address), None)
-        existing_hub_store_id = (
-            self.state.hubs[existing.hub_id].store_id
-            if existing is not None and existing.hub_id in self.state.hubs
+        existing_other_hub = (
+            self.state.hubs.get(existing.hub_id)
+            if existing is not None and existing.hub_id != hub_id
             else None
+        )
+        existing_hub_store_id = existing_other_hub.store_id if existing_other_hub is not None else None
+        # 최종 검수 지적(중간, 3번) — 409 detail 이 실을 이름 둘. 매장 이름은 이 fake 가
+        # `stores` 테이블을 안 쥐므로 `state.store_names` 에 손으로 채운 것만 있다.
+        existing_hub_name = existing_other_hub.name if existing_other_hub is not None else None
+        existing_store_name = (
+            self.state.store_names.get(existing_hub_store_id) if existing_hub_store_id is not None else None
         )
         members = self.list_member_macs(hub_id)
         device_retired = mac_address in self.state.retired_node_macs
@@ -320,6 +331,8 @@ class FakeNodeRepository(NodeRepository):
                 members=members,
                 device_retired=device_retired,
                 existing_hub_store_id=existing_hub_store_id,
+                existing_hub_name=existing_hub_name,
+                existing_store_name=existing_store_name,
             )
         )
         self.nodes[result.id] = result

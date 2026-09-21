@@ -87,10 +87,18 @@ class DeviceErrorCode(BaseErrorCode):
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")
-    # 409: 허브 화이트리스트 배치(`NodePlacementService.attach`)가 그 MAC 을 다른 허브 밑에서
-    # 찾았다. 옮기려면 먼저 그 허브에서 떼야 한다 — 한 노드가 동시에 두 허브 밑에 있을 수
-    # 없다(허브 화이트리스트 설계 §3 D4). `NODE_ALREADY_PAIRED`(에어컨 페어링)와는 축이
-    # 다르다 — 저쪽은 "노드-에어컨", 이쪽은 "노드-허브" 소속이다.
+    # 409: 허브 화이트리스트 배치(`NodePlacementService.attach`)가 그 MAC 을 **다른 매장**의
+    # 허브 밑에서 찾았다. 한 노드가 동시에 두 허브 밑에 있을 수 없다(허브 화이트리스트
+    # 설계 §3 D4). `NODE_ALREADY_PAIRED`(에어컨 페어링)와는 축이 다르다 — 저쪽은
+    # "노드-에어컨", 이쪽은 "노드-허브" 소속이다.
+    # NOTE **최종 검수 지적(중간, 3번, 2026-09-21) — 위 "옮기려면 먼저 그 허브에서
+    # 떼야 한다"는 옛 주석이었고 지금은 틀렸다.** 최종 검수 결정 C(2026-09-21)로
+    # **같은 매장**의 다른 허브에 있으면(또는 어느 매장에도 안 속했으면, 지적 2번)
+    # 이 코드 대신 배치가 노드를 그 자리에서 옮긴다 — 떼는 절차가 필요 없다. 이 코드는
+    # 이제 **다른 매장** 충돌에만 난다. 그때 사람이 할 다음 행동은 "떼기"가 아니라
+    # "그 매장에서 먼저 정리하기"다 — `AppException.detail` 이 그 안내와 허브·매장
+    # 이름을 싣는다(`node_placement_service._cross_store_conflict_detail`, 이 파일
+    # 밖으로 안 나가는 헬퍼 — 부르는 자리는 `NodePlacementService.attach` 의 `decide`).
     NODE_PLACED_ON_OTHER_HUB = (HTTPStatus.CONFLICT, "다른 허브에 이미 배치된 노드입니다")
     # 409: 허브가 보고한(또는 기본) capacity 한도를 넘겨 배치하려 했다 — 그 허브의
     # 폐기 안 된 노드 수가 이미 한도(`HubWhitelistService.limit_for`)에 닿았다

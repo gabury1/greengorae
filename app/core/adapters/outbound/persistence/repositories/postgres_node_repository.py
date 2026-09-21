@@ -52,6 +52,7 @@ from app.core.adapters.outbound.persistence.orm.device import (
     HubRow,
     NodeRow,
 )
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderDeviceRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
@@ -287,10 +288,13 @@ class PostgresNodeRepository(NodeRepository):
             # (`HubService.assign`/`unassign` 도 같은 hubs 행을 FOR UPDATE 로 잠그므로
             # 두 경로가 직렬화된다).
             lock_ids = sorted({hub_id} | ({peeked_hub_id} if peeked_hub_id is not None else set()))
-            hub_store_by_id = {
-                row["id"]: row["store_id"]
+            # 최종 검수 지적(중간, 3번) — `name` 도 같은 문장으로 함께 읽는다. 잠그는
+            # 문장을 늘리지 않는 것이 목적이다 — 이 이름은 아래에서 다른 허브 충돌
+            # (409) detail 에만 쓰인다.
+            hub_info_by_id = {
+                row["id"]: (row["store_id"], row["name"])
                 for row in session.execute(
-                    select(hubs.c.id, hubs.c.store_id)
+                    select(hubs.c.id, hubs.c.store_id, hubs.c.name)
                     .where(hubs.c.id.in_(lock_ids))
                     .order_by(hubs.c.id)
                     .with_for_update()
@@ -298,6 +302,7 @@ class PostgresNodeRepository(NodeRepository):
                 .mappings()
                 .all()
             }
+            hub_store_by_id = {hub_id_: store_id_ for hub_id_, (store_id_, _name) in hub_info_by_id.items()}
             if hub_store_by_id.get(hub_id) != store_id:
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
@@ -327,6 +332,19 @@ class PostgresNodeRepository(NodeRepository):
                 # 없다) 물러난다 — 재시도하면 이번엔 정확한 허브를 엿본다.
                 raise AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT)
             existing_hub_store_id = hub_store_by_id.get(existing.hub_id) if existing is not None else None
+            # 최종 검수 지적(중간, 3번) — 409 detail 이 실을 이름 둘(허브는 이미 잠갔으니
+            # 위 `hub_info_by_id` 에 있다, 매장은 따로 한 번 더 읽는다 — 잠글 필요가
+            # 없어서 락 문장에 안 얹었다: 이름은 판정 재료가 아니라 메시지 재료다).
+            existing_hub_name = (
+                hub_info_by_id[existing.hub_id][1]
+                if existing is not None and existing.hub_id in hub_info_by_id
+                else None
+            )
+            existing_store_name = None
+            if existing_hub_store_id is not None:
+                existing_store_name = session.execute(
+                    select(StoreRow.__table__.c.name).where(StoreRow.__table__.c.id == existing_hub_store_id)
+                ).scalar_one_or_none()
 
             member_rows = session.execute(
                 select(nodes.c.mac_address, devices.c.retired_at)
@@ -346,6 +364,8 @@ class PostgresNodeRepository(NodeRepository):
                     members=members,
                     device_retired=device_retired,
                     existing_hub_store_id=existing_hub_store_id,
+                    existing_hub_name=existing_hub_name,
+                    existing_store_name=existing_store_name,
                 )
             )
 
