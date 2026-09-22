@@ -22,10 +22,7 @@ class UnplaceNodeFromHubResult(BaseModel):
 
     node_id: UUID  # 뗀 노드.
     unpaired_aircon_id: Optional[UUID] = None  # 함께 끊긴 에어컨 페어링. 없었으면 None
-    # 되돌리기가 커밋된 뒤 트리거한 발행 접수증. `published=False` 는 두 경우 —
-    # 브로커 발행 실패, 또는 목록이 그새 한도를 넘어 커밋 뒤 처음 드러난
-    # HUB_NODE_LIMIT_EXCEEDED 를 삼킨 경우(`publish` 의 `after_commit=True` 갈래).
-    whitelist: HubWhitelistPublication
+    whitelist: HubWhitelistPublication  # published=False 는 브로커 실패 또는 커밋 뒤 한도 초과
 
 
 class UnplaceNodeFromHubUsecase:
@@ -69,25 +66,21 @@ class UnplaceNodeFromHubUsecase:
             AppException: 허브가 없거나 남의 매장 것이면 HUB_NOT_FOUND(404). 그 허브의
                 노드가 아니면 NODE_NOT_CONNECTED(404).
         """
-        # 1 매장 경계.
+        # 1 매장 경계
         hub = self.hub_repository.find(store_id=store_id, hub_id=hub_id)
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
-        # 2 원자 되돌리기 — 판정은 도메인(`NodePlacementService.unplace`)이 진다.
+        # 2 원자 되돌리기
         now = self.clock()
         unplacement = self.node_placement_service.unplace(
             store_id=store_id, hub_id=hub.id, node_id=node_id, now=now
         )
 
-        # 3 커밋 뒤 항상 발행 — 목록에서 빠진 결과를 허브에 알린다.
-        # `after_commit=True` — 되돌리기는 이미 커밋됐다(위 2번). 노드가 빠지면 목록이
-        # 줄어들 뿐이라 한도 초과가 새로 생길 일은 거의 없지만, 형제 유즈케이스(배치)와
-        # 같은 안전장치를 든다.
+        # 3 커밋 뒤 발행 — 시계를 다시 읽는다(배치와 같은 이유)
         whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
 
-        # 4 감사 — 되돌린 뒤여야 "뗐다" 가 거짓이 되지 않는다. sync·배치와 같은 발행
-        #   필드(store_id·hub_mac·revision·published)를 함께 싣는다.
+        # 4 감사
         emit_node_placement_audit(
             event="node_unplaced_from_hub",
             message="노드를 허브에서 되돌림",
@@ -104,7 +97,7 @@ class UnplaceNodeFromHubUsecase:
             ),
         )
 
-        # 5 화면 모양으로 옮긴다.
+        # 5 화면 모양
         return UnplaceNodeFromHubResult(
             node_id=unplacement.node_id,
             unpaired_aircon_id=unplacement.unpaired_aircon_id,
