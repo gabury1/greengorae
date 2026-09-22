@@ -252,6 +252,15 @@ class CreateFeedbackUsecase:
         store_id = UUID(session.store_id)
         member_id = UUID(session.member_id)
 
+        # 0 유지 시간 한도. 구간 종류·존 유무와 무관한 규칙이라 무엇보다 먼저 잰다 — 창을
+        #   계산하는 설정 온도 구간에서만 재면 꺼진 구간·규칙 구간·존 없는 누름이 한도 밖 값을
+        #   그대로 접수하고 감사 로그에 남긴다.
+        if hold_minutes is not None:
+            try:
+                self.zone_schedule_feedback_service.ensure_hold_minutes(hold_minutes)
+            except ValueError as error:
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_INVALID, detail=str(error)) from error
+
         # 1 매장 소속 확인. 남의 매장 존과 없는 존을 같은 `None` 으로 접는다 — 가르면 실재 여부가 샌다.
         if zone_id is not None and self.zone_repository.find(store_id=store_id, zone_id=zone_id) is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
@@ -337,10 +346,8 @@ class CreateFeedbackUsecase:
         좌표의 일이고, 그 좌표는 벽시계가 정하지 남의 저장이 정하지 않는다.
 
         유지 시간이 오면 창 계산을 `plan_hold` 에 맡긴다. 창이 그 요일 끝을 넘으면 그것이 곧
-        "그날 끝까지" 라 아래 유지 시간 없는 계산을 그대로 탄다.
-
-        Raises:
-            AppException: 유지 시간이 한도 밖이면 ZONE_SCHEDULE_INVALID.
+        "그날 끝까지" 라 아래 유지 시간 없는 계산을 그대로 탄다. 그 한도는 `execute` 가
+        이미 쟀다.
         """
         # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
         local = to_kst(now)
@@ -364,12 +371,9 @@ class CreateFeedbackUsecase:
             store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
         )
         if hold_minutes is not None:
-            try:
-                window = self.zone_schedule_feedback_service.plan_hold(
-                    at=at, hold_minutes=hold_minutes, switches_after=remaining
-                )
-            except ValueError as error:
-                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_INVALID, detail=str(error)) from error
+            window = self.zone_schedule_feedback_service.plan_hold(
+                at=at, hold_minutes=hold_minutes, switches_after=remaining
+            )
             if window is not None:
                 return _AdjustPlan(
                     store_id=store_id,
@@ -455,7 +459,8 @@ class CreateFeedbackUsecase:
 
         유지 시간 창이면 민 뒤에 창 끝(`restore_at`)에 복귀 전환점을 세운다. 그 값은 `press`
         가 락 안에서, 어떤 편집보다 먼저 읽어 둔 것이다 — 밀고 나서 읽으면 이미 한 걸음 옮긴
-        값을 읽는다. 락 안에서 보니 그 시각이 꺼짐·규칙이 됐으면 돌아올 값이 없어 안 세운다.
+        값을 읽는다. 락 안에서 보니 그 시각이 꺼짐·규칙이 됐으면 돌아올 값이 없어, 그 시각에
+        이미 전환점이 섰으면 그것이 곧 복귀라 안 세운다 — 어느 쪽이든 나머지는 그대로 저장한다.
 
         Returns:
             저장된 전환점들 — 저장소가 되읽어 준 것이고 첫 칸이 누른 좌표다. 응답의 설정
@@ -463,7 +468,7 @@ class CreateFeedbackUsecase:
 
         Raises:
             AppException: 1단계와 여기 사이에 존이나 그 전환점이 사라졌으면 ZONE_NOT_IN_STORE,
-                누른 좌표나 복귀 좌표가 그 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE, 직전 조정 뒤로 덜
+                누른 좌표가 그 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE, 직전 조정 뒤로 덜
                 기다렸으면 ZONE_SCHEDULE_COOLDOWN, 조정할 값이 없거나 조정 후 값이 안전 범위
                 밖이면 ZONE_SCHEDULE_LIMIT_REACHED — 어느 쪽이든 트랜잭션이 롤백하므로
                 `comfort_feedback` 에 남는 것도 없다.
@@ -495,7 +500,8 @@ class CreateFeedbackUsecase:
                     detail=f"{coordinate_label}: {error}",
                 ) from error
 
-        # 복귀 값 — `press` 가 채운다. 설정 온도가 아니면(꺼짐·규칙) `None` 으로 남는다.
+        # 복귀 값 — `press` 가 채운다. 설정 온도가 아니거나(꺼짐·규칙) 그 시각에 이미 전환점이
+        # 있으면 `None` 으로 남는다.
         restore_c: list[int | None] = [None]
 
         def press(schedule: ZoneSchedule) -> tuple[ZoneSchedule, int | None]:
@@ -535,7 +541,11 @@ class CreateFeedbackUsecase:
                     iso_weekday=plan.iso_weekday,
                     at=plan.restore_at,
                 )
-                restore_c[0] = governing.setpoint_c if governing is not None else None
+                # 고른 뒤 그 시각에 전환점이 섰으면 그것이 곧 복귀라 새로 안 세운다. 존 락이
+                # 커밋까지 쥐어지므로 여기서 비어 있던 좌표는 3단계까지 비어 있다 — 세우다
+                # 실패하게 두면 누름 전체가 되감긴다.
+                if governing is not None and governing.at != plan.restore_at:
+                    restore_c[0] = governing.setpoint_c
             run = self.zone_schedule_service.run_of(
                 store_id=plan.store_id, zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at
             )
@@ -635,18 +645,20 @@ class CreateFeedbackUsecase:
                 raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
             saved.append(moved)
 
-        # 3 유지 시간 창이면 끝에 원래 값으로 돌아오는 전환점을 세운다.
+        # 3 유지 시간 창이면 끝에 원래 값으로 돌아오는 전환점을 세운다. 값은 이미 시간표에
+        #   서 있던 설정 온도라 범위 검증에 걸릴 일이 없고, 아래 `except` 는 좌표 충돌만 받는다.
         if plan.restore_at is not None and restore_c[0] is not None:
+            restore_schedule = ZoneSchedule.of_value(
+                zone_id=plan.zone_id,
+                iso_weekday=plan.iso_weekday,
+                at=plan.restore_at,
+                setpoint_c=restore_c[0],
+            )
             try:
                 restored = self.zone_schedule_edit_service.create(
                     store_id=plan.store_id,
                     zone_id=plan.zone_id,
-                    schedule=ZoneSchedule.of_value(
-                        zone_id=plan.zone_id,
-                        iso_weekday=plan.iso_weekday,
-                        at=plan.restore_at,
-                        setpoint_c=restore_c[0],
-                    ),
+                    schedule=restore_schedule,
                     mutate=restore,
                     group_id=group_id,
                     cause=ScheduleChangeCause.FEEDBACK,

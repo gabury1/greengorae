@@ -1535,7 +1535,11 @@ def test_창_안의_규칙_전환점에서_멈추고_복귀가_없다():
 
 
 def test_창_끝이_원래_꺼져_있으면_복귀가_없다():
-    """12:30 끄기 — 13:00 은 원래 꺼져 있던 자리라 켜면 안 된다."""
+    """12:30 끄기 — 13:00 은 원래 꺼져 있던 자리라 켜면 안 된다.
+
+    조정은 그 끄기에서 닫히고 다시 안 이어진다 — 끝은 12:30 이고, 그 끄기는 끝 자체라
+    끼어 있다고 세지 않는다(유지 시간 없는 경로와 같은 뜻).
+    """
     schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(12, 30), None), _sp(time(18, 0), 22)])
 
     result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
@@ -1543,8 +1547,23 @@ def test_창_끝이_원래_꺼져_있으면_복귀가_없다():
     )
 
     assert schedules.writes == [("create", (TODAY, PRESS_AT))]
-    assert result.schedule.interrupted_by_off_run is True
-    assert result.schedule.effective_until == time(13, 0)
+    assert result.schedule.interrupted_by_off_run is False
+    assert result.schedule.effective_until == time(12, 30)
+
+
+def test_민_설정_온도_뒤에_꺼지면_그_끄기에서_닫힌다():
+    """12:20 을 밀고 12:40 에 꺼진다 — 끝은 12:40, 복귀는 없다."""
+    schedules = FakeZoneScheduleRepository(
+        [_sp(OPEN_AT, 24), _sp(time(12, 20), 23), _sp(time(12, 40), None), _sp(time(18, 0), 22)]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("create", (TODAY, PRESS_AT)), ("update", (TODAY, time(12, 20)))]
+    assert result.schedule.effective_until == time(12, 40)
+    assert result.schedule.interrupted_by_off_run is False
 
 
 def test_창_끝에_이미_전환점이_있으면_복귀를_안_세우고_그것도_안_민다():
@@ -1653,7 +1672,11 @@ def test_락을_잡는_사이에_창_끝이_꺼지면_복귀를_안_세운다():
     assert result.schedule.outcome == "APPLIED"
 
 
-def test_락을_잡는_사이에_창_끝이_차면_중복으로_거절하고_아무것도_안_남긴다():
+def test_락을_잡는_사이에_창_끝이_차면_복귀만_건너뛰고_나머지는_남긴다():
+    """고를 때는 13:00 이 비어 있었는데, 락을 잡아 보니 13:00 21 이 섰다.
+
+    창 끝에 이미 전환점이 있으면 그것이 곧 복귀다 — 누름 전체를 되감지 않는다.
+    """
     repository = FakeFeedbackRepository()
     schedules = LockObservingScheduleRepository([_sp(OPEN_AT, 24), _sp(time(18, 0), 22)])
     changes = FakeZoneScheduleChangeRepository()
@@ -1665,14 +1688,17 @@ def test_락을_잡는_사이에_창_끝이_차면_중복으로_거절하고_아
     schedules.on_lock = occupy
     uow = RewindingUnitOfWork(repository, schedules, changes)
 
-    with pytest.raises(AppException) as exc_info:
-        usecase(repository, _known_zone(), schedules, changes, uow).execute(
-            session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
-        )
+    result = usecase(repository, _known_zone(), schedules, changes, uow).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
 
-    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE
-    assert repository.recorded is None
-    assert changes.recorded == []
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    assert _table(schedules) == {OPEN_AT: 24, PRESS_AT: 25, time(13, 0): 21, time(18, 0): 22}
+    assert repository.recorded is not None
+    assert [change.after_at for change in changes.recorded] == [PRESS_AT]
+    assert uow.rolled_back == 0
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.effective_until == time(13, 0)
 
 
 @pytest.mark.parametrize("hold_minutes", [0, 7, 125])
@@ -1683,6 +1709,28 @@ def test_한도_밖_유지_시간은_아무것도_안_쓰고_400이다(hold_minu
     with pytest.raises(AppException) as exc_info:
         usecase(repository, _known_zone(), schedules).execute(
             session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=hold_minutes
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
+    assert repository.recorded is None
+    assert schedules.writes == []
+
+
+@pytest.mark.parametrize(
+    ("switches", "zone_id"),
+    [
+        pytest.param([_sp(OPEN_AT, None)], ZONE_ID, id="OFF_RUN"),
+        pytest.param([_rule_switch(OPEN_AT, SAMPLE_RULE)], ZONE_ID, id="RULE_RUN"),
+        pytest.param([_sp(OPEN_AT, 24)], None, id="zone_id 없음"),
+    ],
+)
+def test_한도_밖_유지_시간은_구간과_무관하게_400이다(switches, zone_id):
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(switches)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules).execute(
+            session(), FeedbackType.STEP_UP, zone_id, hold_minutes=7
         )
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID

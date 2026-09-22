@@ -386,13 +386,42 @@ class TestPlanHold:
         )
 
     def test_조정_전_끝을_지배하는_전환점이_끄기면_복귀가_없다(self):
-        # 14:30 에 꺼져서 15:00 도 원래 꺼져 있다 — 복귀로 켤 값이 없다.
+        # 14:30 에 꺼져서 15:00 도 원래 꺼져 있다 — 복귀로 켤 값이 없다. 조정은 그 끄기에서
+        # 닫히고 다시 안 이어지므로 끝은 14:30 이고, 그 끄기는 끝 자체라 "끼어 있다" 에 안 든다.
         window = _plan_hold(time(14, 0), 60, [_switch(time(14, 30), None), _switch(time(18, 0), 22)])
 
         assert window is not None
         assert window.later == []
         assert window.restore_at is None
-        assert window.effective_until == time(15, 0)
+        assert window.effective_until == time(14, 30)
+        assert window.interrupted_by_off_run is False
+
+    def test_민_설정_온도_뒤의_끄기에서_닫힌다(self):
+        # 14:20 을 밀고 14:40 에 꺼진다 — 끝은 마지막으로 민 전환점 다음 전환 시각 14:40.
+        window = _plan_hold(
+            time(14, 0),
+            60,
+            [_switch(time(14, 20), 23), _switch(time(14, 40), None), _switch(time(18, 0), 22)],
+        )
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 20)]
+        assert window.restore_at is None
+        assert window.effective_until == time(14, 40)
+        assert window.interrupted_by_off_run is False
+
+    def test_창을_닫는_끄기보다_앞선_끄기만_끼었다고_센다(self):
+        # 14:10 끄기 → 14:20 켜기 → 14:40 끄기. 창은 14:40 에서 닫히고, 그 앞의 14:10 이 토막을 만든다.
+        window = _plan_hold(
+            time(14, 0),
+            60,
+            [_switch(time(14, 10), None), _switch(time(14, 20), 23), _switch(time(14, 40), None)],
+        )
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 20)]
+        assert window.restore_at is None
+        assert window.effective_until == time(14, 40)
         assert window.interrupted_by_off_run is True
 
     def test_끄기_뒤에_다시_켜지면_복귀가_선다(self):
@@ -401,6 +430,8 @@ class TestPlanHold:
 
         assert window is not None
         assert window.restore_at == time(15, 0)
+        assert window.effective_until == time(15, 0)
+        assert window.interrupted_by_off_run is True
 
     def test_겹친_누름도_같은_규칙으로_닫힌다(self):
         # 14:00 +1·60분이 이미 들어간 시간표(14:00 25 · 14:40 24 · 15:00 23 · 18:00 22)에서
@@ -440,6 +471,15 @@ class TestPlanHold:
         assert window is not None
         expected = (datetime.combine(NOW.date(), time(14, 0)) + timedelta(minutes=hold_minutes)).time()
         assert window.restore_at == expected
+
+    @pytest.mark.parametrize("hold_minutes", [4, 7, 125, 0, -5])
+    def test_한도_검사만_따로_불러도_같은_한도로_거절한다(self, hold_minutes):
+        with pytest.raises(ValueError):
+            SERVICE.ensure_hold_minutes(hold_minutes)
+
+    @pytest.mark.parametrize("hold_minutes", [5, 30, 120])
+    def test_한도_검사만_따로_불러도_한도_안이면_통과한다(self, hold_minutes):
+        SERVICE.ensure_hold_minutes(hold_minutes)
 
     def test_한도_상수(self):
         assert (MIN_FEEDBACK_HOLD_MINUTES, MAX_FEEDBACK_HOLD_MINUTES, FEEDBACK_HOLD_STEP_MINUTES) == (
