@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict
+
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.node import Node
@@ -13,13 +15,21 @@ from app.core.domain.services.device.hub_whitelist_service import HubWhitelistSe
 from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.ports.contracts.hub_whitelist import (
     NodeAttachFacts,
-    NodePlacementOutcome,
     NodeUnplacement,
 )
 from app.core.ports.repositories.node_repository import NodeRepository
 
 # 게이트는 대장에 이미 적힌 종류를 그대로 쓴다 — 배치 API 는 종류를 따로 안 받는다.
 _NODE_KINDS = frozenset({DeviceType.SENSOR_NODE, DeviceType.IR_NODE})
+
+
+class NodePlacementOutcome(BaseModel):
+    """`NodePlacementService.attach` 의 반환 — 배치된 노드와, 이동이었다면 그 옛 허브."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    node: Node
+    moved_from_hub_id: Optional[UUID] = None  # 옮겼을 때만 — 옛 허브에도 다시 발행해야 한다
 
 
 def _cross_store_conflict_detail(

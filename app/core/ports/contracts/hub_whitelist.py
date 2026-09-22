@@ -1,4 +1,4 @@
-"""ports · Contract — 허브 화이트리스트 발행 계약과 노드 배치 원자가 주고받는 데이터."""
+"""ports · Contract — 허브 화이트리스트 명령과 노드 배치 원자가 주고받는 데이터."""
 
 from __future__ import annotations
 
@@ -71,15 +71,6 @@ class NodeAttachFacts(BaseModel):
     existing_hub_store_id: Optional[UUID] = None  # 기존 허브의 매장. None 은 매장 없음(이동 허용)
     existing_hub_name: Optional[str] = None  # 다른 매장 409 메시지용
     existing_store_name: Optional[str] = None  # 다른 매장 409 메시지용
-
-
-class NodePlacementOutcome(BaseModel):
-    """`NodePlacementService.attach` 의 반환 — 배치된 노드와, 이동이었다면 그 옛 허브."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    node: Node
-    moved_from_hub_id: Optional[UUID] = None  # 옮겼을 때만 — 옛 허브에도 다시 발행해야 한다
 
 
 class NodeUnplacement(BaseModel):
