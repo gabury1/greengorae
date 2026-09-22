@@ -371,11 +371,32 @@ Request:
 ```json
 {
   "type": "down",
-  "zone_id": "uuid"
+  "zone_id": "uuid",
+  "hold_minutes": 30
 }
 ```
 
-feedback request는 quick action 타입과 선택값 `zone_id`만 받는다. 클라이언트가 보낸 온도/습도나 메시지는 저장하지 않는다. `zone_id`는 optional이고, 없으면 존 없이 접수되며 시간표는 건드리지 않는다.
+feedback request는 quick action 타입(`type`, 필수)과 선택값 `zone_id`·`hold_minutes`만 받는다. 그 밖의 칸이 오면 422다(`extra="forbid"`). 클라이언트가 보낸 온도/습도나 메시지는 저장하지 않는다. `zone_id`는 optional이고, 없으면 존 없이 접수되며 시간표는 건드리지 않는다(이때 `hold_minutes`도 쓰이지 않는다).
+
+`hold_minutes`는 누른 시각부터 몇 분만 조정할지다. optional이고, 5 이상 120 이하의 5분 단위 정수다.
+
+- 안 보내면 지금까지처럼 누른 시각부터 그 요일 끝까지(첫 규칙 전환점 앞까지) 시간표를 민다. 이 칸을 모르는 구버전 앱이 그대로 동작하는 길이다.
+- 보내면 그 N분 구간만 **매주 시간표에 남는다** — 같은 요일 다음 주에도 그 구간은 ±1도다. 누른 시각에 전환점을 세우거나 고치고, 그 N분 안의 설정 온도 전환점은 같은 폭으로 민다. 끄기 전환점은 건너뛰고 계속 밀며, 규칙 전환점을 만나면 거기서 멈춘다.
+- N분 뒤에는 **원래 값으로 돌아가는 전환점**이 선다. 값은 조정 전 시간표에서 그 시각에 유효하던 온도다. 다만 그 시각에 이미 전환점이 있으면(그것이 곧 복귀라 새로 세우지 않고 그것도 밀지 않는다), 그 시각의 원래 값이 꺼짐이면(이미 꺼지는 자리다), 규칙 전환점에서 멈췄으면(그 뒤는 규칙이 맡는다) 세우지 않는다.
+- 누른 시각 + N분이 그 요일 24:00 이상이면 "그 요일 끝까지"와 같아 안 보냈을 때와 똑같이 동작한다 — 복귀 전환점이 없다.
+- 창 안에서 다시 누르면 두 창이 겹친 구간은 두 걸음이 쌓인다. 예: 화 14:00 24도에서 `up`·60분, 쿨다운 뒤 14:10 `up`·60분 → 14:00 25 · 14:10 26 · 14:40 25(원래 23) · 15:00 24 · 15:10 23.
+
+422 조건(`VALIDATION_ERROR`, 유즈케이스는 불리지 않는다):
+
+| 조건 | 예 |
+| --- | --- |
+| `type`이 없거나 `down`·`up` 밖 | `"hot"` |
+| `zone_id`가 uuid가 아님 | `"zone-1"` |
+| `hold_minutes`가 5 미만·120 초과 | `0`, `3`, `125`, `-5` |
+| `hold_minutes`가 5분 단위가 아님 | `7` |
+| 정의되지 않은 칸 | `"message": "..."` |
+
+연속 입력 제한(429)과 안전 범위 초과(409)는 `hold_minutes`와 무관하게 그대로다 — 5분 유지가 끝나도 쿨다운(10분)이 남아 있으면 다시 누를 수 없다.
 
 Allowed `type`:
 
@@ -398,12 +419,26 @@ Response data:
     "setpoint_c": 25,
     "group_id": "uuid",
     "effective_until": "20:00:00",
-    "interrupted_by_off_run": true
+    "interrupted_by_off_run": true,
+    "stopped_by_rule": false
   }
 }
 ```
 
-`schedule`은 시간표를 건드릴 경로가 아니었으면(= `zone_id`가 없으면) null이다. 누른 시각이 냉방이 꺼진 구간이면 `outcome`이 `"OFF_RUN"`이고, `zone_id`만 남고 나머지는 null이다. `effective_until`은 이 조정이 효력을 잃는 시각(다음 전환점)이고 그 요일 끝까지 가면 null이며, `interrupted_by_off_run`은 그 사이에 냉방이 꺼지는 전환점이 끼었는지를 말한다 — 서버는 여기까지만 내고 어떤 문장을 고를지는 화면이 정한다. 좌표(요일·시각)는 싣지 않는다.
+`schedule`은 시간표를 건드릴 경로가 아니었으면(= `zone_id`가 없으면) null이다. `outcome`은 셋이다.
+
+| `outcome` | 뜻 | 나머지 칸 |
+| --- | --- | --- |
+| `APPLIED` | 설정 온도가 실제로 바뀌었다 | 전부 실린다 |
+| `OFF_RUN` | 누른 시각이 냉방이 꺼진 구간이라 바꿀 값이 없다 | `zone_id`만. `setpoint_c`·`group_id`·`effective_until`은 null, 두 플래그는 false |
+| `RULE_RUN` | 누른 시각이 규칙 구간이라 접수만 하고 규칙 값은 안 건드린다 | `OFF_RUN`과 같다 |
+
+`effective_until`은 이 조정이 닫히는 시각(KST 벽시계, 날짜 없음)이다.
+
+- `hold_minutes`가 없으면 마지막으로 민 전환점 다음의 전환 시각이고, 규칙 전환점에서 멈췄으면 그 규칙 전환점의 시각, 그 요일 끝까지 가면 null이다.
+- `hold_minutes`가 있으면 창의 끝(누른 시각 + N분)이다 — 복귀 전환점을 세웠든, 그 시각에 이미 전환점이 있었든, 원래 값이 꺼짐이라 복귀를 안 세웠든 같다. 규칙 전환점에서 멈췄으면 그 규칙 전환점의 시각이다. 창이 그 요일 24:00을 넘으면 `hold_minutes`가 없을 때와 같은 값이다.
+
+`interrupted_by_off_run`은 누른 시각과 `effective_until` 사이에 냉방이 꺼지는 전환점이 끼었는지(조정이 닿는 시간이 토막이다), `stopped_by_rule`은 민 구간이 규칙 전환점을 만나 거기서 끝났는지(그 뒤는 규칙이 맡아 다시 안 이어진다)를 말한다. 규칙 전환점은 꺼짐이 아니라서 `interrupted_by_off_run`에 들지 않는다. 서버는 여기까지만 내고 어떤 문장을 고를지는 화면이 정한다. 좌표(요일·시각)는 싣지 않는다.
 
 Data source:
 
@@ -585,7 +620,7 @@ Data source:
 | Store membership | mobile receives `CurrentSession` | mobile usecases stay store-scoped |
 | Home | endpoint skeleton exists | aggregate store, sensor, automation, savings |
 | Feedback | implemented for `down`, `up` | recent-events projection uses this source |
-| Schedule adjust | feedback이 존을 달고 오면 누른 시각부터 그 요일 끝까지 민다 | 접수증이 `effective_until`, `interrupted_by_off_run`을 싣는다 |
+| Schedule adjust | feedback이 존을 달고 오면 누른 시각부터 그 요일 끝까지, `hold_minutes`가 오면 그 N분만 민다 | 접수증이 `effective_until`, `interrupted_by_off_run`, `stopped_by_rule`을 싣는다 |
 | Recent events | endpoint skeleton exists | projection from commands/feedback |
 | Settings read | implemented | keep response synced with DTO |
 | Temperature range update | implemented | no remaining mobile work |

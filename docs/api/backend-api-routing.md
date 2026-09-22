@@ -196,6 +196,21 @@ GET  /api/v1/mobile/zones/{zone_id}/setpoint-history
 (`RULE` 구간에서 누르면 접수만 하고 조정하지 않는다 — `create_feedback_usecase` 참조).
 스키마·판정 규칙의 정본은 팀 메모리 `desk/euns/greengorae/시간표 규칙 스키마·API.md` 다.
 
+존 한 줄에는 **다음 구간이 무엇인지**도 둘 더 실린다 — `next_schedule_kind` 와
+`next_setpoint_c`. 홈 「다음 예정」("15:00 에 23도로 바뀔 예정")의 재료이고, `next_switch_at`
+에 서는 전환점의 종류와 설정 온도다(지금 구간의 `schedule_kind`·`setpoint_c` 와 짝).
+
+| `next_switch_at` 의 전환점 | `next_schedule_kind` | `next_setpoint_c` |
+|---|---|---|
+| 설정 온도 | `"SETPOINT"` | 그 온도(℃) |
+| 꺼짐 | `"OFF"` | `null` |
+| 규칙 | `"RULE"` | `null` — 조건에 따라 도는 구간이라 온도를 미리 말할 수 없다. 앱은 "조건 운전" 으로 그린다 |
+| 없음(`next_switch_at` 이 `null`) | `null` | `null` |
+
+`next_switch_at` 과 같은 기준이라 자정을 넘지 않는다 — 그 요일에 남은 전환점이 없으면 셋 다
+`null` 이다. 따로 묻지 않고 `next_switch_at` 을 찾던 매장 단위 조회가 두 칼럼을 더 읽는다(질의 수
+그대로). 대시보드 `ZoneListItemResult` 도 같은 이름의 칸을 들지만 `exclude=True` 라 안 나간다.
+
 통계 탭 그래프의 재료로 존 창구 둘이 TG-265 로 더 열렸다(`GET .../readings` ·
 `GET .../setpoint-history`). 둘은 창을 같은 철자로 받는다 — `from`·`to` 가 오프셋 붙은 ISO
 시각이고, 끝이 시작보다 뒤여야 한다(뒤집혔거나 길이가 0이면 둘 다 같은 400
