@@ -115,8 +115,8 @@ class PostgresZoneScheduleQueries(ZoneScheduleQueries):
                 .all()
             )
 
-        # 지금 구간의 **값**과 다음 전환의 **시각**을 쓴다 — 반대로 집으면 화면이 다음
-        # 구간의 온도를 지금으로 그린다.
+        # 지금 칸(`kind`·`setpoint_c`)에는 지금 행의 값을, 다음 칸(`next_*`)에는 다음 행의 값을
+        # 쓴다 — 서로 바꿔 집으면 화면이 다음 구간의 온도를 지금으로 그린다.
         current = {row["zone_id"]: row["setpoint_c"] for row in current_rows}
         # 지금 구간의 종류(S2). 존마다 "그 요일에서 앞선 마지막 전환점" 이 하나뿐이라
         # `setpoint_c` 와 같은 재료(`current_rows`)에서 함께 집는다.

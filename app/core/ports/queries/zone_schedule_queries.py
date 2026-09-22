@@ -39,13 +39,16 @@ from app.core.ports.contracts.zone import ZoneScheduleRunView
 class ZoneScheduleQueries(Protocol):
     def find_runs_by_store(self, *, store_id: UUID, iso_weekday: int, at: time) -> list[ZoneScheduleRunView]:
         """그 매장 존들의 `(iso_weekday, at)` 좌표 기준 지금 구간(`kind`·`setpoint_c`·
-        `rule`) + 다음 전환 시각(`next_switch_at`).
+        `rule`) + 다음 전환(`next_switch_at`·`next_schedule_kind`·`next_setpoint_c`).
 
-        ⚠️ (정정, S5 — 옛 docstring은 "두 칸"만 말했다) `ZoneScheduleRunView` 가 내는 것은
-        오늘 **네 칸**이다 — `kind`·`setpoint_c`·`next_switch_at`·`rule`(S3·S4, 정본 문서
-        §2 #3). 아래 "빈 존" 판정은 그중 `setpoint_c`·`next_switch_at` 두 칸만 본다 —
-        `kind` 는 답이 없어도 `OFF` 로 채워지므로(포트 계약, 필드 주석) 이 판정에서 `None`
-        여부를 가르는 축이 아니다.
+        `ZoneScheduleRunView` 가 내는 것은 **여섯 칸**이다 — 지금 구간의 `kind`·`setpoint_c`·
+        `rule` 과, 다음 전환점의 `next_switch_at`·`next_schedule_kind`·`next_setpoint_c`.
+        다음 두 칸은 `next_switch_at` 에 서는 전환점의 종류와 설정 온도이고, 다음 전환이
+        없으면(`next_switch_at` 이 `None`) **둘 다 `None`** 이다. `next_setpoint_c` 는 그
+        전환점이 `SETPOINT` 일 때만 있다. 아래 "빈 존" 판정은 그중 `setpoint_c`·
+        `next_switch_at` 두 칸만 본다 — `kind` 는 답이 없어도 `OFF` 로 채워지므로(포트 계약,
+        필드 주석) 이 판정에서 `None` 여부를 가르는 축이 아니고, `next_*` 두 칸은
+        `next_switch_at` 을 따라간다.
 
         **전환점이 주어다.** 형제 `ZoneModeQueries.find_modes_by_store` 는 존을 주어로
         삼아 지시가 없는 존도 목록에 세우지만, 여기는 그럴 이유가 없다 — 시간표가 빈 존의
