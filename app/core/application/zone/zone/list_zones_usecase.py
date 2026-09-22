@@ -87,6 +87,10 @@ class ZoneListItemResult(BaseModel):
     # 그 요일에 올 다음 전환점의 시각(매장 벽시계). `None` 은 *"그 요일 끝까지 안 바뀜"* 이다.
     # 역시 직렬화에서 뺀다 — 점주 앱 갈래만 이 값을 그린다.
     next_switch_at: time | None = Field(default=None, exclude=True)
+    # 그 다음 전환점의 종류와 설정 온도. `next_switch_at` 이 `None` 이면 둘 다 `None` 이고,
+    # 온도는 `SETPOINT` 일 때만 있다. 역시 직렬화에서 뺀다 — 점주 앱 갈래만 이 값을 그린다.
+    next_schedule_kind: ScheduleKind | None = Field(default=None, exclude=True)
+    next_setpoint_c: int | None = Field(default=None, exclude=True)
     # 지금 도는 시간표 구간의 종류(S2) — `setpoint_c` 의 널 여부로 화면이 종류를 역추론하지
     # 않게 한다. 시간표가 빈 존도 `OFF` 다(`ZoneScheduleRunView.kind` 와 같은 뜻).
     # **직렬화에서 뺀다** — 근거는 `temperature_c` 와 같다(대시보드 응답 계약 불변).
@@ -113,13 +117,15 @@ class ZoneListItemResult(BaseModel):
         temperature_c: float | None,
         setpoint_c: int | None,
         next_switch_at: time | None,
+        next_schedule_kind: ScheduleKind | None,
+        next_setpoint_c: int | None,
         schedule_kind: ScheduleKind,
         rule: ZoneScheduleRule | None,
         rule_status: RuleJudgement | None,
     ) -> "ZoneListItemResult":
-        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 여섯을 한 줄로 합친다.
+        """존 상세와 배지, 그리고 화면이 얹어 그리는 값 여덟을 한 줄로 합친다.
 
-        **값 여섯은 키워드로 받는다** — 전부 `Optional` 이거나 여러 갈래 어휘라 위치로 세면
+        **값 여덟은 키워드로 받는다** — 전부 `Optional` 이거나 여러 갈래 어휘라 위치로 세면
         순서가 어긋나도 타입이 안 걸러 준다(온도와 설정값이 자리를 바꾸면 화면만 이상해진다).
         """
         return cls(
@@ -129,6 +135,8 @@ class ZoneListItemResult(BaseModel):
             temperature_c=temperature_c,
             setpoint_c=setpoint_c,
             next_switch_at=next_switch_at,
+            next_schedule_kind=next_schedule_kind,
+            next_setpoint_c=next_setpoint_c,
             schedule_kind=schedule_kind,
             rule=rule,
             rule_status=rule_status,
@@ -222,6 +230,12 @@ class MobileZoneListItemResult(BaseModel):
     # **`None` 은 "그 요일 끝까지 안 바뀜"** 이다 — 위 칸이 비는 것(지금 꺼짐)과 뜻이
     # 다르므로 한 칸으로 합치지 않는다. 자정을 넘겨 찾지 않는다.
     next_switch_at: time | None = None
+    # 그 다음 전환점의 종류와 설정 온도 — *"오후 3시에 24℃로 바뀌어요"* 가 이 두 값이다.
+    # `next_switch_at` 이 `None` 이면 둘 다 `None` 이다. 온도는 `SETPOINT` 일 때만 있고,
+    # `RULE` 이면 `"RULE"`·`null` 이다(실온을 봐야 정해지므로 미리 말하지 않는다).
+    # **대시보드 한 줄에는 이 칸이 없다**(`ZoneListItemResult.next_schedule_kind` 의 `exclude`).
+    next_schedule_kind: ScheduleKind | None = None
+    next_setpoint_c: int | None = None
     # 지금 도는 시간표 구간의 종류(S2) — *"지금 26℃로 돌고 있어요"* 뒤에 숨어 있던 값을
     # 화면이 직접 읽을 수 있게 한다. **늘 실린다**: 시간표가 빈 존도 `OFF` 다.
     # **대시보드 한 줄에는 이 칸이 없다** — 그쪽 응답 계약을 안 건드리기로 한 자리다
@@ -247,6 +261,8 @@ class MobileZoneListItemResult(BaseModel):
             temperature_c=item.temperature_c,
             setpoint_c=item.setpoint_c,
             next_switch_at=item.next_switch_at,
+            next_schedule_kind=item.next_schedule_kind,
+            next_setpoint_c=item.next_setpoint_c,
             schedule_kind=item.schedule_kind,
             rule=item.rule,
             rule_status=item.rule_status,
@@ -425,6 +441,8 @@ class ListZonesUsecase:
                     temperature_c=temperatures.get(view.zone.id),
                     setpoint_c=run.setpoint_c if run is not None else None,
                     next_switch_at=run.next_switch_at if run is not None else None,
+                    next_schedule_kind=run.next_schedule_kind if run is not None else None,
+                    next_setpoint_c=run.next_setpoint_c if run is not None else None,
                     # 시간표가 빈 존(`run is None`)도 `OFF` 다 — `ZoneScheduleRunView.kind`
                     # 가 이미 그 뜻으로 채워 나오지만(포트 계약), 답 자체가 없는 존까지
                     # 그 계약을 지나 여기까지 오지 않으므로 여기서 같은 기본값을 짚는다.

@@ -1453,3 +1453,300 @@ def test_a_zone_that_vanished_mid_flight_refuses_and_takes_the_ledger_row_with_i
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE
     assert uow.rolled_back == 1
     assert repository.recorded is None
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 유지 시간 — 누른 시각부터 N분만 조정하고 그 끝에서 원래 값으로 돌아온다
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _kst(hour: int, minute: int = 0) -> datetime:
+    """`TODAY` 의 KST 벽시계 시각을 창구 시계가 주는 UTC 로."""
+    local = datetime(2026, 6, 7, hour, minute, tzinfo=timezone(timedelta(hours=9)))
+    return local.astimezone(timezone.utc)
+
+
+def _sp(at: time, setpoint_c: int | None) -> ZoneSchedule:
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=at, setpoint_c=setpoint_c)
+
+
+def _table(schedules: FakeZoneScheduleRepository) -> dict[time, int | None]:
+    return {
+        s.at: s.setpoint_c for s in sorted(schedules.schedules, key=lambda s: s.at) if s.iso_weekday == TODAY
+    }
+
+
+def test_유지_시간이면_누른_시각과_그_끝에_전환점이_둘_선다():
+    """12:00 +1·60분 — 12:00 에 25, 13:00 에 원래 값 24 로 돌아온다. 18:00 은 그대로다."""
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(18, 0), 22)])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert _table(schedules) == {OPEN_AT: 24, PRESS_AT: 25, time(13, 0): 24, time(18, 0): 22}
+    assert schedules.writes == [("create", (TODAY, PRESS_AT)), ("create", (TODAY, time(13, 0)))]
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.setpoint_c == 25
+    assert result.schedule.effective_until == time(13, 0)
+    assert (result.schedule.interrupted_by_off_run, result.schedule.stopped_by_rule) == (False, False)
+
+
+def test_창_안의_설정_온도는_같이_밀고_복귀_값은_그_전환점의_원래_값이다():
+    """12:40 의 23 은 24 로 밀리고, 13:00 복귀 값은 밀리기 **전** 23 이다.
+
+    밀기 뒤에 복귀 값을 읽으면 이미 한 걸음 옮긴 24 를 읽어 복귀가 안 된다.
+    """
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(12, 40), 23), _sp(time(18, 0), 22)])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert _table(schedules) == {
+        OPEN_AT: 24,
+        PRESS_AT: 25,
+        time(12, 40): 24,
+        time(13, 0): 23,
+        time(18, 0): 22,
+    }
+    assert schedules.writes == [
+        ("create", (TODAY, PRESS_AT)),
+        ("update", (TODAY, time(12, 40))),
+        ("create", (TODAY, time(13, 0))),
+    ]
+    assert result.schedule.effective_until == time(13, 0)
+
+
+def test_창_안의_규칙_전환점에서_멈추고_복귀가_없다():
+    """12:30 규칙 — 거기서 멈춘다. 규칙 뒤 18:00 도, 복귀 전환점도 없다."""
+    schedules = FakeZoneScheduleRepository(
+        [_sp(OPEN_AT, 24), _rule_switch(time(12, 30), SAMPLE_RULE), _sp(time(18, 0), 22)]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    assert _table(schedules)[time(18, 0)] == 22
+    assert result.schedule.stopped_by_rule is True
+    assert result.schedule.effective_until == time(12, 30)
+
+
+def test_창_끝이_원래_꺼져_있으면_복귀가_없다():
+    """12:30 끄기 — 13:00 은 원래 꺼져 있던 자리라 켜면 안 된다.
+
+    조정은 그 끄기에서 닫히고 다시 안 이어진다 — 끝은 12:30 이고, 그 끄기는 끝 자체라
+    끼어 있다고 세지 않는다(유지 시간 없는 경로와 같은 뜻).
+    """
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(12, 30), None), _sp(time(18, 0), 22)])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    assert result.schedule.interrupted_by_off_run is False
+    assert result.schedule.effective_until == time(12, 30)
+
+
+def test_민_설정_온도_뒤에_꺼지면_그_끄기에서_닫힌다():
+    """12:20 을 밀고 12:40 에 꺼진다 — 끝은 12:40, 복귀는 없다."""
+    schedules = FakeZoneScheduleRepository(
+        [_sp(OPEN_AT, 24), _sp(time(12, 20), 23), _sp(time(12, 40), None), _sp(time(18, 0), 22)]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("create", (TODAY, PRESS_AT)), ("update", (TODAY, time(12, 20)))]
+    assert result.schedule.effective_until == time(12, 40)
+    assert result.schedule.interrupted_by_off_run is False
+
+
+def test_창_끝에_이미_전환점이_있으면_복귀를_안_세우고_그것도_안_민다():
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(13, 0), 22)])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    assert _table(schedules) == {OPEN_AT: 24, PRESS_AT: 25, time(13, 0): 22}
+    assert result.schedule.effective_until == time(13, 0)
+
+
+def test_창이_자정을_넘기면_유지_시간이_없을_때와_같다():
+    """23:30 +1·60분 — 창이 곧 "그날 끝까지" 라 기존 경로와 결과가 한 글자도 안 다르다."""
+
+    def press(hold_minutes):
+        schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(23, 45), 22)])
+        changes = FakeZoneScheduleChangeRepository()
+        result = usecase(
+            FakeFeedbackRepository(), _known_zone(), schedules, changes, now=_kst(23, 30)
+        ).execute(session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=hold_minutes)
+        return result.schedule.model_dump(exclude={"group_id"}), _table(schedules), schedules.writes
+
+    held = press(60)
+
+    assert held == press(None)
+    assert held[1] == {OPEN_AT: 24, time(23, 30): 25, time(23, 45): 23}
+
+
+def test_누른_시각에_전환점이_있으면_고치고_복귀는_그_원래_값이다():
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(PRESS_AT, 25), _sp(time(18, 0), 22)])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("update", (TODAY, PRESS_AT)), ("create", (TODAY, time(13, 0)))]
+    assert _table(schedules) == {OPEN_AT: 24, PRESS_AT: 26, time(13, 0): 25, time(18, 0): 22}
+    assert result.schedule.setpoint_c == 26
+
+
+def test_창_안에서_또_누르면_두_창이_겹친_자리만_두_걸음이다():
+    """14:00 +1·60분 뒤 쿨다운이 지난 14:10 +1·60분.
+
+    14:00 25 · 14:10 26 · 14:40 25 · 15:00 24 · 15:10 23 — 겹친 14:10~15:00 은 +2, 둘째 창만
+    닿는 15:00~15:10 은 +1 이다.
+    """
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(14, 40), 23), _sp(time(18, 0), 22)])
+    first = FakeZoneScheduleChangeRepository()
+    usecase(FakeFeedbackRepository(), _known_zone(), schedules, first, now=_kst(14, 0)).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+    # 둘째 누름의 쿨다운 판정이 첫 누름의 이력을 본다 — 정확히 10분 뒤라 통과한다.
+    second = FakeZoneScheduleChangeRepository(first.recorded)
+
+    usecase(FakeFeedbackRepository(), _known_zone(), schedules, second, now=_kst(14, 10)).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert _table(schedules) == {
+        OPEN_AT: 24,
+        time(14, 0): 25,
+        time(14, 10): 26,
+        time(14, 40): 25,
+        time(15, 0): 24,
+        time(15, 10): 23,
+        time(18, 0): 22,
+    }
+
+
+def test_복귀_전환점도_같은_묶음의_피드백_이력으로_남는다():
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24), _sp(time(12, 40), 23), _sp(time(18, 0), 22)])
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert [change.after_at for change in changes.recorded] == [PRESS_AT, time(12, 40), time(13, 0)]
+    assert {change.group_id for change in changes.recorded} == {result.schedule.group_id}
+    assert {change.cause for change in changes.recorded} == {ScheduleChangeCause.FEEDBACK}
+    restore = changes.recorded[-1]
+    assert restore.kind is ScheduleChangeKind.CREATED
+    # 조정 전 값은 세우는 순간 그 시각을 지배하던 값(12:40 이 밀린 24), 조정 후는 복귀 값 23.
+    assert (restore.before_c, restore.after_c) == (24, 23)
+
+
+def test_락을_잡는_사이에_창_끝이_꺼지면_복귀를_안_세운다():
+    """고를 때는 13:00 이 07:00 의 24 였는데, 락을 잡아 보니 12:50 끄기가 섰다."""
+    schedules = LockObservingScheduleRepository([_sp(OPEN_AT, 24), _sp(time(18, 0), 22)])
+
+    def insert_off() -> None:
+        if all(s.at != time(12, 50) for s in schedules.schedules):
+            schedules.schedules.append(_sp(time(12, 50), None))
+
+    schedules.on_lock = insert_off
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    assert time(13, 0) not in _table(schedules)
+    assert result.schedule.outcome == "APPLIED"
+
+
+def test_락을_잡는_사이에_창_끝이_차면_복귀만_건너뛰고_나머지는_남긴다():
+    """고를 때는 13:00 이 비어 있었는데, 락을 잡아 보니 13:00 21 이 섰다.
+
+    창 끝에 이미 전환점이 있으면 그것이 곧 복귀다 — 누름 전체를 되감지 않는다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = LockObservingScheduleRepository([_sp(OPEN_AT, 24), _sp(time(18, 0), 22)])
+    changes = FakeZoneScheduleChangeRepository()
+
+    def occupy() -> None:
+        if all(s.at != time(13, 0) for s in schedules.schedules):
+            schedules.schedules.append(_sp(time(13, 0), 21))
+
+    schedules.on_lock = occupy
+    uow = RewindingUnitOfWork(repository, schedules, changes)
+
+    result = usecase(repository, _known_zone(), schedules, changes, uow).execute(
+        session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60
+    )
+
+    assert schedules.writes == [("create", (TODAY, PRESS_AT))]
+    assert _table(schedules) == {OPEN_AT: 24, PRESS_AT: 25, time(13, 0): 21, time(18, 0): 22}
+    assert repository.recorded is not None
+    assert [change.after_at for change in changes.recorded] == [PRESS_AT]
+    assert uow.rolled_back == 0
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.effective_until == time(13, 0)
+
+
+@pytest.mark.parametrize("hold_minutes", [0, 7, 125])
+def test_한도_밖_유지_시간은_아무것도_안_쓰고_400이다(hold_minutes):
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24)])
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules).execute(
+            session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=hold_minutes
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
+    assert repository.recorded is None
+    assert schedules.writes == []
+
+
+@pytest.mark.parametrize(
+    ("switches", "zone_id"),
+    [
+        pytest.param([_sp(OPEN_AT, None)], ZONE_ID, id="OFF_RUN"),
+        pytest.param([_rule_switch(OPEN_AT, SAMPLE_RULE)], ZONE_ID, id="RULE_RUN"),
+        pytest.param([_sp(OPEN_AT, 24)], None, id="zone_id 없음"),
+    ],
+)
+def test_한도_밖_유지_시간은_구간과_무관하게_400이다(switches, zone_id):
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(switches)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules).execute(
+            session(), FeedbackType.STEP_UP, zone_id, hold_minutes=7
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
+    assert repository.recorded is None
+    assert schedules.writes == []
+
+
+def test_유지_시간이_감사_로그에_실린다(caplog):
+    schedules = FakeZoneScheduleRepository([_sp(OPEN_AT, 24)])
+
+    with caplog.at_level("INFO"):
+        usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+            session(), FeedbackType.STEP_UP, ZONE_ID, hold_minutes=30
+        )
+
+    payloads = [
+        r._obs["payload"] for r in caplog.records if getattr(r, "_obs", {}).get("event") == "mobile_feedback"
+    ]
+    assert payloads[0]["hold_minutes"] == 30

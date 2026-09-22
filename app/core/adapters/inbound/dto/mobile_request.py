@@ -8,6 +8,11 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.services.zone.zone_schedule_feedback_service import (
+    FEEDBACK_HOLD_STEP_MINUTES,
+    MAX_FEEDBACK_HOLD_MINUTES,
+    MIN_FEEDBACK_HOLD_MINUTES,
+)
 
 
 class FeedbackRequest(BaseModel):
@@ -22,6 +27,14 @@ class FeedbackRequest(BaseModel):
     # 매장 경계 판정(남의 매장 존이면 거절)은 여기가 아니라 유즈케이스가 진다 —
     # 그 판정에 세션이 필요한데 DTO 는 세션을 모른다.
     zone_id: Optional[UUID] = None
+    # 조정을 누른 시각부터 몇 분만 둘지. 안 보내면 그 요일 끝까지 조정한다 — 이 칸을 모르는
+    # 구버전 앱이 `extra="forbid"` 에 안 걸리게 선택으로 둔다. 한도는 도메인 상수 그대로다.
+    hold_minutes: Optional[int] = Field(
+        default=None,
+        ge=MIN_FEEDBACK_HOLD_MINUTES,
+        le=MAX_FEEDBACK_HOLD_MINUTES,
+        multiple_of=FEEDBACK_HOLD_STEP_MINUTES,
+    )
 
 
 class SetOperationModeRequest(BaseModel):

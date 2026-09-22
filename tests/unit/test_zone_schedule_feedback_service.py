@@ -42,10 +42,17 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.domain.models.feedback.enums import FeedbackType
+from app.core.domain.models.zone.enums.rule_action import RuleAction
+from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.domain.services.zone.zone_schedule_feedback_service import (
     DEFAULT_FEEDBACK_COOLDOWN_SECONDS,
+    FEEDBACK_HOLD_STEP_MINUTES,
     FEEDBACK_STEP_C,
+    MAX_FEEDBACK_HOLD_MINUTES,
+    MIN_FEEDBACK_HOLD_MINUTES,
+    HoldWindow,
     ZoneScheduleFeedbackService,
 )
 
@@ -275,3 +282,208 @@ class TestReadsItself:
         )
 
         assert (runs, repository.reads) == ([], [])
+
+
+# 상한 25 이상 → 23도. 창이 규칙 전환점에서 멈추는지를 재는 재료일 뿐 조건 내용은 안 본다.
+SAMPLE_RULE = ZoneScheduleRule(
+    rules=[
+        RuleCondition(
+            id="high-temp",
+            comparison=RuleComparison.AT_LEAST,
+            threshold_c=25,
+            action=RuleAction.SETPOINT,
+            setpoint_c=23,
+        )
+    ]
+)
+
+
+def _rule_switch(at: time) -> ZoneSchedule:
+    return ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=MONDAY, at=at, rule=SAMPLE_RULE)
+
+
+def _plan_hold(at: time, hold_minutes: int, switches_after: list[ZoneSchedule]) -> HoldWindow | None:
+    return SERVICE.plan_hold(at=at, hold_minutes=hold_minutes, switches_after=switches_after)
+
+
+class TestPlanHold:
+    """`plan_hold(*, at, hold_minutes, switches_after)` — 누른 시각부터 N분 창의 좌표와 경계.
+
+    `switches_after` 는 `ZoneScheduleService.switches_after` 가 내는 모양(모든 종류, 누른 시각
+    뒤, 시각 오름차순)이다. 누른 시각의 구간이 설정 온도라는 것은 부르는 쪽이 이미 확인했다.
+    """
+
+    def test_창_안에_전환점이_없으면_끝에_복귀_전환점을_세운다(self):
+        window = _plan_hold(time(14, 0), 60, [_switch(time(18, 0), 22)])
+
+        assert window == HoldWindow(
+            later=[],
+            restore_at=time(15, 0),
+            effective_until=time(15, 0),
+            interrupted_by_off_run=False,
+            stopped_by_rule=False,
+        )
+
+    def test_창_안의_설정_온도_전환점은_같이_민다(self):
+        # 판 문서 예시 — 14:00 누름, 14:40 23, 18:00 22. 14:40 만 밀고 15:00 에 복귀한다.
+        window = _plan_hold(time(14, 0), 60, [_switch(time(14, 40), 23), _switch(time(18, 0), 22)])
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 40)]
+        assert (window.restore_at, window.effective_until) == (time(15, 0), time(15, 0))
+        assert (window.interrupted_by_off_run, window.stopped_by_rule) == (False, False)
+
+    def test_창_안의_끄기는_건너뛰고_계속_민다(self):
+        # 14:20 끄기 뒤 14:40 설정 온도는 여전히 민다. 복귀 지배자가 14:40(설정 온도)라 복귀가 선다.
+        window = _plan_hold(
+            time(14, 0),
+            60,
+            [_switch(time(14, 20), None), _switch(time(14, 40), 23), _switch(time(18, 0), 22)],
+        )
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 40)]
+        assert window.interrupted_by_off_run is True
+        assert window.restore_at == time(15, 0)
+
+    def test_창_안의_규칙_전환점에서_멈추고_복귀가_없다(self):
+        window = _plan_hold(
+            time(14, 0),
+            60,
+            [
+                _switch(time(14, 10), 23),
+                _switch(time(14, 20), None),
+                _rule_switch(time(14, 30)),
+                _switch(time(14, 45), 22),
+            ],
+        )
+
+        assert window is not None
+        # 규칙 뒤 14:45 는 안 민다. 규칙 앞의 끄기는 여전히 잡힌다.
+        assert [switch.at for switch in window.later] == [time(14, 10)]
+        assert window.restore_at is None
+        assert window.effective_until == time(14, 30)
+        assert window.stopped_by_rule is True
+        assert window.interrupted_by_off_run is True
+
+    def test_끝에_이미_전환점이_있으면_복귀를_안_세우고_그것도_안_민다(self):
+        window = _plan_hold(time(14, 0), 60, [_switch(time(14, 40), 23), _switch(time(15, 0), 21)])
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 40)]
+        assert window.restore_at is None
+        assert window.effective_until == time(15, 0)
+        assert window.stopped_by_rule is False
+
+    def test_끝에_이미_규칙_전환점이_있으면_창_밖이라_멈춤이_아니다(self):
+        window = _plan_hold(time(14, 0), 60, [_rule_switch(time(15, 0))])
+
+        assert window is not None
+        assert (window.restore_at, window.effective_until, window.stopped_by_rule) == (
+            None,
+            time(15, 0),
+            False,
+        )
+
+    def test_조정_전_끝을_지배하는_전환점이_끄기면_복귀가_없다(self):
+        # 14:30 에 꺼져서 15:00 도 원래 꺼져 있다 — 복귀로 켤 값이 없다. 조정은 그 끄기에서
+        # 닫히고 다시 안 이어지므로 끝은 14:30 이고, 그 끄기는 끝 자체라 "끼어 있다" 에 안 든다.
+        window = _plan_hold(time(14, 0), 60, [_switch(time(14, 30), None), _switch(time(18, 0), 22)])
+
+        assert window is not None
+        assert window.later == []
+        assert window.restore_at is None
+        assert window.effective_until == time(14, 30)
+        assert window.interrupted_by_off_run is False
+
+    def test_민_설정_온도_뒤의_끄기에서_닫힌다(self):
+        # 14:20 을 밀고 14:40 에 꺼진다 — 끝은 마지막으로 민 전환점 다음 전환 시각 14:40.
+        window = _plan_hold(
+            time(14, 0),
+            60,
+            [_switch(time(14, 20), 23), _switch(time(14, 40), None), _switch(time(18, 0), 22)],
+        )
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 20)]
+        assert window.restore_at is None
+        assert window.effective_until == time(14, 40)
+        assert window.interrupted_by_off_run is False
+
+    def test_창을_닫는_끄기보다_앞선_끄기만_끼었다고_센다(self):
+        # 14:10 끄기 → 14:20 켜기 → 14:40 끄기. 창은 14:40 에서 닫히고, 그 앞의 14:10 이 토막을 만든다.
+        window = _plan_hold(
+            time(14, 0),
+            60,
+            [_switch(time(14, 10), None), _switch(time(14, 20), 23), _switch(time(14, 40), None)],
+        )
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 20)]
+        assert window.restore_at is None
+        assert window.effective_until == time(14, 40)
+        assert window.interrupted_by_off_run is True
+
+    def test_끄기_뒤에_다시_켜지면_복귀가_선다(self):
+        # 지배자는 창 안의 **마지막** 전환점이다 — 끄기 하나가 있다고 복귀를 버리지 않는다.
+        window = _plan_hold(time(14, 0), 60, [_switch(time(14, 20), None), _switch(time(14, 50), 23)])
+
+        assert window is not None
+        assert window.restore_at == time(15, 0)
+        assert window.effective_until == time(15, 0)
+        assert window.interrupted_by_off_run is True
+
+    def test_겹친_누름도_같은_규칙으로_닫힌다(self):
+        # 14:00 +1·60분이 이미 들어간 시간표(14:00 25 · 14:40 24 · 15:00 23 · 18:00 22)에서
+        # 14:10 에 또 +1·60분. 14:40·15:00 을 밀고 15:10 에 복귀한다.
+        window = _plan_hold(
+            time(14, 10),
+            60,
+            [_switch(time(14, 40), 24), _switch(time(15, 0), 23), _switch(time(18, 0), 22)],
+        )
+
+        assert window is not None
+        assert [switch.at for switch in window.later] == [time(14, 40), time(15, 0)]
+        assert (window.restore_at, window.effective_until) == (time(15, 10), time(15, 10))
+
+    @pytest.mark.parametrize(
+        ("at", "hold_minutes"), [(time(23, 0), 60), (time(22, 0), 120), (time(23, 55), 5)]
+    )
+    def test_끝이_자정_이상이면_None_이다(self, at, hold_minutes):
+        # 창이 곧 "그날 끝까지" 라 부르는 쪽이 유지 시간 없는 경로를 탄다.
+        assert _plan_hold(at, hold_minutes, [_switch(time(23, 30), 22)]) is None
+
+    def test_자정_바로_앞에서_끝나면_창을_낸다(self):
+        window = _plan_hold(time(23, 0), 55, [])
+
+        assert window is not None
+        assert window.restore_at == time(23, 55)
+
+    @pytest.mark.parametrize("hold_minutes", [4, 7, 125, 0, -5])
+    def test_한도_밖이면_거절한다(self, hold_minutes):
+        with pytest.raises(ValueError):
+            _plan_hold(time(14, 0), hold_minutes, [])
+
+    @pytest.mark.parametrize("hold_minutes", [5, 30, 120])
+    def test_한도_안이면_받는다(self, hold_minutes):
+        window = _plan_hold(time(14, 0), hold_minutes, [])
+
+        assert window is not None
+        expected = (datetime.combine(NOW.date(), time(14, 0)) + timedelta(minutes=hold_minutes)).time()
+        assert window.restore_at == expected
+
+    @pytest.mark.parametrize("hold_minutes", [4, 7, 125, 0, -5])
+    def test_한도_검사만_따로_불러도_같은_한도로_거절한다(self, hold_minutes):
+        with pytest.raises(ValueError):
+            SERVICE.ensure_hold_minutes(hold_minutes)
+
+    @pytest.mark.parametrize("hold_minutes", [5, 30, 120])
+    def test_한도_검사만_따로_불러도_한도_안이면_통과한다(self, hold_minutes):
+        SERVICE.ensure_hold_minutes(hold_minutes)
+
+    def test_한도_상수(self):
+        assert (MIN_FEEDBACK_HOLD_MINUTES, MAX_FEEDBACK_HOLD_MINUTES, FEEDBACK_HOLD_STEP_MINUTES) == (
+            5,
+            120,
+            5,
+        )

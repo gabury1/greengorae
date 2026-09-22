@@ -8,7 +8,7 @@ wire 스냅샷(`tests/wire/test_wire_mobile.py::test_wire_mobile_list_zones`)이
 여기서는 접힘의 갈래 — 빈 목록 · 배정 0대 · 접힌 존 — 를 잰다.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -25,6 +25,7 @@ from app.core.application.zone.zone.list_zones_usecase import (
 )
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 
 STORE_ID = UUID("019700aa-0000-7000-8000-000000000001")
@@ -97,10 +98,39 @@ def test_매장과_시각을_안_싣는다():
         "temperature_c",
         "setpoint_c",
         "next_switch_at",
+        "next_schedule_kind",
+        "next_setpoint_c",
         "schedule_kind",
         "rule",
         "rule_status",
     }
+
+
+def test_다음_구간의_종류와_온도를_앱에_옮긴다():
+    # 대시보드 한 줄에서는 직렬화에서 빠진 칸이라 속성으로 읽어 옮겨야 앱에 닿는다.
+    item = _item().model_copy(
+        update={
+            "next_switch_at": time(15, 0),
+            "next_schedule_kind": ScheduleKind.SETPOINT,
+            "next_setpoint_c": 24,
+        }
+    )
+
+    folded = MobileZoneListResult.of(ZoneListResult(items=[item])).items[0]
+
+    assert (folded.next_switch_at, folded.next_schedule_kind, folded.next_setpoint_c) == (
+        time(15, 0),
+        ScheduleKind.SETPOINT,
+        24,
+    )
+
+
+def test_다음_구간이_규칙이면_종류만_실리고_온도는_null이다():
+    item = _item().model_copy(update={"next_switch_at": time(15, 0), "next_schedule_kind": ScheduleKind.RULE})
+
+    dumped = MobileZoneListResult.of(ZoneListResult(items=[item])).items[0].model_dump(mode="json")
+
+    assert (dumped["next_schedule_kind"], dumped["next_setpoint_c"]) == ("RULE", None)
 
 
 def test_배정_0대인_존도_한_줄이다():

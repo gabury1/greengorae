@@ -94,8 +94,9 @@ def create_mobile_feedback(
     session: MobileSession = Depends(get_current_session),
     usecase: CreateFeedbackUsecase = Depends(get_create_feedback_usecase),
 ):
-    # zone_id 는 선택이다 — 앱이 안 실으면 None 이 그대로 내려가 존 없이 접수된다.
-    return success(usecase.execute(session, request.type, request.zone_id))
+    # zone_id·hold_minutes 는 선택이다 — 앱이 안 실으면 None 이 그대로 내려가 존 없이 접수되거나
+    # 그 요일 끝까지 조정한다.
+    return success(usecase.execute(session, request.type, request.zone_id, hold_minutes=request.hold_minutes))
 
 
 @mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsPageResult])

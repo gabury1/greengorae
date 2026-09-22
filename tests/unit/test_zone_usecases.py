@@ -188,6 +188,8 @@ class FakeZoneScheduleQueries(ZoneScheduleQueries):
                     kind=run.kind if run is not None else ScheduleKind.OFF,
                     setpoint_c=run.setpoint_c if run is not None else None,
                     next_switch_at=upcoming.at if upcoming is not None else None,
+                    next_schedule_kind=upcoming.kind if upcoming is not None else None,
+                    next_setpoint_c=upcoming.setpoint_c if upcoming is not None else None,
                     rule=run.rule if run is not None else None,
                 )
             )
@@ -820,6 +822,88 @@ def test_점주_앱_한_줄이_설정값과_다음_전환을_싣고_대시보드
     dumped = listed.items[0].model_dump()
     assert "setpoint_c" not in dumped
     assert "next_switch_at" not in dumped
+
+
+# ---------------------------------------------------------------------------
+# 다음 구간의 종류·설정 온도 — *"오후 3시에 24℃로 바뀌어요"*
+# ---------------------------------------------------------------------------
+
+
+def _next_of(item) -> tuple:
+    return (item.next_switch_at, item.next_schedule_kind, item.next_setpoint_c)
+
+
+def test_다음_구간이_설정온도면_종류와_온도를_낸다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(22, 0), 24),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert _next_of(item) == (time(22, 0), ScheduleKind.SETPOINT, 24)
+
+
+def test_다음_구간이_끄기면_종류만_OFF고_온도는_없다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(22, 0), None),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert _next_of(item) == (time(22, 0), ScheduleKind.OFF, None)
+
+
+def test_다음_구간이_규칙이면_종류만_RULE이고_온도는_없다(world, store_id):
+    """규칙 구간은 실온을 봐야 온도가 정해지므로 미리 말할 수 없다."""
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _rule_switch(zone.id, KST_WEEKDAY_OF_NOW, time(22, 0), RULE_HIGH_LOW),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert _next_of(item) == (time(22, 0), ScheduleKind.RULE, None)
+
+
+def test_다음_전환이_없으면_종류와_온도도_없다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW + 1, time(6, 0), 24),
+    ]
+
+    item = _list(world, store_id).items[0]
+
+    assert _next_of(item) == (None, None, None)
+
+
+def test_시간표가_빈_존은_다음_구간도_없다(world, store_id):
+    _open_zone(world, store_id)
+
+    item = _list(world, store_id).items[0]
+
+    assert _next_of(item) == (None, None, None)
+
+
+def test_다음_구간은_점주_앱_한_줄에만_실리고_대시보드_한_줄에는_없다(world, store_id):
+    zone = _open_zone(world, store_id)
+    world["schedule_queries"].schedules[zone.id] = [
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(7, 0), 26),
+        _switch(zone.id, KST_WEEKDAY_OF_NOW, time(22, 0), 24),
+    ]
+
+    listed = _list(world, store_id)
+    folded = MobileZoneListResult.of(listed)
+
+    assert _next_of(folded.items[0]) == (time(22, 0), ScheduleKind.SETPOINT, 24)
+    dumped = listed.items[0].model_dump()
+    assert "next_schedule_kind" not in dumped
+    assert "next_setpoint_c" not in dumped
 
 
 # ---------------------------------------------------------------------------

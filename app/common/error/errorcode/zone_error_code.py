@@ -33,7 +33,7 @@ class ZoneErrorCode(BaseErrorCode):
     # (`DetachAirconFromZoneUsecase.execute` 의 NOTE).
     ZONE_AIRCON_NOT_ASSIGNED = (HTTPStatus.NOT_FOUND, "그 존에 배정된 에어컨이 아닙니다")
     # 400: 받은 전환점 하나가 값 규칙을 어겼다 — 요일이 1~7 밖이거나 설정 온도가 안전
-    # 범위 밖이다. 규칙의 정본은 `ZoneSchedule` 엔티티이고(D4 — 값을 넣는 채널이 넷이라
+    # 범위 밖이다. 피드백 유지 시간이 한도·눈금(`ensure_hold_minutes`) 밖일 때도 이 코드다. 규칙의 정본은 `ZoneSchedule` 엔티티이고(D4 — 값을 넣는 채널이 넷이라
     # DTO 에 두면 규칙이 채널 수만큼 갈린다), 이 코드는 그 엔티티가 낸 `ValueError` 를
     # 채널 어휘로 옮긴 것이다. 422 가 아니라 400 인 것은 그 거절이 **본문 모양**이 아니라
     # 값 규칙에서 나왔기 때문이다 — 모양(타입·필드 유무)은 DTO 가 이미 422 로 걸렀다.

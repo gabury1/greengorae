@@ -32,8 +32,16 @@ class FakeCreateFeedbackUsecase:
         session: MobileSession,
         feedback_type: FeedbackType,
         zone_id: UUID | None = None,
+        hold_minutes: int | None = None,
     ) -> FeedbackReceiptResult:
-        self.calls.append({"session": session, "feedback_type": feedback_type, "zone_id": zone_id})
+        self.calls.append(
+            {
+                "session": session,
+                "feedback_type": feedback_type,
+                "zone_id": zone_id,
+                "hold_minutes": hold_minutes,
+            }
+        )
         return FeedbackReceiptResult(feedback_id=FEEDBACK_ID, created_at=CREATED_AT)
 
 
@@ -175,6 +183,44 @@ def test_client_sensor_fields_are_refused():
 
     response = build_test_client(usecase).post(
         "/api/v1/mobile/feedback", json={"type": "down", "temperature": 28.5}
+    )
+
+    assert response.status_code == 422
+    assert usecase.calls == []
+
+
+@pytest.mark.parametrize("sent", [5, 30, 120])
+def test_a_hold_on_the_scale_reaches_the_usecase_as_is(sent):
+    """5분 눈금의 유지 시간은 받아서 그대로 넘긴다."""
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post(
+        "/api/v1/mobile/feedback", json={"type": "up", "zone_id": ZONE_ID, "hold_minutes": sent}
+    )
+
+    assert response.status_code == 200
+    assert usecase.calls[0]["hold_minutes"] == sent
+
+
+def test_a_hold_is_optional_and_arrives_as_none_when_omitted():
+    """유지 시간을 안 보내는 구버전 앱도 받는다 — 그때는 그날 끝까지 조정하는 경로다."""
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post(
+        "/api/v1/mobile/feedback", json={"type": "up", "zone_id": ZONE_ID}
+    )
+
+    assert response.status_code == 200
+    assert usecase.calls[0]["hold_minutes"] is None
+
+
+@pytest.mark.parametrize("sent", [0, 3, 7, 12, 33, 119, 125, -5])
+def test_a_hold_off_the_scale_is_refused_before_the_usecase(sent):
+    """5~120분, 5분 단위 밖은 422 이고 유즈케이스는 불리지도 않는다."""
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post(
+        "/api/v1/mobile/feedback", json={"type": "up", "zone_id": ZONE_ID, "hold_minutes": sent}
     )
 
     assert response.status_code == 422
