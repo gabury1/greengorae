@@ -855,7 +855,7 @@ def test_wire_dashboard_list_zones(wire_app, client):
     # 모양이 갈린다. 이 스냅샷의 계약은 `operation_mode` 가 배열 원소마다 붙는 것과
     # `until` 이 필드 생략이 아니라 시각으로 나가는 것이다.
     #
-    # 유즈케이스가 채운 셋 — 존 대표 온도 · 지금 설정값 · 다음 전환 시각 — 을 **일부러
+    # 유즈케이스가 채운 값 — 존 대표 온도 · 지금 설정값 · 다음 전환의 시각·종류·설정 온도 — 을 **일부러
     # 먹인다.** 전부 점주 앱 갈래에만 실리기로 한 값이라, 여기 들어와도 응답 바이트가 안
     # 바뀌어야 한다.
     stub(
@@ -873,6 +873,8 @@ def test_wire_dashboard_list_zones(wire_app, client):
                     # 기본값(`OFF`)이 아닌 값을 먹인다 — 그래야 아래 `not in` 이 "애초에
                     # 안 실은" 것과 "실었는데 빠뜨렸다" 를 못 가르는 사고를 피한다.
                     schedule_kind=ScheduleKind.SETPOINT,
+                    next_schedule_kind=ScheduleKind.SETPOINT,
+                    next_setpoint_c=23,
                 )
             ]
         ),
@@ -885,6 +887,8 @@ def test_wire_dashboard_list_zones(wire_app, client):
     assert "setpoint_c" not in response.text
     assert "next_switch_at" not in response.text
     assert "schedule_kind" not in response.text
+    assert "next_schedule_kind" not in response.text
+    assert "next_setpoint_c" not in response.text
 
 
 def test_wire_dashboard_create_zone(wire_app, client):

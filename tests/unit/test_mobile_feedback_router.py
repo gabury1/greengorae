@@ -214,7 +214,7 @@ def test_a_hold_is_optional_and_arrives_as_none_when_omitted():
     assert usecase.calls[0]["hold_minutes"] is None
 
 
-@pytest.mark.parametrize("sent", [0, 3, 7, 125, -5])
+@pytest.mark.parametrize("sent", [0, 3, 7, 12, 33, 119, 125, -5])
 def test_a_hold_off_the_scale_is_refused_before_the_usecase(sent):
     """5~120분, 5분 단위 밖은 422 이고 유즈케이스는 불리지도 않는다."""
     usecase = FakeCreateFeedbackUsecase()
