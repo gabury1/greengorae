@@ -6,10 +6,11 @@ from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import column, func, select, table, update
+from sqlalchemy import BigInteger, column, func, select, table, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
@@ -22,20 +23,24 @@ from app.core.adapters.outbound.persistence.orm.device import (
     NodeRow,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.ports.contracts.hub_whitelist import UINT32_MAX
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
 from app.core.domain.models.device.hub import Hub
 
-# `record_whitelist_report` 전용 가벼운 Core 표현 — `HubRow.__table__` 이 아니다.
-# `sqlalchemy.table()`/`column()` 은 메타데이터에 안 걸리는 이름뿐인 표현이라, `HubRow` 가
-# 이미 매핑한 같은 물리 테이블(`hubs`)을 가리켜도 SQLAlchemy 의 테이블 레지스트리와
-# 충돌하지 않는다. `whitelist_report`·`whitelist_reported_at` 을 `HubRow` 에 선언하지
-# 않는 이유는 그 메서드 docstring 참조.
+_REVISION_RANGE_CONSTRAINT = "ck_hubs_whitelist_revision_range"
+
+# `record_whitelist_report`·`get_whitelist_report`·`next_whitelist_revision` 전용 가벼운
+# Core 표현 — `HubRow.__table__` 이 아니다. `sqlalchemy.table()`/`column()` 은 메타데이터에
+# 안 걸리는 이름뿐인 표현이라, `HubRow` 가 이미 매핑한 같은 물리 테이블(`hubs`)을 가리켜도
+# SQLAlchemy 의 테이블 레지스트리와 충돌하지 않는다. 이 세 칼럼을 `HubRow` 에 선언하지
+# 않는 이유는 그 클래스 docstring 참조.
 _hubs_whitelist_columns = table(
     "hubs",
     column("id"),
     column("whitelist_report", JSONB),
     column("whitelist_reported_at"),
+    column("whitelist_revision", BigInteger),
 )
 
 
@@ -387,3 +392,37 @@ class PostgresHubRepository(HubRepository):
         if row is None:
             return None, None
         return row["whitelist_report"], row["whitelist_reported_at"]
+
+    def next_whitelist_revision(self, *, hub_id: UUID, floor: int) -> int:
+        """`GREATEST(COALESCE(whitelist_revision, 0) + 1, :floor)` 한 문장으로 발급한다.
+
+        발급과 저장이 한 UPDATE 안에 있으므로, 같은 허브를 겨눈 동시 호출은 Postgres 의
+        행 단위 UPDATE 락이 줄 세운다 — 두 번째 실행은 첫 번째가 커밋할 때까지 이
+        문장 자체에서 대기하다가 이미 갱신된 값을 자기 계산의 입력으로 본다.
+
+        `write_tx` 를 쓴다 — 주변 `UnitOfWork` 가 있으면 합류하고 없으면 이 문장
+        하나가 트랜잭션이다. `_hubs_whitelist_columns`(가벼운 Core 표현)를 쓴다 —
+        `HubRow` 에 이 칼럼이 없는 이유는 클래스 docstring 참조.
+        """
+        hubs = _hubs_whitelist_columns
+        try:
+            with write_tx(self.session_factory) as session:
+                revision = session.execute(
+                    update(hubs)
+                    .where(hubs.c.id == hub_id)
+                    .values(
+                        whitelist_revision=func.greatest(
+                            func.coalesce(hubs.c.whitelist_revision, 0) + 1, floor
+                        )
+                    )
+                    .returning(hubs.c.whitelist_revision)
+                ).scalar_one_or_none()
+        except IntegrityError as exc:
+            if _REVISION_RANGE_CONSTRAINT in str(exc.orig):
+                raise ValueError(
+                    f"허브 화이트리스트 revision 이 계약 범위(1..{UINT32_MAX}) 밖이다: hub_id={hub_id}"
+                ) from exc
+            raise
+        if revision is None:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        return revision

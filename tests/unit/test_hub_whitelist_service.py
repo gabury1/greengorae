@@ -4,16 +4,12 @@
 받긴 하지만(`publish` 전용), 이 테스트들은 그 메서드를 안 부르므로 `None` 으로 채운다.
 """
 
-from datetime import datetime, timezone
-
 import pytest
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
-from app.core.ports.contracts.hub_whitelist import NodeMacView
-
-_NOW = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
+from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeMacView
 
 
 @pytest.fixture()
@@ -100,28 +96,15 @@ class TestLimitFor:
 
 
 class TestBuildPublish:
-    def test_revision_and_request_id_are_the_same_unix_second(self, service):
-        message = service.build_command(("aa:bb:cc:dd:ee:01",), limit=12, now=_NOW)
+    """`revision` 은 이제 호출자가 발급해 준 값이다 — 이 서비스는 그 값을 검증·조립만 한다."""
 
-        assert message.revision == message.request_id == int(_NOW.timestamp())
+    def test_revision_and_request_id_are_always_equal(self, service):
+        message = service.build_command(("aa:bb:cc:dd:ee:01",), limit=12, revision=1758434561)
 
-    def test_a_different_now_yields_a_different_revision(self, service):
-        later = _NOW.replace(second=_NOW.second + 1)
-
-        first = service.build_command((), limit=12, now=_NOW)
-        second = service.build_command((), limit=12, now=later)
-
-        assert first.revision != second.revision
-
-    def test_the_same_second_called_twice_yields_the_same_values(self, service):
-        """이 서비스는 같은 초에는 같은 값을 낸다는 것만 보장한다."""
-        first = service.build_command((), limit=12, now=_NOW)
-        second = service.build_command((), limit=12, now=_NOW)
-
-        assert (first.revision, first.request_id) == (second.revision, second.request_id)
+        assert message.revision == message.request_id == 1758434561
 
     def test_op_and_address_type_are_the_fixed_constants(self, service):
-        message = service.build_command((), limit=12, now=_NOW)
+        message = service.build_command((), limit=12, revision=1)
 
         assert message.op == "replace"
         assert message.address_type == "public"
@@ -130,27 +113,55 @@ class TestBuildPublish:
         thirteen = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(13))
 
         with pytest.raises(AppException) as exc:
-            service.build_command(thirteen, limit=12, now=_NOW)
+            service.build_command(thirteen, limit=12, revision=1)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
     def test_exactly_at_the_limit_is_accepted(self, service):
         twelve = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(12))
 
-        message = service.build_command(twelve, limit=12, now=_NOW)
+        message = service.build_command(twelve, limit=12, revision=1)
 
         assert message.addresses == twelve
 
     def test_capacity_zero_limit_rejects_any_non_empty_list(self, service):
         with pytest.raises(AppException) as exc:
-            service.build_command(("aa:bb:cc:dd:ee:01",), limit=0, now=_NOW)
+            service.build_command(("aa:bb:cc:dd:ee:01",), limit=0, revision=1)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
     def test_capacity_zero_limit_accepts_an_empty_list(self, service):
-        message = service.build_command((), limit=0, now=_NOW)
+        message = service.build_command((), limit=0, revision=1)
 
         assert message.addresses == ()
+
+    def test_a_revision_of_zero_is_rejected(self, service):
+        """`revision` 이 계약 하한(1) 미만이면 프로그램 결함 — `HubRepository` 가 정상
+        채번에서는 절대 0을 안 주지만, 이 함수는 그 전제를 스스로도 지킨다."""
+        with pytest.raises(ValueError):
+            service.build_command((), limit=12, revision=0)
+
+    def test_a_revision_above_uint32_max_is_rejected(self, service):
+        with pytest.raises(ValueError):
+            service.build_command((), limit=12, revision=UINT32_MAX + 1)
+
+    def test_a_revision_at_uint32_max_is_accepted(self, service):
+        message = service.build_command((), limit=12, revision=UINT32_MAX)
+
+        assert message.revision == UINT32_MAX
+
+    def test_the_limit_check_runs_before_the_revision_check(self, service):
+        """한도 초과가 먼저 걸린다 — 잘못된 revision 이 같이 와도 409 가 난다.
+
+        `publish` 가 한도 검사를 먼저 하고 통과해야 채번을 부르는 순서와 같은 규율을
+        이 순수 함수도 지킨다 — 둘 다 "번호를 쓰기 전에 자격부터 본다".
+        """
+        thirteen = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(13))
+
+        with pytest.raises(AppException) as exc:
+            service.build_command(thirteen, limit=12, revision=0)
+
+        assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
 
 class TestIsInSync:

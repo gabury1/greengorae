@@ -11,7 +11,7 @@ import pytest
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
-from app.core.ports.contracts.hub_whitelist import HubWhitelistCommand
+from app.core.ports.contracts.hub_whitelist import UINT32_MAX, HubWhitelistCommand
 from tests.conftest import FakeDeviceRepository, FakeHubRepository, FakeNodeRepository, make_hub, make_node
 
 _NOW = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
@@ -171,18 +171,17 @@ class TestAfterCommitSwallowsOnlyTheLimitExceededException:
     ):
         """`after_commit=True` 가 삼키는 것은 정확히 HUB_NODE_LIMIT_EXCEEDED 뿐이다.
 
-        진짜 프로그램 결함(예: 시계 고장으로 revision 이 계약 범위 밖)은 커밋 뒤여도
-        그대로 올라가야 한다 — 그걸 삼키면 실제 버그가 조용히 발행 실패로 위장된다.
+        진짜 프로그램 결함(채번기가 이미 계약 상한이라 다음 발급이 그 밖으로 나가는 경우)은
+        커밋 뒤여도 그대로 올라가야 한다 — 그걸 삼키면 실제 버그가 조용히 발행 실패로 위장된다.
         """
         hub = make_hub(mac_address=HUB_MAC)
         state.hubs[hub.id] = hub
+        state.hub_whitelist_revisions[hub.id] = UINT32_MAX  # 채번기가 이미 계약 상한
         publisher = _FakePublisher()
         service = _service(node_repository, hub_repository, publisher)
-        # 시계 자체를 계약 범위 밖(0)으로 고장낸다 — build_command 가 ValueError 를 던진다.
-        broken_now = datetime.fromtimestamp(0, tz=timezone.utc)
 
         with pytest.raises(ValueError):
-            await service.publish(hub=hub, now=broken_now, after_commit=True)
+            await service.publish(hub=hub, now=_NOW, after_commit=True)
 
     @pytest.mark.asyncio
     async def test_after_commit_false_still_raises_the_limit_exceeded(
@@ -251,3 +250,87 @@ class TestBrokerFailureIsSwallowedButValidationIsNot:
             await service.publish(hub=hub, now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
+
+
+class TestRevisionIsPerHubMonotonic:
+    """`revision` 은 `now` 가 아니라 허브별 채번기가 정한다 — 같은 초 두 번도 갈린다."""
+
+    @pytest.mark.asyncio
+    async def test_publishing_twice_in_the_same_second_increments_the_revision(
+        self, state, node_repository, hub_repository
+    ):
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        publisher = _FakePublisher()
+        service = _service(node_repository, hub_repository, publisher)
+
+        first = await service.publish(hub=hub, now=_NOW)
+        second = await service.publish(hub=hub, now=_NOW)
+
+        assert second.revision == first.revision + 1
+        assert second.request_id == second.revision
+        sent_message = publisher.published[1][1]
+        assert sent_message.request_id == second.revision
+
+    @pytest.mark.asyncio
+    async def test_a_floor_greater_than_the_previous_plus_one_wins(
+        self, state, node_repository, hub_repository
+    ):
+        """채번기가 과거에 멈춰 있어도(예: 복구) `now` 가 그보다 앞서면 `now` 가 이긴다."""
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        state.hub_whitelist_revisions[hub.id] = 5
+        publisher = _FakePublisher()
+        service = _service(node_repository, hub_repository, publisher)
+
+        result = await service.publish(hub=hub, now=_NOW)
+
+        assert result.revision == int(_NOW.timestamp())
+
+    @pytest.mark.asyncio
+    async def test_a_floor_lower_than_the_previous_plus_one_loses(
+        self, state, node_repository, hub_repository
+    ):
+        """직전 발급이 `floor` 보다 앞서 있으면 채번기가 이긴다 — 뒤로 안 물러난다."""
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        state.hub_whitelist_revisions[hub.id] = int(_NOW.timestamp()) + 100
+        publisher = _FakePublisher()
+        service = _service(node_repository, hub_repository, publisher)
+
+        result = await service.publish(hub=hub, now=_NOW)
+
+        assert result.revision == int(_NOW.timestamp()) + 101
+
+    @pytest.mark.asyncio
+    async def test_exceeding_the_limit_never_calls_the_counter(self, state, node_repository, hub_repository):
+        """한도 초과면 번호를 아예 안 쓴다 — 채번기 상태가 그대로다."""
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        hub_repository.record_whitelist_report(hub_id=hub.id, report={"capacity": 0}, observed_at=_NOW)
+        node = make_node(hub.id, mac_address="11:22:33:44:88:02")
+        state.nodes[node.id] = node
+        publisher = _FakePublisher()
+        service = _service(node_repository, hub_repository, publisher)
+
+        with pytest.raises(AppException):
+            await service.publish(hub=hub, now=_NOW)
+
+        assert hub.id not in state.hub_whitelist_revisions
+
+    @pytest.mark.asyncio
+    async def test_a_failed_broker_publish_still_consumes_the_number(
+        self, state, node_repository, hub_repository
+    ):
+        """실패한 발행도 번호를 태운다 — 되돌리지 않는다(빈 번호는 무해하다)."""
+        hub = make_hub(mac_address=HUB_MAC)
+        state.hubs[hub.id] = hub
+        failing_publisher = _FakePublisher(fail=True)
+        service = _service(node_repository, hub_repository, failing_publisher)
+        failed = await service.publish(hub=hub, now=_NOW)
+        assert failed.published is False
+
+        service_ok = _service(node_repository, hub_repository, _FakePublisher())
+        second = await service_ok.publish(hub=hub, now=_NOW)
+
+        assert second.revision == failed.revision + 1

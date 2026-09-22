@@ -64,19 +64,22 @@ class HubWhitelistService:
         addresses: tuple[str, ...],
         *,
         limit: int,
-        now: datetime,
+        revision: int,
     ) -> HubWhitelistCommand:
-        """발행 메시지를 조립한다. revision = request_id = 발행 순간의 Unix 초.
+        """발행 메시지를 조립한다. revision = request_id — 허브별 단조 증가, 시각 이상이다.
+
+        한도 검사가 먼저다 — 한도 초과면 `revision` 은 이미 발급된 번호라도 이 메시지엔
+        안 실린다(호출자가 번호를 쓸지 버릴지는 `publish` 의 몫).
 
         Raises:
             AppException: 한도 초과면 HUB_NODE_LIMIT_EXCEEDED.
-            ValueError: 시계가 고장 나 revision 이 1..UINT32_MAX 밖이면(프로그램 결함).
+            ValueError: `revision` 이 1..UINT32_MAX 밖이면(프로그램 결함 — 정상 채번은
+                `HubRepository.next_whitelist_revision` 이 CHECK 로 이미 막는다).
         """
         if len(addresses) > limit:
             raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
-        revision = int(now.timestamp())
         if not (1 <= revision <= UINT32_MAX):
-            raise ValueError(f"발행 시각의 Unix 초가 계약 범위(1..{UINT32_MAX}) 밖이다: {revision} ({now!r})")
+            raise ValueError(f"revision 이 계약 범위(1..{UINT32_MAX}) 밖이다: {revision}")
         return HubWhitelistCommand(request_id=revision, revision=revision, addresses=addresses)
 
     def is_in_sync(self, addresses: tuple[str, ...], report: HubWhitelistReport | None) -> bool:
@@ -137,8 +140,15 @@ class HubWhitelistService:
 
         1. 멤버를 모아 `addresses_of` 로 목록을 계산한다.
         2. `limit_of` 로 한도를 정한다.
-        3. `build_command` 로 조립한다. 한도 초과는 `after_commit` 이면 `published=False` 로 접는다.
-        4. 브로커로 보낸다. 브로커 예외는 삼키고 `published=False`.
+        3. **한도를 먼저 잰다.** 초과면 채번을 아예 안 부른다 — 쓰지도 못할 번호를
+           태우지 않는다. `after_commit` 이면 `published=False` 로 접고, 아니면 그대로
+           올린다.
+        4. 한도 안이면 `HubRepository.next_whitelist_revision` 으로 이 발행의 번호를
+           받아 `build_command` 로 조립한다.
+        5. 브로커로 보낸다. 브로커 예외는 삼키고 `published=False` — **이미 발급된
+           번호는 되돌리지 않는다.** 발행이 브로커까지 못 간 번호가 하나 비어도
+           무해하다(이 계약이 지키는 것은 "실제로 나간 두 발행이 같은 번호를 안 쓴다"는
+           단조성이지 "빈 번호가 없다"가 아니다).
 
         Args:
             after_commit: 배치·해제처럼 이미 커밋한 뒤면 True — 되돌릴 게 없어 409 대신 접는다.
@@ -146,20 +156,25 @@ class HubWhitelistService:
 
         Raises:
             AppException: `after_commit=False` 이고 한도 초과면 HUB_NODE_LIMIT_EXCEEDED.
-            ValueError: 시계 고장(`build_command`).
+            ValueError: 채번·조립의 계약 범위 위반(프로그램 결함).
         """
         members = self.node_repository.list_member_macs(hub.id)
         addresses = self.addresses_of(members)
         limit = self.limit_of(hub.id)
-        try:
-            command = self.build_command(addresses, limit=limit, now=now)
-        except AppException as exc:
-            if not (after_commit and exc.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED):
-                raise
-            # 커밋 뒤라 되돌릴 것이 없다 — "발행 못 함"으로 접는다.
+
+        if len(addresses) > limit:
+            if not after_commit:
+                raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
+            # 커밋 뒤라 되돌릴 것이 없다 — "발행 못 함"으로 접는다. 번호는 안 쓴다.
             return self.skip_publish(
-                hub_id=hub.id, hub_mac=hub.mac_address, now=now, reason=exc.error_code.name
+                hub_id=hub.id,
+                hub_mac=hub.mac_address,
+                now=now,
+                reason=DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED.name,
             )
+
+        revision = self.hub_repository.next_whitelist_revision(hub_id=hub.id, floor=int(now.timestamp()))
+        command = self.build_command(addresses, limit=limit, revision=revision)
 
         published = True
         try:

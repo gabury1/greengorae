@@ -13,7 +13,7 @@ from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
-from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
+from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -69,6 +69,7 @@ class FakeDeviceRepository(AirconRepository):
         # 테이블을 안 쥐고 있어 손으로 표시하는 집합·딕셔너리로 대신한다.
         self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
         self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}
+        self.hub_whitelist_revisions: dict[UUID, int] = {}  # 허브별 채번기 마지막 발급값
         # 409 detail 에 실을 매장 이름. 이 fake 는 `stores` 테이블 자체를 안 쥐므로,
         # 이름이 필요한 테스트만 이 딕셔너리를 채운다(없으면 `None` — 실 어댑터가 없는
         # 매장 이름을 지어내지 않는 것과 같다).
@@ -488,6 +489,21 @@ class FakeHubRepository(HubRepository):
         `Hub` 엔티티가 이 값을 안 갖는 것과 같은 이유다.
         """
         return self.state.hub_whitelist_reports.get(hub_id, (None, None))
+
+    def next_whitelist_revision(self, *, hub_id: UUID, floor: int) -> int:
+        """`state.hub_whitelist_revisions` 를 채번기로 흉내낸다 — dict 갱신이라 동시성은
+        안 잰다(그건 실 DB 통합 테스트의 몫이다). 부재·범위 밖은 실 어댑터와 같은
+        예외로 갈린다."""
+        if hub_id not in self.hubs:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        current = self.state.hub_whitelist_revisions.get(hub_id, 0)
+        revision = max(current + 1, floor)
+        if revision > UINT32_MAX:
+            raise ValueError(
+                f"허브 화이트리스트 revision 이 계약 범위(1..{UINT32_MAX}) 밖이다: hub_id={hub_id}"
+            )
+        self.state.hub_whitelist_revisions[hub_id] = revision
+        return revision
 
     # -- R --
 
