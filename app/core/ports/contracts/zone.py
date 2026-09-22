@@ -120,6 +120,12 @@ class ZoneScheduleRunView(BaseModel):
     # 그 날의 시간표가 연다(`ZoneSchedule` 모듈 docstring).
     next_switch_at: Optional[time] = None
 
+    # 그 다음 전환점의 종류와 설정 온도 — *"오후 3시에 24℃로 바뀌어요"* 가 이 두 값이다.
+    # `next_switch_at` 이 `None` 이면 둘 다 `None` 이다. 온도는 `SETPOINT` 일 때만 있고,
+    # `RULE` 이면 실온을 봐야 정해지므로 미리 말하지 않는다(`kind`·`setpoint_c` 와 같은 짝).
+    next_schedule_kind: Optional[ScheduleKind] = None
+    next_setpoint_c: Optional[int] = None
+
     # 지금 도는 구간의 규칙(S4) — `kind=RULE` 일 때만 값이 있다. 존 목록이 이 값을 조회
     # 시점 실온으로 다시 판정해 `rule_status` 를 낸다(`ZoneScheduleRuleJudgementService.judge`) —
     # 발사기와 같은 함수를 쓴다. `setpoint_c` 와 마찬가지로 신선도 판정의 정본은 도메인

@@ -275,3 +275,75 @@ def test_SETPOINT_구간은_rule이_없다(engine):
     view = next(v for v in views if v.zone_id == HALL_ID)
 
     assert view.rule is None
+
+
+# ---------------------------------------------------------------------------
+# 다음 구간의 종류·설정 온도 — 점주 앱의 *"오후 3시에 24℃로 바뀌어요"*
+# ---------------------------------------------------------------------------
+
+
+def _next(engine, *, iso_weekday: int = MONDAY, at: time) -> dict[UUID, tuple]:
+    views = PostgresZoneScheduleQueries(sessionmaker(engine)).find_runs_by_store(
+        store_id=STORE_ID, iso_weekday=iso_weekday, at=at
+    )
+    return {
+        view.zone_id: (
+            view.next_switch_at,
+            view.next_schedule_kind.value if view.next_schedule_kind is not None else None,
+            view.next_setpoint_c,
+        )
+        for view in views
+    }
+
+
+def test_다음_구간이_설정온도면_종류와_온도를_함께_낸다(engine):
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+    _switch(engine, HALL_ID, MONDAY, time(15, 0), 24)
+
+    assert _next(engine, at=time(12, 0))[HALL_ID] == (time(15, 0), "SETPOINT", 24)
+
+
+def test_다음_구간이_끄기면_온도가_없다(engine):
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+    _switch(engine, HALL_ID, MONDAY, time(22, 0), None)
+
+    assert _next(engine, at=time(12, 0))[HALL_ID] == (time(22, 0), "OFF", None)
+
+
+def test_다음_구간이_규칙이면_온도가_없다(engine):
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+    _rule_switch(
+        engine,
+        HALL_ID,
+        MONDAY,
+        time(14, 0),
+        {
+            "rules": [
+                {
+                    "id": "high-temp",
+                    "comparison": "AT_LEAST",
+                    "threshold_c": 25,
+                    "action": "SETPOINT",
+                    "setpoint_c": 23,
+                }
+            ]
+        },
+    )
+
+    assert _next(engine, at=time(12, 0))[HALL_ID] == (time(14, 0), "RULE", None)
+
+
+def test_다음_전환이_없으면_종류와_온도도_없다(engine):
+    """다음 날 전환점을 끌어오지 않는다 — 시각이 비면 두 칸도 함께 빈다."""
+    _switch(engine, HALL_ID, MONDAY, time(7, 0), 26)
+    _switch(engine, HALL_ID, TUESDAY, time(6, 0), 24)
+
+    assert _next(engine, at=time(12, 0))[HALL_ID] == (None, None, None)
+
+
+def test_다음_구간은_지금_구간이_아니라_뒤따르는_첫_전환점의_값이다(engine):
+    """지금 값과 다음 값을 뒤바꿔 집으면 화면이 지금 온도를 "바뀔 온도" 로 그린다."""
+    for at, setpoint_c in ((time(7, 0), 26), (time(12, 0), 25), (time(15, 0), 24), (time(20, 0), 23)):
+        _switch(engine, HALL_ID, MONDAY, at, setpoint_c)
+
+    assert _next(engine, at=time(13, 0))[HALL_ID] == (time(15, 0), "SETPOINT", 24)

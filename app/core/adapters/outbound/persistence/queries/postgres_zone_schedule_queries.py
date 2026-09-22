@@ -98,9 +98,10 @@ class PostgresZoneScheduleQueries(ZoneScheduleQueries):
             )
 
             # 다음 전환 — `at` **뒤**(같은 시각 배제)의 첫 것. 화면의 *"오후 10시에 꺼져요"* 다.
+            # 종류·설정 온도도 같은 행에서 집는다 — *"24℃로 바뀌어요"* 까지 한 문장으로 낸다.
             upcoming_rows = (
                 session.execute(
-                    select(schedules.c.zone_id, schedules.c.at)
+                    select(schedules.c.zone_id, schedules.c.at, schedules.c.kind, schedules.c.setpoint_c)
                     .select_from(scoped)
                     .where(
                         zones.c.store_id == store_id,
@@ -124,19 +125,24 @@ class PostgresZoneScheduleQueries(ZoneScheduleQueries):
         # 온다 — `ZoneScheduleRunView` 생성자가 dict 를 `ZoneScheduleRule` 로 그대로
         # 코어싱한다(`row["rule"]` 을 직접 읽는 정본 복원과 같은 자리).
         current_rule = {row["zone_id"]: row["rule"] for row in current_rows}
-        upcoming = {row["zone_id"]: row["at"] for row in upcoming_rows}
+        upcoming = {row["zone_id"]: row for row in upcoming_rows}
         # 한쪽에만 뜬 존도 답이 있는 존이다 — 아침에 켜는 매장은 개점 전 지금 구간이 없고,
         # 마지막 전환점 뒤에는 다음이 없다. 합집합이라야 둘 다 살아 나온다.
-        return [
-            ZoneScheduleRunView(
-                zone_id=zone_id,
-                # 지금 구간이 없는 존(`current` 에 없음)도 `OFF` 다 — 그 요일의 앞선
-                # 전환점이 아예 없다는 뜻이고, 그것이 끄기 전환점과 같은 문장이다
-                # (`ZoneScheduleRunView.kind` docstring).
-                kind=current_kind.get(zone_id, ScheduleKind.OFF),
-                setpoint_c=current.get(zone_id),
-                next_switch_at=upcoming.get(zone_id),
-                rule=current_rule.get(zone_id),
+        views = []
+        for zone_id in dict.fromkeys([*current, *upcoming]):
+            following = upcoming.get(zone_id)
+            views.append(
+                ZoneScheduleRunView(
+                    zone_id=zone_id,
+                    # 지금 구간이 없는 존(`current` 에 없음)도 `OFF` 다 — 그 요일의 앞선
+                    # 전환점이 아예 없다는 뜻이고, 그것이 끄기 전환점과 같은 문장이다
+                    # (`ZoneScheduleRunView.kind` docstring).
+                    kind=current_kind.get(zone_id, ScheduleKind.OFF),
+                    setpoint_c=current.get(zone_id),
+                    next_switch_at=following["at"] if following is not None else None,
+                    next_schedule_kind=ScheduleKind(following["kind"]) if following is not None else None,
+                    next_setpoint_c=following["setpoint_c"] if following is not None else None,
+                    rule=current_rule.get(zone_id),
+                )
             )
-            for zone_id in dict.fromkeys([*current, *upcoming])
-        ]
+        return views
