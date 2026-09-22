@@ -101,27 +101,27 @@ class TestLimitFor:
 
 class TestBuildPublish:
     def test_revision_and_request_id_are_the_same_unix_second(self, service):
-        message = service.build_publish(("aa:bb:cc:dd:ee:01",), limit=12, now=_NOW)
+        message = service.build_command(("aa:bb:cc:dd:ee:01",), limit=12, now=_NOW)
 
         assert message.revision == message.request_id == int(_NOW.timestamp())
 
     def test_a_different_now_yields_a_different_revision(self, service):
         later = _NOW.replace(second=_NOW.second + 1)
 
-        first = service.build_publish((), limit=12, now=_NOW)
-        second = service.build_publish((), limit=12, now=later)
+        first = service.build_command((), limit=12, now=_NOW)
+        second = service.build_command((), limit=12, now=later)
 
         assert first.revision != second.revision
 
     def test_the_same_second_called_twice_yields_the_same_values(self, service):
         """이 서비스는 같은 초에는 같은 값을 낸다는 것만 보장한다."""
-        first = service.build_publish((), limit=12, now=_NOW)
-        second = service.build_publish((), limit=12, now=_NOW)
+        first = service.build_command((), limit=12, now=_NOW)
+        second = service.build_command((), limit=12, now=_NOW)
 
         assert (first.revision, first.request_id) == (second.revision, second.request_id)
 
     def test_op_and_address_type_are_the_fixed_constants(self, service):
-        message = service.build_publish((), limit=12, now=_NOW)
+        message = service.build_command((), limit=12, now=_NOW)
 
         assert message.op == "replace"
         assert message.address_type == "public"
@@ -130,25 +130,25 @@ class TestBuildPublish:
         thirteen = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(13))
 
         with pytest.raises(AppException) as exc:
-            service.build_publish(thirteen, limit=12, now=_NOW)
+            service.build_command(thirteen, limit=12, now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
     def test_exactly_at_the_limit_is_accepted(self, service):
         twelve = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(12))
 
-        message = service.build_publish(twelve, limit=12, now=_NOW)
+        message = service.build_command(twelve, limit=12, now=_NOW)
 
         assert message.addresses == twelve
 
     def test_capacity_zero_limit_rejects_any_non_empty_list(self, service):
         with pytest.raises(AppException) as exc:
-            service.build_publish(("aa:bb:cc:dd:ee:01",), limit=0, now=_NOW)
+            service.build_command(("aa:bb:cc:dd:ee:01",), limit=0, now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED
 
     def test_capacity_zero_limit_accepts_an_empty_list(self, service):
-        message = service.build_publish((), limit=0, now=_NOW)
+        message = service.build_command((), limit=0, now=_NOW)
 
         assert message.addresses == ()
 

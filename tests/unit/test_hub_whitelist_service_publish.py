@@ -178,7 +178,7 @@ class TestAfterCommitSwallowsOnlyTheLimitExceededException:
         state.hubs[hub.id] = hub
         publisher = _FakePublisher()
         service = _service(node_repository, hub_repository, publisher)
-        # 시계 자체를 계약 범위 밖(0)으로 고장낸다 — build_publish 가 ValueError 를 던진다.
+        # 시계 자체를 계약 범위 밖(0)으로 고장낸다 — build_command 가 ValueError 를 던진다.
         broken_now = datetime.fromtimestamp(0, tz=timezone.utc)
 
         with pytest.raises(ValueError):

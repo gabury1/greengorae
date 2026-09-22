@@ -59,7 +59,7 @@ class HubWhitelistService:
         raw_report, _observed_at = self.hub_repository.get_whitelist_report(hub_id=hub_id)
         return self.limit_for(HubWhitelistReport.from_raw(raw_report))
 
-    def build_publish(
+    def build_command(
         self,
         addresses: tuple[str, ...],
         *,
@@ -137,7 +137,7 @@ class HubWhitelistService:
 
         1. 멤버를 모아 `addresses_of` 로 목록을 계산한다.
         2. `limit_of` 로 한도를 정한다.
-        3. `build_publish` 로 조립한다. 한도 초과는 `after_commit` 이면 `published=False` 로 접는다.
+        3. `build_command` 로 조립한다. 한도 초과는 `after_commit` 이면 `published=False` 로 접는다.
         4. 브로커로 보낸다. 브로커 예외는 삼키고 `published=False`.
 
         Args:
@@ -146,13 +146,13 @@ class HubWhitelistService:
 
         Raises:
             AppException: `after_commit=False` 이고 한도 초과면 HUB_NODE_LIMIT_EXCEEDED.
-            ValueError: 시계 고장(`build_publish`).
+            ValueError: 시계 고장(`build_command`).
         """
         members = self.node_repository.list_member_macs(hub.id)
         addresses = self.addresses_of(members)
         limit = self.limit_of(hub.id)
         try:
-            command = self.build_publish(addresses, limit=limit, now=now)
+            command = self.build_command(addresses, limit=limit, now=now)
         except AppException as exc:
             if not (after_commit and exc.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED):
                 raise
