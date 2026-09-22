@@ -816,24 +816,22 @@ class TestRule:
         assert result.zones_dispatched == 1
 
     @pytest.mark.asyncio
-    async def test_사이면_아무것도_안_쏜다(self):
-        # 25 미만·22 초과 — 어느 조건에도 안 걸린다. 직전 결정을 유지하므로 재단언도 없다.
+    async def test_사이면_꺼짐을_쏜다(self):
+        # 25 미만·22 초과 — 어느 조건에도 안 걸린다. 규칙은 "이럴 때만 켠다"라 꺼짐을 쏜다.
         bench = _Bench(
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 23.5)]},
         )
         result = await bench.usecase.execute()
-        assert result.zones_dispatched == 0
+        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert result.zones_dispatched == 1
         assert result.zones_examined == 1
         assert result.rule_no_reading == 0
-        assert bench.command_service.sent == []
 
     @pytest.mark.asyncio
     async def test_사이면_어느_존인지_관측_로그로_남긴다(self, caplog):
-        """2번 검수 — `IDLE` 은 아무것도 안 쏘고 `continue` 하므로 이 존이 관측 로그로도
-        안 남으면 밤새 한 번도 안 걸린 규칙 존을 아무도 못 짚는다(정본 문서 §8 의 센서
-        가짜값 시나리오가 정확히 이 자리다). 형제 갈래(`zone_schedule_dispatch_skipped`·
-        `zone_rule_fired`)와 같은 관례로 `zone_id` 를 싣는지를 잰다."""
+        """`IDLE` 이 어느 존에서 났는지 관측 로그로 남긴다 — 밤새 한 번도 안 걸린 규칙 존을
+        짚을 수 있어야 한다. 형제 갈래와 같은 관례로 `zone_id` 를 싣는지를 잰다."""
         bench = _Bench(
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 23.5)]},

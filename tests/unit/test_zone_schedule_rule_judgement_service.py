@@ -5,7 +5,7 @@
 1. **온도를 모르면 `NO_READING`** — 조건을 보기도 전에 갈린다.
 2. **상한(`AT_LEAST`)이 실온 이상일 때 걸린다.**
 3. **하한(`AT_MOST`)이 실온 이하일 때 걸린다.**
-4. **어느 조건에도 안 걸리면 `IDLE`** — `rule_id`·`setpoint_c` 는 `None`(직전 결정 유지,
+4. **어느 조건에도 안 걸리면 `IDLE`** — `rule_id`·`setpoint_c` 는 `None`(발사기는 꺼짐을 쏜다,
    정본 문서 동작 원칙 2).
 5. **`action=OFF` 조건이 걸리면 `FIRED` 이지만 `setpoint_c` 는 `None`.**
 """

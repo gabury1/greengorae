@@ -245,27 +245,26 @@ class DispatchZoneScheduleUsecase:
                             )
                             continue
                         if judgement.state is RuleJudgementState.IDLE:
-                            # 직전 결정을 유지한다 — 아무것도 안 쏜다(정본 문서 동작 원칙 2).
-                            # 형제 갈래(`zone_schedule_dispatch_skipped`·`..._run_missing`·
-                            # `zone_rule_fired`)와 같이 존 축을 남긴다.
+                            # 어느 조건에도 안 걸리면 꺼짐을 쏜다 — 규칙은 "이럴 때만 켠다"는 뜻이다.
+                            setpoint_c = None
                             self._observe(
                                 "zone_rule_idle",
-                                "어느 조건에도 안 걸려 직전 결정을 유지한다 — 아무것도 안 쏜다",
+                                "어느 조건에도 안 걸려 꺼짐을 쏜다",
                                 store_id=str(store.id),
                                 zone_id=str(zone.id),
                                 temperature_c=temperature_c,
                             )
-                            continue
-                        setpoint_c = judgement.setpoint_c
-                        self._observe(
-                            "zone_rule_fired",
-                            "규칙 조건이 걸려 값을 다시 쏜다",
-                            store_id=str(store.id),
-                            zone_id=str(zone.id),
-                            temperature_c=temperature_c,
-                            rule_id=judgement.rule_id,
-                            setpoint_c=setpoint_c,
-                        )
+                        else:
+                            setpoint_c = judgement.setpoint_c
+                            self._observe(
+                                "zone_rule_fired",
+                                "규칙 조건이 걸려 값을 다시 쏜다",
+                                store_id=str(store.id),
+                                zone_id=str(zone.id),
+                                temperature_c=temperature_c,
+                                rule_id=judgement.rule_id,
+                                setpoint_c=setpoint_c,
+                            )
                     else:
                         setpoint_c = run.setpoint_c if run is not None else None
 

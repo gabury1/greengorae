@@ -100,8 +100,7 @@ class ZoneListItemResult(BaseModel):
     rule: ZoneScheduleRule | None = Field(default=None, exclude=True)
     # 그 규칙을 **조회 시점 실온으로 다시 판정한 결과**(S4) — 발사기와 같은 함수
     # (`ZoneScheduleRuleJudgementService.judge`)를 쓴다. 서버는 규칙이 마지막에 무엇을 보냈는지
-    # 저장하지 않으므로 `IDLE` 일 때는 에어컨이 지금 몇 도로 도는지 알려줄 수 없다
-    # (정본 문서 §2 #3). `rule` 이 없으면(규칙 구간이 아니면) 이 칸도 `None` 이다.
+    # `IDLE` 이면 발사기가 꺼짐을 쏜다(어느 조건에도 안 걸린 상태). `rule` 이 없으면(규칙 구간이 아니면) 이 칸도 `None` 이다.
     # **운영 모드가 `MANUAL` 이어도 `None` 이다** — 발사기는 `AUTO` 인 존만 판정하므로
     # (`DispatchZoneScheduleUsecase` 5번 게이트), `MANUAL` 인데 값을 채우면 화면이 발사기가
     # 한 번도 안 쏜 값을 "지금 냉방 중"으로 보여 준다.
