@@ -29,6 +29,10 @@ from app.core.application.device.queries.get_sensor_reading_logs_usecase import 
 from app.core.application.device.queries.get_commands_logs_usecase import GetCommandsLogsUsecase
 from app.core.application.device.hub.hub_status_usecase import HubStatusUsecase
 from app.core.application.device.commands.test_usecase import TestUsecase
+from app.core.application.device.node.place_node_on_hub_usecase import PlaceNodeOnHubUsecase
+from app.core.application.device.node.unplace_node_from_hub_usecase import UnplaceNodeFromHubUsecase
+from app.core.application.device.hub.sync_hub_whitelist_usecase import SyncHubWhitelistUsecase
+from app.core.application.device.hub.get_hub_whitelist_usecase import GetHubWhitelistUsecase
 
 # __all__: 배럴의 공개 계약. `from ... import *` 및 도구의 심볼 인식 범위를 명시 고정한다.
 __all__ = [
@@ -59,4 +63,8 @@ __all__ = [
     "GetCommandsLogsUsecase",
     "HubStatusUsecase",
     "TestUsecase",
+    "PlaceNodeOnHubUsecase",
+    "UnplaceNodeFromHubUsecase",
+    "SyncHubWhitelistUsecase",
+    "GetHubWhitelistUsecase",
 ]

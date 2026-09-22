@@ -1,13 +1,4 @@
-"""대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*).
-
-목적: 관리자 콘솔이 쓰는 회원·매장·존·에어컨·허브·노드·설치작업·스케줄·제어 상태
-API 를 받아 해당 유스케이스 호출로 번역한다.
-핵심 책임: 라우팅·요청 파싱·경로 파라미터 형식 검증만 담당한다. 유스케이스가
-낸 Result 를 응답 모양으로 선언해 통과시키며, 업무 판정은 하나도 지지 않는다.
-주요 협력자: app.core.application 의 대시보드 유스케이스 전반, inbound DTO
-(dto.dashboard_request/dto.dashboard_response), app.common.dependencies 의
-DI 팩토리, DashboardSession(관리자 인가).
-"""
+"""대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*)."""
 
 from typing import Literal, Optional
 from uuid import UUID
@@ -52,6 +43,10 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
+    get_place_node_on_hub_usecase,
+    get_unplace_node_from_hub_usecase,
+    get_sync_hub_whitelist_usecase,
+    get_get_hub_whitelist_usecase,
     get_assign_aircon_to_zone_usecase,
     get_create_zone_usecase,
     get_delete_zone_usecase,
@@ -90,6 +85,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     RegisterDeviceRequest,
     UpdateDeviceRequest,
     AssignHubRequest,
+    PlaceNodeOnHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
     CreateZoneRequest,
@@ -154,6 +150,10 @@ from app.core.application import (
     RetireDeviceUsecase,
     UpdateDeviceUsecase,
     AssignHubUsecase,
+    PlaceNodeOnHubUsecase,
+    UnplaceNodeFromHubUsecase,
+    SyncHubWhitelistUsecase,
+    GetHubWhitelistUsecase,
     RevokeStoreInvitationUsecase,
     SuspendMemberUsecase,
     TransferStoreOwnerUsecase,
@@ -794,6 +794,59 @@ def unassign_hub(
     return success({"unpaired_nodes": count})
 
 
+# --- 허브 화이트리스트 ---
+
+
+@dashboard_router.post("/stores/{store_id}/hubs/{hub_id}/nodes")
+async def place_node_on_hub(
+    store_id: UUID,
+    hub_id: UUID,
+    req: PlaceNodeOnHubRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: PlaceNodeOnHubUsecase = Depends(get_place_node_on_hub_usecase),
+):
+    result = await usecase.execute(
+        actor_member_id=admin.member_id, store_id=store_id, hub_id=hub_id, mac_address=req.mac_address
+    )
+    return success(result)
+
+
+@dashboard_router.delete("/stores/{store_id}/hubs/{hub_id}/nodes/{node_id}")
+async def unplace_node_from_hub(
+    store_id: UUID,
+    hub_id: UUID,
+    node_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UnplaceNodeFromHubUsecase = Depends(get_unplace_node_from_hub_usecase),
+):
+    result = await usecase.execute(
+        actor_member_id=admin.member_id, store_id=store_id, hub_id=hub_id, node_id=node_id
+    )
+    return success(result)
+
+
+@dashboard_router.post("/stores/{store_id}/hubs/{hub_id}/whitelist/sync")
+async def sync_hub_whitelist(
+    store_id: UUID,
+    hub_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: SyncHubWhitelistUsecase = Depends(get_sync_hub_whitelist_usecase),
+):
+    result = await usecase.execute(actor_member_id=admin.member_id, store_id=store_id, hub_id=hub_id)
+    return success(result)
+
+
+@dashboard_router.get("/stores/{store_id}/hubs/{hub_id}/whitelist")
+def get_hub_whitelist(
+    store_id: UUID,
+    hub_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetHubWhitelistUsecase = Depends(get_get_hub_whitelist_usecase),
+):
+    result = usecase.execute(store_id=store_id, hub_id=hub_id)
+    return success(result)
+
+
 # --- 미배정/미할당 ---
 
 
@@ -908,7 +961,11 @@ def delete_device(
     *"애초에 잘못 적었다"* 라 남을 것이 없다. MAC 은 PK 라 못 고치므로 오타 등록을
     바로잡는 길이 이것뿐이다.
 
-    실패: 없는 MAC 이면 404, 배치 줄이 있으면 409(어느 매장·허브인지가 메시지에 실린다).
+    뗀 노드(창고)는 이력이 없으면 그 배치 줄까지 함께 지운다. 이력(센서 측정·명령)이
+    남아 있으면 지우지 않고 폐기를 안내한다.
+
+    실패: 없는 MAC 이면 404, 배치 중이면 409(어느 매장·허브인지가 메시지에 실린다),
+    뗀 노드에 이력이 남아 있으면 409(`DEVICE_HAS_HISTORY`).
     """
     usecase.execute(admin=admin, mac_address=mac)
     # 지운 물건의 값을 안 싣는다 — 그 모양이 "아직 있다"로 읽힌다.

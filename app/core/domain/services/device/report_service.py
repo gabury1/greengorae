@@ -1,24 +1,4 @@
-"""domain · Service — 들어온 센서 리포트에서 무엇을 남기고 무엇을 버릴 것인가.
-
-MQTT 로 수신한 리포트를 받아 남길 곳을 가른다. 판정에 리포트·허브·노드가 함께 걸리고(노드
-UUID 를 모르면 시계열을 못 쓴다) 실패를 어디까지 삼킬지가 파이프라인 전체의 규칙이라, 어느 한
-엔티티에도 담기지 않는다.
-
-- 측정값(temperature)이 있는 리포트만 `public.sensor_readings` 로 간다. IR 헬스 리포트는
-  노드 생존신호일 뿐이라 시계열을 남기지 않는다.
-- 자동등록 실패도, 시계열 쓰기 실패도 **삼킨다** — 리포트 수신 파이프라인을 멈추지 않는다.
-  대신 그 대가가 무엇인지는 `process_report` 본문의 NOTE 에 적혀 있다.
-- 수신 원본은 **구조화 로그(로키)로만 남는다.** `runtime.sensor_reports` 테이블과 그 조회
-  슬롯은 없다. 걷은 근거는 2026-08-03 세 층 실측이다: 컨테이너 stdout 7일에서 `GET /`
-  63,738건 중 `/devices/reports` 0건 · `greengorae-dashboard` 레포에 참조 없음 · 앱 안 다른
-  소비자 없음. 그 자리를 정본으로 다시 세우는 것은 백로그 I 다.
-
-주요 협력자
-- `TelemetryRepository`(포트): 시계열 정본 C 슬롯(`create`).
-- `DeviceAssignmentService`(동레이어 서비스): 허브/노드 자동등록(upsert).
-- `SensorReport`(포트 계약): 수신 형태. 계측 필드가 늘면 아래 로그 페이로드도 늘려야 한다.
-- `SensorReading`(엔티티): 값 규칙(습도 범위·extra 정규화)과 id·created_at 의 정본.
-"""
+"""domain · Service — 들어온 센서 리포트에서 무엇을 남기고 무엇을 버릴 것인가."""
 
 from __future__ import annotations
 

@@ -90,6 +90,12 @@ jobs:
       #   컬럼↔필드 1:1 래칫(`test_orm_conventions.py`)이 깨진다. 근거는
       #   `orm/device.py` 의 `HubRow` docstring 에 있다. 이 게이트를 켤 때는 그 한 쌍을
       #   비교 대상에서 빼는 `include_object` 가 함께 가야 한다.
+      #
+      #   ⚠️ 20260921_0003 부터 어긋남이 하나 더 있다 — `hubs.whitelist_report`·
+      #   `hubs.whitelist_reported_at`·CHECK `ck_hubs_whitelist_report_is_object`. 관측
+      #   스냅샷이라 `HubRow`/`Hub` 에 안 싣고 `postgres_hub_repository.py` 의 가벼운 Core
+      #   `table()` 표현(`_hubs_whitelist_columns`)으로만 읽고 쓴다(근거는 그 파일 상단
+      #   주석). `include_object` 에 이 셋도 함께 빼야 한다.
       # - name: alembic check (ORM ↔ DB 스키마 일치)
       #   run: uv run alembic check
 

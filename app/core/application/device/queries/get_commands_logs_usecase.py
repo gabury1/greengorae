@@ -1,13 +1,4 @@
-"""application · Usecase — 대시보드가 매장의 명령 로그 한 페이지를 읽는다.
-
-저장된 명령을 화면 모양으로 옮기며 만료를 판정해 보여준다. 커서를 정렬 키로 풀어
-`DeviceCommandRepository` 에 넘기고, 시각을 읽어 도메인에 내려보내고, 다음 페이지 지점을
-`CursorCodec` 토큰으로 실어 준다.
-
-- 커서 디코딩(`CursorCodec`) → `DeviceCommandRepository.find_all` 조회 → 만료 판정 →
-  다음 페이지 토큰 조립.
-- 판정을 짓지 않는다 — 만료 여부는 `DeviceCommand.effective_status` 가 소유한다.
-"""
+"""application · Usecase — 대시보드가 매장의 명령 로그 한 페이지를 읽는다."""
 
 from datetime import datetime
 from typing import Callable

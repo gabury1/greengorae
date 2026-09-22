@@ -1,14 +1,4 @@
-"""application · Usecase — 대시보드가 한 회원의 매장 소속 목록을 얻는다.
-
-회원 부재를 도메인 에러코드로 승격하고, 소속 투영을 결과로 옮긴다.
-
-- 회원 존재 판정은 여기서만 한다 — 나머지 소속 usecase(단건 조회·수정·정지)는 이미 회원을
-  손에 든 채 불려 존재 확인이 따로 필요 없다.
-- **소속 목록은 정본 포트를 안 쓴다.** 응답이 매장을 조인한 투영(`store_name`·`store_status`)
-  이라 `Membership` 엔티티로는 답이 안 되고 정렬도 얹혀 있다 — 엔티티 하나로 답할 수 없으면
-  조회다(설계 §조회).
-- 주요 협력자: `MemberRepository`(존재 판정), `MembershipQueries`(소속 투영).
-"""
+"""application · Usecase — 대시보드가 한 회원의 매장 소속 목록을 얻는다."""
 
 from uuid import UUID
 

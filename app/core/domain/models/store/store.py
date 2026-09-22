@@ -1,15 +1,4 @@
-"""domain · Entity — 매장.
-
-매장 한 곳을 추적한다. 상호·주소가 바뀌어도 같은 매장으로 남으므로 엔티티다. 값 제약은
-품은 값(`StoreSchedule`)과 쓰기 경로 검사(`LENGTH_LIMITS`)가 지고, 이 타입이 직접 지는
-것은 생애주기 상태 전이와 그 전이의 허용 여부다.
-
-- 상태는 준비 중(ONBOARDING)에서 시작해 운영 중(ACTIVE) ↔ 중지(INACTIVE)를 오간다.
-  보관 종료(ARCHIVED)는 종착이다 — `activate` 가 그 상태를 거부해 되돌아오지 못한다.
-- 영업시간이 두 벌이다(`business_hours` · `schedule`). 정본은 `schedule` 이고 둘을 잇는
-  코드는 없다 — 각 필드 주석이 그 계약을 진다.
-- 길이 상한을 필드 제약이 아니라 쓰기 경로 검사로 두는 이유는 `LENGTH_LIMITS` 주석에 있다.
-"""
+"""domain · Entity — 매장."""
 
 from __future__ import annotations
 

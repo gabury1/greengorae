@@ -1,22 +1,4 @@
-"""application · Usecase — 대시보드가 보낸 매장을 등록하고, 요청하면 소유자 초대까지 낸다.
-
-원시 입력을 `Store` 엔티티로 세워 정본 C 로 저장하고, `issue_owner_invitation` 이 참이면
-같은 트랜잭션 안에서 연결 키 한 장을 발급한다. 식별자·초기 상태·지역 규칙은 팩토리가
-정한다 — 여기서 짓지 않는다.
-
-- 밟는 순서: `Store.register` 로 조립 → `StoreRepository.create` 저장 →
-  (요청 시) `StoreInvitationIssueService.issue` 발급 → 감사 로그 → Result 조립
-- 규칙을 맡기는 자리: `Store.register`(식별자·`region=""`·초기 상태) ·
-  `InviteCode.hashed`(평문 키 → 대조 형태) · `StoreInvitationIssueService`(재발급 규칙)
-- 트랜잭션 경계: **이 유즈케이스가 연다**(`UnitOfWork`). 매장 INSERT 와 초대 INSERT 가
-  한 덩어리여야 하기 때문이다 — 갈리면 초대가 실패해도 매장 행만 남는다
-- 부작용: `stores` + `control_policies` (+ 요청 시 `store_invitations`). 되돌릴 수 없는
-  관리 이벤트라 감사 로그를 남긴다
-- NOTE **발급 가능한 매장인지 묻지 않는다.** 단독 발급 경로
-  (`CreateStoreInvitationUsecase`)는 `StoreStatus.is_connectable` 을 묻는데 여기는 안
-  태운다 — 방금 `Store.register` 가 세운 매장이고 그 팩토리가 `ONBOARDING` 을 못박으며
-  그 상태는 연결 가능이다. 태워도 참일 수밖에 없어 죽은 방어가 된다.
-"""
+"""application · Usecase — 대시보드가 보낸 매장을 등록하고, 요청하면 소유자 초대까지 낸다."""
 
 import logging
 from datetime import datetime

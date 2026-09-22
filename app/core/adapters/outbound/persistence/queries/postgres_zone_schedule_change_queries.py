@@ -1,31 +1,4 @@
-"""`ZoneScheduleChangeQueries` 의 Postgres 구현.
-
-이력 표에 존 이름과 회원 이름을 얹어 한 페이지를 낸다. 정본 구현
-(`PostgresZoneScheduleChangeRepository`)과 **파일이 갈려 있다** — import-linter 독립성 계약이
-파일 단위라 서로 import 하지 않는다(`PostgresZoneQueries` ↔ `PostgresZoneRepository` 가 같은
-자리·같은 근거).
-
-## 조인 둘 다 왼쪽이다
-
-`zones` 도 `members` 도 `outerjoin` 이다. 안쪽 조인으로 바꾸면 **존이 지워진 이력과 누른
-사람이 없는 이력이 목록에서 통째로 사라진다** — 앞엣것은 `zone_id` 가 NULL 인 행(존 삭제
-슬롯이 귀속을 푼 결과)이고, 뒤엣것은 이관·시스템이 만든 행이다. 둘 다 정상 상태이며,
-이력을 남긴 이유가 *"지워진 뒤에도 무엇이 있었는지 안다"* 라 그 두 부류가 빠지면 표가 자기
-목적을 잃는다. 조인 방향 하나가 그 갈림이라 계약 테스트가 문장을 문자열로 못박는다.
-
-## keyset 커서 — `(created_at DESC, id DESC)`
-
-정렬과 keyset 술어가 **같은 튜플·같은 방향**이다. 그래서 술어가 튜플 비교 한 줄로 닫힌다:
-`(created_at, id) < (:created_at, :id)`. 형제 조회 구현
-(`PostgresFeedbackQueries.list_recent_event_sources`)이 같은 자리에서 `or_` 로 푼 것은 그쪽
-정렬이 **혼합 방향**이라서다(`created_at` 은 DESC, 동점 두 칸은 ASC) — 그 모양에서는 단일
-튜플 비교가 동점 구간을 반대로 판정한다. 방향을 한쪽으로 맞춘 여기서는 그 함정이 없고,
-대신 **정렬을 하나라도 ASC 로 바꾸면 이 술어가 조용히 어긋난다.**
-
-동점 키가 이 표에서는 필수다 — 한 묶음의 행들이 전부 같은 `created_at` 을 갖는다(한
-트랜잭션의 DB 시계 하나). `created_at` 만으로 정렬하면 그 안의 차례를 Postgres 가 약속하지
-않아 페이지 경계에서 행이 겹치거나 빠진다.
-"""
+"""`ZoneScheduleChangeQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 

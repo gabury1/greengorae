@@ -1,14 +1,4 @@
-"""대시보드/설치/제어 인바운드 REST 요청 DTO 모음.
-
-목적: FastAPI 라우터가 받는 JSON 본문을 Pydantic 모델로 파싱·검증해 유스케이스에 넘길
-안전한 입력을 만든다. 핵심 책임은 (1) 형식·길이·범위 검증, (2) 문자열 정규화(trim/lower),
-(3) PATCH류의 omitted vs explicit-null 구분(model_fields_set), (4) 로그 인젝션 방지용
-제어문자 차단이다.
-
-주요 협력자: pydantic(BaseModel/validator), 도메인 모델 StoreSchedule(스케줄 요청의
-스키마 SoT로 그대로 재사용). 실제 사용처인 라우터·유스케이스는 이 파일이 알지 못한다
-(입력 계약만 정의, 조율은 상위 레이어 몫).
-"""
+"""대시보드/설치/제어 인바운드 REST 요청 DTO 모음."""
 
 from datetime import date, time
 from decimal import Decimal
@@ -175,6 +165,36 @@ def _validate_mac(v: Any) -> Any:
         # 오류로 접어 422 로 나간다 — 중첩 `ValidationError` 를 그대로 올리면 FastAPI 의
         # 본문 검증 밖이라 500 이 된다.
         raise ValueError(invalid.errors()[0]["msg"].removeprefix("Value error, ")) from invalid
+
+
+class PlaceNodeOnHubRequest(BaseModel):
+    """허브 화이트리스트 배치 요청 — `POST /stores/{store_id}/hubs/{hub_id}/nodes`.
+
+    게이트(`RegistryGateService.require_in_registry`)는 대장 조회에만 `MacAddress` 로 정규화한
+    값을 쓰고, 그 정규화된 값을 돌려주지 않으면 원자(`NodeRepository.attach`)에는
+    **입력 문자열이 그대로** 내려간다. 소문자를 넣으면 devices·nodes 조회가 빈손이 되고
+    `Node.place(mac_address=소문자)` 의 INSERT 가 `fk_nodes_mac_address_devices`(대장은
+    대문자로 저장돼 있다)에 걸려 번역 없는 `IntegrityError`(500)가 난다 — 현장에서는
+    esptool·GET 화면이 소문자를 보여 주므로 소문자 입력 확률이 낮지 않다. 그래서
+    `RegisterDeviceRequest` 와 같은 자리로 둔다 — 형식 검증을 여기서 하고(422),
+    `NodePlacementService.attach` 는 게이트가 돌려준 정규형(`device.mac_address`)을
+    아래로 넘긴다(그 서비스 docstring 참조).
+    """
+
+    mac_address: str
+
+    @field_validator("mac_address", mode="before")
+    @classmethod
+    def validate_mac_address(cls, v: Any) -> Any:
+        # 현장 표기 중 하이픈 구분(`AA-BB-CC-DD-EE-FF`)이 섞여 들어온다.
+        # `common/mac.py` 의 전역 정규화
+        # (`canonical_mac`)는 콜론만 벗기고 하이픈은 모른다 — 거기를 고치면
+        # `RegisterDeviceRequest` 등 이 함수를 공유하는 다른 채널의 규칙까지 바뀐다.
+        # 그래서 **이 DTO 하나에서만** 하이픈을 콜론으로 바꾼 뒤 공용 판정
+        # (`_validate_mac`)에 넘긴다 — 판정 규칙 자체는 여전히 한 곳(`MacAddress`)이다.
+        if isinstance(v, str):
+            v = v.replace("-", ":")
+        return _validate_mac(v)
 
 
 class RegisterDeviceRequest(BaseModel):

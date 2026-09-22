@@ -1,27 +1,4 @@
-"""adapters/outbound · PostgresRepository — `WorkOrderRepository` 의 Postgres 구현.
-
-설치 작업서(work order) 저장소 포트의 구현체. 예약 생성(원자)과 정본 R·U 슬롯을
-SQLAlchemy Core 문장으로 수행한다(손으로 쓴 질의문을 쓰지 않는다). 목록·상세 조회 투영은
-여기 없다 — postgres_work_order_queries.py 소관이며 그쪽과는 파일 단위로 남남이다
-(import-linter 독립성 계약).
-
-**업무 판정을 하지 않는다.** 값 규칙과 상태 전이는 `WorkOrder` 엔티티가, 조율은 usecase 가
-이미 걸었고 여기는 행↔엔티티 변환과 저장소 왕복만 진다.
-
-핵심 책임:
-- 예약 생성(`schedule`) 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
-- 단건 복원(`find`) — 정본 R 슬롯. 저장값 그대로, 컬럼 전량 SELECT
-- 잠금 뒤 복원 → 콜백 → 통짜 되쓰기(`update`) — 정본 U 슬롯
-
-NOTE **`stores` 를 안 만진다.** 매장 승격은 남의 애그리거트라 여기서 상태 리터럴을
-비교하거나 쓰지 않는다 — `Store.activate()`/`can_activate()` 와 `StoreStatus` 를 건너뛰는
-경로가 되기 때문이다. 그 조율은 `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서 진다.
-
-주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자 전이 실행자), 조회 투영
-(View — WorkOrderDetailView), 공유 투영 조립(work_order_projections.py),
-공통 에러(AppException·DeviceErrorCode·OpsErrorCode),
-외부 인프라(SQLAlchemy sessionmaker, uuid7).
-"""
+"""adapters/outbound · PostgresRepository — `WorkOrderRepository` 의 Postgres 구현."""
 
 from datetime import datetime
 from typing import Callable, Optional

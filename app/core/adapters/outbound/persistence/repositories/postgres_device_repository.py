@@ -1,35 +1,4 @@
-"""adapters/outbound · PostgresRepository — `DeviceRepository` 포트의 Postgres 구현.
-
-기기 대장(`devices`) 한 줄을 사람이 올린 그대로 넣고(`create`), 자연키·일련번호로 되찾고
-(`find`·`find_by`·`find_all`), 잠가서 고치고(`update`), 잘못 올린 것을 지운다(`delete`).
-돌려주는 것은 `Device` **엔티티**다 — 배치(매장·허브)까지 엮은 투영은 이 파일이 아니라
-조회 구현이 질 자리다(포트 `find_all` docstring 의 NOTE).
-
-- `DeviceRepository`(`ports/repositories/device_repository.py`)의 유일한 구현이다.
-- **업무 판정을 하지 않는다.** 규칙은 위층이 이미 걸었고 여기는 Row ↔ 엔티티 변환과
-  왕복만 한다. 표시 판정(허브·노드의 lazy 오프라인)은 이 타입에 아예 없다 —
-  `devices` 에 런타임 상태 컬럼을 안 넣은 것이 설계다.
-- 주요 협력자: container 소유의 단일 `sessionmaker`(주입) · `DeviceRow`(저장 매핑) ·
-  `Device`/`MacAddress`/`DeviceType`(경계 타입).
-- 오프라인 임계를 받지 않는다 — 세우는 엔티티에 `last_seen_at` 이 없어 쓸 자리가 없다.
-  안 쓰는 인자를 계속 받으면 조립기가 그걸 넘기다 TypeError 로 터진다
-  (`PostgresStoreRepository` 선례).
-
-NOTE **R 슬롯이 `read_tx()` 로 주변 `UnitOfWork` 에 합류한다.** 허브·노드·에어컨 어댑터는
-읽기에 `session_factory()` 를 직접 열어서, 그 세션이 닫히는 순간 락이 풀려
-`for_update=True` 가 **오늘 아무것도 안 잠근다**(그 포트들의 NOTE). 이 파일은 반대쪽
-선례(`postgres_store_repository`·`postgres_store_invitation_repository`)를 따른다 —
-용도 전환이 `devices` 와 `nodes` 를 한 트랜잭션에서 바꿔야 하는 자리라, R 이 합류하지
-않으면 그 판정이 남의 트랜잭션 밖에서 낡은 값을 읽는다. 읽기/쓰기 구분은 여전히 헬퍼
-철자로 드러난다(`read_tx` 는 커밋하지 않는다).
-
-NOTE **행 변환기가 `support/device_row_converters.py` 에 있다(2026-08-13 옮김).** 처음에는
-이 파일 안의 private 헬퍼였다 — `devices` 행을 세우는 자리가 여기 하나뿐이라 공유가 없는
-변환을 공유 모듈에 올리면 그 모듈이 "device 도메인 잡동사니"가 되기 때문이었고, 그때
-*"두 번째 소비자가 생기는 날 옮긴다"* 고 적어 뒀다. 재고 목록 투영
-(`postgres_device_queries.list_devices`)이 그 두 번째다 — 파일 단위 독립성 계약 때문에
-그쪽에서 이 파일의 헬퍼를 부를 수 없으므로, 안 옮기면 같은 변환이 두 벌이 된다.
-"""
+"""adapters/outbound · PostgresRepository — `DeviceRepository` 포트의 Postgres 구현."""
 
 from __future__ import annotations
 
@@ -40,7 +9,9 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.adapters.outbound.persistence.orm.device import DeviceRow
+from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
+from app.core.adapters.outbound.persistence.orm.device import DeviceRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.support.device_row_converters import to_device
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.device.device import Device
@@ -239,10 +210,76 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def delete(self, *, mac_address: MacAddress) -> None:
         devices = DeviceRow.__table__
+        nodes = NodeRow.__table__
+        sensor_readings = SensorReadingRow.__table__
+        device_commands = DeviceCommandRow.__table__
         with write_tx(self.session_factory) as session:
-            # 자식(배치 줄)을 안 치운다 — 배치가 있는 물건을 지우는 것 자체가 업무상
-            # 금지라, 저장소가 치우면 그 금지를 조용히 뚫는다(포트 docstring).
-            # 배치 줄이 남아 있으면 FK 가 막아 IntegrityError 로 시끄럽게 터진다.
+            # (1) devices 행을 가장 먼저 잠근다 — `NodePlacementService.attach` 의 잠금
+            #     순서(devices `FOR SHARE` → nodes `FOR UPDATE`)와 같아야 교착이 없다.
+            locked = session.execute(
+                select(devices.c.mac_address)
+                .where(devices.c.mac_address == mac_address.value)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if locked is None:
+                raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
+
+            # (2) 그 MAC 의 nodes 행을 hub_id 와 무관하게 잠그고, 배치 여부는 잠근 값으로
+            #     가른다. `hub_id IS NULL` 을 술어로 걸면 그 사이 배치된 행이 0행 락이 되어
+            #     뗀 노드로 오인한다.
+            node_row = (
+                session.execute(
+                    select(nodes.c.id, nodes.c.hub_id)
+                    .where(nodes.c.mac_address == mac_address.value)
+                    .with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if node_row is not None and node_row["hub_id"] is not None:
+                # 배치 중이다 — 위층 게이트(`ensure_not_deployed`)를 지난 뒤 이 락 사이에
+                # attach 가 먼저 커밋해 처음 드러났어도 같은 결론(409)이어야 한다.
+                # 조용히 지우면 배치 줄이 삭제 한 번에 사라진다.
+                raise AppException(DeviceErrorCode.DEVICE_DEPLOYED)
+
+            if node_row is not None:
+                # 뗀 노드(창고, hub_id IS NULL로 확인됐다) — 그 행 자체가 devices 를
+                # FK 로 참조하고 있어(`fk_nodes_mac_address_devices` 등) 그대로 두면
+                # 아래 devices 삭제가 무조건 FK 위반이다. 이력(NO ACTION FK 인
+                # sensor_readings·device_commands)이 없으면 그 행을 이 트랜잭션에서
+                # 함께 지운다 — `work_order_devices.node_id` 는 ON DELETE SET NULL 이라
+                # 이 DELETE 가 스스로 정리한다. 이력이 있으면 조용히 지우는 대신
+                # 거절한다 — "그 노드가 언제 뭘 쟀고 뭘 시켰나"가 삭제 한 번에
+                # 사라지면 안 된다.
+                detached_node_id = node_row["id"]
+                has_readings = (
+                    session.execute(
+                        select(sensor_readings.c.id)
+                        .where(sensor_readings.c.node_id == detached_node_id)
+                        .limit(1)
+                    ).first()
+                    is not None
+                )
+                has_commands = (
+                    session.execute(
+                        select(device_commands.c.id)
+                        .where(device_commands.c.node_id == detached_node_id)
+                        .limit(1)
+                    ).first()
+                    is not None
+                )
+                if has_readings or has_commands:
+                    raise AppException(DeviceErrorCode.DEVICE_HAS_HISTORY)
+                session.execute(delete(nodes).where(nodes.c.id == detached_node_id))
+
+            # 배치 중인 허브(hubs 행)는 안 치운다 — 배치가 있는 물건을 지우는 것 자체가
+            # 업무상 금지라, 저장소가 치우면 그 금지를 조용히 뚫는다(포트 docstring).
+            # 위층 판정(ensure_not_deployed)을 지나고도 그 사이 허브 announce 가 새로
+            # 등록했으면 아래 devices 삭제가 FK 로 시끄럽게 막힌다 — 그 창은 (1)의
+            # devices 락으로도 못 닫는다: 그 announce 의 INSERT 가 이 트랜잭션이 락을
+            # 잡기 **전에** 이미 커밋됐다면 락은 그 이후의 경합만 막을 수 있어서다.
+            # 노드 쪽과 달리 이 창은 여기서도 그대로 둔다.
+            #
             # 모듈 최상위 `delete`(SQLAlchemy Core)다 — 클래스 속성은 메서드 스코프에
             # 안 들어오므로 같은 이름의 이 슬롯과 섞이지 않는다(`AirconRepository.delete`
             # 가 같은 철자를 쓰는 선례).
@@ -250,5 +287,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 delete(devices).where(devices.c.mac_address == mac_address.value)
             ).rowcount
             # 0행 삭제를 성공으로 접지 않는다 — 오타 MAC 을 지운 사람이 지운 줄 안다.
+            # (1)에서 이미 존재를 확인했으므로 오늘은 도달 불가지만, 그 확인과 이 DELETE
+            # 사이 한쪽만 손대는 변경이 실제로 일어날 수 있어 막는다.
             if deleted == 0:
                 raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)

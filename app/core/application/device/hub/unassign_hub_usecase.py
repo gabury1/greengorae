@@ -1,18 +1,4 @@
-"""application · Usecase — 허브 한 대를 매장에서 떼고 하위 노드를 놓아 준다.
-
-대시보드 요청으로 허브 소속을 해제하고, 딸려 있던 노드의 에어컨 배정까지 함께 푼다.
-
-- 밟는 순서: `HubService.unassign` 로 소속 해제·하위 노드 매핑 해제 → 그것이 돌려준
-  MAC 과 노드 수로 감사.
-- 규칙을 맡기는 도메인 서비스: `HubService.unassign`(매장 경계 판정·해제 판정·소속
-  해제·하위 노드 매핑 해제를 한 트랜잭션으로). **경계 판정을 여기서 다시 치지 않는다** —
-  같은 404 규칙을 두 모양으로 적으면 한쪽만 고쳐질 때 남의 매장 허브가 해제된다.
-- 트랜잭션 경계: `HubService.unassign` 안이다 — 이 유즈케이스는 따로 열지 않는다.
-- `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은 DB
-  시계를 유지한다(`app/common/clock.py` §6). `Hub.release_from_store` 가 요구하는 인자라
-  여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다(AssignHubUsecase 와
-  같은 판정).
-"""
+"""application · Usecase — 허브 한 대를 매장에서 떼고 하위 노드를 놓아 준다."""
 
 from datetime import datetime
 from typing import Callable
@@ -64,7 +50,7 @@ class UnassignHubUsecase:
         emit_hub_audit(
             event="hub_unregistered",
             message="허브 해제",
-            admin=admin,
+            actor_member_id=admin.member_id,
             store_id=store_id,
             hub_id=hub_id,
             hub_mac=unassigned.hub_mac,

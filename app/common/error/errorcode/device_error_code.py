@@ -1,18 +1,4 @@
-"""common · Exception — device 도메인(허브·노드·에어컨·장치명령) 실패의 에러코드 카탈로그.
-
-허브/노드/에어컨의 존재·페어링·이름 유일성·제어 대상 가용성처럼 device 도메인이 소유하는
-업무 규칙의 실패를 (HTTPStatus, 한국어 메시지) 쌍으로 모은다. 어느 채널이 호출했는지와
-무관하다 — 같은 device 업무면 같은 실패가 난다. HTTP 로의 실제 번역은 인바운드 어댑터의
-예외 핸들러 몫이다.
-
-- 매장 존재 판정(`STORE_NOT_FOUND`)은 여기 없다. device 만의 실패가 아니라 여러
-  application/domain 호출자가 공유하므로 `store_error_code.StoreErrorCode` 하나로 모았다.
-- NOTE **`DASHBOARD_` 접두가 붙은 이름이 남아 있다.** 이름이 곧 응답 `code` 값이라
-  (`error_handler.py` 가 enum 멤버 이름을 그대로 싣는다) 접두를 떼는 것은 API 계약
-  변경이고, 이 카탈로그가 그 멤버를 소유하는 것과는 별개 판단이다.
-- 상당수 멤버가 DB 제약과 짝이다(`ck_device_commands_*`·`uq_nodes_active_aircon_type`).
-  제약을 손대면 그 코드를 내는 자리도 함께 봐야 한다.
-"""
+"""common · Exception — device 도메인(허브·노드·에어컨·장치명령) 실패의 에러코드 카탈로그."""
 
 from http import HTTPStatus
 
@@ -84,9 +70,44 @@ class DeviceErrorCode(BaseErrorCode):
     # 되돌림이 반쪽이 된다 — 오폭 한 번에 "어느 매장 어느 허브였나"가 사라진다.
     # 어느 매장·허브인지는 `AppException.detail` 이 실어 다음 행동을 알린다.
     DEVICE_DEPLOYED = (HTTPStatus.CONFLICT, "매장에 배치돼 있는 기기입니다")
+    # 409: 뗀 노드(hub_id IS NULL, 배치 줄은 없어 창고로 본다)의 삭제 요청인데, 그 노드가
+    # 남긴 이력(sensor_readings·device_commands — FK NO ACTION, 삭제를 막는다)이 있다.
+    # 이력을 조용히 지우면 "그 노드가 언제 뭘 쟀고 뭘 시켰나"가 사라지므로 거절하고
+    # 폐기(`POST /{mac}/retire`)로 안내한다 — 폐기는 이력을 그대로 두고 되돌릴 수 있다.
+    DEVICE_HAS_HISTORY = (
+        HTTPStatus.CONFLICT,
+        "센서 측정·명령 이력이 남아 있어 삭제할 수 없습니다 — 폐기를 사용하세요",
+    )
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")
+    # 409: 허브 화이트리스트 배치(`NodePlacementService.attach`)가 그 MAC 을 **다른 매장**의
+    # 허브 밑에서 찾았다. 한 노드가 동시에 두 허브 밑에 있을 수 없다.
+    # `NODE_ALREADY_PAIRED`(에어컨 페어링)와는 축이 다르다 — 저쪽은 "노드-에어컨",
+    # 이쪽은 "노드-허브" 소속이다.
+    # **같은 매장**의 다른 허브에 있으면(또는 어느 매장에도 안 속했으면) 이 코드 대신
+    # 배치가 노드를 그 자리에서 옮긴다 — 떼는 절차가 필요 없다. 이 코드는 **다른 매장**
+    # 충돌에만 난다. 그때 사람이 할 다음 행동은 "떼기"가 아니라 "그 매장에서 먼저
+    # 정리하기"다 — `AppException.detail` 이 그 안내와 허브·매장 이름을 싣는다
+    # (`node_placement_service._cross_store_conflict_detail`, 이 파일 밖으로 안 나가는
+    # 헬퍼 — 부르는 자리는 `NodePlacementService.attach` 의 `decide`).
+    NODE_PLACED_ON_OTHER_HUB = (HTTPStatus.CONFLICT, "다른 허브에 이미 배치된 노드입니다")
+    # 409: 허브가 보고한(또는 기본) capacity 한도를 넘겨 배치하려 했다 — 그 허브의
+    # 폐기 안 된 노드 수가 이미 한도(`HubWhitelistService.limit_for`)에 닿았다.
+    # 관리자가 다른 노드를 먼저 빼야 한다.
+    HUB_NODE_LIMIT_EXCEEDED = (HTTPStatus.CONFLICT, "허브에 배치할 수 있는 노드 수를 초과했습니다")
+    # 409: 노드가 보고해 온 MAC 이 대장·게이트는 통과했지만, 배치 줄(`nodes`)의 주인이
+    # **이미 다른 허브**다. `NodeRepository.announce` 가 이 경우 소속을 안 바꾸고 `None`을
+    # 돌려주고, `DeviceAssignmentService.upsert_node` 가 그 `None` 을 이 코드로 번역한다.
+    # `NODE_PLACED_ON_OTHER_HUB`(관리자가 배치를 시도할 때)와 다른 코드인 이유는 창구가
+    # 다르기 때문이다 — 저쪽은 사람이 누른 배치 요청의 거부, 이쪽은 기기가 스스로 보낸
+    # 보고가 조용히 버려진 것의 사후 신호다.
+    NODE_HUB_MISMATCH = (HTTPStatus.CONFLICT, "다른 허브가 이미 주인인 노드입니다")
+    # 409: `NodeRepository.attach` 의 `INSERT ... ON CONFLICT (mac_address) DO NOTHING` 이
+    # 0행일 때 — 같은 MAC 을 두 트랜잭션이 동시에 "아직 없다"고 보고 각자 새 배치를
+    # 넣으려다 진 쪽이다. 다시 시도하면 이긴 쪽이 이미 만든 행을 `existing` 으로 보고
+    # 정상 판정(멱등/다른 허브)으로 간다.
+    NODE_PLACEMENT_CONFLICT = (HTTPStatus.CONFLICT, "같은 노드가 동시에 배치되었습니다 — 다시 시도하세요")
     # 정본 U(`DeviceCommandRepository.update`)의 대상 부재. U 규약이 `-> E` 고정이라
     # 없는 행을 0행 갱신으로 삼키지 못하고 도메인 예외로 말한다.
     COMMAND_NOT_FOUND = (HTTPStatus.NOT_FOUND, "명령을 찾을 수 없습니다")

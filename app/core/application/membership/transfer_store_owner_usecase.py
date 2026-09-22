@@ -1,31 +1,4 @@
-"""application · Usecase — 관리자가 그 매장의 owner 자리를 지정한 회원에게 준다.
-
-XXX **정지된 회원을 owner 로 올릴 수 있고, 그 뒤 내릴 수 없어 매장이 잠긴다** — 백로그 Q.
-      실 DB 로 재현했다(2026-08-06): 정지 회원이 **활성** 소속을 이미 갖고 있으면 승격이
-      역할만 바꾸는데, U 슬롯의 저장 시점 불변식 ②는 *"비활성 → 활성"* 전이에만 걸려
-      회원 상태를 아무도 안 본다. 그가 유일 owner 가 되면 이번엔 불변식 ①(마지막 owner
-      방어)이 강등을 막는다.
-      **고치기 전에 owner 규칙부터 정해야 한다** — 매장당 owner 가 몇이어야 하는지가
-      어디에도 없다(DB 제약 0개, 코드는 "최소 1"과 다중 owner 를 함께 지키고, 프로덕션엔
-      이미 활성 owner 가 0인 매장이 있다). 그 답이 이 게이트를 어느 쪽으로 넓힐지 정한다.
-
-- 승격(`MembershipGrantService.promote_to_owner`)을 돌리고, 결과를 이전 결과 계약으로 조립한다.
-- **기존 owner 를 강등하지 않는다.** 스키마가 매장당 다중 owner 를 허용하고, 응답의
-  `previous_owner` 는 오늘 항상 `null` 이다(아래 `OwnerTransferResult`). 그래서 승격에
-  `from_member_id` 인자가 없다 — 점유자 0인 파라미터를 미리 두면 다음 사람이 그것을 채우려다
-  계약을 조용히 바꾼다.
-- NOTE **트랜잭션 경계가 없다.** 승격은 `find_by` 로 갈래를 고른 뒤 `create` **또는**
-  `update` 를 부르므로 **쓰기가 하나**다 — 갈릴 것이 없으니 묶을 것도 없다(`UnitOfWork`
-  판별식: *"이 둘이 갈리면 데이터가 깨지나"*). `find_by` 와 그 쓰기 사이에 창이 있고,
-  기본 격리수준(`READ COMMITTED`)에서 그 창은 막히지 않는다. **닫는 것은 경계가 아니라
-  락이다**: `update` 갈래는 그 슬롯 안의 `with_for_update` 가 닫고, `create` 갈래는
-  **아무 락도 안 닫아** 같은 쌍의 동시 삽입이 유니크 위반 → `MEMBERSHIP_CONFLICT`(409) 로
-  갈린다. `find_by(for_update=True)` 로는 그 창이 안 닫힌다 — 잠글 행이 아직 없기
-  때문이다(`MembershipRepository.find_by` 의 실측). **알고 두는 부채다.** 닫으려면
-  부모 행(`members`)을 갈래 선택 **앞에서** 잠가야 하고, 그건 이 판의 범위 밖이다.
-- 주요 협력자: `MembershipGrantService`(승격 규칙 — 정본 C·R·U 를 그 서비스가 쥔다),
-  `MembershipQueries`(소속 투영).
-"""
+"""application · Usecase — 관리자가 그 매장의 owner 자리를 지정한 회원에게 준다."""
 
 from uuid import UUID
 

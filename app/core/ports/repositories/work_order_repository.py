@@ -1,37 +1,4 @@
-"""ports · Repository — 설치 작업서(work order)의 영속 계약.
-
-매장 온보딩 설치 작업서를 예약 생성하고, 한 건을 복원하고, 잠근 뒤 되쓰는 계약.
-몸통은 비어 있다 — 실제 SQL 은 outbound 어댑터가 지고(의존성 역전), 이 파일은 유스케이스가
-의존할 시그니처와 저장 불변식(잠금 뒤 복원 → 콜백 → 통짜 되쓰기, 시각은 DB 시계)만 고정한다.
-조인·집계 투영(목록·상세)은 여기 두지 않는다 —
-ports.queries.work_order_queries.WorkOrderQueries 소관이다.
-
-슬롯:
-
-    원자   schedule(order, hub_ids, node_ids) -> WorkOrderDetailView
-    R      find(work_order_id, *, for_update=False) -> WorkOrder | None
-    U      update(work_order_id, mutate) -> WorkOrder
-
-**작업서 전이와 매장 승격은 한 덩어리이되 한 슬롯이 아니다.** 이 포트는 `work_orders` 만
-만지고, 둘을 한 트랜잭션으로 묶는 조율은 usecase 가 `UnitOfWork` 안에서 진다
-(`application/ops/complete_work_order_usecase.py` · `cancel_work_order_usecase.py`):
-
-    with uow:
-        order = work_order_repository.update(id, lambda o: o.complete(now=now))
-        store = store_repository.find(order.store_id)
-        ...
-
-NOTE **잠그는 순서는 work_orders → stores 다.** 반대로 잡는 경로가 생기면 교착이 열린다.
-그 순서를 강제하는 것은 위 usecase 의 문장 순서뿐이다 — 이 포트는 순서를 표현할 수단이
-없다.
-
-주요 협력자:
-  - ports.contracts.work_order (WorkOrderDetailView) — 원자 `schedule` 의 반환 투영.
-  - ports.queries.work_order_queries (WorkOrderQueries) — 같은 어댑터가 함께 만족하는 조회 계약.
-  - ports.unit_of_work (UnitOfWork) — 이 포트의 슬롯을 매장 승격과 한 덩어리로 묶는 경계.
-  - 이 포트의 구현체는 outbound 어댑터(예: SQLAlchemy 저장소)가 담당.
-  - 이 포트의 소비자는 application 유스케이스가 담당.
-"""
+"""ports · Repository — 설치 작업서(work order)의 영속 계약."""
 
 from typing import Callable, Protocol
 from uuid import UUID

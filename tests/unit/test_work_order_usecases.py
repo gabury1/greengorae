@@ -24,6 +24,7 @@ HUB_ID = uuid4()
 FOREIGN_HUB_ID = uuid4()
 NODE_ID = uuid4()
 FOREIGN_NODE_ID = uuid4()
+UNASSIGNED_NODE_ID = uuid4()
 _NOW = datetime(2026, 7, 6, tzinfo=timezone.utc)
 
 
@@ -76,6 +77,10 @@ class FakeHubRepo:
 
     def find(self, *, store_id, hub_id):
         assert store_id is not ANY_STORE, "작업서 생성은 경계 안에서만 읽는다"
+        # `hub_id` 는 포트 시그니처가 UUID(Optional 아님)다 — None 이 오면 그 자체가
+        # 호출부(usecase)의 무소속 가드 누락이다. dict.get(None) 이 우연히 None 을
+        # 돌려주는 것에 기대면 그 가드를 지워도 이 대역이 계속 초록으로 남는다.
+        assert hub_id is not None, "hub_id=None 은 호출부가 조회 전에 걸렀어야 한다"
         owner = self._HUBS.get(hub_id)
         if owner is None or owner != store_id:
             return None
@@ -90,6 +95,8 @@ class FakeNodeRepo:
             return _node(NODE_ID, HUB_ID)
         if node_id == FOREIGN_NODE_ID:
             return _node(FOREIGN_NODE_ID, FOREIGN_HUB_ID)
+        if node_id == UNASSIGNED_NODE_ID:
+            return _node(UNASSIGNED_NODE_ID, None)
         return None
 
 
@@ -235,6 +242,17 @@ def test_create_work_order_foreign_node_raises_node_not_found():
     """
     with pytest.raises(AppException) as exc:
         _create(hub_ids=[], node_ids=[FOREIGN_NODE_ID])
+    assert exc.value.error_code.name == "NODE_NOT_FOUND"
+
+
+def test_create_work_order_unassigned_node_raises_node_not_found():
+    """무소속 노드(hub_id IS NULL)도 NODE_NOT_FOUND — 되물을 허브가 없다.
+
+    `hub_repository.find(hub_id=None)` 이 우연히 0행을 돌려주는 것에 기대지 않고
+    유즈케이스가 조회 전에 미리 거른다는 것을 잰다.
+    """
+    with pytest.raises(AppException) as exc:
+        _create(hub_ids=[], node_ids=[UNASSIGNED_NODE_ID])
     assert exc.value.error_code.name == "NODE_NOT_FOUND"
 
 

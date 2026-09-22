@@ -1,15 +1,4 @@
-"""ports · Contract — 세션 판정에 쓰이는, 저장소·도메인이 만들어 응용에 건네는 값.
-
-`token.py` 와 파일을 가른 것은 방향이 반대이기 때문이다. 거기는 토큰을 **만들어 달라고 넣는**
-클레임이고, 여기는 판정에 **필요해서 읽어 온** 값이다.
-
-- `SessionTokens` — 도메인 발급기가 만든 토큰쌍. 신원은 안 담는다(발행자가 컨텍스트를 안 쥔다).
-- `SessionMemberView` · `SessionStoreView` · `SessionContextView` — 세션 허용 판정의 입력.
-
-NOTE **발급 결과는 여기 없다**(2026-08-07 에 옮겼다). `SessionIssuedResult`·`StoreJoinRequiredResult` 는
-유스케이스가 **만들어 채널 밖으로 내는** 모양이라 응용이 소유한다(부품 카탈로그 §2) —
-`app/core/application/auth/result/session_result.py`.
-"""
+"""ports · Contract — 세션 판정에 쓰이는, 저장소·도메인이 만들어 응용에 건네는 값."""
 
 from dataclasses import dataclass
 from datetime import datetime

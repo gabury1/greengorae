@@ -1,29 +1,4 @@
-"""domain · Service — 소속을 **부여**할 때 무엇이 옳은가. 신규·멱등·재활성·승격의 갈래.
-
-부여 한 번이 이미 있는 소속을 어떻게 다루는지를 이 서비스가 정한다. 유니크 제약
-(`uq_memberships_member_id_store_id`)은 *"한 (회원, 매장)에 소속이 둘일 수 없다"* 까지만
-말하고 그 제약을 만족시키는 길 중 어느 쪽을 고르는지가 업무 규칙이라, 소속 한 행에
-담기지 않는다.
-
-- `grant` — 없으면 만들고, 보관돼 있으면 되살리고, 활성·같은 역할이면 쓰지 않고 그대로
-  돌려주고, 활성·다른 역할이면 그 역할로 옮긴다
-- `promote_to_owner` — 지금 무슨 역할이든 owner 로 올린다. 이미 owner·active 여도 U 슬롯을
-  그대로 태워 `updated_at` 을 올린다. 기존 owner 를 **강등하지 않는다**
-- 부작용은 `MembershipRepository` 의 `create`/`update` 를 통한 저장뿐이다
-- 경계를 열지 않는다 — 남이 연 경계 안에서도, 밖에서도 돈다. **이 조립이 경계를 요구하지도
-  않는다**: 두 메서드 다 몸이 `find_by` → `create` **또는** `update` 라 쓰기가 하나이고,
-  갈릴 것이 없으면 원자성도 없다(`UnitOfWork` 판별식). 감싼다고 `find_by` 와 뒤따르는 쓰기가
-  한 스냅샷이 되지도 않는다 — 기본 격리수준이 `READ COMMITTED` 다. 창을 닫는 것은 락이고,
-  그 락은 `update` 슬롯 **안**에 있다(`with_for_update` + 저장 시점 불변식). 신규 삽입
-  갈래의 창은 어떤 락도 안 닫아 유니크가 409 로 받는다 — `find_by(for_update=True)` 로도
-  안 닫힌다(`MembershipRepository.find_by` docstring 의 실측)
-- 경계를 쥐고 부르는 쪽은 둘이다 — `JoinStoreUsecase` 는 초대 소진과 부여가
-  **정말로 갈리면 안 되는** 쓰기 둘이라 자기 때문에 연다. `CreateMembershipUsecase` 도
-  쥐는데, 같은 잣대를 대면 그쪽은 쓰기 하나다(은수 판단 대기)
-- 회원·매장 선행 게이트는 **쓰는 갈래에만** 걸린다 — 게이트가 `create`/`update` 의 저장
-  시점 불변식이기 때문이다. 멱등 반환과 이미 owner·active 인 승격은 그것을 지나지 않는다
-  (`tests/integration/test_dashboard_member_api_db.py` 가 두 갈래를 고정한다)
-"""
+"""domain · Service — 소속을 **부여**할 때 무엇이 옳은가. 신규·멱등·재활성·승격의 갈래."""
 
 from datetime import datetime
 from typing import Callable

@@ -1,13 +1,4 @@
-"""application · Usecase — 대시보드 매장 목록 한 페이지를 답한다.
-
-조회 투영을 `StoreListResult` 로 옮겨 담기만 한다. 판정도 쓰기도 없다.
-
-- 밟는 순서: `StoreQueries.list_store_summaries` 조회 → Result 조립
-- 규칙을 맡기는 도메인 서비스: 없다
-- 트랜잭션 경계: 열지 않는다(읽기 한 번)
-- NOTE 부재를 에러로 올리지 않는다. 매장이 하나도 없으면 빈 목록이 정상 응답이다 —
-  "없음"이 실패인 단건 조회와 다르다.
-"""
+"""application · Usecase — 대시보드 매장 목록 한 페이지를 답한다."""
 
 from typing import Optional
 

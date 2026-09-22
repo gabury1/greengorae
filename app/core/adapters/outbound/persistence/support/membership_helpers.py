@@ -1,42 +1,4 @@
-"""Postgres 어댑터 공유 헬퍼 — 멤버십 조회와 "마지막 owner"·"연결 가능" 보증.
-
-여러 어댑터가 **같은 트랜잭션(session) 안에서** 쓰는 멤버십 조회/방어 로직을 한곳에 둔다.
-과거엔 회원 저장소가 멤버십 저장소의 private 메서드를
-`self._memberships._fetch_memberships(...)` 처럼 직접 호출해 두 저장소가 서로를 알았다 —
-그 결합을 끊기 위해 `row_converters.py` 와 같은 선례를 따라 이 모듈로 끌어올렸다.
-점유자 명부는 여기 안 적는다(산문 명부는 낡아도 아무도 안 잡는다) — 누가 쓰는지 재는 명령은
-이 docstring 끝에 있다.
-
-**이 파일은 `memberships` 에 쓰지 않는다.** 남은 것은 조회(및 `FOR UPDATE` 락)와 판정
-위임뿐이다. `memberships` 로 가는 INSERT 의 범주별 목록과 세는 명령은
-`PostgresMembershipRepository.create` docstring 에 있다.
-
-NOTE **걷은 것을 되살리지 마라.** `insert_membership` 은 정본 C 와 달리 저장 시점 게이트
-(`ensure_member_and_store_connectable`)를 안 태웠다 — 다시 배선하면 그 게이트를 우회하는
-두 번째 생성 경로가 열린다. 소속을 만들어야 하면 `PostgresMembershipRepository.create` 를,
-잠그고 고쳐야 하면 같은 파일의 정본 U 를 불러라(락·복원·불변식·통짜 UPDATE 가 그 안에 있다).
-
-- 클래스 상태에 기대지 않는다 — 전부 `session`(SQLAlchemy `Session`)을 인자로 받는 모듈 함수다.
-  호출자가 자기가 연 `Session`을 그대로 넘긴다(쓰기 경로는 `write_tx()`, 조회 구현은 자기
-  세션) — Connection이 아니라 Session이 실제 계약이다. Core
-  `select()`/`update()` 표현식은 `Session.execute()`에서도 `Connection.execute()`와
-  동일하게 동작해 이 함수들을 그대로 재사용할 수 있다.
-- SQL·트랜잭션 사용 방식은 바뀌지 않았다(같은 쿼리, 같은 순서, 같은 락).
-- **이 파일은 판정하지 않는다.** 조회(및 `FOR UPDATE` 락)와 저장만 지고, "마지막
-  owner"·"연결 가능"·"역할 멱등"처럼 조회 결과로 결정되는 규칙은 전부
-  `MembershipRulesService`에 위임한다 — 그 판정들이 조회 결과를 bool/str 인자로만 받고
-  실패 시 `AppException`을 던진다. 그 서비스는 **호출자가 인자로 넘긴다**: 이 모듈에는
-  상태가 없고, 인스턴스를 쥐는 것은 이 함수들을 부르는 어댑터다. HTTP로의 번역은 어댑터
-  경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
-
-  이 파일에 `raise AppException`이 하나도 없다는 사실 자체가 계약이다. 판정이 여기 남으면
-  도메인 파일만 읽어선 규칙을 알 수 없게 되고, 같은 규칙이 어댑터마다 복제된다 — 실제로
-  "한 회원 = 활성 매장 1곳"이 그렇게 11곳까지 번졌다(20260728_0001).
-
-이 모듈을 누가 쓰는지 재는 명령:
-
-    grep -rn "import membership_helpers" app/ --include=*.py
-"""
+"""Postgres 어댑터 공유 헬퍼 — 멤버십 조회와 "마지막 owner"·"연결 가능" 보증."""
 
 from uuid import UUID
 

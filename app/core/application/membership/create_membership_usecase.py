@@ -1,15 +1,4 @@
-"""application · Usecase — 관리자가 회원을 매장에 붙인다. 보관된 소속이 있으면 되살린다.
-
-부여를 `MembershipGrantService.grant` 에 맡기고 그 결과를 화면 계약으로 옮긴다. 중복 생성
-방지·재활성 분기·멱등 판정은 전부 그 서비스 안이다 — 여기서 찾지 마라.
-
-- 부여 → 투영 읽기 → 결과 조립.
-- 판정은 짓지 않는다: `MembershipGrantService.grant` 가 네 갈래를 전부 진다.
-- 트랜잭션을 열지 않는다 — 쓰기가 하나뿐이라 갈릴 것이 없다(`UnitOfWork` 부품의 판별식).
-  `grant` 안은 `create` 또는 `update` 둘 중 하나만 돌고, 그 안에서 잠그고 다시 재는 일은
-  `update` 슬롯이 한다.
-- NOTE 투영 읽기는 조회 포트를 타고 그쪽은 자기 세션을 연다 — 부여가 커밋된 뒤에 읽는다.
-"""
+"""application · Usecase — 관리자가 회원을 매장에 붙인다. 보관된 소속이 있으면 되살린다."""
 
 from uuid import UUID
 

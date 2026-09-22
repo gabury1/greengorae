@@ -1,16 +1,4 @@
-"""application · Usecase — 관리자가 회원을 매장에서 뗀다. 물리 삭제가 아니라 상태 전이라 되돌릴 수 있다.
-
-보관을 엔티티 전이 한 줄로 옮겨 정본 U 슬롯에 넘기고, 결과를 화면 계약으로 조립한다.
-
-- 저장소에 `archive` 전용 슬롯을 두지 않는다. 그 경로가 하는 일이 정본 U 와 **같다** —
-  같은 잠금(`membership_id` + `member_id`), 같은 마지막 owner 방어(저장 시점 불변식),
-  같은 엔티티 호출, 같은 저장. 보관이 별도 엔드포인트(DELETE)인 것은 채널 사정이고,
-  저장 계층까지 갈래를 만들 이유는 아니다.
-- 전이 매핑도 `Membership.change` 를 공유한다 — 이미 보관된 소속에 다시 보내도 200 인
-  멱등 계약이 두 경로에서 갈리지 않는다.
-- 주요 협력자: `MembershipRepository`(정본 U), `MembershipQueries`(소속 투영),
-  `Membership`(전이).
-"""
+"""application · Usecase — 관리자가 회원을 매장에서 뗀다. 물리 삭제가 아니라 상태 전이라 되돌릴 수 있다."""
 
 from uuid import UUID
 

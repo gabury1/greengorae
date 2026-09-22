@@ -1,22 +1,4 @@
-"""ports · View — 기기 대장이 **배치에 물어야 아는 것**들의 조회 투영.
-
-둘이 산다. 재고 목록 한 페이지(`DeviceInventoryView`/`…PageView` — 물건 + 지금 어디
-있나)와 한 물건의 배치 줄 자체(`DevicePlacementView` — 삭제·폐기를 막는 판정). 둘 다
-정본 저장소가 못 주는 조인이라 여기 있고, 축이 달라 타입을 갈랐다(각 클래스 docstring).
-
-`DeviceInventoryView` 는 `DeviceQueries.list_devices` 가 만든다. 대장 한 줄(`Device`)에 **배치가 알려 주는 사실**
-하나를 얹은 모양이다 — 그 물건이 지금 어느 매장에 나가 있는가. 정본 저장소
-(`DeviceRepository`)는 이 모양을 못 준다: 매장은 `devices` 의 컬럼이 아니라
-`hubs`/`nodes` → `stores` 조인이라 엔티티 하나로 답이 안 나온다(그 포트 `find_all` 의 NOTE).
-
-**`composite.py` 에 얹지 않았다.** 저쪽이 묶는 것은 *부모와 자식*(에어컨+노드, 허브+노드)
-이고 이쪽이 묶는 것은 *물건과 그 물건의 배치 사실*이다. 조합의 축이 다르므로 같은 파일에
-두면 "장치 관련 투영 창고"가 된다.
-
-- 계산·판정·I/O 를 하지 않는다. validator 를 두지 않는다.
-- **결측이 정상이다** — 창고에 있는 물건은 매장이 없다. 그 자리를 `bool` 로 접지 않는
-  근거는 설계 결정 D9 다: *"배치돼 있다"* 만으로는 *"어디 있나"* 에 답이 안 된다.
-"""
+"""ports · View — 기기 대장이 **배치에 물어야 아는 것**들의 조회 투영."""
 
 from typing import Optional
 from uuid import UUID

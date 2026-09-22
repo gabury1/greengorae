@@ -223,7 +223,14 @@ class PostgresDeviceQueries(DeviceQueries):
 
         # 배치 여부는 **배치 줄의 존재**다. 매장 유무가 아니다 — 어느 매장에도 안 붙은
         # 허브도 이미 논리단말로 서 있어서 창고에 있는 물건과 같지 않다.
-        is_deployed = hubs.c.mac_address.isnot(None) | nodes.c.mac_address.isnot(None)
+        #
+        # 노드는 `nodes` 행의 존재가 아니라 **그 행이 허브까지 이어졌는가**(`hub_id` 가
+        # 실제 허브를 가리키는가)로 잰다 — `find_device_placement` 와 같은 기준이다.
+        # `nodes.hub_id` 가 nullable(뗀 노드)이 된 뒤로 행은 있는데 허브가 없는 경우가
+        # 실재해, 행 존재만 보면 뗀 노드가 배치 중으로 잘못 보인다. `node_hubs` 는 이미
+        # `nodes.hub_id` 로 조인해 둔 별칭이라, 그 조인이 살아있는지(`id IS NOT NULL`)를
+        # 보면 된다.
+        is_deployed = hubs.c.mac_address.isnot(None) | node_hubs.c.id.isnot(None)
 
         conditions = [
             devices.c.retired_at.isnot(None) if retired else devices.c.retired_at.is_(None),

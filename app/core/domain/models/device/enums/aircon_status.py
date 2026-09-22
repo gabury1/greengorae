@@ -1,13 +1,4 @@
-"""domain · Enum — 에어컨 상태.
-
-에어컨 한 대가 지금 가동 대상인지를 가르는 어휘. `aircons.status` 컬럼이 담는 값의 정본이고,
-"명령을 보내도 되나"의 첫 관문인 `is_operable` 이 여기 붙는다.
-
-- `ACTIVE` 가동 중 — 명령을 받는다 / `INACTIVE` 철거·비가동 / `MAINTENANCE` 점검 중
-- 저장 제약과 짝이다 — `ck_aircons_status` 가 같은 목록을 들고 있다.
-- 허브·노드의 `DeviceStatus`(ONLINE/OFFLINE)와 분리한다. 계보가 다른 별개 개념이라
-  합치면 한쪽 값이 다른 쪽에 새어 든다.
-"""
+"""domain · Enum — 에어컨 상태."""
 
 from enum import StrEnum
 

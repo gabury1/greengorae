@@ -1,13 +1,4 @@
-"""application · Usecase — 대시보드가 매장의 센서 측정 로그 한 페이지를 읽는다.
-
-커서 토큰을 정렬 키로 풀어 저장소에 넘기고, 돌아온 조회 뷰를 화면 모양으로 옮겨 다음
-페이지 지점을 실어 준다.
-
-- 커서를 정렬 키로 풀어 저장소에 넘기고, 결과를 Result 로 조립한다. 판정도 부작용도 없다.
-- 규칙을 맡길 도메인 서비스가 없다. 토큰 규격은 `CursorCodec`, 조회는
-  `TelemetryRepository` 가 진다.
-- 트랜잭션을 열지 않는다. 조회뿐이다.
-"""
+"""application · Usecase — 대시보드가 매장의 센서 측정 로그 한 페이지를 읽는다."""
 
 from app.common.error import DashboardErrorCode
 from app.common.pagination import CursorCodec

@@ -1,22 +1,4 @@
-"""application · Result — 설치 작업서 한 건의 **상세**가 채널로 나가는 모양.
-
-돌려주는 usecase 는 셋이다: 생성(`CreateWorkOrderUsecase`) · 상세 조회
-(`GetWorkOrderDetailUsecase`) · 종료(완료·취소가 `WorkOrderCloseResult.work_order` 칸에
-실어 낸다). 셋이 나눠 가지므로 어느 한 usecase 파일 안이 아니라 이 폴더가 자리다.
-
-값은 조회 투영(`ports.contracts.work_order` 의 `WorkOrderDetailView` ·
-`WorkOrderDeviceView`)에서 **골라** 옮긴다 — 통째로 품지 않는다. 옮겨 담는 자리는
-아래 `of` 둘뿐이라, 필드가 늘어도 고칠 곳은 그 자리다.
-
-- 상태·종류는 문자열이 아니라 도메인 어휘로 든다. 투영은 DB 컬럼을 그대로 실어 `str`
-  이지만 값 자체는 DB CHECK 가 어휘와 1:1 로 묶고 있다(`ck_work_orders_status` ·
-  `ck_nodes_node_type` · `ck_hubs_status`/`ck_nodes_status`). 셋 다 StrEnum 이라
-  직렬화 모양은 문자열 그대로다.
-- NOTE 필드 이름뿐 아니라 **선언 순서**도 계약이다. 라우터가 `success()` 로 통과시키고
-  wire 스냅샷 넷이 그 바이트를 그대로 박제한다(`dashboard_create_work_order` ·
-  `dashboard_get_work_order_detail` · `dashboard_complete_work_order` ·
-  `dashboard_cancel_work_order`) — 순서를 바꾸면 그 넷이 깨진다.
-"""
+"""application · Result — 설치 작업서 한 건의 **상세**가 채널로 나가는 모양."""
 
 from datetime import date, datetime
 from typing import Literal, Optional

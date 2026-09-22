@@ -1,12 +1,4 @@
-"""대시보드/관리자 HTTP API의 응답 body 계약(DTO) 모음.
-
-목적: 유스케이스가 반환한 도메인/조회 결과를 클라이언트로 내보낼 JSON 형태로 고정한다.
-핵심책임: 노출 필드·타입·선택성(Optional)·중첩 구조를 Pydantic 모델로 선언하는 것뿐 —
-    변환/조율/직렬화 실행은 여기서 하지 않고 라우터 계층의 success()/jsonable_encoder가 담당.
-주요 협력자: 이 DTO들을 SuccessResponse[...] 로 감싸 반환하는 inbound 라우터,
-    그리고 이 형태로 매핑되는 원천인 도메인 엔티티(Aircon, Store, Membership 등).
-    외부 계약이라 fixture(wire snapshot)로 형태가 고정된다.
-"""
+"""대시보드/관리자 HTTP API의 응답 body 계약(DTO) 모음."""
 
 from typing import Generic, Literal, TypeVar
 

@@ -1,21 +1,4 @@
-"""application · Usecase — 매장 소유자를 초대하기 위한 1회용 연결 키를 발급한다.
-
-사람이 전화로 받아치기 쉬운 평문 키를 만들어 대조 형태(해시)로 옮기고, 매장 상태 게이트를
-태운 뒤 재발급(선행 폐기 + 새 행)을 한 덩어리로 돌린다. 평문 키가 프로세스 밖으로 나가는
-곳은 이 반환 하나뿐이다 — 저장에는 해시만 남는다.
-
-- 키 생성 → 시각 한 번 읽기 → 매장 존재·상태 판정 → 재발급 → 평문 키를 실은 결과 조립.
-- 판정은 짓지 않는다: 연결 가능 조건은 `StoreStatus.is_connectable`, 해싱 규칙은
-  `InviteCode.hashed`, "열린 것을 폐기하고 새로 낸다"는 `StoreInvitationIssueService.issue`.
-- 트랜잭션은 여기서 연다(`UnitOfWork`) — 매장 판정부터 선행 폐기·INSERT 까지가 한 덩어리다.
-- NOTE 소비 쪽(`JoinStoreUsecase`)과 **같은 함수·같은 시크릿**을 써야 한다.
-  한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 INVITE_INVALID 만 나온다).
-- NOTE 쿨다운(30초)만 어댑터에 남아 있다 — 술어가 DB 시계끼리 비교해서다. 그래서 429 는 선행
-  폐기 UPDATE 가 이미 발행된 뒤에 나오지만, 예외가 UoW 를 빠져나가며 롤백된다.
-- 주요 협력자: `StoreRepository` 를 쓴다 — 발급 대상 매장의 **상태**가 필요해
-  `StoreQueries.exists`(존재만 답함)로는 안 된다. 시크릿(`invite_code_hash_secret`)의
-  소유자는 `Settings` 이고 배선은 container 가 진다(`InviteCode.hashed` docstring).
-"""
+"""application · Usecase — 매장 소유자를 초대하기 위한 1회용 연결 키를 발급한다."""
 
 from dataclasses import dataclass
 from datetime import datetime

@@ -1,13 +1,4 @@
-"""`refresh_tokens` declarative 모델.
-
-- `members`는 orm/member.py가 이미 매핑 — 여기서 재선언하면 `InvalidRequestError`
-  (Table already defined). auth 저장소가 `MembershipRow`이 필요할 땐 orm/member.py의
-  클래스를 import 재사용한다.
-- FK: `RefreshTokenRow.member_id → members.id` 유지(members는 orm/member.py가 먼저 매핑) —
-  두 파일이 orm/base.py의 공통 `Base` 하나를 공유하므로 크로스파일 FK가 해소된다.
-- DB 부분 UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이 스키마 진실원).
-- `store_invitations`(`StoreInvitationRow`)는 member 소유라 orm/invitation.py로 옮겼다.
-"""
+"""`refresh_tokens` declarative 모델."""
 
 from __future__ import annotations
 

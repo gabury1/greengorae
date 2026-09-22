@@ -1,27 +1,4 @@
-"""StoreInvitationRepository 포트의 Postgres 어댑터 — 매장 연결 키 한 행.
-
-포트가 연 정본 4슬롯(C `create` · R `find_by` · R `find_all` · U `update`)을 이행한다.
-하는 일은 행↔엔티티 변환과 왕복뿐이다. 조율(선행 폐기 → 발급 · 폐기 · 소비)은 여기 없다 —
-`UnitOfWork` 로 위층이 진다(`application/membership/create_store_invitation_usecase.py` ·
-`.../revoke_store_invitation_usecase.py` · `.../join_store_usecase.py`).
-
-**초대코드 해싱 시크릿을 소유하지 않는다.** 포트 `find_by` 가 원본 키가 아니라 `code_hash`
-를 받으므로 원본 → 해시 변환은 부르는 쪽 몫이고, 규칙 자체는 도메인이 쥔다
-(`InviteCode.hashed`). 발급 쪽 usecase 와 소비 쪽 usecase 가 **같은 함수·같은 시크릿**을
-쓰지 않으면 발급한 키로 합류가 안 된다 — 예외도 로그도 없이 `INVITE_INVALID` 만 나온다.
-배선이 container 한 곳인 이유가 그것이다.
-
-**업무 판정이 여기 없다.** 매장 연결 가능(`StoreStatus.is_connectable`), 초대의
-폐기·사용·만료(`StoreInvitation.ensure_usable`), 회원 상태(`Member.is_usable`)는
-전부 엔티티·enum 이 지고 위층이 트랜잭션 안에서 태운다(매장 존재는 그 층이 읽은
-결과로 직접 `INVITE_INVALID` 를 던진다).
-
-NOTE **딱 하나 예외가 있다: 30초 재발급 쿨다운**(`_ensure_not_rate_limited`). 이 판정만 여기
-남는 이유는 층이 아니라 **시계**다 — 술어가 `created_at > now() - 30s` 로 **DB 시계끼리**
-비교하고, `created_at` 은 이 어댑터가 일부러 `.values()` 에서 뺀 컬럼이다(clock 규약 §6).
-usecase 로 올리면 앱 시계로 비교하게 되어 skew 만큼 새거나 더 잡힌다 —
-방향까지 실측돼 있다(아래 `create` 의 NOTE).
-"""
+"""StoreInvitationRepository 포트의 Postgres 어댑터 — 매장 연결 키 한 행."""
 
 from datetime import timedelta
 from typing import Callable, Optional

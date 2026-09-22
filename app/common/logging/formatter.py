@@ -1,15 +1,4 @@
-"""로그 레코드를 Loki 소비용 구조화 JSON으로 직렬화하는 크로스커팅 로깅 포매터.
-
-핵심 책임:
-- JsonFormatter: LogRecord → envelope(라벨 축+메타) + payload(도메인 값) 1줄 JSON.
-  직렬화가 어디서 터져도 유효 JSON을 뱉는 3중 폴백으로 로그 유실을 원천 차단한다.
-- normalize_log_group: log_group을 6종 whitelist로 정규화 — formatter와 loki emitter가
-  공유하는 단일 진실 소스라 envelope와 스트림 라벨의 log_group이 항상 일치한다.
-- parse_loki_labels: base 스트림 라벨을 service/env 2종으로 고정(카디널리티 방어).
-
-주요 협력자: app.common.logging.context.get_request_id(요청 상관관계 ID를 contextvar에서
-읽음), 하류 loki emitter(같은 normalize_log_group을 공유), 소비자 Loki 쿼리·대시보드.
-"""
+"""로그 레코드를 Loki 소비용 구조화 JSON으로 직렬화하는 크로스커팅 로깅 포매터."""
 
 import json
 import logging

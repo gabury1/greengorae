@@ -1,26 +1,4 @@
-"""common · Exception — member 도메인(회원) 실패의 에러코드 카탈로그.
-
-회원 CRUD와 회원 상태전이 판정의 실패를 (HTTPStatus, 한글 메시지) 쌍으로 열거한다. 이 코드는
-member 도메인이 소유하며 어느 채널(대시보드·모바일)이 호출했는지와 무관하다 — 채널 이름이
-붙은 에러코드를 저장소·도메인서비스가 던지면 안쪽이 바깥 채널의 어휘를 아는 셈이라, 채널
-접두 없이 여기로 모은다. HTTP로의 실제 번역은 인바운드 어댑터의 예외 핸들러 몫이다.
-
-- 여기 소유하는 것은 **회원 자신**의 존재·유일성·상태전이 불변식이다 — 회원 없음·이메일
-  중복·회원 상태전이·프로필 값 규칙·자기잠금.
-- 매장 존재 판정(`STORE_NOT_FOUND`)은 `errorcode.store_error_code.StoreErrorCode` 가 든다.
-  application/domain 여러 호출자가 공유하는 실패라 한 곳으로 모았다.
-- 사람↔매장 **관계**(멤버십·연결 키)의 실패는
-  `errorcode.membership_error_code.MembershipErrorCode` 가 든다. 회원이 있느냐와 그 회원이
-  이 매장의 무엇이냐는 다른 질문이고, 던지는 자리도 갈라져 있다.
-- NOTE **프론트 의존 실측(2026-08-04)** — `greengorae-dashboard/src/lib/api/status.ts` 가
-  코드를 HTTP 상태로 옮기는데 대부분 부분일치(`NOT_FOUND`·`CONFLICT`·`TAKEN`·`LAST_OWNER`·
-  `OWNER_TRANSFER`)라 개명에도 살아남고, 정확일치로 걸리는 것은
-  `SELF_LOCKOUT_FORBIDDEN`(어긋나면 403 대신 500)과 `INVALID_MEMBER_PAYLOAD`(422 대신 400)
-  둘뿐이다. wire 스냅샷에는 이 코드들이 없다. 개명 전에 이 실측을 다시 떠야 한다.
-- NOTE 그 실측 이후 `OWNER_TRANSFER_CONFLICT` 가 사라져 `status.ts` 의 `OWNER_TRANSFER`
-  부분일치 분기는 이제 아무 코드도 안 받는다. 이 레포에 그 프론트가 없어 여기서 고칠 수도
-  잴 수도 없다 — 대시보드 레포에서 함께 걷어야 한다.
-"""
+"""common · Exception — member 도메인(회원) 실패의 에러코드 카탈로그."""
 
 from http import HTTPStatus
 

@@ -1,14 +1,4 @@
-"""application · Usecase — 관리자가 한 소속의 역할·상태를 고친다.
-
-빈 본문을 저장소에 닿기 전에 거절하고, PATCH 본문을 엔티티 행위(`Membership.change`)로
-옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 화면 계약으로 조립한다. 역할과 상태를 둘 다 보내면
-**한 트랜잭션**으로 간다.
-
-- 마지막 owner 방어와 재활성 시 연결 가능성 검사는 U 의 **저장 시점 불변식**이 진다 —
-  다른 소속 전체를 세야 아는 규칙이라 엔티티도 이 유스케이스도 못 진다.
-- 주요 협력자: `MembershipRepository`(정본 U), `MembershipQueries`(소속 투영),
-  `Membership`(전이).
-"""
+"""application · Usecase — 관리자가 한 소속의 역할·상태를 고친다."""
 
 from uuid import UUID
 

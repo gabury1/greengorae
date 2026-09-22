@@ -1,15 +1,4 @@
-"""domain · Entity — 노드.
-
-센서/액추에이터 단위. 특정 에어컨·허브에 매여 존별 온도 제어의 말단이 된다.
-식별자로 추적되고 연결 상태·에어컨 귀속이 전이하므로 엔티티다.
-
-**에어컨 하나에 살아있는 노드는 타입별 하나다** — `uq_nodes_active_aircon_type`
-(부분 UNIQUE). 여러 행에 걸치고 경쟁 조건이라 DB 가 진다. 그 위반을 앱이 서술하지 않으면
-500 으로 새어 나가므로, 저장소가 `AIRCON_NODE_SLOT_TAKEN` 으로 번역한다(격자 G-2).
-
-**DTO 없이 응답으로 나간다** — `setpoint_offset`·`install_note` 같은 내부 필드까지
-함께. 필드를 더하는 것은 안전하지만 이름 변경·삭제는 API 파괴다(격자 §2).
-"""
+"""domain · Entity — 노드."""
 
 from __future__ import annotations
 
@@ -43,7 +32,7 @@ class Node(ReportingDevice, BaseModel):
 
     id: UUID
     aircon_id: Optional[UUID] = None  # 아직 에어컨에 매핑 안 된 노드 허용 → Optional
-    hub_id: UUID
+    hub_id: Optional[UUID] = None  # 배치가 없으면(한 번도 안 붙었거나 떼어졌으면) None
     name: Optional[str] = None
     mac_address: str
     node_type: NodeType
@@ -81,6 +70,34 @@ class Node(ReportingDevice, BaseModel):
             firmware_version="unknown",
             status=DeviceStatus.ONLINE,
             last_seen_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+
+    @classmethod
+    def place(
+        cls,
+        *,
+        hub_id: UUID,
+        mac_address: str,
+        node_type: NodeType | str,
+        now: datetime,
+    ) -> Node:
+        """관리자가 허브 밑에 배치해서 태어난다. **수신 준비 중으로 시작한다.**
+
+        `provision`(보고로 태어남, `ONLINE`)과 뜻이 갈려 팩토리를 따로 둔다 — 그쪽
+        docstring 이 이미 적어 뒀듯 *"보고가 왔다는 것 자체가 살아 있다는 증거"* 인데,
+        이 팩토리는 아직 그 증거(첫 보고)가 없다. 관리자가 화이트리스트에 올렸을 뿐 노드가
+        스스로 말을 건 적은 없으므로 `ONLINE` 이라 적으면 거짓말이 된다.
+        """
+        return cls(
+            id=uuid7(),
+            hub_id=hub_id,
+            mac_address=mac_address,
+            node_type=NodeType(node_type),
+            firmware_version="unknown",
+            status=DeviceStatus.PROVISIONING,
+            last_seen_at=None,
             created_at=now,
             updated_at=now,
         )
@@ -138,6 +155,18 @@ class Node(ReportingDevice, BaseModel):
         """에어컨에서 떼어낸다. **멱등이다**(`Hub.release_from_store` 와 같은 근거)."""
         self.aircon_id = None
         self.updated_at = now
+
+    def place_on(self, hub_id: UUID, *, now: datetime) -> "Node":
+        """이 허브 소속으로 정한 새 인스턴스를 낸다. 원본은 그대로다.
+
+        저장소 원자가 멱등·이동을 이 반환값과 원본의 `id`·`hub_id` 비교로 가른다 —
+        그래서 제자리 변경이 아니라 새 인스턴스를 낸다.
+        """
+        return self.model_copy(update={"hub_id": hub_id, "updated_at": now})
+
+    def unplace(self, *, now: datetime) -> "Node":
+        """배치를 뗀다 — 허브 소속과 에어컨 페어링을 함께 비운 새 인스턴스를 낸다."""
+        return self.model_copy(update={"hub_id": None, "aircon_id": None, "updated_at": now})
 
     def change_type(self, node_type: NodeType | str, *, now: datetime) -> None:
         """용도를 바꾼다 — 같은 보드에 펌웨어만 다르게 구우면 센서 ↔ IR 전환이 실제로 일어난다.

@@ -1,20 +1,4 @@
-"""application · Usecase — 에어컨 한 대를 존에 붙인다.
-
-존↔에어컨은 **1:N** 이고 그 관계를 지는 것은 `aircons.zone_id` 컬럼 하나다(관계 테이블이
-없다). 그래서 배정은 단일 UPDATE 한 문장이고, **그 자체로 원자적이라 트랜잭션으로 묶을 두
-문장이 애초에 없다** — 전량 교체 슬롯도 그 위의 원자 계약도 이 창구엔 없다.
-
-- 협력자: `ZoneRepository`(존 실재·매장 경계) · `AirconRepository`(배정을 쓰는 정본).
-  **배정을 쓰는 것은 후자의 소관이라 존 저장소에는 배정 슬롯이 없다.** 존 저장소가
-  `aircons` 를 UPDATE 하는 자리는 `delete` 하나뿐이고, 그것은 존이 사라질 때 참조를 푸는
-  것이라 배정이 아니다(그 슬롯 docstring — FK 가 NO ACTION 이라 해제와 행 삭제를 가르면
-  그 사이가 깨진다).
-  둘 다 **직접** 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
-  (`ZoneService` 모듈 docstring).
-- 진입점은 `execute` 하나다. 떼는 것은 `DetachAirconFromZoneUsecase` 로 갈렸다 — 붙이기와
-  떼기는 감사 이벤트도 실패 어휘도 다르고, 한 클래스에 두 진입점을 두면 그 클래스가
-  무엇을 하는 창구인지를 이름이 못 말한다.
-"""
+"""application · Usecase — 에어컨 한 대를 존에 붙인다."""
 
 from uuid import UUID
 

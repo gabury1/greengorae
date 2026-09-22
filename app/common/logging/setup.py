@@ -1,13 +1,4 @@
-"""애플리케이션 로깅 부트스트랩.
-
-목적: 루트 로거를 한 곳에서 구성해 프로세스 전역 관측성을 확보한다.
-핵심 책임:
-  - stdout JSON 핸들러 부착(항상, docker logs용)
-  - 게이팅 통과 시 Loki 원격 핸들러 부착(QueueHandler + 백그라운드 QueueListener)
-  - listener/핸들러 수명주기를 LoggingHandle로 캡슐화해 main lifespan에 위임
-주요 협력자: Settings(설정), JsonFormatter·parse_loki_labels(포맷/라벨 파싱),
-  build_loki_handler(Loki 큐/리스너 조립). 도메인·유스케이스와는 무관.
-"""
+"""애플리케이션 로깅 부트스트랩."""
 
 import logging
 import sys

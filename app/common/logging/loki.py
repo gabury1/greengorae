@@ -1,13 +1,4 @@
-"""Loki 로그 전송 파이프라인 조립 모듈.
-
-목적: 앱 로그를 논블로킹 큐에 담아 백그라운드 스레드에서 Grafana Loki로 push한다.
-핵심 책임:
-  - 앱 스레드에서 envelope JSON을 미리 렌더(contextvar/exc_info가 살아있는 시점)해 리스너 유실 방지.
-  - 스트림 라벨을 우리 체계(service/level/logger/env/log_group 5종)로 고정.
-  - 큐 포화 시 blocking 대신 drop, shutdown 시 hang 대신 bounded 재시도 — 제어 시스템 가용성 최우선.
-주요 협력자: python-logging-loki(LokiHandler/Emitter), requests(HTTP), 그리고 같은 common의
-  context(get_request_id)·formatter(normalize_log_group/envelope 포맷). 포트/도메인은 쓰지 않는다.
-"""
+"""Loki 로그 전송 파이프라인 조립 모듈."""
 
 import logging
 import sys

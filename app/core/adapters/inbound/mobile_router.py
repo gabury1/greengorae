@@ -1,22 +1,4 @@
-"""모바일 앱용 인바운드 HTTP 어댑터.
-
-목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 목록/존 운영모드/존 시간표
-  조회·편집/존 실측 시계열/존 설정값 계단/피드백 확장 API를 노출한다.
-핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
-  실행 → 표준 success 봉투로 감싸 반환.
-주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
-  실제 유스케이스·세션 인스턴스는 app.common.dependencies의 DI 팩토리가 주입.
-
-NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
-돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 응용층이 돌려준 것이 **그대로** 나간다.
-그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 응용층의 Result 에 있다. 이 파일의
-라우트는 전부 그 규율을 따른다 — 열셋 다 Result 를 그대로 `success()` 로 흘리고, 라우터가
-필드를 손으로 옮겨 담는 자리가 하나도 없다.
-
-열둘은 유스케이스가 낸 Result 를 곧장 흘리고, 존 목록 하나만 그것을 채널용 Result 로 한 번
-접는다(`MobileZoneListResult.of`). 접는 코드는 그 Result 자신이 가지므로 여기서 하는 일은
-여전히 통과시키는 것뿐이다 — 왜 접는지는 그 타입의 docstring 에 있다.
-"""
+"""모바일 앱용 인바운드 HTTP 어댑터."""
 
 from typing import Optional
 from uuid import UUID

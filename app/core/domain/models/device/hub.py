@@ -1,12 +1,4 @@
-"""domain · Entity — 허브.
-
-현장 게이트웨이. 소속 노드들을 물고 서버와 통신하는 물리 허브다. 식별자로 추적되고
-연결 상태·매장 귀속이 전이하므로 엔티티다.
-
-**DTO 없이 응답으로 나간다** — `dashboard_router` 가 `Hub`·`list[Hub]`·
-`HubWithNodesView` 를 그대로 싣는다. 필드를 더하는 것은 안전하지만 이름 변경·삭제는
-API 파괴다(격자 §2).
-"""
+"""domain · Entity — 허브."""
 
 from __future__ import annotations
 

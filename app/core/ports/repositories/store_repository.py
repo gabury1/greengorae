@@ -1,42 +1,4 @@
-r"""ports · Repository — 매장(stores) 도메인의 정본 영속화 계약.
-
-정본 6슬롯 중 넷을 연다. `find_by`·`delete` 는 비운다 — 이유는 아래. 우리 저장소를 향한
-계약이고, **몸통은 비어 있다** — SQL 은 구현 어댑터가 진다(의존성 역전).
-
-    C     create(store) -> Store
-    R     find(store_id, *, for_update=False) -> Store | None
-    R     find_all(*, status=UNSET) -> list[Store]
-    U     update(store_id, mutate) -> Store
-
-**`store_id` 인자가 없다.** 매장 자신은 매장 경계에 매달리지 않는다(03 규칙 4). 죽은
-파라미터를 "계약 통일"로 두면 *이 엔티티에 매장 경계가 있다*는 거짓 신호가 된다.
-
-**존재 판정과 엔티티 읽기는 다른 요구다.** "이 매장이 있나"만 묻는 자리
-(`AirconService.create`·`HubService.assign`·`CreateWorkOrderUsecase.execute`·
-`RevokeStoreInvitationUsecase.execute`)는 목적이 "FK 위반 500 대신 404" 라 행 내용이
-필요 없다 — 깨진 `schedule` JSONB 를 가진 매장에서 엔티티를 세우면 404 도 201 도 아닌
-409(`STORE_SCHEDULE_CORRUPTED`)가 된다. **그 자리들은 `StoreQueries.exists` 를 쓴다.**
-
-매장을 **엔티티로 읽어야 하는** 자리는 따로다(쓰기 전 복원, 전이 판정, 연결 키 발급의
-상태 게이트 — 그쪽은 `status` 가 필요해 존재 판정으로 답이 안 된다). 그 자리에 조회
-포트가 투영을 돌려주면 도메인 규칙이 그 투영 위에서 다시 짜인다. 그래서 R 슬롯이 열려
-있고, 두 요구는 서로를 대체하지 않는다.
-세는 법: `grep -rnE 'store_exists|StoreQueries.*exists|\.exists\(' app/ --include=*.py`
-
-**`find_by` 는 안 연다 — 걸 자연키가 없다.** 실 DB 인덱스가 `pk_stores (id)` 하나뿐이다
-(2026-08-02 `pg_indexes` 실측). `id` 조회는 `find` 가 진다.
-
-**`delete` 도 안 연다.** 매장은 지우지 않는다 — 보관(`Store.archive`)이 그 전이다.
-
-투영이 필요한 자리는 계속 `StoreQueries` 다(`get_settings` 의 stores ⨝ control_policies,
-`get_schedule` 의 **관용 파싱**, 목록·상세·스냅샷). 관용 파싱이 조회 쪽에 있어야 하는
-이유는 아래 `update` 의 NOTE 와 짝이다 — 정본은 저장값 그대로 복원한다.
-
-주요 협력자:
-  · 구현체 PostgresStoreRepository (outbound 어댑터).
-  · app.core.application.store.* — 매장 등록·설정·스케줄 쓰기 경로.
-  · domain.models.store.Store — 주고받는 엔티티.
-"""
+r"""ports · Repository — 매장(stores) 도메인의 정본 영속화 계약."""
 
 from typing import Callable, Optional, Protocol
 from uuid import UUID

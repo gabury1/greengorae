@@ -1,23 +1,4 @@
-"""domain · Service — 에어컨을 매장에 세우고 매장 경계 안에서만 만지게 가른다.
-
-에어컨 등록·수정·폐기·조회의 상위 존재조건을 판정하고, 통과한 것만 저장소 포트로 내린다.
-매장 존재 판정은 에어컨을 아직 세우기 전이라 붙일 인스턴스가 없고, 수정·폐기의 매장 경계
-판정은 저장소의 잠그는 문장 안에서 다시 걸리므로, 어느 한 엔티티에도 담기지 않는다.
-
-- create: 매장이 없으면 STORE_NOT_FOUND. 값 규칙은 걸지 않는다(`create` 본문 참조).
-- update / decommission: 매장 경계 술어가 저장소의 잠그는 SELECT 안에 있어 판정과 쓰기가
-  한 트랜잭션이다. 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
-- get_detail / list_by_store: 조회 갈래를 그대로 흘린다 — 존재판정 없이 None·빈 목록.
-
-주요 협력자
-- `AirconRepository`(포트): 에어컨 정본 C·U·D. 술어 0행 시점에 AIRCON_NOT_FOUND 를 던진다.
-- `DeviceQueries`(조회 포트): 노드까지 조인한 투영(`AirconWithNodesView`).
-- `StoreQueries`(조회 포트): 매장 존재 확인(`exists`). 정본이 아니라 조회 갈래인 근거는
-  `ports/queries/store_queries.py` 의 `exists` docstring — 존재 판정에 행 내용이 필요 없고,
-  엔티티를 세우면 `create` 가 재구성 실패라는 새 실패 모드를 얻는다.
-- 정본과 조회를 따로 받는다. 같은 어댑터가 둘 다 만족하지만, 시그니처가 "이 서비스가 어느
-  계약을 쓰는가"를 말하게 둔다.
-"""
+"""domain · Service — 에어컨을 매장에 세우고 매장 경계 안에서만 만지게 가른다."""
 
 from datetime import datetime
 from decimal import Decimal

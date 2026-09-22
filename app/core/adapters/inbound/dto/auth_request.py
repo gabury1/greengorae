@@ -1,11 +1,4 @@
-"""인증/온보딩 HTTP 엔드포인트의 요청 바디 DTO 모음.
-
-목적: 소셜 로그인·매장합류·토큰 갱신/로그아웃·개발용 토큰 발급 요청의 입력 형태를
-      Pydantic 모델로 선언해 FastAPI 라우터 진입 시점에 검증·파싱한다.
-핵심책임: 외부 JSON → 검증된 파이썬 값 번역(형식 계약). 도메인 규칙은 담지 않는다.
-주요 협력자: FastAPI 라우터(이 DTO를 시그니처로 받아 유스케이스 호출로 넘김),
-            OAuth 공급자(kakao/google/apple)별 크리덴셜 형식.
-"""
+"""인증/온보딩 HTTP 엔드포인트의 요청 바디 DTO 모음."""
 
 from typing import Literal
 from uuid import UUID

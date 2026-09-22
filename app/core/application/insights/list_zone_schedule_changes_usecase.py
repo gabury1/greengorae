@@ -1,26 +1,4 @@
-"""application · Usecase — 운영자가 보는 '시간표 변경 추적' 한 페이지.
-
-*"무엇이 언제 왜 바뀌었나"* 를 한 목록으로 낸다. 사장님이 누르거나 고친 것(`FEEDBACK`·
-`FEEDBACK_EXPAND`·`OWNER`)과 우리가 고친 것(`OPERATOR`)이 **한 목록에 섞여** 뜨는 것이
-요점이다 — 사장님 눈에는 둘이 구분되지 않으므로, 갈라 두면 *"우리는 안 건드렸다"* 를
-증명할 방법이 사라진다(스펙 §3.2 가 `OPERATOR` 를 반드시 남기라 한 이유가 그것이다).
-
-**여기가 `insights/` 인 이유** — 읽기 집계는 소유 엔티티가 아니다(R2). 이 목록의 한 줄은
-이력 한 행에 존 이름과 회원 이름을 얹은 투영이라 어느 한 엔티티의 것이 아니고, 폴더를
-소유 엔티티(`zone/`)로 잡으면 그 갈래가 자기 표가 아닌 두 표를 함께 읽는 창구를 안게 된다.
-형제(`GetRecentEventsUsecase`)가 같은 자리에 같은 근거로 서 있다.
-
-- 커서를 정렬 키로 풀어 조회 포트에 넘기고, 받은 투영을 화면 모양으로 옮긴 뒤 다음 커서를
-  붙인다. 형제와 같은 양식이다.
-- 맡길 도메인 서비스가 없다 — 여기에 업무 판정이 없다.
-- 트랜잭션을 열지 않는다. 조회뿐이라 쓰기 경계가 없다.
-- 매장 실재를 안 묻는다. 조회 포트가 *"매장이 없어도 빈 목록"* 으로 답하는 계약이고
-  (그 포트 docstring), 형제 목록 창구들(`ListZonesUsecase`·`GetSensorReadingLogsUsecase`)도
-  같은 자리에서 안 묻는다 — 여기서만 물으면 존재 판정이 창구마다 갈린다.
-- NOTE `ZONE_SCHEDULE_CHANGES_CURSOR.fields` 는 어댑터의 `ORDER BY`·keyset 튜플과 **같은
-  순서**여야 한다. 어긋나면 커서가 엉뚱한 지점을 가리켜 페이지가 겹치거나 건너뛴다 — 짝은
-  `postgres_zone_schedule_change_queries.list_changes` 다.
-"""
+"""application · Usecase — 운영자가 보는 '시간표 변경 추적' 한 페이지."""
 
 from datetime import datetime, time
 from typing import Optional

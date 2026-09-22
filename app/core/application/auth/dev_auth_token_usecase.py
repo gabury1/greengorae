@@ -1,16 +1,4 @@
-"""application · Usecase — 개발 전용. 소셜 로그인 없이 세션 토큰쌍을 받아 낸다.
-
-지정한 멤버십(또는 개발용 기본 멤버십)으로 곧장 세션을 연다. 자격증명 검증이 통째로
-빠지므로 **켜져 있으면 누구나 아무 매장의 세션을 얻는다** — 그래서 첫 문장이 게이트다.
-
-- enabled 게이트 → 인자 조합으로 컨텍스트 확보 → 발급 서비스에 넘긴다.
-- 판정은 짓지 않는다. 세션을 열어도 되는지는 `SessionTokenService` 가 부르는 게이트가 진다.
-- 트랜잭션을 열지 않는다. 쓰기는 전부 포트 뒤에서 일어난다.
-- NOTE **프로덕션 배포 전 제거 대상이다.** 지금은 `enabled` 기본값이 `False` 라 배선이
-  명시적으로 켜야만 살아난다.
-- NOTE `ensure_dev_membership_context` 는 이 포트에서 성격이 다른 슬롯이다 — 조회가 아니라
-  `members`·`memberships`·`stores` 를 건드리는 dev 시드고, 자리가 미정이다(그쪽 docstring).
-"""
+"""application · Usecase — 개발 전용. 소셜 로그인 없이 세션 토큰쌍을 받아 낸다."""
 
 from datetime import datetime
 from typing import Callable

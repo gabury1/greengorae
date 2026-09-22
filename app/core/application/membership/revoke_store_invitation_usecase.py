@@ -1,19 +1,4 @@
-"""application · Usecase — 특정 매장의 **살아 있는** owner 초대(연결 키)를 무효화한다.
-
-매장 존재를 묻고, 열린 초대를 읽어 만료된 것을 걷고, 남은 것을 폐기하며 **실제로 닫힌 수**를
-세어 돌려준다. 폐기 대상 역할은 호출측이 못 고르게 모듈 상수로 못박는다.
-
-- 존재 확인(`StoreQueries.exists` — 폐기는 매장 상태를 가리지 않아 행 내용이 필요 없다) →
-  열린 초대 조회 → 만료 제외 → 폐기 → 닫힌 수 조립.
-- 판정은 짓지 않는다: 만료는 `StoreInvitation.is_expired`, 실제로 닫혔는지는 `is_open` —
-  `revoke` 의 가드와 같은 술어여야 세는 수와 실제 쓰기가 갈리지 않는다.
-- 트랜잭션을 열지 않는다 — 부분 UNIQUE 가 (매장, 역할)당 열린 초대를 1로 고정해 쓰기가
-  하나뿐이다. 갈릴 것이 없다(`UnitOfWork` 부품의 판별식).
-- NOTE 매장이 없으면 `STORE_NOT_FOUND`(404)다. 이 판정을 빼면 없는 매장에 대한 DELETE 가
-  `revoked_count=0` 인 **200** 이 되어 wire 계약이 조용히 바뀐다.
-- NOTE `find_all` 은 잠그지 않는 읽기라 그 결과와 `update` 의 `FOR UPDATE` 사이가 열려 있다.
-  그래서 세는 값은 후보 수가 아니라 **잠근 뒤** 엔티티에게 다시 물은 결과다.
-"""
+"""application · Usecase — 특정 매장의 **살아 있는** owner 초대(연결 키)를 무효화한다."""
 
 from dataclasses import dataclass
 from uuid import UUID

@@ -1,16 +1,4 @@
-"""common · Exception — ops 도메인(작업서·설치 오더) 실패의 에러코드 카탈로그.
-
-작업서의 존재·종착 여부·장치 소속·값 규칙이 어긋났을 때의 실패를 (HTTPStatus, 한국어
-메시지) 쌍으로 모은다. `WorkOrder` 엔티티가 직접 던지므로 소비자가 대시보드 하나가 아니다 —
-`test_channel_catalog_isolation` 이 domain/persistence 의 채널 카탈로그 import 를 막으니
-이 실패들은 채널이 아니라 도메인 카탈로그에 산다.
-
-- NOTE **멤버 이름이 곧 응답 `code` 값이다** — `error_handler.py` 가 enum 멤버 이름을 그대로
-  싣는다. `WORK_ORDER_` 접두가 채널 어휘처럼 보여도 개명은 API 계약 변경이고, 소유를
-  옮기는 것과는 다른 일이다.
-- NOTE 던지는 자리가 없는 멤버가 하나 있다(`WORK_ORDER_DEVICE_NOT_IN_STORE`). 그 자리의
-  주석에 다시 재는 명령을 적어 뒀다.
-"""
+"""common · Exception — ops 도메인(작업서·설치 오더) 실패의 에러코드 카탈로그."""
 
 from http import HTTPStatus
 

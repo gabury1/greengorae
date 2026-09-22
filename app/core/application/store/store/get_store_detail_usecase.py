@@ -1,13 +1,4 @@
-"""application · Usecase — 대시보드 매장 상세 한 건을 조회해 응답 본문으로 낸다.
-
-조회 투영에서 필요한 것만 골라 `StoreDetailResult` 로 옮겨 담는다.
-
-- 밟는 순서: `StoreQueries.get_store_detail` 조회 → 부재 승격 → Result 조립
-- 규칙을 맡기는 도메인 서비스: 없다(판정이 부재 승격 하나뿐이다)
-- 트랜잭션 경계: 열지 않는다(읽기 한 번)
-- NOTE 조회 포트가 `str` 계약이라 라우터가 경계에서 `str(UUID)` 로 접어 넘긴다.
-  여기서 다시 변환하지 않는다.
-"""
+"""application · Usecase — 대시보드 매장 상세 한 건을 조회해 응답 본문으로 낸다."""
 
 from typing import Optional
 

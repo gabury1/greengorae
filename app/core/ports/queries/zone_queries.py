@@ -1,21 +1,4 @@
-"""존 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 투영만 진다.
-
-정본 포트(`ports.repositories.zone_repository`)가 엔티티를 주고받는 자리라면, 여기는
-존 + 배정 에어컨을 한 덩이로 내는 조인 투영이 온다.
-
-- 구현체는 `PostgresZoneQueries`(outbound 어댑터) — 정본 구현(`PostgresZoneRepository`)과
-  **파일이 갈려 있다.** import-linter 독립성 계약이 파일 단위라 서로 import 하지 않고,
-  둘이 공유하는 행→엔티티 변환은 `persistence/support/zone_row_converters.py` 에 있다
-  (device 갈래가 먼저 밟은 길이다).
-- 반환 read model 은 `app.core.ports.contracts.zone` 에 있다.
-
-**경계 인자가 위치 인자다.** 정본 포트는 경계를 맨 앞 키워드 전용으로 두지만
-(`store_scope.py` 의 "인자 순서" 절), 조회 포트는 아직 그 전환을 안 했다 —
-`DeviceQueries.find_aircons_with_nodes(store_id)` 와 같은 모양을 유지한다. 여기만 다른
-철자를 쓰면 조회 갈래 안에서 규약이 갈린다. 옮기는 것은 조회 포트 전체를 함께 보는 별건이다
-(`tests/unit/test_orm_conventions.py` 의 경계 스캐너가 `ports/queries/` 를 아직 안 보는 것도
-같은 이유다).
-"""
+"""존 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 투영만 진다."""
 
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID

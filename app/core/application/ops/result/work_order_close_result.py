@@ -1,19 +1,4 @@
-"""application · Result — 설치 작업서 종료(완료·취소) 응답 본문.
-
-돌려주는 usecase 둘: `CompleteWorkOrderUsecase` · `CancelWorkOrderUsecase`. 어느 한쪽
-파일에 두면 다른 쪽이 타입 하나 때문에 형제를 import 하게 된다 — 그래서 이 폴더가 자리다.
-조립도 아래 `of` 가 진다.
-
-담는 것은 셋이다: 판정 표시(`outcome`), 종료 직후의 작업서 상세, 그리고 완료에 딸린
-매장 승격 결과. 상세는 `WorkOrderDetailResult` 를 그대로 품는다 — 같은 것을 답하는
-자리라 모양을 두 벌로 가르지 않는다.
-
-- NOTE `outcome` 의 Literal 은 **좁히지 않는다.** 오늘 나가는 값은 `"OK"` 뿐이고 실패 두
-  갈래는 예외로 올라가지만, 이 세 값이 wire 스냅샷(`dashboard_complete_work_order` ·
-  `dashboard_cancel_work_order`)에 얼어 있어 좁히면 계약을 바꾸는 셈이 된다.
-- NOTE 선언 순서가 계약이다 — 라우터가 `success()` 로 통과시키고 위 두 스냅샷이 응답
-  바이트를 그대로 박제한다.
-"""
+"""application · Result — 설치 작업서 종료(완료·취소) 응답 본문."""
 
 from typing import Literal, Optional
 

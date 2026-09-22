@@ -1,17 +1,4 @@
-"""ports · Repository — 손님 쾌적도 피드백 기록 계약(정본).
-
-comfort_feedback 쓰기를 feedback 도메인이 자기 계약으로 소유하는 driven 포트다. 몸통은
-비어 있다 — 어느 SQL 로 넣을지는 구현 어댑터가 진다.
-
-주요 협력자:
-  · 구현체 PostgresFeedbackRepository (outbound 어댑터).
-  · CreateFeedbackUsecase — 접수한 피드백을 이 계약으로 저장한다.
-  · app.core.domain.models.ComfortFeedback (엔티티).
-
-최근 이벤트 원천 조회(`list_recent_event_sources`)는 두 원천을 UNION 하는 조인 투영이라
-이 포트가 아니라 조회 포트 소관이다 —
-app.core.ports.queries.feedback_queries.FeedbackQueries.
-"""
+"""ports · Repository — 손님 쾌적도 피드백 기록 계약(정본)."""
 
 from typing import Protocol
 from uuid import UUID

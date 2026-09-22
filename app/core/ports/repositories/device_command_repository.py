@@ -1,25 +1,4 @@
-"""ports · Repository — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본.
-
-목적: 대시보드 수동 제어(명령 레코드 생성→SENT/FAILED 마킹)와 ACK 상태 갱신·
-      명령 로그 조회를 God 저장소(SensorRepository)에서 떼어내, device_commands가 자기
-      계약으로 소유하는 독립 driven 포트로 둔다. 여러 엔티티를 조인한 투영(수동 제어
-      대상 조회)은 여기 두지 않는다 —
-      ports.queries.device_command_queries.DeviceCommandQueries 소관.
-주요 협력자:
-  · 구현체 PostgresDeviceCommandRepository (outbound 어댑터).
-  · ports.queries.device_command_queries (DeviceCommandQueries) — 조회 계약. 구현이
-    PostgresDeviceCommandQueries 로 파일이 갈려 있다(독립성 계약이 파일 단위라 두 구현은
-    서로 import 하지 않는다).
-  · CommandService — MQTT ACK 수신 시 device_commands 상태 갱신(runtime.command_logs 쪽
-    발급·정착(`issue`/`settle`)은 TelemetryRepository 소관 — 별도 계약, 다른 테이블).
-  · ManualControlUsecase — 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름.
-  · GetCommandsLogsUsecase — 대시보드 명령 로그 커서 페이지네이션 조회.
-
-NOTE **락은 이 포트가 지고 트랜잭션은 위층이 진다**(부품 Repository §1). 어느 행을
-잠글지는 SQL 을 아는 쪽만 정할 수 있어 `find_latest` 가 `for_update` 를 인자로 받고
-`update` 는 자기 슬롯 안에서 잠근다. 어디부터 어디까지 함께 되돌릴지는 `UnitOfWork` 를
-여는 호출부가 정한다 — 이 포트는 경계를 열지 않는다.
-"""
+"""ports · Repository — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본."""
 
 from datetime import datetime
 from typing import Callable, Optional, Protocol

@@ -1,16 +1,4 @@
-"""application · Usecase — 액세스 토큰을 "이 요청자가 누구인지"로 바꾼다. 채널마다 한 벌씩.
-
-같은 일의 두 채널판이라 나란히 둔다. 인증 체계가 갈려 있어(모바일은 우리가 토큰을
-발급·회전하고, 대시보드는 외부 토큰을 검증만 한다) 구현은 다르지만 하는 일은 하나다.
-짝이 한 파일에 있어야 대칭이 보인다 — 세션 값객체도 같은 이유로 한 파일에 나란히 산다.
-
-    ResolveMobileSessionUsecase      우리 토큰 → 매장 스코프 세션(member·store·role)
-    ResolveDashboardSessionUsecase   외부 토큰 → 플랫폼 관리자 세션(member·email·권한)
-
-- 검증 → 컨텍스트 조회 → 게이트 → 세션 조립. 대시보드판은 조회 대신 화이트리스트 대조다.
-- 판정은 짓지 않는다. 모바일판은 `SessionGateService` 의 게이트 둘에 맡긴다.
-- 트랜잭션을 열지 않는다. 둘 다 읽기뿐이다.
-"""
+"""application · Usecase — 액세스 토큰을 "이 요청자가 누구인지"로 바꾼다. 채널마다 한 벌씩."""
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.auth.values.session import MobileSession

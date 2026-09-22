@@ -1,23 +1,4 @@
-"""adapters/outbound · PostgresRepository — `AirconRepository` 포트의 Postgres 구현.
-
-에어컨 행의 저장·복원과, 폐기에 딸린 자식 정리를 맡는다. 업무 판정은 지지 않는다 — 값
-검사도 전이 판정도 위층이 이미 걸었고, 여기는 Row 와 엔티티 사이를 오가며 문장을 발행할
-뿐이다.
-
-- **raw `text()` 가 없다.** 순수 CRUD·단건 SELECT 는 물론 `delete` 의 control 테이블
-  정리까지 `orm/*` 매핑(`__table__`)에 SQLAlchemy Core 표현식을 얹어 짠다.
-- **`delete` 가 남의 테이블을 만진다.** `NodeRow`·`DeviceCommandRow`·`ControlPolicyRow`
-  를 자기 트랜잭션 안에서 함께 정리한다. 저장소 교차는 아니다 — import-linter 독립성
-  계약의 노드는 `postgres_*_repository` 모듈이고 `orm/*` 은 공유 헬퍼라 빠져 있다(선례:
-  `postgres_node_repository` 의 `HubRow` 읽기). 자리 근거는 포트 docstring 이다.
-- **오프라인 임계를 받지 않는다.** 에어컨 행→엔티티 변환(`to_aircon`)에 임계 인자가
-  없다 — 허브·노드와 달리 `last_seen_at` 기반 판정 대상이 아니다. 안 쓰는 인자를 계속
-  받으면 조립기가 그걸 넘기다 TypeError 로 터진다(`PostgresStoreRepository` 선례).
-
-주요 협력자:
-- `session_factory` — container 소유의 단일 `sessionmaker`. 저장소가 자기 세션을 만들지
-  않는다(엔진 주입이 아닌 것은 auth 저장소와 동형).
-"""
+"""adapters/outbound · PostgresRepository — `AirconRepository` 포트의 Postgres 구현."""
 
 from __future__ import annotations
 

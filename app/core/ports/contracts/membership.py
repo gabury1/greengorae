@@ -1,19 +1,4 @@
-"""ports · Contract — 소속(membership) 포트의 입출력 계약.
-
-`MembershipRepository`(정본)와 `MembershipQueries`(조회)가 소속을 만들고 고치고 읽을 때
-오가는 값객체를 규정한다.
-
-  MembershipView            저장소 → 응용 (매장을 조인한 투영)
-  InitialMembership         응용 → 저장소 (회원 생성과 동시에 소속시킬 때의 입력)
-
-경계: **소속만 다룬다.** 회원 계약은 `member.py` 소관이다.
-
-- 상태·역할은 도메인 enum 이 허용값을 강제한다.
-- 전부 frozen dataclass — 경계를 건너는 중 값이 바뀌지 않는다.
-
-NOTE 역할·상태는 **도메인 enum 을 그대로 쓴다**(`StoreRole`·`MembershipStatus`). 별도
-   Literal 로 값을 베끼지 않는다 — enum 에 값이 늘 때 여기만 안 따라가 조용히 갈린다.
-"""
+"""ports · Contract — 소속(membership) 포트의 입출력 계약."""
 
 from dataclasses import dataclass
 from datetime import datetime

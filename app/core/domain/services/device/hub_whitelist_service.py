@@ -1,0 +1,178 @@
+"""domain · Service — "이 허브에 무엇을 보낼까"를 계산해서 보낸다."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import ValidationError
+
+from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
+from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
+from app.core.domain.models.device.values.mac_address import MacAddress
+from app.core.ports.contracts.hub_whitelist import (
+    UINT32_MAX,
+    WHITELIST_HARD_LIMIT,
+    NodeMacView,
+    HubWhitelistCommand,
+)
+from app.core.ports.external.message_broker import HubWhitelistPublisher
+from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.node_repository import NodeRepository
+
+logger = logging.getLogger(__name__)
+
+# `restored` 는 재부팅 뒤 NVS 에서 읽은 목록 — 예전에 `applied_saved` 로 확정된 값이다.
+_SYNCED_PHASES = frozenset({"applied_saved", "restored"})
+
+
+class HubWhitelistService:
+    """허브에 보낼 화이트리스트를 계산하고 발행한다. 시계는 안 쥔다 — `now` 를 받는다."""
+
+    def __init__(
+        self,
+        node_repository: NodeRepository,
+        hub_repository: HubRepository,
+        publisher: HubWhitelistPublisher,
+    ):
+        self.node_repository = node_repository
+        self.hub_repository = hub_repository
+        self.publisher = publisher
+
+    def addresses_of(self, members: tuple[NodeMacView, ...]) -> tuple[str, ...]:
+        """보낼 주소 목록 — 폐기 제외 · 소문자 · 정렬. 폐기 판정은 여기에만 있다(저장소는 안 거른다)."""
+        alive = (m for m in members if not m.retired)
+        lowered = {MacAddress(value=m.mac_address).value.lower() for m in alive}
+        return tuple(sorted(lowered))
+
+    def limit_for(self, report: HubWhitelistReport | None) -> int:
+        """capacity 규칙 — 보고나 capacity 가 없으면 12, 있으면 min(12, capacity). 음수는 0."""
+        if report is None or report.capacity is None:
+            return WHITELIST_HARD_LIMIT
+        return min(WHITELIST_HARD_LIMIT, max(0, report.capacity))
+
+    def limit_of(self, hub_id: UUID) -> int:
+        """그 허브의 지금 한도 — 마지막 보고를 읽어 `limit_for` 로 잰다."""
+        raw_report, _observed_at = self.hub_repository.get_whitelist_report(hub_id=hub_id)
+        return self.limit_for(HubWhitelistReport.from_raw(raw_report))
+
+    def build_command(
+        self,
+        addresses: tuple[str, ...],
+        *,
+        limit: int,
+        now: datetime,
+    ) -> HubWhitelistCommand:
+        """발행 메시지를 조립한다. revision = request_id = 발행 순간의 Unix 초.
+
+        Raises:
+            AppException: 한도 초과면 HUB_NODE_LIMIT_EXCEEDED.
+            ValueError: 시계가 고장 나 revision 이 1..UINT32_MAX 밖이면(프로그램 결함).
+        """
+        if len(addresses) > limit:
+            raise AppException(DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED)
+        revision = int(now.timestamp())
+        if not (1 <= revision <= UINT32_MAX):
+            raise ValueError(f"발행 시각의 Unix 초가 계약 범위(1..{UINT32_MAX}) 밖이다: {revision} ({now!r})")
+        return HubWhitelistCommand(request_id=revision, revision=revision, addresses=addresses)
+
+    def is_in_sync(self, addresses: tuple[str, ...], report: HubWhitelistReport | None) -> bool:
+        """허브가 이 목록을 확정했나 — 주소가 같고 phase 가 `applied_saved`·`restored` 일 때만.
+
+        보고가 없으면 False("모른다"를 "맞다"로 접지 않는다). 허브 보고는 원문이라
+        `addresses_of` 와 같은 정규화로 접어서 비교한다.
+        """
+        if report is None:
+            return False
+        if report.applied_addresses is None:
+            return False
+        normalized_applied = tuple(sorted(self._fold_reported_mac(addr) for addr in report.applied_addresses))
+        return report.phase in _SYNCED_PHASES and normalized_applied == addresses
+
+    @staticmethod
+    def _fold_reported_mac(raw: str) -> str:
+        """보고 원문 MAC 하나를 소문자 canonical 로. MAC 이 아니면 소문자만 — 비교가 "안 맞다"로 갈린다."""
+        try:
+            return MacAddress(value=raw).value.lower()
+        except ValidationError:
+            return raw.lower()
+
+    def skip_publish(
+        self, *, hub_id: UUID, hub_mac: str | None, now: datetime, reason: str
+    ) -> HubWhitelistPublication:
+        """발행을 못 했을 때 `published=False` 로 접고 로그를 남긴다.
+
+        커밋 뒤 한도 초과(`publish`)와 옛 허브를 못 찾은 이동(배치)이 쓴다.
+        `hub_mac` 은 허브를 못 찾았으면 None, `reason` 은 로그용 짧은 코드.
+        """
+        fallback_revision = int(now.timestamp())
+        logger.error(
+            "hub whitelist publish skipped: hub_id=%s hub_mac=%s reason=%s",
+            hub_id,
+            hub_mac,
+            reason,
+            extra={
+                "_obs": {
+                    "event": "hub_whitelist_publish_skipped",
+                    "log_group": "system",
+                    "payload": {
+                        "hub_id": str(hub_id),
+                        "hub_mac": hub_mac,
+                        "reason": reason,
+                    },
+                }
+            },
+        )
+        return HubWhitelistPublication(
+            revision=fallback_revision, request_id=fallback_revision, published=False
+        )
+
+    async def publish(
+        self, *, hub: Hub, now: datetime, after_commit: bool = False
+    ) -> HubWhitelistPublication:
+        """`hub` 에 지금 계산한 목록을 발행한다.
+
+        1. 멤버를 모아 `addresses_of` 로 목록을 계산한다.
+        2. `limit_of` 로 한도를 정한다.
+        3. `build_command` 로 조립한다. 한도 초과는 `after_commit` 이면 `published=False` 로 접는다.
+        4. 브로커로 보낸다. 브로커 예외는 삼키고 `published=False`.
+
+        Args:
+            after_commit: 배치·해제처럼 이미 커밋한 뒤면 True — 되돌릴 게 없어 409 대신 접는다.
+                동기화는 False(한도 초과면 409).
+
+        Raises:
+            AppException: `after_commit=False` 이고 한도 초과면 HUB_NODE_LIMIT_EXCEEDED.
+            ValueError: 시계 고장(`build_command`).
+        """
+        members = self.node_repository.list_member_macs(hub.id)
+        addresses = self.addresses_of(members)
+        limit = self.limit_of(hub.id)
+        try:
+            command = self.build_command(addresses, limit=limit, now=now)
+        except AppException as exc:
+            if not (after_commit and exc.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED):
+                raise
+            # 커밋 뒤라 되돌릴 것이 없다 — "발행 못 함"으로 접는다.
+            return self.skip_publish(
+                hub_id=hub.id, hub_mac=hub.mac_address, now=now, reason=exc.error_code.name
+            )
+
+        published = True
+        try:
+            await self.publisher.publish_hub_whitelist(hub_mac=hub.mac_address, command=command)
+        except Exception:
+            published = False
+            logger.exception(
+                "hub whitelist publish failed: hub_id=%s hub_mac=%s revision=%s",
+                hub.id,
+                hub.mac_address,
+                command.revision,
+            )
+
+        return HubWhitelistPublication(
+            revision=command.revision, request_id=command.request_id, published=published
+        )

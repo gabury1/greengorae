@@ -1,0 +1,1 @@
+{"status":200,"data":{"hub_id":"019700aa-0000-7000-8000-000000000012","desired":{"addresses":["44:b1:76:17:0d:2a"],"count":1,"limit":12},"reported":{"phase":"applied_saved","applied_addresses":["44:b1:76:17:0d:2a"],"capacity":12,"observed_at":"2026-07-01T12:00:00Z"},"in_sync":true},"message":null}

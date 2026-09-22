@@ -1,20 +1,4 @@
-"""application · Usecase — 서버가 쥔 세션을 끊어 로그아웃을 확정한다.
-
-클라이언트가 토큰을 버리는 것만으로는 세션이 안 끝난다. 훔친 refresh 가 남아 있으면 계속
-새 세션을 얻으므로, **서버 쪽 행을 폐기하는 것**이 실제 로그아웃이다.
-
-- 검증 → 대조 → 아직 폐기 전이면 폐기 → 감사.
-- 판정은 짓지 않는다. 대조는 `RefreshToken.matches`, 멱등은 `revoke` 의 가드가 진다 —
-  중복 호출이 실패로 보이면 클라이언트가 로그아웃을 못 끝낸다.
-- 트랜잭션을 열지 않는다. 쓰기가 U 슬롯 하나뿐이라 그 슬롯이 곧 경계다.
-- NOTE **만료를 거절하지 않는다.** 멱등을 내세우면서 만료만 실패로
-  돌려주면 사용자는 "로그아웃하려는데 못 한다"를 받는다. 만료 행도 `revoked_at` 이 비어
-  있으면 활성 슬롯을 차지하므로 그냥 폐기한다.
-  그런 행이 있나: `SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL AND expires_at <= now();`
-- NOTE `find` 와 `update` 사이는 트랜잭션이 갈린다. 그 창에서 행이 사라지면 U 가 부재를
-  예외로 만드는데 코드가 `find` 부재와 같아 응답 계약은 그대로다 — 행을 지우는 코드가
-  없어 도달 경로도 없다.
-"""
+"""application · Usecase — 서버가 쥔 세션을 끊어 로그아웃을 확정한다."""
 
 import logging
 from datetime import datetime

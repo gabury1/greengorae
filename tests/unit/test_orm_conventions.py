@@ -1368,8 +1368,17 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 #   · `node_repository.find_by(mac_address=)` — `uq_nodes_mac_address`(조건 없는 전면
 #     UNIQUE). 용도 전환이 대장 줄의 짝인 배치 줄 **한 개**를 찾는 자리라 단건 보장이
 #     그대로 필요하다.
+# `container.py` 의 `_record_hub_whitelist_report`(MQTT 구독자 `on_hub_whitelist_report`
+# 배선)가 `hub_repo.find_by(mac_address=hub_mac)` 를 부른다 — 허브 보고는 MAC 으로
+# 오는데 `record_whitelist_report` 는 `hub_id` 로 찾으므로, 저장 전에 MAC→Hub 를 이
+# 슬롯으로 한 번 해석한다. 근거는 위 문단과 같다:
+# `uq_hubs_mac_address` 가 `postgresql_where` 없는 전면 UNIQUE 라 최대 1행을 보장한다.
+#
+# `device_assignment_service._log_hub_mismatch` 가 `node_repository.find_by(mac_address=)`
+# 를 부른다 — 보고가 소속을 못 채운 원인(다른 허브 소유 vs 무소속)을 가르려고 현재
+# `hub_id` 를 다시 읽는다. 근거는 `uq_nodes_mac_address`(조건 없는 전면 UNIQUE).
 _EXPECTED_FIND_BY_DEFS = 5
-_EXPECTED_FIND_BY_CALLS = 9
+_EXPECTED_FIND_BY_CALLS = 11
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
@@ -1897,7 +1906,15 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 이 스캐너가 `ports/queries/` 를 아직 안 본다(바로 위 항목과 같은 자리).
 # 경계가 맨 앞인 것이 여기서도 실해다: 리딩 표에 매장 컬럼이 없어 경계가 `aircons` 조인으로만
 # 걸리고, 인자가 빠지면 남의 매장 구역의 실측이 그래프로 딸려 나간다.
-_EXPECTED_BOUNDARY_SLOTS = 57
+# 2026-09-21: 57 → 65. 허브 화이트리스트 슬롯 넷의 포트·어댑터 짝(+8) —
+# `NodeRepository.attach`·`detach`, `HubRepository.record_whitelist_report`
+# ·`get_whitelist_report`. 넷 다 `hub_id` 를 첫 키워드 전용 인자로 받는다: `attach` 는
+# 그 허브 밑에 배치하는 원자라 `hub_id` 가 무엇을 잠글지 정하고, `detach` 는 그 허브
+# 소속인지가 뗄 대상의 전제이며, 관측 칸은 그 허브 것만 쓰고 읽어야 한다 —
+# 인자가 빠지면 남의 허브를 잠그거나 떼거나 덮어쓰거나 읽는다. `list_member_macs` 는
+# `hub_id` 가 **위치 인자**라 이 스캐너 밖이다(위 NOTE "위치 인자로 받으면 여기 안
+# 걸린다").
+_EXPECTED_BOUNDARY_SLOTS = 65
 
 
 def test_the_boundary_argument_comes_first() -> None:

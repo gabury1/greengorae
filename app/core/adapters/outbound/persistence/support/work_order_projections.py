@@ -1,24 +1,4 @@
-"""work_order 어댑터 두 갈래가 함께 쓰는 작업서 투영(projection) 조립.
-
-정본 저장소(`postgres_work_order_repository.py`)와 조회 구현(`postgres_work_order_queries.py`)이
-파일 단위로 갈라지면서 서로를 import 할 수 없게 됐다 — import-linter 독립성 계약이 파일
-단위라, 한쪽이 다른 쪽의 private 헬퍼를 부르면 그 계약이 무의미해진다. 그런데 상세 투영
-(`WorkOrderDetailView`)은 양쪽이 다 필요하다: 조회 쪽은 상세 조회 자체로, 정본 쪽은
-원자 `schedule` 의 **반환값**으로 쓴다.
-
-NOTE 완료/취소 쪽은 이제 이 모듈을 공유할 이유가 없다 — 그 조율이 유스케이스로 나갔고,
-조회 구현(`PostgresWorkOrderQueries.get_work_order_detail`)이 `read_tx()` 로 주변
-`UnitOfWork` 세션에 합류해 같은 요구를 만족한다. 남은 공유 사유는 원자 `schedule`
-하나다 — 그쪽은 커밋 **뒤** 별도 세션으로 읽지만, 파일 단위 독립성 계약 때문에 조회
-구현을 import 할 수 없다.
-
-그래서 그 투영 조립만 여기로 끌어올린다 — `row_converters.py`·
-`membership_helpers.py`·`device_row_converters.py`와 같은 선례다. `postgres_` 접두사가 없는
-파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
-
-`_fetch_detail`은 인스턴스 상태를 하나도 안 쓰고 `session`을 인자로 받는 모듈 함수다 —
-호출자가 세션을 열어(쓰기 트랜잭션 안이든 읽기 전용 세션이든) 넘기는 구조 그대로 쓴다.
-"""
+"""work_order 어댑터 두 갈래가 함께 쓰는 작업서 투영(projection) 조립."""
 
 from typing import Optional
 from uuid import UUID

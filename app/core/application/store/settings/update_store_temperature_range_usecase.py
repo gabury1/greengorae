@@ -1,13 +1,4 @@
-"""application · Usecase — 사장님이 보낸 목표 온도범위를 매장 정책에 반영한다.
-
-값객체의 거절을 이 채널의 에러 코드로 옮기는 것이 이 파일의 몫이다.
-
-- 밟는 순서: `TemperatureRange` 로 검증 → `ControlPolicyRepository.retune` 갱신 →
-  부재 승격 → 감사 로그 → Result 조립
-- 규칙을 맡기는 자리: `TemperatureRange` 값객체(유한·역전 금지·16~30℃)
-- 트랜잭션 경계: 저장소의 단문 UPDATE 안이다 — 따로 열지 않는다
-- 부작용: `control_policies` 의 대표 정책을 쓴다. 다음 제어 판단부터 듣는다
-"""
+"""application · Usecase — 사장님이 보낸 목표 온도범위를 매장 정책에 반영한다."""
 
 import logging
 from datetime import datetime

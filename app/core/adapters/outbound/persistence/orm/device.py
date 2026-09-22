@@ -1,21 +1,4 @@
-"""`devices`/`aircons`/`hubs`/`nodes` declarative 모델.
-
-- FK: `NodeRow.aircon_id → aircons.id`, `NodeRow.hub_id → hubs.id` 유지(AirconRow/HubRow 둘 다
-  이 파일 안에서 함께 매핑돼 같은 Base.metadata에서 즉시 해소). `AirconRow.store_id →
-  stores.id`·`HubRow.store_id → stores.id`도 D25로 ORM에 선언한다(orm/store.py가 StoreRow를
-  매핑한 뒤에야 해소되는 크로스파일 FK — 문자열 대상이라 import 순서 무관, sorted_tables
-  정렬 시점엔 배럴이 전 엔티티 등록을 보장).
-  `HubRow.mac_address`·`NodeRow.mac_address → devices.mac_address`(20260813_0001)도 같은
-  이유로 여기 산다 — **대장 `DeviceRow` 가 같은 파일에 있어 그 자리에서 해소된다.**
-- DB CHECK/부분 UNIQUE/UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이
-  스키마 진실원).
-- `relationship()` 없음 — device graph read는 raw 유지.
-
-TODO(분리) 한 파일에 네 테이블은 많다. 쪼갠다면 경계는 **물건(`devices`) ↔ 배치(`hubs`/
-`nodes`) ↔ 에어컨(`aircons`)** 이고, 옮기는 쪽이 지는 대가는 위 FK 들이 크로스파일이 되는
-것뿐이다(문자열 대상이라 import 순서는 여전히 무관하고 배럴이 전량 등록을 보장한다).
-지금 한 파일에 두는 이유는 FK 해소가 한 자리에서 끝나서다 — 쪼개는 판은 따로 잡는다.
-"""
+"""`devices`/`aircons`/`hubs`/`nodes` declarative 모델."""
 
 from __future__ import annotations
 
@@ -135,13 +118,21 @@ class AirconRow(Base):
 class HubRow(Base):
     """`hubs` 테이블 — 매장 게이트웨이(ESP32) 장치.
 
-    NOTE **`hubs` 에는 이 ORM 이 안 지는 컬럼·제약이 하나씩 있다**(20260813_0001):
+    NOTE **`hubs` 에는 이 ORM 이 안 지는 컬럼·제약이 셋 있다**(20260813_0001·20260921_0003):
     `device_kind text NOT NULL GENERATED ALWAYS AS ('HUB') STORED` 와 그것을 쓰는 복합 FK
     `(mac_address, device_kind) → devices (mac_address, device_type)`. 생성 컬럼은 DB 가
     값을 정해 INSERT/UPDATE 대상이 될 수 없고, 여기 선언하면 `HubRow` 컬럼 집합이 도메인
     `Hub` 필드 집합과 어긋나 통짜 UPDATE 전제(`test_orm_conventions.py::
     test_stored_columns_and_entity_fields_are_one_to_one`)가 깨진다. 그 한 쌍의 정본은
     마이그레이션이고, 여기 적힌 이 NOTE 가 그 사실의 표지다.
+
+    NOTE **`whitelist_report`(jsonb)·`whitelist_reported_at`(timestamptz)도 같은 이유로
+    빠졌다.** `Hub` 엔티티가 이 값을 필드로 안 갖는다 — 서버가 참조하는 정본이 아니라
+    허브가 마지막으로 뭐라 했는지를 담는 관측
+    스냅샷이라서다. 쓰는 슬롯(`PostgresHubRepository.record_whitelist_report`)·읽는 슬롯
+    (`get_whitelist_report`)이 이 두 칼럼을 `sqlalchemy.table()`/`column()` 으로 만든
+    전용 가벼운 Core 표현(그 파일 `_hubs_whitelist_columns`)으로 직접 쓰고 읽는 이유가
+    이 NOTE 다 — raw `text()` 는 이 레포에서 금지돼 있어(C-1e 래칫) 안 쓴다.
     """
 
     __tablename__ = "hubs"
@@ -179,6 +170,9 @@ class NodeRow(Base):
         ),
         CheckConstraint("node_type IN ('SENSOR_NODE', 'IR_NODE')", name="ck_nodes_node_type"),
         CheckConstraint("status IN ('ONLINE', 'OFFLINE', 'PROVISIONING')", name="ck_nodes_status"),
+        # 배치가 없는(hub_id IS NULL) 노드는 페어링도 없어야 한다 — 명령이 허브를
+        # 거쳐 나가므로, 배치 없는 페어링은 어디로도 못 가는 죽은 상태다(20260922_0001).
+        CheckConstraint("aircon_id IS NULL OR hub_id IS NOT NULL", name="ck_nodes_aircon_requires_hub"),
         # 종류 일치를 DB 가 강제한다(20260813_0001) — `nodes.node_type` 은 `devices.device_type`
         # 의 **사본**이고 이 복합 FK 가 사본임을 보장한다("devices 엔 IR 인데 nodes 엔 SENSOR"
         # 가 불가능해진다). 이름은 손으로 적는다 — 규약 템플릿은 첫 컬럼만 보므로 위
@@ -199,9 +193,10 @@ class NodeRow(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    # aircon_id: 노드가 허브에 먼저 붙고 에어컨 페어링은 나중(20260608_0001) — nullable.
+    # aircon_id: 노드가 허브에 먼저 붙고 에어컨 페어링은 나중 — nullable.
     aircon_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("aircons.id"), default=None)
-    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"))
+    # hub_id: 배치가 없으면 None(한 번도 안 붙었거나 떼어졌으면) — nullable.
+    hub_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("hubs.id"), default=None)
     name: Mapped[Optional[str]] = mapped_column(Text, default=None)
     # 단일 FK 는 "대장에 있는 MAC 인가", 위 `__table_args__` 의 복합 FK 는 "종류까지 같은가".
     mac_address: Mapped[str] = mapped_column(Text, ForeignKey("devices.mac_address"))

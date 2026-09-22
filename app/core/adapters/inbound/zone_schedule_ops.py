@@ -1,8 +1,4 @@
-"""시간표 편집 번역 — 채널이 받은 편집 목록을 `ZoneScheduleOp` 로 세운다.
-
-시간표 편집을 받는 창구마다 모양 규칙 거절을 같은 응답으로 옮겨야 해서 라우터 밖 한 곳에
-둔다. 라우터마다 두면 같은 번역이 창구 수만큼 갈린다.
-"""
+"""시간표 편집 번역 — 채널이 받은 편집 목록을 `ZoneScheduleOp` 로 세운다."""
 
 from collections.abc import Iterable
 from datetime import time

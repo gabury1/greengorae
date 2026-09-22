@@ -1,14 +1,4 @@
-"""domain · Service — 세션을 열어도 되는지 **판정만** 한다.
-
-목적: 회원·소속·매장 상태로 세션 허용을 가른다.
-핵심 책임: 게이트 셋. 통과하면 그대로 두고, 아니면 도메인 예외로 거절한다.
-경계: **포트를 안 쓴다.** 조회도 저장도 하지 않고 넘겨받은 값만 본다. 포트를 들이면 발급
-      경로가 이미 읽은 컨텍스트를 한 번 더 읽는다.
-주요 협력자: 없음. 값과 어휘만 본다.
-
-발급(부작용)은 짝인 `session_token_service.SessionTokenService` 가 진다 — 판정과 발급은
-성질이 달라 파일을 가른다. 하나는 "되나?"를 답하고 하나는 "만들어 낸다".
-"""
+"""domain · Service — 세션을 열어도 되는지 **판정만** 한다."""
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
