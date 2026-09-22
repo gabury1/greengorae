@@ -3,7 +3,7 @@
 이 서비스가 쥐는 규칙은 둘이다 — 갈라놓으면 "얼마나"와 "되나"가 서로 다른 파일에서 각자
 쿨다운·대칭 폭을 근거로 대므로, 그 근거를 한곳에서 못 읽는다.
 
-## 1. 얼마나 고치나 — `adjusted_setpoint`
+## 1. 얼마나 고치나 — `adjusted_setpoint` · `plan_hold`
 
 버튼 하나가 시간표를 얼마나 옮기는지는 업무 규칙이지 조율이 아니다. 이 서비스가 그 규칙을
 소유하고, 유즈케이스는 여기서 나온 값을 받아 저장하기만 한다 — 조정 폭을 창구에 적으면
@@ -19,8 +19,9 @@
 
 ## 2. 고쳐도 되나 — `ensure_cooldown_passed` · `expandable_runs`
 
-손님의 "덥다·춥다" 는 그 구간(run)의 설정 온도를 ±1℃ 씩 **영구히** 조정한다. 잘못 조정한
-값은 누가 고칠 때까지 실제로 쏘이므로, 조정하는 순간에 재는 것이 여기 있다.
+손님의 "덥다·춥다" 는 매주 시간표의 설정 온도를 ±1℃ 조정한다. 유지 시간이 없으면 누른
+시각부터 그 요일 끝까지(첫 규칙 전환점 앞까지), 유지 시간 N분이 있으면 그 N분 구간만이다
+(`plan_hold`). 어느 쪽이든 시간표에 남아 매주 쏘이므로, 조정하는 순간에 재는 것이 여기 있다.
 
 | 가드 | 무엇을 막나 |
 |---|---|
@@ -57,15 +58,18 @@ NOTE **일일 상한(*"오늘은 이미 한 번 누르셨어요"*)은 여기 없
 
 주요 협력자
 - `ZoneScheduleRepository`(포트): 전환점 정본. `expandable_runs` 가 존 하나의 전량 조회
-  (`find_all`)만 빌린다 — 이 서비스는 아무것도 저장하지 않는다. `adjusted_setpoint` 는
-  재료가 값뿐이라 이 포트를 안 쓴다.
+  (`find_all`)만 빌린다 — 이 서비스는 아무것도 저장하지 않는다. `adjusted_setpoint`·`plan_hold` 는
+  재료를 인자로 받아 이 포트를 안 쓴다.
 """
 
 from datetime import datetime, time, timedelta
 from math import ceil
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict
+
 from app.core.domain.models.feedback.enums.feedback_type import FeedbackType
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
@@ -89,6 +93,29 @@ _STEP_BY_TYPE = {
 # 마이크로초까지 같아 사람 입력이 아니었다 — 그 표는 값의 근거로 못 쓰고, 여기 값은 "체감보다 짧지 않게"
 # 하나로 정해져 있다. 창구가 다른 값을 쥐고 있으면 그것을 넘기면 된다.
 DEFAULT_FEEDBACK_COOLDOWN_SECONDS = 600
+
+# 유지 시간 한도. 앱이 고르는 눈금(5분 단위, 최대 120분)과 같다 — wire 의 `Field` 도 이 값을
+# 거르지만, 도메인이 한 번 더 재는 것은 창구가 늘어도 한도가 채널마다 갈리지 않게 하려서다.
+MIN_FEEDBACK_HOLD_MINUTES = 5
+MAX_FEEDBACK_HOLD_MINUTES = 120
+FEEDBACK_HOLD_STEP_MINUTES = 5
+
+_MINUTES_PER_DAY = 24 * 60
+
+
+class HoldWindow(BaseModel):
+    """유지 시간 창의 좌표와 경계 — `plan_hold` 계산에서만 뜻이 있는 값이라 이 파일에 둔다."""
+
+    model_config = ConfigDict(frozen=True)
+
+    # 창 (누른 시각, 끝) 안에서 함께 밀 전환점들, 시각 오름차순. 설정 온도 전환점만 든다.
+    later: list[ZoneSchedule]
+    # 복귀 전환점을 세울 시각. `None` 이면 세우지 않는다(규칙 멈춤 · 끝에 기존 전환점 · 끝이 원래 꺼짐).
+    restore_at: time | None
+    # 조정이 닫히는 시각. 규칙에서 멈추면 그 규칙 전환점의 시각이다.
+    effective_until: time | None
+    interrupted_by_off_run: bool
+    stopped_by_rule: bool
 
 
 class ZoneScheduleFeedbackService:
@@ -116,6 +143,69 @@ class ZoneScheduleFeedbackService:
             조정 후 값. **안전 범위 밖일 수 있다** — 재는 자리는 여기가 아니다(모듈 docstring).
         """
         return current_setpoint_c + _STEP_BY_TYPE[feedback_type]
+
+    def plan_hold(
+        self, *, at: time, hold_minutes: int, switches_after: list[ZoneSchedule]
+    ) -> HoldWindow | None:
+        """누른 시각부터 `hold_minutes` 분 창 안에서 어느 좌표를 밀고 어디서 복귀하는지.
+
+        값(설정 온도)은 안 낸다 — 좌표와 경계만이다. 복귀 값은 락이 잡은, 아직 아무것도 안
+        고친 시간표에서 읽어야 맞으므로 부르는 쪽이 쓰기 콜백 안에서 읽는다.
+
+        - 창 안의 설정 온도 전환점은 민다. 끄기는 건너뛰고 계속 찾는다(`interrupted_by_off_run`).
+        - 규칙 전환점을 만나면 거기서 멈추고 복귀가 없다 — 규칙 구간은 이 누름이 못 건드린다.
+        - 끝 시각에 이미 전환점이 있으면 그것이 곧 복귀다 — 새로 안 세우고 그것도 안 민다.
+        - 조정 전 끝 시각을 지배하던 전환점(창 안의 마지막 것, 없으면 누른 시각의 구간)이
+          끄기면 복귀가 없다 — 이미 꺼지는 자리를 켜면 안 된다.
+
+        Args:
+            at: 누른 시각(분 눈금). 이 시각의 구간이 설정 온도임은 부르는 쪽이 확인했다.
+            hold_minutes: 유지 시간. 한도는 `MIN/MAX_FEEDBACK_HOLD_MINUTES`, 눈금은
+                `FEEDBACK_HOLD_STEP_MINUTES`.
+            switches_after: 같은 요일에서 `at` 뒤의 전환점 전부(모든 종류), 시각 오름차순 —
+                `ZoneScheduleService.switches_after` 가 내는 모양.
+        Returns:
+            창의 좌표와 경계. 끝이 그 요일 24:00 이상이면 `None` — 창이 곧 "그날 끝까지" 라
+            유지 시간이 없을 때와 동작이 같으니 부르는 쪽이 그 경로를 타라는 뜻이다.
+        Raises:
+            ValueError: 유지 시간이 한도 밖이거나 눈금에 안 맞으면.
+        """
+        if (
+            not MIN_FEEDBACK_HOLD_MINUTES <= hold_minutes <= MAX_FEEDBACK_HOLD_MINUTES
+            or hold_minutes % FEEDBACK_HOLD_STEP_MINUTES != 0
+        ):
+            raise ValueError(
+                f"유지 시간은 {MIN_FEEDBACK_HOLD_MINUTES}~{MAX_FEEDBACK_HOLD_MINUTES}분, "
+                f"{FEEDBACK_HOLD_STEP_MINUTES}분 단위여야 합니다: {hold_minutes}"
+            )
+        end_minutes = at.hour * 60 + at.minute + hold_minutes
+        if end_minutes >= _MINUTES_PER_DAY:
+            return None
+        end = time(end_minutes // 60, end_minutes % 60)
+
+        inside = [switch for switch in switches_after if switch.at < end]
+        rule_switch = next((switch for switch in inside if switch.kind is ScheduleKind.RULE), None)
+        if rule_switch is not None:
+            inside = [switch for switch in inside if switch.at < rule_switch.at]
+        later = [switch for switch in inside if switch.kind is ScheduleKind.SETPOINT]
+        interrupted = any(switch.kind is ScheduleKind.OFF for switch in inside)
+        if rule_switch is not None:
+            return HoldWindow(
+                later=later,
+                restore_at=None,
+                effective_until=rule_switch.at,
+                interrupted_by_off_run=interrupted,
+                stopped_by_rule=True,
+            )
+        occupied = any(switch.at == end for switch in switches_after)
+        ends_off = bool(inside) and inside[-1].kind is ScheduleKind.OFF
+        return HoldWindow(
+            later=later,
+            restore_at=None if occupied or ends_off else end,
+            effective_until=end,
+            interrupted_by_off_run=interrupted,
+            stopped_by_rule=False,
+        )
 
     # ------------------------------------------------------------------ #
     # §2 고쳐도 되나                                                       #
