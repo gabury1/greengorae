@@ -22,16 +22,10 @@ class PlaceNodeOnHubResult(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    node: NodeDetailResult  # 배치된(또는 이동된) 노드의 화면 모양.
-    # 새 허브(target)에 대한 발행 접수증. `published=False` 는 두 경우 — 브로커
-    # 발행 실패, 또는 목록이 그새 한도를 넘어 커밋 뒤 처음 드러난
-    # HUB_NODE_LIMIT_EXCEEDED 를 삼킨 경우(`publish` 의 `after_commit=True` 갈래).
-    whitelist: HubWhitelistPublication
-    # 다른 허브에서 옮겨왔을 때만 값이 있다. 새 배치·같은 허브 재배치면 None.
-    moved_from_hub_id: Optional[UUID] = None
-    # 옛 허브 발행 결과. 이게 실패하면 옛 허브에 노드가 남는다. `whitelist` 와 같은 두
-    # 경우에 더해, 옛 허브 자체를 재조회에서 못 찾은 경우(`skip_publish`)도 여기 온다.
-    moved_from_whitelist: Optional[HubWhitelistPublication] = None
+    node: NodeDetailResult
+    whitelist: HubWhitelistPublication  # published=False 는 브로커 실패 또는 커밋 뒤 한도 초과
+    moved_from_hub_id: Optional[UUID] = None  # 다른 허브에서 옮겨왔을 때만
+    moved_from_whitelist: Optional[HubWhitelistPublication] = None  # 실패하면 옛 허브에 노드가 남는다
 
 
 class PlaceNodeOnHubUsecase:
@@ -61,10 +55,6 @@ class PlaceNodeOnHubUsecase:
         5. 감사.
         6. 화면 모양으로 옮긴다.
 
-        Args:
-            actor_member_id: 배치를 시킨 사람. 감사에 실린다. 세션 자체가 아니라
-                식별자만 받는다 — 라우터가 세션에서 풀어 넘긴다.
-
         Raises:
             AppException: HUB_NOT_FOUND(404), 그 밖은 `NodePlacementService.attach` 가 던진 것.
         """
@@ -83,18 +73,13 @@ class PlaceNodeOnHubUsecase:
         )
         node = outcome.node
 
-        # 4 커밋 뒤 항상 발행 — 이미 커밋됐으니 한도 초과는 예외 대신 published=False 로.
-        #   `now` 를 재사용하지 않고 발행 직전에 시계를 다시 읽는다 — `attach` 가 허브
-        #   락을 기다리는 동안 다른 발행이 먼저 커밋해 더 높은 revision 을 쓰면, 그새
-        #   낡아진 `now` 로 여기서 발행할 값이 그 revision 보다 낮아져 허브가 stale 로
-        #   버린다(`build_publish` 의 "발행하는 순간"). 옛 허브 발행도 같은 이유로
-        #   따로 다시 읽는다 — `unplace` 와 같은 방식.
+        # 4 커밋 뒤 발행 — 시계를 다시 읽는다. 락 대기 전 시각이면 revision 이 낡아 허브가 버린다.
         whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
 
         moved_from_whitelist: Optional[HubWhitelistPublication] = None
         moved_from_hub_mac: Optional[str] = None
         if outcome.moved_from_hub_id is not None:
-            # 옛 허브는 매장에서 떨어져 있을 수 있어 매장 조건 없이 찾는다.
+            # 옛 허브는 매장에서 떨어져 있을 수 있다
             old_hub = self.hub_repository.find(store_id=ANY_STORE, hub_id=outcome.moved_from_hub_id)
             if old_hub is not None:
                 moved_from_hub_mac = old_hub.mac_address
@@ -102,8 +87,6 @@ class PlaceNodeOnHubUsecase:
                     hub=old_hub, now=self.clock(), after_commit=True
                 )
             else:
-                # 옛 허브 자체를 못 찾았다 — 발행 시도조차 못 한다. `skip_publish` 가
-                # `publish` 의 한도 초과 갈래와 같은 모양으로 접고 로그를 남긴다.
                 moved_from_whitelist = self.hub_whitelist_service.skip_publish(
                     hub_id=outcome.moved_from_hub_id,
                     hub_mac=None,
@@ -111,8 +94,7 @@ class PlaceNodeOnHubUsecase:
                     reason="OLD_HUB_NOT_FOUND",
                 )
 
-        # 5 감사 — sync 와 같은 발행 필드(store_id·hub_mac·revision·published)를 싣는다.
-        #   이동이었으면 옛 허브 쪽 같은 필드도 `moved_from_` 접두로 함께 싣는다.
+        # 5 감사
         emit_node_placement_audit(
             event="node_placed_on_hub",
             message="노드를 허브에 배치",
