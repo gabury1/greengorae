@@ -20,7 +20,7 @@ from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
 from app.core.domain.services.device.registry_gate_service import RegistryGateService
-from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
+from app.core.ports.contracts.hub_whitelist import HubWhitelistCommand
 from tests.conftest import (
     FakeDeviceLedgerRepository,
     FakeDeviceRepository,
@@ -41,12 +41,12 @@ ADMIN = DashboardSession(member_id="admin-whitelist-test", email="admin@example.
 class _FakePublisher:
     def __init__(self, *, fail: bool = False):
         self.fail = fail
-        self.published: list[tuple[str, WhitelistReplaceMessage]] = []
+        self.published: list[tuple[str, HubWhitelistCommand]] = []
 
-    async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:
+    async def publish_hub_whitelist(self, *, hub_mac: str, command: HubWhitelistCommand) -> None:
         if self.fail:
             raise ConnectionError("broker down")
-        self.published.append((hub_mac, message))
+        self.published.append((hub_mac, command))
 
 
 @pytest.fixture()
@@ -457,12 +457,12 @@ class _SelectiveFailurePublisher:
 
     def __init__(self, *, fail_for: set[str]):
         self.fail_for = fail_for
-        self.published: list[tuple[str, WhitelistReplaceMessage]] = []
+        self.published: list[tuple[str, HubWhitelistCommand]] = []
 
-    async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:
+    async def publish_hub_whitelist(self, *, hub_mac: str, command: HubWhitelistCommand) -> None:
         if hub_mac in self.fail_for:
             raise ConnectionError("broker down")
-        self.published.append((hub_mac, message))
+        self.published.append((hub_mac, command))
 
 
 class _CapacityZeroForOneHub:

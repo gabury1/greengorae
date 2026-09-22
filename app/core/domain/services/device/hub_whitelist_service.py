@@ -17,7 +17,7 @@ from app.core.ports.contracts.hub_whitelist import (
     UINT32_MAX,
     WHITELIST_HARD_LIMIT,
     NodeMacView,
-    WhitelistReplaceMessage,
+    HubWhitelistCommand,
 )
 from app.core.ports.external.message_broker import HubWhitelistPublisher
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -65,7 +65,7 @@ class HubWhitelistService:
         *,
         limit: int,
         now: datetime,
-    ) -> WhitelistReplaceMessage:
+    ) -> HubWhitelistCommand:
         """발행 메시지를 조립한다. revision = request_id = 발행 순간의 Unix 초.
 
         Raises:
@@ -77,7 +77,7 @@ class HubWhitelistService:
         revision = int(now.timestamp())
         if not (1 <= revision <= UINT32_MAX):
             raise ValueError(f"발행 시각의 Unix 초가 계약 범위(1..{UINT32_MAX}) 밖이다: {revision} ({now!r})")
-        return WhitelistReplaceMessage(request_id=revision, revision=revision, addresses=addresses)
+        return HubWhitelistCommand(request_id=revision, revision=revision, addresses=addresses)
 
     def is_in_sync(self, addresses: tuple[str, ...], report: HubWhitelistReport | None) -> bool:
         """허브가 이 목록을 확정했나 — 주소가 같고 phase 가 `applied_saved`·`restored` 일 때만.
@@ -152,7 +152,7 @@ class HubWhitelistService:
         addresses = self.addresses_of(members)
         limit = self.limit_of(hub.id)
         try:
-            message = self.build_publish(addresses, limit=limit, now=now)
+            command = self.build_publish(addresses, limit=limit, now=now)
         except AppException as exc:
             if not (after_commit and exc.error_code is DeviceErrorCode.HUB_NODE_LIMIT_EXCEEDED):
                 raise
@@ -163,16 +163,16 @@ class HubWhitelistService:
 
         published = True
         try:
-            await self.publisher.publish_hub_whitelist(hub_mac=hub.mac_address, message=message)
+            await self.publisher.publish_hub_whitelist(hub_mac=hub.mac_address, command=command)
         except Exception:
             published = False
             logger.exception(
                 "hub whitelist publish failed: hub_id=%s hub_mac=%s revision=%s",
                 hub.id,
                 hub.mac_address,
-                message.revision,
+                command.revision,
             )
 
         return HubWhitelistPublication(
-            revision=message.revision, request_id=message.request_id, published=published
+            revision=command.revision, request_id=command.request_id, published=published
         )

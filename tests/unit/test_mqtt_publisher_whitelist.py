@@ -1,4 +1,4 @@
-"""`MqttPublisher.publish_hub_whitelist` — 허브 화이트리스트 Replace 메시지 발행.
+"""`MqttPublisher.publish_hub_whitelist` — 허브 화이트리스트 교체 명령 발행.
 
 기존 `publish_commands` 의 재연결·재시도 본체를 공유한다 — 같은 토픽(`tempio/{콜론 없는
 소문자 hub_mac}/commands`), 같은 QoS1·유한 timeout·retain 없음, 같은 1회 재시도. 다른
@@ -13,7 +13,7 @@ import pytest
 
 import app.core.adapters.outbound.messaging.mqtt_publisher as mqtt_publisher_module
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
-from app.core.ports.contracts.hub_whitelist import UINT32_MAX, WhitelistReplaceMessage
+from app.core.ports.contracts.hub_whitelist import UINT32_MAX, HubWhitelistCommand
 
 from tests.unit.test_mqtt_publisher_reconnect import FakeBroker, FakeMqttError
 
@@ -25,10 +25,10 @@ def broker(monkeypatch) -> FakeBroker:
     return broker
 
 
-def _message(**overrides) -> WhitelistReplaceMessage:
+def _command(**overrides) -> HubWhitelistCommand:
     base = {"request_id": 1758434561, "revision": 1758434561, "addresses": ("44:b1:76:17:0d:2a",)}
     base.update(overrides)
-    return WhitelistReplaceMessage(**base)
+    return HubWhitelistCommand(**base)
 
 
 @pytest.mark.asyncio
@@ -37,7 +37,7 @@ async def test_uses_the_same_topic_as_commands(broker):
     publisher = MqttPublisher()
     await publisher.connect()
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=_message())
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=_command())
 
     [(topic, _payload)] = broker.clients[0].published
     assert topic == "tempio/aabbccddee01/commands"
@@ -49,7 +49,7 @@ async def test_published_with_qos1_finite_timeout_not_retained(broker):
     publisher = MqttPublisher()
     await publisher.connect()
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=_message())
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=_command())
 
     [kwargs] = broker.clients[0].publish_kwargs
     assert kwargs["qos"] == 1
@@ -64,7 +64,7 @@ async def test_the_body_has_no_commands_key(broker):
     publisher = MqttPublisher()
     await publisher.connect()
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=_message())
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=_command())
 
     [(_topic, payload)] = broker.clients[0].published
     body = json.loads(payload)
@@ -82,9 +82,9 @@ async def test_the_body_is_the_exact_lowercase_sorted_compact_bytes(broker):
     broker.scripts = [{}]
     publisher = MqttPublisher()
     await publisher.connect()
-    message = _message(addresses=("44:b1:76:17:0d:2a", "e8:3d:c1:95:58:86"))
+    message = _command(addresses=("44:b1:76:17:0d:2a", "e8:3d:c1:95:58:86"))
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=message)
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=message)
 
     [(_topic, payload)] = broker.clients[0].published
     expected = (
@@ -100,7 +100,7 @@ async def test_an_empty_address_list_serializes_as_an_empty_array(broker):
     publisher = MqttPublisher()
     await publisher.connect()
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=_message(addresses=()))
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=_command(addresses=()))
 
     [(_topic, payload)] = broker.clients[0].published
     assert json.loads(payload)["whitelist"]["addresses"] == []
@@ -119,9 +119,9 @@ async def test_the_worst_case_message_fits_within_1024_bytes(broker):
     publisher = MqttPublisher()
     await publisher.connect()
     twelve = tuple(f"ff:ff:ff:ff:ff:{i:02x}" for i in range(12))
-    message = _message(request_id=UINT32_MAX, revision=UINT32_MAX, addresses=twelve)
+    message = _command(request_id=UINT32_MAX, revision=UINT32_MAX, addresses=twelve)
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=message)  # 예외 없으면 통과
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=message)  # 예외 없으면 통과
 
     assert len(broker.clients[0].published) == 1
 
@@ -156,7 +156,7 @@ async def test_an_oversized_packet_is_rejected_before_publishing(broker, monkeyp
     monkeypatch.setattr(mqtt_publisher_module, "_MAX_PACKET_BYTES", 10)
 
     with pytest.raises(ValueError):
-        await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=_message())
+        await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=_command())
 
     assert broker.clients[0].published == []  # 아무것도 안 나갔다
 
@@ -171,7 +171,7 @@ async def test_first_publish_failure_reconnects_and_retries_the_same_bytes(broke
     publisher = MqttPublisher()
     await publisher.connect()
 
-    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", message=_message())
+    await publisher.publish_hub_whitelist(hub_mac="AA:BB:CC:DD:EE:01", command=_command())
 
     assert broker.clients[0].published == []
     [(topic, payload)] = broker.clients[1].published

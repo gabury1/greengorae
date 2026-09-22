@@ -1144,7 +1144,7 @@ def device_assignment_service(fake_node_repo, fake_hub_repo, registry_gate) -> D
 class _NoOpHubWhitelistPublisher:
     """`HubWhitelistPublisher` 포트의 대역 — 발행을 그냥 삼킨다(호출 여부만 필요할 때)."""
 
-    async def publish_hub_whitelist(self, *, hub_mac: str, message) -> None:
+    async def publish_hub_whitelist(self, *, hub_mac: str, command) -> None:
         pass
 
 

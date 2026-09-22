@@ -11,7 +11,7 @@ import pytest
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.values.hub_whitelist_publication import HubWhitelistPublication
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
-from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
+from app.core.ports.contracts.hub_whitelist import HubWhitelistCommand
 from tests.conftest import FakeDeviceRepository, FakeHubRepository, FakeNodeRepository, make_hub, make_node
 
 _NOW = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
@@ -23,12 +23,12 @@ class _FakePublisher:
 
     def __init__(self, *, fail: bool = False):
         self.fail = fail
-        self.published: list[tuple[str, WhitelistReplaceMessage]] = []
+        self.published: list[tuple[str, HubWhitelistCommand]] = []
 
-    async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:
+    async def publish_hub_whitelist(self, *, hub_mac: str, command: HubWhitelistCommand) -> None:
         if self.fail:
             raise ConnectionError("broker down")
-        self.published.append((hub_mac, message))
+        self.published.append((hub_mac, command))
 
 
 @pytest.fixture()

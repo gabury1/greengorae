@@ -3,7 +3,7 @@
 - 새 슬롯이 기존 계약 테스트(`test_node_repository_contract.py`::`test_fake_satisfies_the_port`
   등)를 깨지 않는다 — `@runtime_checkable Protocol` 의 isinstance 는 이름만 보므로,
   Fake 가 그 이름을 하나라도 안 가지면 조용히 깨진다.
-- `WhitelistReplaceMessage` 가 계약(mqtt-transport.md)의 불변식(정수 범위 1..UINT32_MAX ·
+- `HubWhitelistCommand` 가 계약(mqtt-transport.md)의 불변식(정수 범위 1..UINT32_MAX ·
   canonical 소문자 · 정렬 · 중복 없음 · 최대 12개)을 **스스로** 지킨다 — 이 타입을 들고
   있다는 사실 자체가 그 계약을 만족한다는 증명이어야 한다.
 - `HubWhitelistPublisher` 가 `CommandPublisher` 와 별개의 계약이다(같은 발행자가 둘 다
@@ -20,7 +20,7 @@ from app.core.ports.contracts.hub_whitelist import (
     NodeAttachFacts,
     NodeMacView,
     NodeUnplacement,
-    WhitelistReplaceMessage,
+    HubWhitelistCommand,
 )
 from app.core.ports.external.message_broker import CommandPublisher, HubWhitelistPublisher
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -50,18 +50,18 @@ class TestFakesStillSatisfyTheExpandedPorts:
         assert fake.get_whitelist_report(hub_id=uuid4()) == (None, None)
 
 
-class TestWhitelistReplaceMessageKeepsTheWireInvariants:
+class TestHubWhitelistCommandKeepsTheWireInvariants:
     """계약(mqtt-transport.md): "exact integers from 1 through UINT32_MAX", 소문자 정렬 최대 12개."""
 
     def test_op_and_address_type_default_to_the_fixed_constants(self):
-        message = WhitelistReplaceMessage(request_id=1, revision=1, addresses=())
+        message = HubWhitelistCommand(request_id=1, revision=1, addresses=())
 
         assert message.op == "replace"
         assert message.address_type == "public"
 
     @pytest.mark.parametrize("value", [1, UINT32_MAX])
     def test_the_boundaries_are_accepted(self, value):
-        message = WhitelistReplaceMessage(request_id=value, revision=value, addresses=())
+        message = HubWhitelistCommand(request_id=value, revision=value, addresses=())
 
         assert message.request_id == value
         assert message.revision == value
@@ -69,10 +69,10 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
     @pytest.mark.parametrize("value", [0, -1, UINT32_MAX + 1])
     def test_outside_the_boundaries_is_rejected(self, value):
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(request_id=value, revision=1, addresses=())
+            HubWhitelistCommand(request_id=value, revision=1, addresses=())
 
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(request_id=1, revision=value, addresses=())
+            HubWhitelistCommand(request_id=1, revision=value, addresses=())
 
     @pytest.mark.parametrize("bad_value", [True, False, "1", None])
     def test_non_strict_int_types_are_rejected(self, bad_value):
@@ -82,19 +82,19 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
         가 있어야 `True`(=1)·`False`(=0, 어차피 범위 밖) 둘 다 타입 자체로 거절된다.
         """
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(request_id=bad_value, revision=1, addresses=())
+            HubWhitelistCommand(request_id=bad_value, revision=1, addresses=())
 
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(request_id=1, revision=bad_value, addresses=())
+            HubWhitelistCommand(request_id=1, revision=bad_value, addresses=())
 
     def test_the_message_is_frozen(self):
-        message = WhitelistReplaceMessage(request_id=1, revision=1, addresses=())
+        message = HubWhitelistCommand(request_id=1, revision=1, addresses=())
 
         with pytest.raises(ValidationError):
             message.revision = 2
 
     def test_a_valid_sorted_lowercase_list_is_accepted(self):
-        message = WhitelistReplaceMessage(
+        message = HubWhitelistCommand(
             request_id=1, revision=1, addresses=("aa:bb:cc:dd:ee:01", "ff:ee:dd:cc:bb:aa")
         )
 
@@ -110,18 +110,18 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
     )
     def test_a_malformed_address_is_rejected(self, addresses):
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(request_id=1, revision=1, addresses=addresses)
+            HubWhitelistCommand(request_id=1, revision=1, addresses=addresses)
 
     def test_an_unsorted_list_is_rejected(self):
         """생성자를 직접 불러도 정렬 규칙을 우회할 수 없다 — `addresses_of` 밖의 호출부라도."""
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(
+            HubWhitelistCommand(
                 request_id=1, revision=1, addresses=("ff:ee:dd:cc:bb:aa", "aa:bb:cc:dd:ee:01")
             )
 
     def test_a_duplicate_address_is_rejected(self):
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(
+            HubWhitelistCommand(
                 request_id=1, revision=1, addresses=("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:01")
             )
 
@@ -129,12 +129,12 @@ class TestWhitelistReplaceMessageKeepsTheWireInvariants:
         thirteen = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(13))
 
         with pytest.raises(ValidationError):
-            WhitelistReplaceMessage(request_id=1, revision=1, addresses=thirteen)
+            HubWhitelistCommand(request_id=1, revision=1, addresses=thirteen)
 
     def test_exactly_twelve_addresses_is_accepted(self):
         twelve = tuple(f"aa:bb:cc:dd:ee:{i:02x}" for i in range(12))
 
-        message = WhitelistReplaceMessage(request_id=1, revision=1, addresses=twelve)
+        message = HubWhitelistCommand(request_id=1, revision=1, addresses=twelve)
 
         assert len(message.addresses) == 12
 
@@ -170,7 +170,7 @@ class TestHubWhitelistPublisherIsASeparateContractFromCommandPublisher:
             async def connect(self) -> None: ...
             async def disconnect(self) -> None: ...
             async def publish_commands(self, envelope) -> None: ...
-            async def publish_hub_whitelist(self, *, hub_mac, message) -> None: ...
+            async def publish_hub_whitelist(self, *, hub_mac, command) -> None: ...
 
         broker = _Broker()
 

@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from typing import Protocol, runtime_checkable
 
 from app.core.ports.contracts.command import CommandEnvelope
-from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
+from app.core.ports.contracts.hub_whitelist import HubWhitelistCommand
 
 
 class CommandPublisher(ABC):
@@ -54,13 +54,13 @@ class CommandPublisher(ABC):
 # 이 계약들을 만족하려고 한다"는 의도를 명시적으로 남기는 쪽을 이 레포는 선호한다.
 @runtime_checkable
 class HubWhitelistPublisher(Protocol):
-    async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:
-        """화이트리스트 Replace 메시지 한 건을 그 허브에 발행한다.
+    async def publish_hub_whitelist(self, *, hub_mac: str, command: HubWhitelistCommand) -> None:
+        """화이트리스트 교체 명령 한 건을 그 허브에 발행한다.
 
         `commands` 발행과 **같은 토픽**(`tempio/{콜론 없는 소문자 hub_mac}/commands`)을
         쓰지만 **다른 메시지**다 — 계약이 "`commands` 와 `whitelist` 가 한 메시지에
         같이 있으면 전체가 거절된다"고 못박아서다. 그래서 이 메서드는
-        `CommandEnvelope` 를 안 받고 `WhitelistReplaceMessage` 하나만 받는다 — 호출자가
+        `CommandEnvelope` 를 안 받고 `HubWhitelistCommand` 하나만 받는다 — 호출자가
         실수로 둘을 한 봉투에 담을 길 자체를 타입으로 막는다.
 
         Raises:

@@ -9,7 +9,7 @@ from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
 from app.common.error import AppException, InfraErrorCode
 from app.common.mac import topic_hub_id
 from app.core.ports.contracts.command import CommandEnvelope
-from app.core.ports.contracts.hub_whitelist import WhitelistReplaceMessage
+from app.core.ports.contracts.hub_whitelist import HubWhitelistCommand
 from app.core.ports.external.message_broker import CommandPublisher, HubWhitelistPublisher
 
 logger = logging.getLogger(__name__)
@@ -118,8 +118,8 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
             log_ctx={"hub_id": envelope.hub_id, "command_count": len(envelope.commands)},
         )
 
-    async def publish_hub_whitelist(self, *, hub_mac: str, message: WhitelistReplaceMessage) -> None:
-        """화이트리스트 Replace 메시지 한 건을 발행한다.
+    async def publish_hub_whitelist(self, *, hub_mac: str, command: HubWhitelistCommand) -> None:
+        """화이트리스트 교체 명령 한 건을 발행한다.
 
         `commands` 와 **같은 토픽**을 쓰지만 봉투 키가 `whitelist` 라 별개 메시지다 —
         계약이 한 메시지에 둘이 같이 있으면 전체를 거절한다고 못박아서다. 재연결·재시도
@@ -132,15 +132,15 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
         topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=topic_hub_id(hub_mac))
         # `separators=(",", ":")` — 공백 없이 compact 하게. 1024B 한도 안에서 공백은
         # 순수 낭비다.
-        payload = json.dumps({"whitelist": message.model_dump()}, separators=(",", ":"))
+        payload = json.dumps({"whitelist": command.model_dump()}, separators=(",", ":"))
         _ensure_packet_fits(topic=topic, payload=payload)
         await self._publish_with_retry(
             topic=topic,
             payload=payload,
             log_ctx={
                 "hub_mac": hub_mac,
-                "revision": message.revision,
-                "address_count": len(message.addresses),
+                "revision": command.revision,
+                "address_count": len(command.addresses),
             },
         )
 
