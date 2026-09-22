@@ -167,6 +167,7 @@ class TestAdapterActuallyImplementsEverySlot:
             "update",
             "record_whitelist_report",
             "get_whitelist_report",
+            "next_whitelist_revision",
         ],
     )
     def test_slot_is_defined_by_the_adapter_itself(self, slot):

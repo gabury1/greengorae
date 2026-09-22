@@ -1914,7 +1914,11 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 인자가 빠지면 남의 허브를 잠그거나 떼거나 덮어쓰거나 읽는다. `list_member_macs` 는
 # `hub_id` 가 **위치 인자**라 이 스캐너 밖이다(위 NOTE "위치 인자로 받으면 여기 안
 # 걸린다").
-_EXPECTED_BOUNDARY_SLOTS = 65
+# 2026-09-22: 65 → 67. 허브 화이트리스트 채번 슬롯 하나의 포트·어댑터 짝(+2) —
+# `HubRepository.next_whitelist_revision`. `hub_id` 를 첫 키워드 전용 인자로 받는다 —
+# 그 허브의 채번기만 원자적으로 갱신해야 하므로, 인자가 빠지면 남의 허브의 발행 번호를
+# 대신 올릴 길이 열린다.
+_EXPECTED_BOUNDARY_SLOTS = 67
 
 
 def test_the_boundary_argument_comes_first() -> None:

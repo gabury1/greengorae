@@ -270,3 +270,29 @@ class HubRepository(Protocol):
             없으면 `(None, None)` — 이 슬롯은 U 짝처럼 부재를 예외로 승격하지 않는다.
         """
         ...
+
+    def next_whitelist_revision(self, *, hub_id: UUID, floor: int) -> int:
+        """그 허브의 다음 화이트리스트 발행 번호를 원자적으로 발급한다.
+
+        결과 = `max(그 허브의 직전 발급값 + 1, floor)`. 직전 발급이 없으면(NULL)
+        `max(1, floor)` 과 같다. 한 허브에서 동시에 두 번 불려도 서로 다른 결과가
+        나온다는 것이 이 슬롯의 존재 이유다 — `floor` 하나만으로는(예: 발행 순간의
+        Unix 초) 같은 초 안의 두 번째 호출이 첫 번째와 같은 수를 받는다.
+
+        `Hub` 엔티티는 이 값을 필드로 안 갖는다 — 정본이 아니라 채번기 상태라서다.
+        구현은 `UPDATE hubs SET whitelist_revision = GREATEST(COALESCE(whitelist_revision,
+        0) + 1, :floor) WHERE id = :hub_id RETURNING whitelist_revision` 한 문장이고,
+        그 원자성이 두 번째 arm 을 감춘다 — 행 단위 UPDATE 락이 동시 호출을 줄 세운다.
+
+        Args:
+            hub_id: 대상 허브.
+            floor: 결과가 이 값보다 작아지지 않는다는 하한. 호출자는 발행 순간의
+                Unix 초를 준다 — 시계가 뒤로 튀어도 발급값이 과거로 물러나지 않는다.
+
+        Raises:
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 없으면(0행 UPDATE).
+            ValueError: 발급된 번호가 계약 범위(1..UINT32_MAX)를 넘으면 — CHECK
+                (`ck_hubs_whitelist_revision_range`)가 저장을 막는 것을 어댑터가
+                번역한 결과다(프로그램 결함이지 정상 흐름이 아니다).
+        """
+        ...

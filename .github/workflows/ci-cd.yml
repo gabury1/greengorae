@@ -96,6 +96,11 @@ jobs:
       #   스냅샷이라 `HubRow`/`Hub` 에 안 싣고 `postgres_hub_repository.py` 의 가벼운 Core
       #   `table()` 표현(`_hubs_whitelist_columns`)으로만 읽고 쓴다(근거는 그 파일 상단
       #   주석). `include_object` 에 이 셋도 함께 빼야 한다.
+      #
+      #   ⚠️ 20260922_0002 부터 어긋남이 하나 더 있다 — `hubs.whitelist_revision`·CHECK
+      #   `ck_hubs_whitelist_revision_range`. 채번기 저장 칸이라 `Hub` 가 정본으로
+      #   갖지 않는다 — 같은 `_hubs_whitelist_columns` Core 표현으로 읽고 쓴다.
+      #   `include_object` 에 이 둘도 함께 빼야 한다.
       # - name: alembic check (ORM ↔ DB 스키마 일치)
       #   run: uv run alembic check
 

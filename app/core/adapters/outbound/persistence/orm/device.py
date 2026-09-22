@@ -126,13 +126,15 @@ class HubRow(Base):
     test_stored_columns_and_entity_fields_are_one_to_one`)가 깨진다. 그 한 쌍의 정본은
     마이그레이션이고, 여기 적힌 이 NOTE 가 그 사실의 표지다.
 
-    NOTE **`whitelist_report`(jsonb)·`whitelist_reported_at`(timestamptz)도 같은 이유로
-    빠졌다.** `Hub` 엔티티가 이 값을 필드로 안 갖는다 — 서버가 참조하는 정본이 아니라
-    허브가 마지막으로 뭐라 했는지를 담는 관측
-    스냅샷이라서다. 쓰는 슬롯(`PostgresHubRepository.record_whitelist_report`)·읽는 슬롯
-    (`get_whitelist_report`)이 이 두 칼럼을 `sqlalchemy.table()`/`column()` 으로 만든
-    전용 가벼운 Core 표현(그 파일 `_hubs_whitelist_columns`)으로 직접 쓰고 읽는 이유가
-    이 NOTE 다 — raw `text()` 는 이 레포에서 금지돼 있어(C-1e 래칫) 안 쓴다.
+    NOTE **`whitelist_report`(jsonb)·`whitelist_reported_at`(timestamptz)·
+    `whitelist_revision`(bigint)도 같은 이유로 빠졌다.** `Hub` 엔티티가 이 값들을 필드로
+    안 갖는다 — 앞의 둘은 서버가 참조하는 정본이 아니라 허브가 마지막으로 뭐라 했는지를
+    담는 관측 스냅샷이고, `whitelist_revision`은 허브별 발행 채번기의 저장 칸일 뿐
+    도메인이 복원하는 값이 아니다. 쓰는 슬롯(`PostgresHubRepository.record_whitelist_report`·
+    `next_whitelist_revision`)·읽는 슬롯(`get_whitelist_report`)이 이 세 칼럼을
+    `sqlalchemy.table()`/`column()` 으로 만든 전용 가벼운 Core 표현(그 파일
+    `_hubs_whitelist_columns`)으로 직접 쓰고 읽는 이유가 이 NOTE 다 — raw `text()` 는
+    이 레포에서 금지돼 있어(C-1e 래칫) 안 쓴다.
     """
 
     __tablename__ = "hubs"
