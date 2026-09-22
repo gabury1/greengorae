@@ -3,7 +3,9 @@
 앱의 「1도 내리기 / 1도 올리기」가 여기로 온다. `comfort_feedback` 에 한 행을 남기고,
 `zone_id` 가 함께 오면 누른 시각에 전환점을 세우고 그 요일에서 그 뒤에 오는 전환점을
 전부 같은 폭으로 민다. 전환점 하나는 다음 전환점까지만 지배하므로, 누른 자리 하나만
-고치면 조정이 거기서 끊긴다.
+고치면 조정이 거기서 끊긴다. 유지 시간(`hold_minutes`)이 오면 그 N분 안의 전환점만 밀고
+끝 시각에 원래 값으로 돌아오는 전환점을 하나 더 세운다(창 계산은
+`ZoneScheduleFeedbackService.plan_hold`).
 
 - 밟는 순서: 존 소속 확인 → 조정 대상 고르기(읽기) → 한 경계 안에서 저장 → 감사.
 - 값 규칙은 남이 진다 — 조정 폭과 방향, 연속 입력 제한은 둘 다 `ZoneScheduleFeedbackService`
@@ -83,11 +85,11 @@ class ScheduleAdjustResult(BaseModel):
     # 응답 본문의 일부 그 자체다 — 라우터가 이 결과를 그대로 통과시킨다.
     model_config = ConfigDict(frozen=True)
 
-    # APPLIED = 누른 시각부터 그 요일 끝까지의 설정 온도가 실제로 바뀌었다. OFF_RUN = 지금이
-    # 냉방이 꺼진 구간이라 조정할 값이 없었다(앞선 전환점이 아예 없는 시각도 여기다 — 각
-    # 요일은 00:00 에 꺼진 상태로 시작한다). RULE_RUN = 지금이 규칙 구간이다(S4) — 접수는
-    # 되지만 **규칙 값은 건드리지 않는다**(9/18 회의 결정). 앱 문구는 "지금은 규칙이 온도를
-    # 맡고 있어요".
+    # APPLIED = 누른 시각부터 그 요일 끝까지(유지 시간이면 그 N분)의 설정 온도가 실제로
+    # 바뀌었다. OFF_RUN = 지금이 냉방이 꺼진 구간이라 조정할 값이 없었다(앞선 전환점이 아예
+    # 없는 시각도 여기다 — 각 요일은 00:00 에 꺼진 상태로 시작한다). RULE_RUN = 지금이 규칙
+    # 구간이다(S4) — 접수는 되지만 **규칙 값은 건드리지 않는다**(9/18 회의 결정). 앱 문구는
+    # "지금은 규칙이 온도를 맡고 있어요".
     outcome: Literal["APPLIED", "OFF_RUN", "RULE_RUN"]
     zone_id: UUID  # 조정 대상 존. 좌표(요일·시각)는 싣지 않는다 — 그것을 읽는 곳은 이력 조회 API 다
     # 누른 시각부터의 설정 온도. `OFF_RUN`·`RULE_RUN` 이면 None 이고, 그때 화면이 할 말은
@@ -97,9 +99,10 @@ class ScheduleAdjustResult(BaseModel):
     # 확장 손잡이 — 이 조정이 남긴 이력 묶음. `OFF_RUN`·`RULE_RUN` 이면 남긴 것이 없어
     # None 이다.
     group_id: Optional[UUID] = None
-    # 이 조정이 효력을 잃는 때 — 마지막으로 민 전환점 다음의 전환 시각(KST 벽시계).
-    # 그 뒤에 전환점이 없어 그 요일 끝까지 가면 `None` 이고, `OFF_RUN`·`RULE_RUN` 이면 민
-    # 것이 없으니 잃을 효력도 없어 역시 `None` 이다.
+    # 이 조정이 닫히는 시각(KST 벽시계). 유지 시간이 없으면 마지막으로 민 전환점 다음의
+    # 전환 시각이고, 유지 시간이 있으면 그 창의 끝(규칙에서 멈추면 그 규칙 전환점의 시각)이다.
+    # 그 요일 끝까지 가면 `None` 이고, `OFF_RUN`·`RULE_RUN` 이면 민 것이 없으니 닫힐 조정도
+    # 없어 역시 `None` 이다.
     # 시각이지만 건드린 좌표가 아니다 — 우리가 안 건드린 다음 전환점이 어디서 이 조정을
     # 닫는가라는 요약이라, 위 `zone_id` 줄의 "좌표는 안 싣는다" 와 부딪히지 않는다.
     effective_until: Optional[time] = None
@@ -177,10 +180,15 @@ class _AdjustPlan(BaseModel):
     # 규칙 전환점을 만나 거기서 멈췄는가. `True` 면 `effective_until` 이 그 규칙 전환점의
     # 시각이다(`ScheduleAdjustResult.stopped_by_rule` 과 같은 뜻).
     stopped_by_rule: bool = False
+    # 유지 시간 창의 끝에 원래 값으로 돌아오는 전환점을 세울 시각. `None` 이면 세우지 않는다
+    # — 유지 시간이 없거나, 창 끝에 이미 전환점이 있거나, 규칙에서 멈췄거나, 원래 꺼져 있었다.
+    # 좌표만 든다: 복귀 값은 락 안에서, 어떤 편집보다 먼저 읽어야 조정 전 값이다.
+    restore_at: Optional[time] = None
 
 
 class CreateFeedbackUsecase:
-    """쾌적도 피드백을 접수하고, 누른 시각부터 그 요일 끝까지의 설정 온도를 1도 조정한다."""
+    """쾌적도 피드백을 접수하고, 누른 시각부터 그 요일 끝까지(유지 시간이면 그 N분)의 설정
+    온도를 1도 조정한다."""
 
     def __init__(
         self,
@@ -207,6 +215,7 @@ class CreateFeedbackUsecase:
         session: MobileSession,
         feedback_type: FeedbackType,
         zone_id: UUID | None = None,
+        hold_minutes: int | None = None,
     ) -> FeedbackReceiptResult:
         """피드백을 접수한다. `zone_id` 와 함께 오면 오늘 남은 시간의 설정 온도도 조정한다.
 
@@ -224,6 +233,8 @@ class CreateFeedbackUsecase:
             zone_id: 손님이 저장된 공간. 선택이다 — 앱이 자기 존을 고르는 화면이 아직 없어
                 (미결 Q3) 안 오는 것이 오늘의 정상이고, 그때 이 소속은 NULL 로 남고 시간표도
                 조정되지 않는다.
+            hold_minutes: 유지 시간(분). 오면 누른 시각부터 그 N분만 조정하고 끝에서 원래
+                값으로 돌아온다. 안 오면 그 요일 끝까지 조정한다.
         Returns:
             접수 결과. `created_at` 은 우리가 읽은 시각이 아니라 저장소가 되읽어 준 값이다
             (아래 NOTE). `schedule` 은 시간표를 건드린 경로일 때만 채워진다.
@@ -232,7 +243,8 @@ class CreateFeedbackUsecase:
                 건드릴 좌표 하나라도 조정 후 값이 안전 범위 밖이면
                 ZONE_SCHEDULE_LIMIT_REACHED(409) — 그 좌표가 detail 에 실린다 —,
                 직전 조정 뒤로 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN(429), 누른 좌표가 고르는
-                사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE(400).
+                사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE(400), 유지 시간이 한도 밖이면
+                ZONE_SCHEDULE_INVALID(400).
         """
         # 이 시각은 엔티티를 세우는 재료일 뿐이다 — 저장되는 `created_at` 은 DB 시계이고
         # 저장소가 되읽어 준다.
@@ -248,7 +260,9 @@ class CreateFeedbackUsecase:
         #   그것은 거절이 아니라 접수증에 실린다(`_AdjustPlan` 이 서는 것은 설정 온도
         #   구간뿐이다).
         plan_outcome = (
-            self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now) if zone_id is not None else None
+            self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now, hold_minutes=hold_minutes)
+            if zone_id is not None
+            else None
         )
         plan = plan_outcome if isinstance(plan_outcome, _AdjustPlan) else None
 
@@ -286,6 +300,7 @@ class CreateFeedbackUsecase:
                         "store_id": str(session.store_id),
                         "zone_id": str(feedback.zone_id) if feedback.zone_id else None,
                         "feedback_type": feedback_type,
+                        "hold_minutes": hold_minutes,
                         "schedule_outcome": adjust.outcome if adjust is not None else None,
                         "schedule_group_id": str(group_id) if group_id is not None else None,
                         # 한 번 누름이 좌표 여럿을 민다 — 몇 개였는지는 이 줄에만 남는다
@@ -302,7 +317,7 @@ class CreateFeedbackUsecase:
         )
 
     def _plan_adjust(
-        self, *, store_id: UUID, zone_id: UUID, now: datetime
+        self, *, store_id: UUID, zone_id: UUID, now: datetime, hold_minutes: int | None = None
     ) -> "_AdjustPlan | Literal['OFF_RUN', 'RULE_RUN']":
         """조정할 좌표들을 고른다. 아무것도 저장하지 않고, 거절도 여기서 안 난다.
 
@@ -320,6 +335,12 @@ class CreateFeedbackUsecase:
         자리는 쓰기 슬롯의 콜백이다(모듈 docstring). 여기 남는 것은 *"어느 좌표를 세우고 어느
         좌표를 미는가"*, 그리고 그 조정이 어디까지 닿는가 둘이다 — 어느 쪽도 값이 아니라
         좌표의 일이고, 그 좌표는 벽시계가 정하지 남의 저장이 정하지 않는다.
+
+        유지 시간이 오면 창 계산을 `plan_hold` 에 맡긴다. 창이 그 요일 끝을 넘으면 그것이 곧
+        "그날 끝까지" 라 아래 유지 시간 없는 계산을 그대로 탄다.
+
+        Raises:
+            AppException: 유지 시간이 한도 밖이면 ZONE_SCHEDULE_INVALID.
         """
         # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
         local = to_kst(now)
@@ -342,6 +363,26 @@ class CreateFeedbackUsecase:
         remaining = self.zone_schedule_service.switches_after(
             store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
         )
+        if hold_minutes is not None:
+            try:
+                window = self.zone_schedule_feedback_service.plan_hold(
+                    at=at, hold_minutes=hold_minutes, switches_after=remaining
+                )
+            except ValueError as error:
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_INVALID, detail=str(error)) from error
+            if window is not None:
+                return _AdjustPlan(
+                    store_id=store_id,
+                    zone_id=zone_id,
+                    iso_weekday=iso_weekday,
+                    at=at,
+                    pressed=run if run.at == at else None,
+                    later=window.later,
+                    effective_until=window.effective_until,
+                    interrupted_by_off_run=window.interrupted_by_off_run,
+                    stopped_by_rule=window.stopped_by_rule,
+                    restore_at=window.restore_at,
+                )
         # 규칙 전환점을 만나면 **거기서 멈춘다**(정본 문서 §2 #4) — 규칙 구간에는 규칙만
         # 말하므로(동작 원칙 1) 그 뒤는 이 누름이 손댈 수 없는 영역이다. `remaining` 은
         # 시각 오름차순이므로 첫 규칙 전환점이 곧 그 경계다.
@@ -412,13 +453,17 @@ class CreateFeedbackUsecase:
         묶음(`group_id`)은 하나다: 확장이 이 묶음으로 조정 전 값을 도로 찾고, 추적 화면이
         한 번 누름을 한 줄기로 그린다.
 
+        유지 시간 창이면 민 뒤에 창 끝(`restore_at`)에 복귀 전환점을 세운다. 그 값은 `press`
+        가 락 안에서, 어떤 편집보다 먼저 읽어 둔 것이다 — 밀고 나서 읽으면 이미 한 걸음 옮긴
+        값을 읽는다. 락 안에서 보니 그 시각이 꺼짐·규칙이 됐으면 돌아올 값이 없어 안 세운다.
+
         Returns:
             저장된 전환점들 — 저장소가 되읽어 준 것이고 첫 칸이 누른 좌표다. 응답의 설정
             온도가 이 값이라야 화면이 보는 값과 표에 남은 값이 갈리지 않는다.
 
         Raises:
             AppException: 1단계와 여기 사이에 존이나 그 전환점이 사라졌으면 ZONE_NOT_IN_STORE,
-                누른 좌표가 그 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE, 직전 조정 뒤로 덜
+                누른 좌표나 복귀 좌표가 그 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE, 직전 조정 뒤로 덜
                 기다렸으면 ZONE_SCHEDULE_COOLDOWN, 조정할 값이 없거나 조정 후 값이 안전 범위
                 밖이면 ZONE_SCHEDULE_LIMIT_REACHED — 어느 쪽이든 트랜잭션이 롤백하므로
                 `comfort_feedback` 에 남는 것도 없다.
@@ -450,6 +495,9 @@ class CreateFeedbackUsecase:
                     detail=f"{coordinate_label}: {error}",
                 ) from error
 
+        # 복귀 값 — `press` 가 채운다. 설정 온도가 아니면(꺼짐·규칙) `None` 으로 남는다.
+        restore_c: list[int | None] = [None]
+
         def press(schedule: ZoneSchedule) -> tuple[ZoneSchedule, int | None]:
             """누른 좌표 — 존 락 안이다. 연속 입력 제한을 재고 한 걸음 옮긴다.
 
@@ -479,6 +527,15 @@ class CreateFeedbackUsecase:
                 self.zone_schedule_feedback_service.ensure_cooldown_passed(last_adjusted_at, now)
             except ValueError as error:
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
+            if plan.restore_at is not None:
+                # 이 요청의 첫 쓰기 콜백이라 시간표가 아직 하나도 안 바뀌었다 — 여기서 읽어야 조정 전 값이다.
+                governing = self.zone_schedule_service.run_of(
+                    store_id=plan.store_id,
+                    zone_id=plan.zone_id,
+                    iso_weekday=plan.iso_weekday,
+                    at=plan.restore_at,
+                )
+                restore_c[0] = governing.setpoint_c if governing is not None else None
             run = self.zone_schedule_service.run_of(
                 store_id=plan.store_id, zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at
             )
@@ -515,6 +572,14 @@ class CreateFeedbackUsecase:
                     ),
                 )
             return _stepped(schedule, current_c, coordinate_label=f"{schedule.iso_weekday}요일 {schedule.at}")
+
+        def restore(schedule: ZoneSchedule) -> tuple[ZoneSchedule, int | None]:
+            """복귀 전환점 — 존 락 안이다. 값은 이미 실려 있고, 이력의 조정 전 값은 지금 그
+            시각을 지배하는(방금 민) 값이다."""
+            run = self.zone_schedule_service.run_of(
+                store_id=plan.store_id, zone_id=plan.zone_id, iso_weekday=schedule.iso_weekday, at=schedule.at
+            )
+            return schedule, run.setpoint_c if run is not None else None
 
         # 1 누른 좌표 — 비어 있으면 세우고, 이미 있으면 고친다. 두 갈래가 같은 콜백을 먹는다:
         #   재료가 "락 안에서 본 지금 설정값" 하나라, 갈래마다 다르면 같은 누름이 좌표에 따라
@@ -569,6 +634,30 @@ class CreateFeedbackUsecase:
             if moved is None:
                 raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
             saved.append(moved)
+
+        # 3 유지 시간 창이면 끝에 원래 값으로 돌아오는 전환점을 세운다.
+        if plan.restore_at is not None and restore_c[0] is not None:
+            try:
+                restored = self.zone_schedule_edit_service.create(
+                    store_id=plan.store_id,
+                    zone_id=plan.zone_id,
+                    schedule=ZoneSchedule.of_value(
+                        zone_id=plan.zone_id,
+                        iso_weekday=plan.iso_weekday,
+                        at=plan.restore_at,
+                        setpoint_c=restore_c[0],
+                    ),
+                    mutate=restore,
+                    group_id=group_id,
+                    cause=ScheduleChangeCause.FEEDBACK,
+                    actor_member_id=member_id,
+                    now=now,
+                )
+            except ValueError as error:
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
+            if restored is None:
+                raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
+            saved.append(restored)
         return saved
 
     @staticmethod

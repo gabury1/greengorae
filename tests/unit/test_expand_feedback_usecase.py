@@ -601,6 +601,32 @@ def test_그_누름이_이미_민_좌표는_확장이_다시_안_민다():
     assert _stored(world)[(MON, MID)] == BASE_C, "그 누름이 이미 민 칸을 확장이 또 밀었다"
 
 
+def test_유지_시간_묶음도_누른_줄이_기준이고_복귀_좌표는_다시_안_민다():
+    """유지 시간 누름은 묶음에 복귀 전환점의 `CREATED` 줄이 하나 더 든다.
+
+    그 줄은 누른 좌표보다 늦은 시각이라 기준(가장 이른 좌표)이 안 바뀐다 — 기준값은 누른 줄의
+    조정 전 23 이다. 복귀 좌표는 그 묶음이 이미 건드린 좌표라 23 이어도 확장이 안 민다.
+    """
+    world = _wiring(FakeZoneScheduleRepository(_weekday_schedules()))
+    receipt = world["create"].execute(SESSION, FeedbackType.STEP_UP, ZONE_ID, hold_minutes=60)
+    world["feedback_id"] = UUID(receipt.feedback_id)
+    world["group_id"] = receipt.schedule.group_id
+    restore_at = time(13, 0)
+    group = world["changes"].find_by_group(store_id=STORE_ID, group_id=world["group_id"])
+    assert [change.after_coordinate for change in group] == [(MON, PRESS_AT), (MON, restore_at)], (
+        "누른 좌표와 복귀 좌표 두 줄이 든 묶음이 아니다"
+    )
+
+    result = _expand(world)
+
+    touched = {(entry.iso_weekday, entry.at) for entry in result.entries}
+    assert (MON, restore_at) not in touched, "그 묶음이 세운 복귀 좌표를 확장이 또 밀었다"
+    assert (MON, PRESS_AT) not in touched
+    assert {(TUE, OPEN), (WED, OPEN)} <= touched, "누른 줄의 조정 전 값(23)으로 형제를 못 골랐다"
+    assert result.setpoint_c == STEPPED_C
+    assert _stored(world)[(MON, restore_at)] == BASE_C
+
+
 def test_확장은_같은_묶음으로_기록된다(world):
     """확장은 **원래 조정의 묶음에 얹힌다** — 한 사건이 한 줄로 읽히는 근거다.
 
