@@ -1,39 +1,4 @@
-"""디바이스(허브/노드) 제어 HTTP 인바운드 어댑터.
-
-NOTE **여섯은 부르는 데가 없고, 셋은 화면이 쓴다**(2026-08-04 전수).
-"프로덕션 호출 0건" 은 다 같지만 **뜻이 다르다** — 그 하나로 뭉뚱그리면 살아 있는
-기능을 죽은 것으로 오해한다.
-
-    화면이 쓴다  set-interval · set-protocol · protocols
-                대시보드 `/stores/{id}/devices` 에 패널이 마운트돼 있고
-                Next 프록시 route 도 있다(`app/api/devices/…`). 최근 안 눌렸을 뿐이다.
-
-    부르는 데 없다   command · status · commands(조회) · test · nodes/{mac}/reset · reset
-                대시보드에 호출 코드도, 브라우저가 지나갈 프록시 route 도 없다.
-
-재는 축 셋을 함께 봐야 한다 — ① 대시보드에 호출 코드가 있나 ② 브라우저가 도달할 프록시
-route 가 있나 ③ 프로덕션 로그에 흔적이 있나. ③만 보면 "화면은 있는데 요즘 안 쓴 것"과
-"길 자체가 없는 것"이 같아 보인다.
-
-프로덕션 로그 실측: 최근 11일 189,568줄에서 `/devices/*` **0건**(404 조차 없다).
-같은 로그에서 대시보드 축은 1368건까지 잡히므로 부재가 증거다.
-
-그래서 **고치는 대신 닫아만 뒀다** — 자격과 감사는 세웠고, 소속 검증·Result·MAC 값객체는
-백로그 J 로 미뤘다.
-
-NOTE `GET /protocols` 가 화면 드롭다운의 정본 출처다(백로그 L) — 배경은 그 핸들러의
-docstring 참고.
-
-다시 재는 법 — 위 두 실측은 **레포 밖**이라 손으로 잰다(CI 에서 돌지 않는다):
-    ssh -i ~/.claude/skills/tm-db/tempio-deploy.pem ubuntu@15.164.32.197 \\
-      'docker logs --since 264h tempio-server 2>&1 | grep -c devices'
-    대시보드 레포(`greengorae-dashboard`)의 `src`·`app` 에서 "devices/" 를 .ts/.tsx 로
-    grep 한다 — node_modules 는 뺀다.
-
-레포 **안**에서 다시 잴 수 있는 것은 "이 판정에 몇 곳이 매달려 있나" 다. 아래가 이 docstring 을
-정본으로 가리키는 자리 전부이므로, 판정이 바뀌면 같이 고쳐야 할 목록이기도 하다:
-    grep -rn "device_router" app --include=*.py
-"""
+"""디바이스(허브/노드) 제어 HTTP 인바운드 어댑터."""
 
 from fastapi import APIRouter, Depends, Security
 

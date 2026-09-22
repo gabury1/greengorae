@@ -1,52 +1,6 @@
-"""ports · Repository — 허브(`hubs`) 한 행의 알림·되찾기·전이 계약.
+"""ports · Repository — 허브(`hubs`) 한 행의 알림·되찾기·전이 계약."""
 
-몸통은 비어 있다. 이 파일이 지는 것은 슬롯 다섯의 계약뿐이고, SQL 은 구현 어댑터
-(`adapters/outbound/persistence/repositories/postgres_hub_repository.py`)가 진다.
-
-    원자  announce(hub) -> Hub
-    R     find(*, store_id, hub_id, for_update=False) -> Hub | None
-    R     find_by(*, mac_address, for_update=False) -> Hub | None
-    R     find_all(*, store_id) -> list[Hub]
-    U     update(*, store_id, hub_id, mutate) -> Hub
-
-- 향하는 상대는 우리 저장소다. **한 포트가 지는 엔티티는 허브 하나다** — 표준 CRUD
-  슬롯(find/find_by/find_all/create/update/delete)은 엔티티당 한 세트라, 허브·노드·
-  에어컨을 한 클래스에 담으면 이름이 부딪혀 슬롯화 자체가 성립하지 않는다.
-- 트랜잭션 경계는 위층(`ports/unit_of_work.py` 의 `UnitOfWork`)이 열고, 락은 이 계약과
-  그 구현이 진다.
-
-## C 와 D 는 비운다
-
-- **C 없음** — 허브 행은 사람이 만들지 않는다. 현장 장비가 스스로 말을 걸 때
-  `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
-  `uq_hubs_mac_address` 를 두고 경쟁한다.
-- **D 없음** — 허브를 지우는 코드가 0건이다. 매장에서 떼는 것은 삭제가 아니라
-  U(`update` + `Hub.release_from_store`)이고, 자식 노드 정리는 그 옆에서
-  `NodeRepository.unpair_all` 이 진다 — 둘을 묶는 것은 `UnitOfWork` 다.
-
-**점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
-
-## `release` 슬롯은 없다 — 하는 일이 둘이고 성격이 다르다
-
-  · hubs 1행 소속 해제  → 단건이고 판정이 없다. 정본 U 가 받는다:
-      `update(store_id=…, hub_id=…, mutate=lambda h: h.release_from_store(now=…))`
-  · nodes N행 에어컨 해제 → 다건이고 rowcount 가 wire 계약이다.
-      `NodeRepository.unpair_all(hub_id=…)` 이 받는다.
-
-둘을 한 메서드에 묶을 이유는 "한 트랜잭션" 하나뿐인데 그 묶음은 `UnitOfWork` 가 지고,
-조율은 `HubService.unassign` 가 진다. 한 메서드로 되돌리면 소속 해제 규칙이
-`Hub.release_from_store` 를 안 타고 어댑터 SQL 에 따로 살게 된다.
-
-NOTE 잠그는 순서는 hubs -> nodes 를 유지한다(`NodeRepository.claim_slot` 과 맞물린다).
-
-## `find_by` 가 단건을 주장하는 근거
-
-`uq_hubs_mac_address` 는 조건(`postgresql_where`) 없는 전면 유니크이고 `mac_address` 는
-NOT NULL 이라 `= :mac` 이 최대 1행을 보장한다. 조회 편의 메서드가 아니라 "이 키 조합엔
-DB UNIQUE 제약이 있다"는 주장이며, 근거를 확인했다는 서명은
-`tests/unit/test_orm_conventions.py` 의 `_EXPECTED_FIND_BY_DEFS/CALLS` 재고 수로 남는다.
-"""
-
+from datetime import datetime
 from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -271,5 +225,48 @@ class HubRepository(Protocol):
                 등록 흐름(`HubService.assign`)은 호출 전에 매장 존재를 먼저 확인해
                 STORE_NOT_FOUND(404)로 승격시키므로 이 경로에 닿지 않는다.
             그 밖: `mutate` 가 던진 도메인 예외는 그대로 올라가고, UPDATE 는 발행되지 않는다.
+        """
+        ...
+
+    def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
+        """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다.
+
+        **`update(mutate)` 왕복과 다른, 전용 원자다.** `Hub` 엔티티는
+        `whitelist_report` 필드를 안 갖는다 — 정본이 아니라 관측이라서다.
+        구현은 단순하다: `UPDATE hubs SET whitelist_report = :report, whitelist_reported_at
+        = :observed_at WHERE id = :hub_id`. 행 upsert 가 아니다 — 허브 행 자체는
+        `announce` 가 이미 만들어 뒀다는 전제다.
+
+        **강한 스키마 검증을 하지 않는다.** `report` 는 허브가 보낸 `whitelist` 객체를
+        그대로 옮긴 dict 다 — 모르는 phase·필드가 와도 이 슬롯은 판정하지 않고 그대로
+        적는다. 도메인이 특정 필드를 읽어야 할 때만 `HubWhitelistReport.from_raw` 로
+        그 자리에서 느슨하게 복원한다.
+
+        Args:
+            hub_id: 대상 허브. 존재하지 않으면(부르는 쪽이 이미 확인했어야 하는 경우)
+                0행 UPDATE 로 조용히 끝난다 — 이 슬롯은 U 지만 `update(mutate)` 와 달리
+                부재를 예외로 승격하지 않는다. 유일 호출부(MQTT 구독자의 `hub_status`
+                콜백)는 이미 그 허브의 존재를 전제로 도는 경로라 이 자리에서 다시
+                존재를 확인할 이유가 없다.
+            report: 허브가 보낸 `whitelist` 객체 원문(JSON object).
+            observed_at: 이 보고를 받은 시각.
+        """
+        ...
+
+    def get_whitelist_report(self, *, hub_id: UUID) -> tuple[Optional[dict], Optional[datetime]]:
+        """`record_whitelist_report` 가 써 둔 원문과 관측 시각을 그대로 읽는다.
+
+        `Hub` 엔티티가 이 값을 필드로 안 가지므로(정본이 아니라 관측) `find`/`find_by`
+        로는 이 값을 못 읽는다 — 쓰기 전용 원자(`record_whitelist_report`)의 읽기 짝이다.
+        `HubWhitelistService.publish`(발행 전 capacity 확인)와 `GetHubWhitelistUsecase`
+        (조회 응답의 `reported`)가 이 슬롯을 쓴다.
+
+        **판정하지 않는다** — `record_whitelist_report` 와 같은 원칙이다. 원문(dict)을
+        그대로 돌려주고, 도메인이 필요한 필드만 `HubWhitelistReport.from_raw` 로 그
+        자리에서 느슨하게 복원한다.
+
+        Returns:
+            `(report, observed_at)`. 허브가 한 번도 보고하지 않았거나 `hub_id` 가
+            없으면 `(None, None)` — 이 슬롯은 U 짝처럼 부재를 예외로 승격하지 않는다.
         """
         ...

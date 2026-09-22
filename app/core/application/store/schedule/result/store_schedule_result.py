@@ -1,16 +1,4 @@
-"""application · Result — 매장 스케줄 화면의 응답 본문.
-
-`GetStoreScheduleUsecase`(조회)와 `SaveStoreScheduleUsecase`(저장)가 함께 돌려준다 —
-저장은 "저장된 결과"를 조회와 같은 본문으로 되돌려주기 때문이다. 돌려주는 usecase 가
-둘이라 어느 usecase 파일에도 매이지 않고 `result/` 에 산다.
-
-중첩(`OperatingScheduleResult`·`SpecialDayResult` 등)은 이 파일에 함께 둔다 — 저들을
-품는 것은 `StoreScheduleResult` 하나뿐이라, `result/` 로 가르는 기준("돌려주는 usecase 가
-둘 이상")에 걸리지 않는다.
-
-값은 `of` 가 채운다. 도메인 값객체 `StoreSchedule` 에서 필요한 필드만 골라 옮겨 담는다 —
-값객체를 통째로 품지 않는다.
-"""
+"""application · Result — 매장 스케줄 화면의 응답 본문."""
 
 from typing import Optional
 

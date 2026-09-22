@@ -35,6 +35,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repo
 )
 from app.core.domain.models import CommandLog, SensorReading
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.contracts.sensor_report import SensorReport
 
@@ -61,7 +62,7 @@ def engine():
     # 물건이 먼저다 — 20260813_0001 이후 대장(`devices`)에 없는 MAC 은 배치 줄이 안 생긴다.
     # 이 파일은 `announce`(리포트 자동등록) 경로를 타므로, 그 경로가 만드는 두 MAC 을
     # 대장에 미리 올려 둔다. 이제 그 거부는 FK 가 아니라 **게이트**가 앞에서 낸다
-    # (`DeviceAssignmentService._require_in_registry`) — 그 거부 갈래를 재는 곳은
+    # (`RegistryGateService.require_in_registry`) — 그 거부 갈래를 재는 곳은
     # `test_announce_gate_db.py` 고, 여기는 **통과 갈래**(회귀 0)를 진다.
     with engine.begin() as conn:
         seed_devices(conn, (HUB_MAC, "HUB"), (SENSOR_MAC, "SENSOR_NODE"))
@@ -94,7 +95,7 @@ def test_report_flows_into_registration_and_public(engine):
     registration = DeviceAssignmentService(
         PostgresHubRepository(session_factory),
         PostgresNodeRepository(session_factory),
-        PostgresDeviceRepository(session_factory),
+        RegistryGateService(PostgresDeviceRepository(session_factory)),
     )
     service = ReportService(telemetry_repository=repo, device_assignment=registration)
 
@@ -155,7 +156,7 @@ def _register_sensor_node(engine):
         device_assignment=DeviceAssignmentService(
             PostgresHubRepository(session_factory),
             PostgresNodeRepository(session_factory),
-            PostgresDeviceRepository(session_factory),
+            RegistryGateService(PostgresDeviceRepository(session_factory)),
         ),
     ).process_report(
         SensorReport(

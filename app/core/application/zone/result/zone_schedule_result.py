@@ -1,16 +1,4 @@
-"""application · Result — 존 시간표가 응용을 떠나 채널로 나가는 모양.
-
-두 타입이 한 파일에 있다. `ZoneScheduleEntryResult` 는 전환점 하나, `ZoneScheduleResult` 는
-한 존의 전환점 전부를 담은 봉투다. 변경 이유가 같아서 함께 둔다 — 전환점에 필드가 하나
-늘면 봉투를 조립하는 자리도 함께 움직인다(`zone_detail_result.py` 와 같은 양식).
-
-**조회와 저장이 같은 모양을 쓴다.** 저장 응답이 저장된 것을 그대로 되비추므로, 화면이 저장
-직후와 새로고침 후에 다른 계약을 배우지 않는다(`StoreScheduleResult` 가 같은 자리).
-
-엔티티를 그대로 흘리지 않는 이유는 존 갈래와 같다 — 흘리면 도메인 필드가 곧 API 계약이
-된다. 여기서 갈리는 것 하나: 엔티티는 좌표에 `zone_id` 를 들지만 전환점 결과는 안 든다.
-존 축은 봉투가 한 번 들고, 목록의 행마다 같은 값을 되풀이할 이유가 없다.
-"""
+"""application · Result — 존 시간표가 응용을 떠나 채널로 나가는 모양."""
 
 from datetime import time
 from uuid import UUID

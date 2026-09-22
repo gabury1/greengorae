@@ -1,16 +1,4 @@
-"""`members`/`memberships` declarative 모델.
-
-- FK: `MembershipRow.member_id → members.id`, `MembershipRow.store_id → stores.id`.
-  store_id FK는 orm/store.py가 StoreRow를 같은 Base.metadata에 매핑한 뒤에야 붙는다 —
-  미매핑 테이블을 문자열로 가리키는 FK는 sorted_tables 정렬에서 NoReferencedTableError로 죽기 때문.
-- DB CHECK/UNIQUE/부분 UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이 스키마
-  진실원). `uq_memberships_active_owner_per_store`는 20260709_0002가 DROP했으므로
-  여기 없다 — 있으면 실제 DB와 어긋난다.
-- `members.status` CHECK는 문자열을 베끼지 않고 **도메인 enum(`MemberStatus`)에서 만든다.**
-  값이 하나 늘 때 도메인·스키마 두 곳을 따로 고치면 한쪽만 바뀌는 사고가 난다 — 실제로
-  "한 회원 = 활성 매장 1곳" 규칙이 그렇게 11곳까지 번졌다(20260728_0001). 어댑터가 도메인을
-  참조하는 방향이라 헥사고날 레이어 계약(`adapters → domain.models`)에 어긋나지 않는다.
-"""
+"""`members`/`memberships` declarative 모델."""
 
 from __future__ import annotations
 

@@ -1,33 +1,4 @@
-"""ports · Repository — 매장 대표 제어정책(control_policies)의 쓰기 계약.
-
-정본 6슬롯 중 점유자가 **하나도 없다** — 이 포트가 여는 것은 원자 `retune` 하나뿐이고,
-빈 슬롯은 선언하지 않는다. 몸통은 비어 있다: SQL 은 구현 어댑터가 진다.
-
-매장 대표 정책 슬라이스(`store_id` + `aircon_id IS NULL` + `status='ACTIVE'`)를 세 곳이
-나눠 가진다. 하려는 일로 가른다:
-
-  · 갱신  이 포트의 `retune`
-  · 생성  `StoreRepository.create` — 매장 생성의 곁다리 쓰기라 거기 산다
-  · 조회  `StoreQueries.get_settings`
-
-한 클래스가 엔티티 둘을 지면 CRUD 슬롯이 두 벌 충돌해 슬롯화가 성립하지 않는다. 그것이
-이 계약이 `StoreRepository` 와 갈려 있는 이유다.
-
-NOTE **`ControlPolicy` 엔티티는 없다.** 이 포트가 오가는 것은 값객체 `TemperatureRange`
-(16~30℃, `domain/models/control/values/temperature_range.py` — 중복 정의하지 마라) 하나다.
-엔티티를 세우면 `SELECT` → mutate → `UPDATE` 가 되는데, `default_target_temp` 클램프가
-**지금 저장된 값을 입력으로 쓰기 때문에** 그 모양은 행 락이 필요한 RMW 다. 지금은 조건부
-단문 하나로 끝난다 — 어댑터 `retune` 의 주석이 그 원자를 설명한다.
-
-NOTE **저장값을 엄격 복원하면 오늘 200 인 쓰기가 500 이 된다.** `control_policies` 에는
-16~30℃ CHECK 가 없어 DB 가 범위 밖 값을 막지 않는데, `TemperatureRange` validator 는
-그 범위를 강제한다. 그래서 `retune` 의 반환은 관용 복원이다 — 아래 슬롯 docstring 의
-반환값 문단이 그 관용의 경계(finite 는 보존, 비유한은 `None`)를 적는다.
-
-주요 협력자:
-  · 구현체 PostgresControlPolicyRepository (outbound 어댑터).
-  · app.core.application.store.settings.UpdateStoreTemperatureRangeUsecase.
-"""
+"""ports · Repository — 매장 대표 제어정책(control_policies)의 쓰기 계약."""
 
 from datetime import datetime
 from typing import Optional, Protocol

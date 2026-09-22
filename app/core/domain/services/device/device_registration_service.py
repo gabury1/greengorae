@@ -1,29 +1,4 @@
-"""domain · Service — 사람이 들고 온 물건 하나를 기기 대장(`devices`)에 올린다.
-
-창고에 들어온 하드웨어를 서버가 아는 물건으로 세운다. 이 판정은 기기를 아직 세우기 전이라
-붙일 인스턴스가 없다 — *"이 MAC 이 이미 대장에 있나"* 는 한 엔티티가 아니라 **대장 전체**를
-봐야 답이 나오므로 `Device` 안에 담기지 않는다.
-
-NOTE **이 이름은 물려받은 것이다.** 2026-08-13 이전의 `DeviceRegistrationService` 는 대장이
-아니라 배치 줄(`hubs`/`nodes`) upsert 를 했고, `register`(대장 등록) / `assign`(배치·매장
-할당) 을 가르면서 `DeviceAssignmentService` 로 자리를 옮겼다. 그 파일이 비워 둔 자리가
-여기다 — 이 서비스에 배치 어휘를 들이지 마라.
-
-- register: 저장 제약 둘(`pk_devices` · `uq_devices_serial_no`)을 미리 물어 각각 409 로 접고,
-  통과한 것만 정본 C 슬롯에 내린다. 뒤엣것의 판정은 자기가 안 지고 `ensure_serial_no_free`
-  를 부른다. 값 규칙은 걸지 않는다(`register` 본문 참조).
-- ensure_serial_no_free: `uq_devices_serial_no` 충돌 판정 **한 자리**. 등록만이 아니라 수정
-  창구(`UpdateDeviceUsecase`)도 여기를 부른다 — 같은 제약에 같은 코드·같은 안내를 내려면
-  판정이 한 벌이어야 하고, 두 벌이면 한쪽만 고쳐도 아무도 안 알려 준다.
-- 트랜잭션을 열지 않는다 — 쓰기가 `DeviceRepository.create` 호출 하나다.
-
-주요 협력자
-- `DeviceRepository`(포트): 대장 정본. 존재 확인(`find`)과 등록(`create`).
-- `Device`(엔티티): 필드 계약과 시각의 자리. **팩토리가 없어 생성자로 직접 세운다** —
-  PK 가 하드웨어의 MAC 이라 채번할 것이 없다(그 엔티티 docstring).
-- `MacAddress`(값객체): 표기 정규화와 거부. `Device` 가 필드 타입으로 물어 온다.
-- `AppException` / `DeviceErrorCode`: 중복 등록을 도메인 실패로 표현.
-"""
+"""domain · Service — 사람이 들고 온 물건 하나를 기기 대장(`devices`)에 올린다."""
 
 from datetime import datetime
 from typing import Optional

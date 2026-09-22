@@ -1,12 +1,4 @@
-"""application · Usecase — 노드 하나를 에어컨에서 뗀다.
-
-노드 하나를 에어컨에서 떼고, 누가 뗐는지 감사로 남긴다. 판정은 짓지 않는다 — 소속
-불일치를 어떻게 다룰지는 도메인이 진다.
-
-- 밟는 순서: `NodeService.unpair` 로 잠금·소속 판정·해제 → 해제 뒤 `node_audit` 로 감사 발행.
-- 규칙을 맡기는 도메인 서비스: `NodeService.unpair`(잠금·판정·해제를 한 트랜잭션으로).
-- 트랜잭션 경계: `NodeService.unpair` 안이다 — 이 유즈케이스는 따로 열지 않는다.
-"""
+"""application · Usecase — 노드 하나를 에어컨에서 뗀다."""
 
 from datetime import datetime
 from typing import Callable

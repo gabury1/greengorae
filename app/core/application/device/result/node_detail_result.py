@@ -20,7 +20,7 @@ class NodeDetailResult(BaseModel):
 
     id: UUID
     aircon_id: UUID | None = None  # 미배정이면 None
-    hub_id: UUID
+    hub_id: UUID | None = None  # 배치가 없으면 None
     name: str | None = None
     mac_address: str  # 전역 유일(`uq_nodes_mac_address`). 명령의 target 이 이 값이다
     node_type: NodeType

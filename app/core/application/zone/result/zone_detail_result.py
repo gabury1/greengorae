@@ -1,13 +1,4 @@
-"""application · Result — 존이 응용을 떠나 채널로 나가는 모양.
-
-두 타입이 한 파일에 있다. `ZoneResult` 는 존 한 행(쓰기 응답), `ZoneDetailResult` 는 그것에
-배정 에어컨을 얹은 것(읽기 응답)이다. **변경 이유가 같아서 함께 둔다** — 존 필드가 하나
-늘면 둘 다 늘어야 하고, 가르면 한쪽만 고치는 사고가 난다(에어컨 갈래는 반대로 갈렸는데,
-저쪽은 얹히는 것이 노드 *슬롯*이라 조합 자체가 따로 바뀐다).
-
-엔티티·조회 뷰를 그대로 흘리지 않는 이유는 device 갈래와 같다 — 흘리면 도메인 필드가 곧
-API 계약이 된다(격자 §2).
-"""
+"""application · Result — 존이 응용을 떠나 채널로 나가는 모양."""
 
 from datetime import datetime
 from uuid import UUID

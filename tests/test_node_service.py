@@ -67,6 +67,23 @@ class TestNodeServiceValidateForPairing:
             node_service.validate_for_pairing(node.id, aircon.id, "SENSOR_NODE")
         assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_IN_STORE
 
+    def test_validate_an_unassigned_node_is_not_in_store(self, node_service, fake_repo, fake_store_queries):
+        """무소속 노드(hub_id IS NULL)는 허브 조회 없이 바로 NODE_NOT_IN_STORE.
+
+        `find(hub_id=None)` 이 우연히 0행을 돌려주는 것에 기대지 않는다는 것을 잰다 —
+        조회 자체를 안 하고 미리 거른다.
+        """
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        node = make_node(None, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:09")
+        fake_repo.nodes[node.id] = node
+
+        with pytest.raises(AppException) as exc_info:
+            node_service.validate_for_pairing(node.id, aircon.id, "SENSOR_NODE")
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_IN_STORE
+
     def test_validate_node_type_mismatch(self, node_service, fake_repo, fake_store_queries):
         """노드가 SENSOR_NODE인데 expected_type이 IR_NODE이면 NODE_TYPE_MISMATCH."""
         store_id = uuid4()

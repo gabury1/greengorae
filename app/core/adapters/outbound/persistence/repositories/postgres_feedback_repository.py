@@ -1,12 +1,4 @@
-"""FeedbackRepository 포트의 Postgres 구현 어댑터 — comfort_feedback 한 행의 저장.
-
-업무 판정은 하지 않는다. 어휘와 식별자는 엔티티가 이미 정했고, 여기는 Row 로 옮겨
-INSERT 하고 되읽은 행으로 엔티티를 다시 세우는 변환·왕복만 한다.
-
-최근 이벤트 원천 조회 투영(`list_recent_event_sources`)은 여기 없다 —
-postgres_feedback_queries.py 소관이며 그쪽과는 파일 단위로 남남이다(import-linter
-독립성 계약).
-"""
+"""FeedbackRepository 포트의 Postgres 구현 어댑터 — comfort_feedback 한 행의 저장."""
 
 from __future__ import annotations
 

@@ -1,27 +1,4 @@
-"""domain · Entity — 매장 연결 키(초대).
-
-발급된 연결 키 **한 장의 생사**를 추적한다. 키 문자열 자체는 발급 시 한 번만 노출되고 서버는
-해시만 붙들며, 이 타입은 그 해시로 찾아낸 뒤의 판정 — 폐기됐는가, 이미 쓰였는가, 만료됐는가 —
-을 진다.
-
-- 상태는 한 방향으로만 흐른다: 발급 → 폐기 **또는** 사용. **되살리는 전이는 없다**(그 사실을
-  메서드가 없는 것으로 표현한다).
-- 폐기는 멱등이지만 **사용은 아니다.** 연결 키는 한 번만 소비된다 — 두 번째 사용 시도는
-  거부해야 같은 키로 두 소속이 생기지 않는다.
-- **만료 시각 정각은 만료로 친다**(`<=`). `RefreshToken` 과 같은 경계다 — 경계에서 유효하다고
-  보면 발급·검증의 시계가 조금만 어긋나도 이미 죽은 키가 통과한다. **이 경계의 정본은 여기
-  하나뿐이고, 바꾸면 `tests/unit/test_store_invitation_entity.py` 가 잰다.**
-- **"매장×역할당 열린 초대는 하나"는 여기서 지지 않는다.** 여러 행에 걸친 제약이라 한
-  인스턴스로 판정할 수 없고, 저장소의 부분 UNIQUE(`uq_store_invitations_open_per_store_role`,
-  `WHERE used_at is null and revoked_at is null`)가 지킨다.
-- **"이 매장이 초대를 낼 수 있는가"·"이 회원이 초대를 쓸 수 있는가"도 여기가 아니다.**
-  둘 다 각자의 어휘가 진다 — 매장은 `StoreStatus.is_connectable`, 회원은
-  `Member.is_usable()`. 소비 경로(`JoinStoreUsecase.execute`)가 이 셋을
-  순서대로 건다 — 여기 셋(한 행) → 매장 상태 → 회원 상태.
-- `code_hash` 는 들고만 있고 판정하지 않는다. 키 대조는 저장소가 유니크 인덱스로 한다.
-- 저장 매핑(`StoreInvitationRow`)과 짝이다. `invite_role` 어휘는
-  `ck_store_invitations_invite_role` CheckConstraint 와 같은 목록을 들고 있다.
-"""
+"""domain · Entity — 매장 연결 키(초대)."""
 
 from __future__ import annotations
 

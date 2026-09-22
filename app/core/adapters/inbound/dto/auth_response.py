@@ -1,13 +1,4 @@
-"""인증(소셜 로그인·매장 가입·토큰 갱신·로그아웃·auth/me) HTTP 응답 DTO.
-
-목적: 인증 관련 유스케이스의 반환값을 클라이언트로 내보낼 JSON 응답 스키마로 고정한다.
-핵심책임:
-  - 공통 성공 래퍼(SuccessEnvelope[T])로 status/data/message 계약을 통일.
-  - 각 엔드포인트별 응답 바디(SocialLogin/JoinStore/DevAuthToken/RefreshToken/Logout/AuthMe)와
-    그 Envelope 별칭을 정의.
-주요 협력자: pydantic(직렬화·검증), typing(Generic/Literal/Optional). 도메인·포트 직접 의존 없음 —
-값은 상위 inbound 컨트롤러가 유스케이스 결과에서 채워 넣는다.
-"""
+"""인증(소셜 로그인·매장 가입·토큰 갱신·로그아웃·auth/me) HTTP 응답 DTO."""
 
 from typing import Generic, Literal, Optional, TypeVar
 

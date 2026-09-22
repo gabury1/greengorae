@@ -1,17 +1,4 @@
-"""adapters/outbound · PostgresRepository — `MemberQueries` 의 Postgres 구현.
-
-회원 목록 투영 하나만 진다(조인 + 집계 + 페이지네이션). 쓰기는 없다 — 회원 정본은
-`postgres_member_repository.py` 소관이고 그쪽과는 파일 단위로 남남이다(import-linter 독립성
-계약). 소속 투영은 `postgres_membership_queries.py` 로 갈라졌다.
-
-정본 저장소와 같은 container 소유 `sessionmaker` 를 받는다. 읽기뿐이라 `write_tx()` 를 쓰지
-않는다 — `session_factory()` 를 직접 열어 커밋 없이 `with` 종료 시 `Session.close()` 의 암묵
-rollback 으로 닫는다(정본 쪽 "메서드 하나 = Session 하나" 경계 그대로).
-
-NOTE 컬럼 목록(`_MEMBER_COLUMNS`)은 공유하지 않는다 — 정본 R/U 가 투영이 아니라 엔티티를
-돌려주므로 공유할 상대가 없다. 화면 모양을 만드는 일은 응용의 Result 가 진다
-(`MemberDetailResult.of`). 여기 남은 것은 "행에서 엔티티를 세운다"뿐이다.
-"""
+"""adapters/outbound · PostgresRepository — `MemberQueries` 의 Postgres 구현."""
 
 from uuid import UUID
 

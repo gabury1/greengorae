@@ -1,10 +1,4 @@
-"""application · Result — 장치를 조합해 내보내는 모양(에어컨+노드, 허브+노드).
-
-포트 뷰(`ports/contracts/composite`)와 구조가 같지만 **변경 이유가 다르다.** 저쪽은
-저장소가 무엇을 읽어 오는지의 계약이라 도메인 엔티티를 통째로 품는 것이 자연스럽고,
-이쪽은 화면에 무엇이 나가는지라 필요한 것만 골라 담는다. 유즈케이스가 저쪽을 그대로
-흘리면 엔티티 필드가 곧 API 계약이 된다(격자 §2).
-"""
+"""application · Result — 장치를 조합해 내보내는 모양(에어컨+노드, 허브+노드)."""
 
 from pydantic import BaseModel, ConfigDict
 

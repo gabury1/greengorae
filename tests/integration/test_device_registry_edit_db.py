@@ -17,7 +17,9 @@
 
 from __future__ import annotations
 
-from uuid import UUID
+import threading
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -41,6 +43,7 @@ from app.core.application.device.device.retire_device_usecase import (
 from app.core.application.device.device.update_device_usecase import UpdateDeviceUsecase
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.enums.device_type import DeviceType
+from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 
@@ -50,13 +53,27 @@ STORE_ID = UUID("019700ff-0000-7000-8000-0000000000e1")
 HUB_ID = UUID("019700ff-0000-7000-8000-0000000000e2")
 NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e3")
 AIRCON_ID = UUID("019700ff-0000-7000-8000-0000000000e4")
+DETACHED_NO_HISTORY_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e6")
+DETACHED_WITH_HISTORY_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e7")
+DETACHED_WITH_COMMANDS_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e9")
 
 # canonical 표기만 쓴다 — 대장의 PK 는 값객체를 지나므로 다른 표기는 복원이 거절된다.
 HUB_MAC = "FD:00:00:00:00:E2"
 NODE_MAC = "FD:00:00:00:00:E3"
 SPARE_MAC = "FD:00:00:00:00:E4"  # 창고 — 배치 줄이 없는 대장 줄
 OTHER_MAC = "FD:00:00:00:00:E5"  # 일련번호 충돌 상대
-ALL_MACS = (HUB_MAC, NODE_MAC, SPARE_MAC, OTHER_MAC)
+DETACHED_NO_HISTORY_MAC = "FD:00:00:00:00:E6"  # 뗀 노드 — 이력 없음
+DETACHED_WITH_HISTORY_MAC = "FD:00:00:00:00:E7"  # 뗀 노드 — sensor_readings 이력 있음
+DETACHED_WITH_COMMANDS_MAC = "FD:00:00:00:00:E9"  # 뗀 노드 — device_commands 이력 있음
+ALL_MACS = (
+    HUB_MAC,
+    NODE_MAC,
+    SPARE_MAC,
+    OTHER_MAC,
+    DETACHED_NO_HISTORY_MAC,
+    DETACHED_WITH_HISTORY_MAC,
+    DETACHED_WITH_COMMANDS_MAC,
+)
 
 ADMIN = DashboardSession(member_id="admin-it", email="it@test.local", is_platform_admin=True)
 
@@ -92,6 +109,9 @@ def _seed(engine) -> None:
             (NODE_MAC, "SENSOR_NODE"),
             (SPARE_MAC, "IR_NODE"),
             (OTHER_MAC, "IR_NODE"),
+            (DETACHED_NO_HISTORY_MAC, "SENSOR_NODE"),
+            (DETACHED_WITH_HISTORY_MAC, "SENSOR_NODE"),
+            (DETACHED_WITH_COMMANDS_MAC, "SENSOR_NODE"),
         )
         conn.execute(
             text("update devices set serial_no = :serial where mac_address = :mac"),
@@ -130,10 +150,79 @@ def _seed(engine) -> None:
                 "mac": NODE_MAC,
             },
         )
+        # 뗀 노드 둘 — 행은 남고 hub_id 만 NULL(관리자가 허브에서 뗐다). 하나는 이력이
+        # 없고, 하나는 sensor_readings 이력이 있다 — 삭제 창구가 그 둘을 갈라야 한다.
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(DETACHED_NO_HISTORY_NODE_ID), "mac": DETACHED_NO_HISTORY_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(DETACHED_WITH_HISTORY_NODE_ID), "mac": DETACHED_WITH_HISTORY_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into sensor_readings (id, measured_at, node_id, temperature)
+                values (:id, :measured_at, :node_id, 21.5)
+                """
+            ),
+            {
+                "id": str(uuid4()),
+                "measured_at": datetime.now(timezone.utc),
+                "node_id": str(DETACHED_WITH_HISTORY_NODE_ID),
+            },
+        )
+        # 뗀 노드 셋째 — sensor_readings 이 아니라 device_commands 이력이다. 삭제 창구가
+        # 이력 판정에서 두 이력 테이블 중 한쪽만 보는 회귀를 이 갈래가 잡는다.
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(DETACHED_WITH_COMMANDS_NODE_ID), "mac": DETACHED_WITH_COMMANDS_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into device_commands (id, node_id, command_type, payload, source, status)
+                values (:id, :node_id, 'RESET_NODE', '{}'::jsonb, 'SYSTEM', 'PENDING')
+                """
+            ),
+            {"id": str(uuid4()), "node_id": str(DETACHED_WITH_COMMANDS_NODE_ID)},
+        )
 
 
 def _cleanup(engine) -> None:
     with engine.begin() as conn:
+        conn.execute(
+            text("delete from sensor_readings where node_id in (:a, :b)"),
+            {"a": str(DETACHED_NO_HISTORY_NODE_ID), "b": str(DETACHED_WITH_HISTORY_NODE_ID)},
+        )
+        conn.execute(
+            text("delete from device_commands where node_id = :id"),
+            {"id": str(DETACHED_WITH_COMMANDS_NODE_ID)},
+        )
+        conn.execute(
+            text("delete from nodes where id in (:a, :b, :c)"),
+            {
+                "a": str(DETACHED_NO_HISTORY_NODE_ID),
+                "b": str(DETACHED_WITH_HISTORY_NODE_ID),
+                "c": str(DETACHED_WITH_COMMANDS_NODE_ID),
+            },
+        )
         conn.execute(text("delete from nodes where id = :id"), {"id": str(NODE_ID)})
         conn.execute(text("delete from aircons where id = :id"), {"id": str(AIRCON_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
@@ -327,3 +416,251 @@ def test_warehouse_thing_can_be_deleted(engine):
             text("select count(*) from devices where mac_address = :mac"), {"mac": SPARE_MAC}
         ).scalar_one()
     assert remaining == 0
+
+
+def test_a_detached_node_with_no_history_is_deleted_together_with_the_device(engine):
+    """뗀 노드(hub_id NULL)에 이력이 없으면 노드 행과 대장을 한 트랜잭션에서 함께 지운다."""
+    factory = sessionmaker(engine)
+    DeleteDeviceUsecase(PostgresDeviceRepository(factory), PostgresDeviceQueries(factory)).execute(
+        admin=ADMIN, mac_address=DETACHED_NO_HISTORY_MAC
+    )
+
+    with engine.begin() as conn:
+        remaining_devices = conn.execute(
+            text("select count(*) from devices where mac_address = :mac"),
+            {"mac": DETACHED_NO_HISTORY_MAC},
+        ).scalar_one()
+        remaining_nodes = conn.execute(
+            text("select count(*) from nodes where id = :id"), {"id": str(DETACHED_NO_HISTORY_NODE_ID)}
+        ).scalar_one()
+    assert remaining_devices == 0
+    assert remaining_nodes == 0
+
+
+def test_a_detached_node_with_history_is_rejected_with_409(engine):
+    """뗀 노드에 sensor_readings 이력이 있으면 지우지 않고 DEVICE_HAS_HISTORY(409)."""
+    factory = sessionmaker(engine)
+
+    with pytest.raises(AppException) as exc:
+        DeleteDeviceUsecase(PostgresDeviceRepository(factory), PostgresDeviceQueries(factory)).execute(
+            admin=ADMIN, mac_address=DETACHED_WITH_HISTORY_MAC
+        )
+
+    assert exc.value.error_code is DeviceErrorCode.DEVICE_HAS_HISTORY
+    # 거절했으면 아무것도 안 지워져야 한다 — 대장·노드·이력 셋 다.
+    with engine.begin() as conn:
+        remaining_devices = conn.execute(
+            text("select count(*) from devices where mac_address = :mac"),
+            {"mac": DETACHED_WITH_HISTORY_MAC},
+        ).scalar_one()
+        remaining_nodes = conn.execute(
+            text("select count(*) from nodes where id = :id"), {"id": str(DETACHED_WITH_HISTORY_NODE_ID)}
+        ).scalar_one()
+        remaining_readings = conn.execute(
+            text("select count(*) from sensor_readings where node_id = :id"),
+            {"id": str(DETACHED_WITH_HISTORY_NODE_ID)},
+        ).scalar_one()
+    assert remaining_devices == 1
+    assert remaining_nodes == 1
+    assert remaining_readings == 1
+
+
+def test_a_detached_node_with_command_history_is_rejected_with_409(engine):
+    """뗀 노드에 device_commands 이력이 있으면 지우지 않고 DEVICE_HAS_HISTORY(409).
+
+    형제 테스트(`test_a_detached_node_with_history_is_rejected_with_409`)는
+    sensor_readings 갈래만 잰다 — 이 테스트가 device_commands 갈래를 잇는다.
+    """
+    factory = sessionmaker(engine)
+
+    with pytest.raises(AppException) as exc:
+        DeleteDeviceUsecase(PostgresDeviceRepository(factory), PostgresDeviceQueries(factory)).execute(
+            admin=ADMIN, mac_address=DETACHED_WITH_COMMANDS_MAC
+        )
+
+    assert exc.value.error_code is DeviceErrorCode.DEVICE_HAS_HISTORY
+    with engine.begin() as conn:
+        remaining_devices = conn.execute(
+            text("select count(*) from devices where mac_address = :mac"),
+            {"mac": DETACHED_WITH_COMMANDS_MAC},
+        ).scalar_one()
+        remaining_nodes = conn.execute(
+            text("select count(*) from nodes where id = :id"), {"id": str(DETACHED_WITH_COMMANDS_NODE_ID)}
+        ).scalar_one()
+        remaining_commands = conn.execute(
+            text("select count(*) from device_commands where node_id = :id"),
+            {"id": str(DETACHED_WITH_COMMANDS_NODE_ID)},
+        ).scalar_one()
+    assert remaining_devices == 1
+    assert remaining_nodes == 1
+    assert remaining_commands == 1
+
+
+class TestDeleteVsAttachRace:
+    """대장 삭제와 재배치(attach)가 같은 물건을 두고 겹칠 때의 결말 — 실 DB 회귀.
+
+    옛 코드는 nodes(`hub_id IS NULL` 술어) → devices 순으로 잠갔는데, `attach` 는
+    devices(`FOR SHARE`) → nodes(`FOR UPDATE`) 순이라 반대였다 — AB-BA 로 실 DB
+    교착이 재현됐다(attach 쪽이 `DeadlockDetected` 로 죽어 500). 또 attach 가 먼저
+    커밋해 hub_id 를 채우면 옛 코드의 `hub_id IS NULL` 술어가 그 행을 못 보고(0행
+    락) 뗀 노드인 줄 알고 지나쳤다 — 그 뒤 devices DELETE 가 새로 생긴 FK 로
+    막혔다(재현 30/30, IntegrityError).
+
+    지금은 delete 도 devices 를 먼저 잠가 attach 와 순서가 같다 — 겹치면 delete 가
+    attach 뒤에서 **줄을 서고**(교착이 아니라 대기), attach 가 먼저 커밋하면 delete 가
+    다시 읽은 nodes 행에서 hub_id 가 찬 것을 보고 `DEVICE_DEPLOYED`(409)로 물러난다
+    (조용한 삭제도, FK 500 도 아니다).
+    """
+
+    def test_delete_waits_behind_attach_then_sees_the_new_placement_and_backs_off(self, engine):
+        mac = "FD:00:00:00:00:EA"
+        with engine.begin() as conn:
+            conn.execute(
+                text("insert into devices (mac_address, device_type) values (:m, 'SENSOR_NODE')"), {"m": mac}
+            )
+
+        attach_holds_devices_lock = threading.Event()
+        release_attach = threading.Event()
+        attach_result: dict[str, object] = {}
+
+        def _decide_and_hold(facts):
+            # 이 콜백이 불렸다는 것 자체가 attach 의 실제 코드가 devices 행을
+            # `FOR SHARE` 로 이미 잡았다는 증거다 — 그 순간을 신호로 delete 를 시작시킨다.
+            attach_holds_devices_lock.set()
+            release_attach.wait(timeout=15)
+            return Node.place(
+                hub_id=HUB_ID, mac_address=mac, node_type="SENSOR_NODE", now=datetime.now(timezone.utc)
+            )
+
+        def _attach():
+            try:
+                repo = PostgresNodeRepository(sessionmaker(engine))
+                node = repo.attach(store_id=STORE_ID, hub_id=HUB_ID, mac_address=mac, decide=_decide_and_hold)
+                attach_result["node"] = node
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                attach_result["error"] = exc
+            finally:
+                attach_holds_devices_lock.set()
+
+        delete_done = threading.Event()
+        delete_result: dict[str, object] = {}
+
+        def _delete():
+            try:
+                PostgresDeviceRepository(sessionmaker(engine)).delete(mac_address=MacAddress(value=mac))
+            except BaseException as exc:  # noqa: BLE001
+                delete_result["error"] = exc
+            finally:
+                delete_done.set()
+
+        attacher = threading.Thread(target=_attach)
+        deleter = threading.Thread(target=_delete)
+        try:
+            attacher.start()
+            assert attach_holds_devices_lock.wait(timeout=10), "attach 가 devices 락을 못 잡았다"
+
+            deleter.start()
+            # attach 가 devices 를 쥔 동안 delete 는 그 뒤에서 기다린다. 이 테스트가 가르는
+            # 것은 결말(아래 DEVICE_DEPLOYED)이다 — 잠금 순서가 틀리면 FK 오류로 끝난다.
+            assert not delete_done.wait(timeout=1.5), "delete 가 attach 의 devices 락을 안 기다렸다"
+        finally:
+            release_attach.set()
+            attacher.join(timeout=15)
+            deleter.join(timeout=15)
+
+        assert "error" not in attach_result, f"attach 가 실패했다: {attach_result.get('error')!r}"
+        assert "error" in delete_result, "delete 가 새로 생긴 배치를 못 보고 성공해 버렸다"
+        assert delete_result["error"].error_code is DeviceErrorCode.DEVICE_DEPLOYED
+
+        with engine.begin() as conn:
+            remaining = conn.execute(
+                text("select count(*) from devices where mac_address = :m"), {"m": mac}
+            ).scalar_one()
+            conn.execute(text("delete from nodes where mac_address = :m"), {"m": mac})
+            conn.execute(text("delete from devices where mac_address = :m"), {"m": mac})
+        assert remaining == 1, "delete 가 물러났는데도 대장 줄이 사라졌다"
+
+    def test_delete_does_not_deadlock_when_attach_gap_falls_between_devices_and_nodes_locks(self, engine):
+        """attach 가 devices `FOR SHARE` 를 쥔 채 nodes `FOR UPDATE` 전에서 멈추는 틈에
+        뗀 노드(hub_id NULL) delete 가 끼어드는 AB-BA 순서 — 위 형제 테스트와 갈리는 지점.
+
+        위 테스트는 attach 가 devices 를 쥔 뒤 delete 를 들여보내지만, attach 는 그
+        직후 곧장 nodes `FOR UPDATE` 로 넘어가 delete 뒤에서 줄을 선다 — 두 잠금 요청이
+        겹치지 않는다. 여기서는 그 사이에 **틈**을 둬서 delete 가 자신의 nodes 잠금을
+        마저 잡게 한 뒤에야 attach 쪽이 nodes 를 요구하게 만든다 — delete 는
+        devices(attach 보유) 를 기다리고 attach 는 nodes(delete 보유) 를 기다리는
+        상호 대기, 즉 AB-BA 순환이 열리는 유일한 순서다.
+
+        devices 를 nodes 보다 먼저 잠그는 지금 코드는 delete 의 devices 잠금 요청이
+        이 틈보다 먼저 걸려 nodes 요청까지 못 가고 대기만 하므로 순환이 안 열린다 —
+        attach 가 nodes 를 잡고 hub_id 를 채워 커밋하면 delete 는 그제서야 devices 를
+        잡고 다시 읽은 nodes 행에서 배치를 보고 `DEVICE_DEPLOYED`(409)로 물러난다.
+        """
+        mac = "FD:00:00:00:00:EB"
+        node_id = uuid4()
+        with engine.begin() as conn:
+            conn.execute(
+                text("insert into devices (mac_address, device_type) values (:m, 'SENSOR_NODE')"), {"m": mac}
+            )
+            conn.execute(
+                text(
+                    """
+                    insert into nodes (id, hub_id, mac_address, node_type, firmware_version, status,
+                                        created_at, updated_at)
+                    values (:id, null, :mac, 'SENSOR_NODE', '1.0.0', 'OFFLINE', now(), now())
+                    """
+                ),
+                {"id": str(node_id), "mac": mac},
+            )
+
+        delete_done = threading.Event()
+        delete_result: dict[str, object] = {}
+
+        def _delete():
+            try:
+                PostgresDeviceRepository(sessionmaker(engine)).delete(mac_address=MacAddress(value=mac))
+            except BaseException as exc:  # noqa: BLE001 - 스레드에서 삼키면 초록으로 위장된다
+                delete_result["error"] = exc
+            finally:
+                delete_done.set()
+
+        attach_conn = engine.connect()
+        attach_tx = attach_conn.begin()
+        try:
+            attach_conn.execute(text("select 1 from devices where mac_address = :m for share"), {"m": mac})
+
+            deleter = threading.Thread(target=_delete)
+            deleter.start()
+            # delete 가 devices 뒤에서 기다리는 동안 nodes 잠금까지 먼저 요구하지는
+            # 않는다는 것이 이 틈의 전제다 — attach 가 nodes 를 잡기 전에 delete 가
+            # 끝나 버리면 순서가 안 갈리므로, 아직 안 끝났는지를 여기서 확인한다.
+            assert not delete_done.wait(timeout=1.5), "delete 가 devices 락을 안 기다렸다"
+
+            attach_conn.execute(text("select id from nodes where mac_address = :m for update"), {"m": mac})
+            attach_conn.execute(
+                text("update nodes set hub_id = :h where mac_address = :m"), {"h": str(HUB_ID), "m": mac}
+            )
+            attach_tx.commit()
+        except BaseException:
+            attach_tx.rollback()
+            raise
+        finally:
+            attach_conn.close()
+
+        deleter.join(timeout=15)
+        assert delete_done.is_set(), "delete 스레드가 끝나지 않았다"
+        error = delete_result.get("error")
+        assert isinstance(error, AppException), f"delete 가 DeadlockDetected 로 죽었다: {error!r}"
+        assert error.error_code is DeviceErrorCode.DEVICE_DEPLOYED
+
+        with engine.begin() as conn:
+            remaining_devices = conn.execute(
+                text("select count(*) from devices where mac_address = :m"), {"m": mac}
+            ).scalar_one()
+            remaining_nodes = conn.execute(
+                text("select count(*) from nodes where id = :id"), {"id": str(node_id)}
+            ).scalar_one()
+            conn.execute(text("delete from nodes where mac_address = :m"), {"m": mac})
+            conn.execute(text("delete from devices where mac_address = :m"), {"m": mac})
+        assert remaining_devices == 1, "delete 가 물러났는데도 대장 줄이 사라졌다"
+        assert remaining_nodes == 1, "delete 가 물러났는데도 배치된 노드 줄이 사라졌다"

@@ -1,13 +1,4 @@
-"""애플리케이션 부트스트랩 / 조립 지점(Composition Root).
-
-목적: FastAPI 앱 인스턴스를 만들고, 프로세스 수명주기 동안 인프라 자원을 기동·정리한다.
-핵심책임:
-  - 모듈 로드시 Settings 로드 + 관측 로깅 셋업(Loki 핸들러 게이팅 포함).
-  - lifespan에서 DI 컨테이너 조립, MQTT publisher 연결(재시도), 백그라운드 task 둘(MQTT subscriber · 존 시간표 틱) 기동, 종료시 역순 정리.
-  - 미들웨어(RequestId)·에러핸들러·inbound 라우터 배선.
-주요 협력자: app.common(config·container·logging·error) — 조립/횡단 관심사,
-  app.core.adapters.inbound.api_v1_router — 바깥→안 진입문. 실제 인프라 접근은 전부 container 경유(직접 구체클래스 사용 안 함).
-"""
+"""애플리케이션 부트스트랩 / 조립 지점(Composition Root)."""
 
 import asyncio
 import logging

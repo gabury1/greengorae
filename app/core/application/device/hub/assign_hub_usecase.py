@@ -1,15 +1,4 @@
-"""application · Usecase — 아직 매장에 없는 허브 한 대를 매장에 할당한다.
-
-대시보드가 지정한 허브를 매장에 붙이고, 누가 붙였는지를 감사로 남긴다.
-
-- 존재·미할당 판정과 배정을 `HubService.assign` 한 번으로 맡긴다 — 원자적으로 진다.
-- 규칙을 짓지 않는다. 할당 판정·배정은 `HubService` 가 쥔다.
-- 트랜잭션을 열지 않는다. 판정·배정을 `HubService.assign` 한 호출에 맡긴다.
-- `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은 DB
-  시계를 유지한다(`app/common/clock.py` §6). `Hub.assign_to_store` 가 요구하는 인자라
-  여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다
-  (`ports/repositories/hub_repository.py` 의 `announce`·`update` docstring).
-"""
+"""application · Usecase — 아직 매장에 없는 허브 한 대를 매장에 할당한다."""
 
 from datetime import datetime
 from typing import Callable
@@ -64,7 +53,7 @@ class AssignHubUsecase:
         emit_hub_audit(
             event="hub_registered",
             message="허브 등록",
-            admin=admin,
+            actor_member_id=admin.member_id,
             store_id=store_id,
             hub_id=hub.id,
             hub_mac=hub.mac_address,

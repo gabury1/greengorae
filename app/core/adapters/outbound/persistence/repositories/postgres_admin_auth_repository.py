@@ -1,13 +1,4 @@
-"""플랫폼 대시보드 관리자(platform admin) 조회·바인딩용 Postgres 아웃바운드 어댑터.
-
-핵심 책임:
-- OAuth (provider, subject)로 활성 platform admin 세션을 조회한다.
-- dev 모드용으로 seed된 활성 admin 아무나 1명을 반환한다.
-
-주요 협력자:
-- 포트: `app.core.ports.external.dashboard_auth.DashboardSession` (반환 값객체 계약)
-- 외부: container 소유의 단일 `sessionmaker`(DI로 주입받는 Postgres 세션 소스)
-"""
+"""플랫폼 대시보드 관리자(platform admin) 조회·바인딩용 Postgres 아웃바운드 어댑터."""
 
 from sqlalchemy import Text, cast, select
 from sqlalchemy.orm import Session, sessionmaker

@@ -1,32 +1,4 @@
-"""adapters/outbound · PostgresRepository — `NodeRepository` 포트의 Postgres 구현.
-
-노드 행을 읽고 쓴다. 업무 판정은 하지 않는다 — 규칙은 위층(usecase·도메인 서비스)이 이미
-걸었고 여기가 지는 것은 Row 와 경계 타입 사이의 변환, 그리고 한 메서드가 한 원자라는
-약속뿐이다. 질의는 전부 SQLAlchemy Core 표현식(`select`/`insert`/`update`, upsert 는
-Postgres dialect `pg_insert().on_conflict_do_update()`)이고 손으로 쓴 `text()` 는 없다.
-
-주요 협력자:
-
-- `session_factory` — container 소유의 단일 `sessionmaker`. 쓰기는 `write_tx()` 로 열어
-  정상 종료 시 커밋하고, 읽기는 `session_factory()` 를 직접 연다. **어느 헬퍼를 쓰는지가
-  곧 그 메서드의 읽기/쓰기 구분이다.**
-- `offline_threshold_seconds` — 오프라인 표시 판정의 임계. 운영 튜닝용 주입값이고,
-  기본값과 판정 규칙 자체는 도메인 `Node` 엔티티가 소유한다. 노드=센서 리포트
-  주기라 허브 임계(`hub_offline_threshold_seconds`)는 **받지 않는다** — 여기서 세우는
-  엔티티는 `Node` 뿐이다. 안 쓰는 인자를 계속 받으면 조립기가 그걸 넘기다 TypeError 로
-  터진다(`PostgresStoreRepository` 선례).
-
-이 파일에서만 참인 것:
-
-- **`HubRow`·`AirconRow` 는 읽기용으로만 쓴다** — `find_all` 의 매장 경계 조인,
-  `claim_slot` 의 경계 술어와 락 SELECT. 두 테이블에 쓰는 문장은 여기 없다(락은 쓰기가
-  아니다). ORM 테이블은 독립성 계약 노드가 아니라 저장소끼리는 여전히 서로 모른다.
-- NOTE **락 순서 `aircons → hubs → nodes` 의 정본은 `claim_slot` docstring 이다.**
-  셋을 다 잡는 자리가 거기 하나뿐이다.
-- R 슬롯은 `session_factory()` 를 직접 열어 **`UnitOfWork` 의 주변 세션에 합류하지
-  않는다.** `for_update=True` 로 잡은 락이 슬롯 밖으로 못 넘어가는 이유이며, 포트
-  `find` docstring 이 그 계약을 진다.
-"""
+"""adapters/outbound · PostgresRepository — `NodeRepository` 포트의 Postgres 구현."""
 
 from __future__ import annotations
 
@@ -47,12 +19,16 @@ from app.core.adapters.outbound.persistence.support.device_row_converters import
 )
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
+    DeviceRow,
     HubRow,
     NodeRow,
 )
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
+from app.core.domain.models.device.device import is_retired_state
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
 
@@ -64,8 +40,6 @@ class PostgresNodeRepository(NodeRepository):
     `claim_slot`(원자). 둘 다 대상 행을 먼저 잠근 뒤 후속 문장을 낸다. `unpair_all` 은
     그쪽이 아니다: 잠그지 않는 UPDATE 한 문장이고, 그래도 되는 근거는 그 슬롯
     docstring 에 있다(`Node.unpair` 에 판정이 없다 · 부르는 쪽이 허브 행을 이미 잠갔다).
-
-    배선·협력자·이 파일의 주의사항은 모듈 docstring 이 진다.
     """
 
     def __init__(
@@ -73,7 +47,11 @@ class PostgresNodeRepository(NodeRepository):
         session_factory: sessionmaker[Session],
         offline_threshold_seconds: int = Node.OFFLINE_THRESHOLD_SECONDS,
     ):
+        # 쓰기는 write_tx(session_factory) 로 열어 커밋하고, 읽기는 session_factory() 를
+        # 직접 연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다.
         self.session_factory = session_factory
+        # 오프라인 표시 판정의 임계. 기본값·판정 규칙 자체는 `Node` 엔티티가 진다 —
+        # 여기서 세우는 엔티티는 `Node` 뿐이라 허브 임계는 안 받는다.
         self.offline_threshold_seconds = offline_threshold_seconds
 
     # ------------------------------------------------------------------ #
@@ -127,7 +105,7 @@ class PostgresNodeRepository(NodeRepository):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def announce(self, node: Node) -> Node:
+    def announce(self, node: Node) -> Optional[Node]:
         # 허브 announce와 동일 — 상태 전이(리포트 수신 = ONLINE)는 도메인이 결정하고,
         # 저장소는 엔티티가 들고 온 status를 반영만 한다.
         # `id` 는 엔티티 값(`uuid7()`)이고 `node_type` 은 `NodeType` 이다 — 저장소가
@@ -148,6 +126,11 @@ class PostgresNodeRepository(NodeRepository):
         # NOTE 여기에 엔티티 필드를 더 넣지 마라. `aircon_id`(페어링)·`install_location`·
         #    `setpoint_offset`·`name`·`created_at` 은 운영자가 정한 값이라
         #    하트비트가 덮으면 **페어링이 풀리고 설치 정보가 지워진다.**
+        #
+        # `WHERE nodes.hub_id = EXCLUDED.hub_id` — 충돌한 기존 행의 허브가 다르면 이
+        # WHERE 가 안 맞아 UPDATE 가 발행되지 않고(INSERT 도 이미 막힘 — mac_address 가
+        # 있으므로) `RETURNING` 이 0행이 된다. 새 MAC 의 최초 INSERT 는 이 WHERE 의
+        # 영향을 안 받아(DO UPDATE 쪽에만 걸린다) 옛 펌웨어 호환 경로는 그대로다.
         stmt = stmt.on_conflict_do_update(
             index_elements=[nodes.c.mac_address],
             set_={
@@ -158,12 +141,292 @@ class PostgresNodeRepository(NodeRepository):
                 "last_seen_at": func.now(),
                 "updated_at": func.now(),
             },
+            where=(nodes.c.hub_id == stmt.excluded.hub_id),
         ).returning(*nodes.c)
         with write_tx(self.session_factory) as session:
             row = session.execute(stmt).mappings().first()
+        if row is None:
+            # 다른 허브가 이미 이 MAC 의 주인이다 — 무소속(hub_id IS NULL, 관리자가
+            # 뗀 노드)이어도 지금 보고한 hub_id 와 다르므로 여기 온다. 소속을 안
+            # 바꿨다. 번역은 호출부(`DeviceAssignmentService.upsert_node`)의 몫이다.
+            return None
         # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._node(row)
+
+    def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
+        """이 허브 밑의 노드 전체 — MAC 과 폐기 여부(대장 조인). **판정하지 않는다.**
+
+        폐기 제외는 `HubWhitelistService.addresses_of` 한 곳에서만 한다 — 여기서는
+        `devices.retired_at` 을 조인해 `retired` 필드만 채우고 거르지 않는다.
+
+        읽을 때 `.upper()` 로 다시 접지 않는다 — `nodes.mac_address` 에 쓰는 자리는
+        `attach`(canonical 을 쓴다)와 `announce`(펌웨어 원문을 `canonical_mac()` 으로
+        정규화한 뒤 저장) 둘뿐이라 저장값이 이미 canonical 대문자다. 읽을 때 또 접으면
+        정규화가 깨진 행(소문자 저장)이 있어도 조용히 가려진다.
+        """
+        nodes = NodeRow.__table__
+        devices = DeviceRow.__table__
+        with self.session_factory() as session:
+            rows = session.execute(
+                select(nodes.c.mac_address, devices.c.retired_at)
+                .select_from(nodes.join(devices, devices.c.mac_address == nodes.c.mac_address))
+                .where(nodes.c.hub_id == hub_id)
+            ).all()
+        return tuple(
+            NodeMacView(mac_address=mac, retired=is_retired_state(retired_at)) for mac, retired_at in rows
+        )
+
+    def attach(
+        self,
+        *,
+        store_id: UUID,
+        hub_id: UUID,
+        mac_address: str,
+        decide: Callable[[NodeAttachFacts], Node],
+    ) -> Node:
+        """관리자가 노드를 이 허브 밑에 배치한다 — 판정은 콜백에 맡기는 원자.
+
+        순서(포트 docstring): 대상 MAC 의 기존 `nodes.hub_id` 를 **잠금 없이** 엿본다
+        (어느 허브(들)를 잠글지 결정하려는 것뿐이다) → target `hub_id`(와 다르면 그
+        엿본 다른 허브도 함께) `id` 오름차순 `FOR NO KEY UPDATE`(target 이 `store_id` 까지
+        안 맞으면 `HUB_NOT_FOUND`) → 그 MAC 의 `devices` 행 `FOR SHARE`(재판정) → 그
+        MAC 의 `nodes` 행 `FOR UPDATE`(있으면, 이때 실제 소속을 다시 확인 — 엿본
+        값과 다르면 `NODE_PLACEMENT_CONFLICT`) → 이 허브 밑 멤버 전체(대장 조인,
+        폐기 포함) → `decide(facts)` → **`decide` 가 기존 행을 그대로 돌려줬으면(멱등)
+        아무것도 안 쓴다** → **같은 `id` 인데 `hub_id` 가 바뀌었으면(이동) `UPDATE`**
+        → 그 외(신규)엔 `INSERT … ON CONFLICT (mac_address) DO NOTHING`, 0행이면
+        `NODE_PLACEMENT_CONFLICT`.
+
+        **멱등/이동 판정은 반환된 `Node` 의 `id`(와 `hub_id`)로 잰다.** `decide` 가
+        `facts.existing` 을 그대로(같은 `id`, 같은 `hub_id`) 돌려주면 멱등이라 되쓸
+        것이 없다. 같은 `id` 인데 `hub_id` 가 다르면 같은 노드를 다른 허브로 옮긴
+        것이다(이동). 새로 배치될 때만 `Node.place` 가 새 `id` 를 만들어 오므로,
+        `existing` 이 있을 때 `id` 가 다르면 그 자체로 모순(`decide` 가 예외로 막는다).
+
+        **같은 매장 안의 이동을 지원한다** — 대상이 다른 허브에 있으면 그 다른
+        허브도 함께 잠그고(아래 락 순서) 그 `store_id` 를
+        `NodeAttachFacts.existing_hub_store_id` 에 실어 넘긴다. `decide` 가 옮기기로
+        하면(같은 `id`, 다른 `hub_id`) `UPDATE` 한 문장으로 `hub_id` 만 바꾼다 —
+        행·이력(FK 들)·에어컨 페어링은 그대로다.
+
+        **락 순서 — 두 허브를 id 오름차순으로.** 대상 MAC 이 이미 다른 허브에 있을
+        수 있어 이 원자는 허브를 한 개 또는 두 개 잠글 수 있다(target, 그리고 있다면
+        기존 소유 허브). 두 개일 때 `id` 오름차순 한 문장(`WHERE id IN (...) ORDER BY
+        id FOR NO KEY UPDATE`)에 실어 잠근다 — 서로 반대 방향으로 두 허브를 오가는
+        동시 이동이 있어도 같은 순서로 잠가 교착이 안 생긴다. **"엿본" 값이 낡았을 수
+        있다** — 그 사이 다른 트랜잭션이 같은 MAC 을 옮겼다면 실제 `hub_id` 가 엿본
+        값과 달라질 수 있다. 그 실제 값이 우리가 잠근 허브 집합 밖이면
+        `NODE_PLACEMENT_CONFLICT` 로 물러난다(재시도 가능).
+
+        NOTE **허브 락은 `FOR UPDATE` 가 아니라 `FOR NO KEY UPDATE` 다.** 이 원자는
+        허브 행을 안 바꾼다(읽기 경계일 뿐이다) — `FOR UPDATE`가 주는 배타성 중 "키
+        컬럼도 못 바뀐다"는 보장까지는 필요 없다. `FOR KEY SHARE`(`announce` 가 FK
+        `nodes.hub_id → hubs.id` 때문에 같은 허브 행에 거는 락)와 `FOR NO KEY UPDATE`
+        는 서로 충돌하지 않는다(Postgres 락 호환표) — 이 락을 `FOR UPDATE` 로 두면
+        같은 새 MAC 을 두고 이 원자와 `announce` 가 겹칠 때 AB-BA 교착이 난다: `announce`
+        의 INSERT 는 이 허브 락을 기다리며 멈추기 직전에 이미 `mac_address` 유니크
+        인덱스에 커밋 전 항목을 심어 두고, 그 상태에서 이 원자가 같은 MAC 으로 자기
+        몫 INSERT 를 시도하면 그 항목 때문에 `announce` 의 트랜잭션 종료를 기다리게
+        된다 — 서로가 서로를 기다리는 순환이다. 재현·회귀 방지는
+        `TestAttachHubLockDoesNotDeadlockWithAnnounce` 가 결정적으로 잰다. `HubService.
+        assign`/`unassign` 의 `FOR UPDATE` 와는 여전히 충돌하므로(`NO KEY UPDATE` ×
+        `UPDATE` 는 충돌한다) 매장 이전과의 직렬화는 그대로다.
+
+        **`devices` 행을 `FOR SHARE` 로 재잠근다.** `RegistryGateService.require_in_registry`
+        가 이 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 `retired_at` 을 읽는다 — 그
+        판정과 이 원자의 락 획득 사이에 다른 트랜잭션이 같은 물건을 폐기하면
+        (`RetireDeviceUsecase` 가 `devices` 행을 `FOR UPDATE` 로 잠근다) 이미 폐기된
+        물건이 배치될 수 있는 창이 있었다. 여기서 재잠그고 `retired_at` 을
+        `NodeAttachFacts.device_retired` 에 실어 넘긴다 — 거절 판정은 여전히
+        `NodePlacementService.attach` 의 `decide` 콜백이 진다. `FOR SHARE` 는 폐기의
+        `FOR UPDATE` 와 충돌해 줄을 세우지만, 서로 다른 MAC 을 배치하는 흔한 경로
+        끼리는 충돌하지 않는다(SHARE × SHARE 는 양립).
+
+        NOTE 노드 announce(새 MAC INSERT)는 한도 직렬화 밖이다 — 한도를 넘으면 발행이
+        published=False 로 접힌다.
+        """
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
+        devices = DeviceRow.__table__
+        with write_tx(self.session_factory) as session:
+            # 0. 잠금 없이 엿본다 — 이 MAC 이 이미 다른 허브에 있다면 그 허브도 함께
+            #    잠가야 한다. 이 값은 아래에서 다시 확인한다(낡을 수 있다 — 위
+            #    docstring 참조).
+            peeked_hub_id = session.execute(
+                select(nodes.c.hub_id).where(nodes.c.mac_address == mac_address)
+            ).scalar_one_or_none()
+
+            # target·(있다면) 기존 허브 둘 다 `id` 오름차순 한 문장으로 잠근다.
+            # 호출부(usecase)가 이미 확인했어도, 그 확인과 이 락 사이에 허브가 다른
+            # 매장으로 옮겨지는 경합을 이 재확인만 잡는다(`HubService.assign`/
+            # `unassign` 도 같은 hubs 행을 FOR UPDATE 로 잠그므로 두 경로가 직렬화된다).
+            # `key_share=True` → `FOR NO KEY UPDATE` — 이 원자는 허브 행을 안 바꾸므로
+            # `FOR UPDATE` 의 "키도 못 바뀐다" 세기까지는 필요 없다. 그 세기였을 때는
+            # 같은 새 MAC 의 `announce`(FK 때문에 `FOR KEY SHARE`)와 AB-BA 교착이
+            # 났다 — 근거는 아래 락 순서 문단의 NOTE.
+            lock_ids = sorted({hub_id} | ({peeked_hub_id} if peeked_hub_id is not None else set()))
+            # `name` 도 같은 문장으로 함께 읽는다 — 잠그는 문장을 늘리지 않으려는
+            # 것이다. 이 이름은 아래에서 다른 허브 충돌(409) detail 에만 쓰인다.
+            hub_info_by_id = {
+                row["id"]: (row["store_id"], row["name"])
+                for row in session.execute(
+                    select(hubs.c.id, hubs.c.store_id, hubs.c.name)
+                    .where(hubs.c.id.in_(lock_ids))
+                    .order_by(hubs.c.id)
+                    .with_for_update(key_share=True)
+                )
+                .mappings()
+                .all()
+            }
+            hub_store_by_id = {hub_id_: store_id_ for hub_id_, (store_id_, _name) in hub_info_by_id.items()}
+            if hub_store_by_id.get(hub_id) != store_id:
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
+            # 게이트 통과 이후의 동시 폐기를 잡기 위한 재잠금·재판정. 대장에 아예
+            # 없는 MAC(창고 밖)은 여기 안 걸린다 — 그 경우는 이미 `RegistryGateService` 가
+            # DEVICE_NOT_REGISTERED 로 막았어야 하고, 그렇더라도 `retired_device_row
+            # is None` 이면 대장 미등록으로 취급해 `device_retired=False` 를 넘긴다 —
+            # 폐기 여부를 묻는 자리지 존재 여부를 다시 묻는 자리가 아니다.
+            retired_device_row = session.execute(
+                select(devices.c.retired_at)
+                .where(devices.c.mac_address == mac_address)
+                .with_for_update(read=True)
+            ).first()
+            device_retired = retired_device_row is not None and is_retired_state(retired_device_row[0])
+
+            existing_row = (
+                session.execute(select(nodes).where(nodes.c.mac_address == mac_address).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            existing = self._node(existing_row) if existing_row is not None else None
+
+            if (
+                existing is not None
+                and existing.hub_id is not None
+                and existing.hub_id not in hub_store_by_id
+            ):
+                # 엿본 값이 낡았다 — 다른 트랜잭션이 그 사이 이 MAC 을 우리가 안 잠근
+                # 허브로 옮겼다. 그 허브의 store_id 를 안전하게 알 수 없으니(잠근 적이
+                # 없다) 물러난다 — 재시도하면 이번엔 정확한 허브를 엿본다. `hub_id`
+                # 자체가 `None`(무소속)이면 잠글 다른 허브가 없으므로 이 갈래가 아니다.
+                raise AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT)
+            existing_hub_store_id = hub_store_by_id.get(existing.hub_id) if existing is not None else None
+            # 409 detail 이 실을 이름 둘 — 허브는 이미 잠갔으니 위 `hub_info_by_id` 에
+            # 있고, 매장은 따로 한 번 더 읽는다(잠글 필요가 없어 락 문장엔 안 얹는다.
+            # 이름은 판정 재료가 아니라 메시지 재료다).
+            existing_hub_name = (
+                hub_info_by_id[existing.hub_id][1]
+                if existing is not None and existing.hub_id in hub_info_by_id
+                else None
+            )
+            existing_store_name = None
+            if existing_hub_store_id is not None:
+                existing_store_name = session.execute(
+                    select(StoreRow.__table__.c.name).where(StoreRow.__table__.c.id == existing_hub_store_id)
+                ).scalar_one_or_none()
+
+            member_rows = session.execute(
+                select(nodes.c.mac_address, devices.c.retired_at)
+                .select_from(nodes.join(devices, devices.c.mac_address == nodes.c.mac_address))
+                .where(nodes.c.hub_id == hub_id)
+            ).all()
+            # `.upper()` 로 다시 안 접는다 — `list_member_macs` NOTE 와 같은 불변식
+            # (저장값은 이미 canonical 대문자다).
+            members = tuple(
+                NodeMacView(mac_address=mac, retired=is_retired_state(retired_at))
+                for mac, retired_at in member_rows
+            )
+
+            result = decide(
+                NodeAttachFacts(
+                    existing=existing,
+                    members=members,
+                    device_retired=device_retired,
+                    existing_hub_store_id=existing_hub_store_id,
+                    existing_hub_name=existing_hub_name,
+                    existing_store_name=existing_store_name,
+                )
+            )
+
+            if existing is not None and result.id == existing.id:
+                if result.hub_id == existing.hub_id:
+                    # 진짜 멱등 — 이미 이 허브 밑에 있고 아무것도 안 바뀐다.
+                    return result
+                # 이동 — 같은 행, 다른 허브. hub_id 만 바꾼다.
+                move_stmt = (
+                    update(nodes)
+                    .where(nodes.c.id == result.id)
+                    .values(hub_id=result.hub_id, updated_at=func.now())
+                    .returning(*nodes.c)
+                )
+                moved_row = session.execute(move_stmt).mappings().first()
+                return self._node(moved_row)
+
+            stmt = (
+                pg_insert(nodes)
+                .values(
+                    id=result.id,
+                    hub_id=result.hub_id,
+                    mac_address=result.mac_address,
+                    node_type=result.node_type,
+                    firmware_version=result.firmware_version,
+                    status=result.status,
+                    last_seen_at=result.last_seen_at,
+                    created_at=func.now(),
+                    updated_at=func.now(),
+                )
+                .on_conflict_do_nothing(index_elements=[nodes.c.mac_address])
+                .returning(*nodes.c)
+            )
+            row = session.execute(stmt).mappings().first()
+            if row is None:
+                # 같은 MAC 을 다른 트랜잭션이 먼저 만들었다 — 이 트랜잭션은 경합에서
+                # 졌다. `uq_nodes_mac_address` 가 막는 자리라 무번역 `IntegrityError`
+                # 대신 `DO NOTHING` + 0행으로 받는다.
+                raise AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT)
+        return self._node(row)
+
+    def detach(
+        self, *, store_id: UUID, hub_id: UUID, node_id: UUID, decide: Callable[[Node], Node]
+    ) -> NodeUnplacement:
+        """허브에서 뗀다 — 행은 남기고 `hub_id`·`aircon_id` 를 비우는 UPDATE 한 문장.
+
+        순서: `hubs` 행 `id`·`store_id` 술어로 `FOR UPDATE`(0행이면 `HUB_NOT_FOUND`) →
+        대상 `nodes` 행 `id`·`hub_id` 술어로 `FOR UPDATE`(0행이면 `NODE_NOT_CONNECTED`)
+        → `decide(node)` → 그 결과로 UPDATE. 락 순서는 `claim_slot`(정본,
+        aircons → hubs → nodes)의 부분열(hubs → nodes)이다.
+        """
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
+        with write_tx(self.session_factory) as session:
+            locked_hub = session.execute(
+                select(hubs.c.id).where(hubs.c.id == hub_id, hubs.c.store_id == store_id).with_for_update()
+            ).first()
+            if locked_hub is None:
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
+            locked_row = (
+                session.execute(
+                    select(nodes).where(nodes.c.id == node_id, nodes.c.hub_id == hub_id).with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if locked_row is None:
+                raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
+            node = self._node(locked_row)
+
+            result = decide(node)
+            session.execute(
+                update(nodes)
+                .where(nodes.c.id == node_id)
+                .values(hub_id=result.hub_id, aircon_id=result.aircon_id, updated_at=func.now())
+            )
+        return NodeUnplacement(
+            node_id=node.id, mac_address=node.mac_address, unpaired_aircon_id=node.aircon_id
+        )
 
     def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         """슬롯 점유 — 선점자 축출 + 신규 점유를 한 트랜잭션으로, 경계 술어를 쓰는 문장 안에.

@@ -1,17 +1,4 @@
-"""common · Exception — 던져진 실패를 HTTP 응답으로 번역하는 경계.
-
-안쪽이 프레임워크를 모른 채 던진 실패를 여기 한 곳에서만 HTTP 로 바꾼다. 네 종류
-(`AppException`·`HTTPException`·`RequestValidationError`·포괄 `Exception`)를 전부 같은
-실패 봉투(`status`/`code`/`error`/`timestamp`/`message`/`path`)로 내보내 FE 가 `code` 하나로
-기계적 분기를 할 수 있게 하고, 로깅 정책(4xx=warning, 5xx=error+traceback)도 함께 모은다.
-
-- **응답 `code` 는 `AppException` 이 실은 enum 멤버 이름 그대로다.** 어느 카탈로그에서든 멤버
-  개명이 곧 API 계약 변경인 이유가 이 줄이다.
-- 번역이 한 곳이어야 같은 실패가 늘 같은 응답으로 나간다. 라우터가 따로 번역하기 시작하면
-  그 보장이 깨진다.
-- 요청 원문을 로그로 내보내지 않는다 — 검증 실패는 필드별 요약만 남기고(원문에 provider
-  크리덴셜이 섞인다), 예상 밖 예외는 클라이언트에 고정 메시지만 돌려준다.
-"""
+"""common · Exception — 던져진 실패를 HTTP 응답으로 번역하는 경계."""
 
 import logging
 import traceback

@@ -1,15 +1,4 @@
-"""ports · Contract — 노드 계측치 수신 계약(SensorReport).
-
-MQTT로 들어온 노드 계측 보고를 코어가 받아들이는 형태로 규정한다. from_mqtt_payload가
-펌웨어 원시 payload를 이 형태로 흡수하는 신뢰경계이기도 하다 — 소문자 node_type 정규화,
-정의된 필드만 통과, hub_id/timestamp는 서버가 주입. 저장·집계·판정은 하지 않는다.
-
-- 계측 필드는 전부 Optional이다: 노드 종류마다 올리는 항목이 다르고 결측도 정상이다.
-- from_mqtt_payload는 방어선이다. 펌웨어가 hub_id나 timestamp를 payload에 실어 보내도
-  무시하고 서버 값으로 덮는다(노드 시계·자기신고 hub_id 불신).
-- node_type은 str 경계라 매핑에 없는 원시값은 원본 그대로 흘러간다 — 최종 판정은
-  뒤단(DB CHECK)이 한다.
-"""
+"""ports · Contract — 노드 계측치 수신 계약(SensorReport)."""
 
 from pydantic import BaseModel
 from datetime import datetime, timezone

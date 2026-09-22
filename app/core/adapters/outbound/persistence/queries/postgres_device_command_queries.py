@@ -1,17 +1,4 @@
-"""adapters/outbound · PostgresRepository — `DeviceCommandQueries` 의 Postgres 구현.
-
-수동 제어의 "쏠 수 있는 대상"(에어컨 + IR 노드 + 허브 조인) 투영만 진다. 쓰기는 없다 —
-`device_commands` 레코드 생성·ACK/실패 마킹은 `postgres_device_command_repository.py` 소관이고
-그쪽과는 파일 단위로 남남이다(import-linter 독립성 계약).
-
-- 질의는 SQLAlchemy Core `select()` 표현식(ORM 엔티티 `__table__`)으로 짠다.
-- 읽기뿐이라 `write_tx()` 를 쓰지 않는다 — `session_factory()` 를 직접 열어 커밋 없이
-  `with` 종료 시 `Session.close()` 의 암묵 rollback 으로 닫는다.
-
-NOTE 이 질의는 소비자가 하나(이 클래스)뿐이다 — 정본 저장소의 쓰기 원자는 이 대상을
-재조회하지 않는다(TOCTOU 방어는 FK 제약이 진다). 소비자가 하나뿐인 조회를 공유 모듈에
-두면 그 모듈의 존재 이유가 거짓말이 된다.
-"""
+"""adapters/outbound · PostgresRepository — `DeviceCommandQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 

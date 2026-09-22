@@ -1,13 +1,4 @@
-"""domain · Vo — 기기 MAC 주소.
-
-하드웨어가 들고 나오는 식별자. 기기 대장(`devices.mac_address`)의 **자연키 PK** 이고,
-배치 줄(`hubs.mac_address`·`nodes.mac_address`)이 같은 값을 FK 로 참조한다. 표기가 한 글자만
-흔들려도 같은 기기가 두 줄로 갈리거나 FK 가 안 붙는다 — 그 표기를 한 자리에 못박는 것이 이 값의
-존재 이유다.
-
-허브·노드·대장이 함께 쓰는 값이라 어느 한 엔티티 파일에 품히지 않고 자기 파일을 갖는다
-(Vo 부품 §1 — "혼자 흘러다니는 값만 자기 파일을 갖는다").
-"""
+"""domain · Vo — 기기 MAC 주소."""
 
 import re
 from typing import ClassVar

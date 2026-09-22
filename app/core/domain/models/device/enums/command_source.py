@@ -1,14 +1,4 @@
-"""domain · Enum — 명령 출처.
-
-장치 명령 한 건이 어디서 나왔는지를 가르는 어휘. `device_commands.source` 컬럼이 담는
-값의 정본이다.
-
-- **수동 명령은 지시한 사람이 있어야 한다.** 저장 제약
-  (`ck_device_commands_manual_source`)이 `MANUAL` 에 `member_id` 를 요구하고,
-  `DeviceCommand.issue` 가 저장 전에 같은 규칙을 건다 — 누가 눌렀는지 모르는 수동 명령은
-  감사할 수 없다.
-- 저장 제약과 짝이다 — `ck_device_commands_source` 가 같은 목록을 들고 있다.
-"""
+"""domain · Enum — 명령 출처."""
 
 from enum import StrEnum
 

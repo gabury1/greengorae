@@ -1,16 +1,4 @@
-"""application · Usecase — 관리자가 물건 한 대를 기기 대장에 올린다.
-
-대시보드가 보낸 값으로 대장 한 줄을 만들어 저장하고, 누가 올렸는지를 감사로 남긴다. 시각을
-읽어 도메인에 내려보내고, 결과를 화면 계약(`DeviceResult`)으로 옮긴다. 값 규칙은 지지
-않는다 — 길이는 채널 DTO 가, MAC 표기와 종류 어휘는 값객체·Enum 이 진다.
-
-- 밟는 순서: 중복 확인·엔티티 생성·저장 → 등록 감사 → 화면 계약으로 조립.
-- 규칙을 맡기는 협력자: `DeviceRegistrationService`(MAC 중복 판정 · 엔티티 조립 · 저장).
-- 트랜잭션을 열지 않는다 — 저장은 `DeviceRegistrationService.register` 호출 하나로 끝난다.
-- **폴더가 `device/device/` 인 것은 의도다**(설계 결정 D13). `aircon/`·`hub/`·`node/` 가
-  엔티티별 폴더라 대장도 같은 결로 자기 폴더를 갖는다 — 원래 이 이름의 자리를 나머지가
-  차지하고 있었을 뿐이다.
-"""
+"""application · Usecase — 관리자가 물건 한 대를 기기 대장에 올린다."""
 
 from datetime import datetime
 from typing import Callable, Optional

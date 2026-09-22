@@ -1,11 +1,4 @@
-"""API v1 라우터 집합기(aggregator).
-
-목적: 각 도메인별 inbound HTTP 라우터를 "/api/v1" 하나의 버전 프리픽스 아래로
-모아, FastAPI 애플리케이션이 include할 단일 라우터를 제공한다.
-핵심책임: 라우팅 배선만 담당 — 인증·모바일·대시보드·디바이스 라우터를 순서대로 등록.
-주요 협력자: auth_router / mobile_router / dashboard_router / device_router
-(모두 같은 inbound 어댑터), fastapi.APIRouter.
-"""
+"""API v1 라우터 집합기(aggregator)."""
 
 from fastapi import APIRouter
 

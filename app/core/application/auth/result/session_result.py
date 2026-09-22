@@ -1,16 +1,4 @@
-"""application · Result — 토큰 발급 흐름이 채널 밖으로 내는 두 결말.
-
-발급 흐름 셋(소셜 로그인 · 매장 합류 · 개발용 발급)이 같은 모양으로 낸다. 셋이 나눠 쓰므로
-한 유스케이스 파일 안이 아니라 이 갈래의 `result/` 에 둔다(`membership/result` 와 같은 선).
-
-- `SessionIssuedResult` — 매장이 정해졌다. 토큰쌍 + 신원.
-- `StoreJoinRequiredResult` — 아직 소속이 없다. 세션 대신 가입 토큰.
-- `TokenIssueResult` — 라우터가 둘을 갈라 다른 응답을 내기 위한 합.
-
-NOTE **여기는 `ports/contracts/session.py` 가 아니다.** 그 파일은
-저장소·도메인이 **만들어 응용에 건네는** 모양(`SessionContextView`·`SessionTokens`)의
-자리이고, 유스케이스가 **만들어 밖으로 내는** 모양은 응용이 소유한다(부품 카탈로그 §2).
-"""
+"""application · Result — 토큰 발급 흐름이 채널 밖으로 내는 두 결말."""
 
 from dataclasses import dataclass
 from uuid import UUID

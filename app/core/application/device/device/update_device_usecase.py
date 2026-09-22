@@ -1,18 +1,4 @@
-"""application · Usecase — 관리자가 대장 한 줄을 부분 수정하거나 용도를 전환한다.
-
-메모 넷(`serial_no`·`model`·`firmware_version`·`note`)의 부분 수정과 용도 전환
-(`device_type`)이 **같은 창구**를 쓴다. 전용 동사(`/convert`)를 만들지 않은 것이 설계
-결정이고(제약 C6), 대신 전환을 조용하지 않게 만드는 장치 셋을 이 유즈케이스가 진다 —
-단독 전송 강제 · 응답의 `unpaired_from` · 별도 감사 이벤트.
-
-- 밟는 순서: 보낸 키를 추린다 → **대상을 잠그기 전에** 거절할 것을 거절한다 → 갈래를
-  가른다(메모 수정 / 용도 전환) → 감사 → 화면 계약으로 조립.
-- 규칙을 맡기는 협력자: `Device.change`(메모 넷) · `Device.change_type`(허브 전환 거부) ·
-  `Node.change_type`(페어링 해제) · `DeviceRegistrationService`(`serial_no` 충돌 판정) ·
-  `DeviceRepository`(정본 U) · `NodeRepository`(정본 U) · `UnitOfWork`(전환의 트랜잭션
-  경계와 제약 미루기).
-- **전환에서만 트랜잭션을 연다.** 메모 수정은 정본 U 호출 하나라 경계가 필요 없다.
-"""
+"""application · Usecase — 관리자가 대장 한 줄을 부분 수정하거나 용도를 전환한다."""
 
 from datetime import datetime
 from typing import Callable, Optional

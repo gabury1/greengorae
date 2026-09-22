@@ -1,36 +1,4 @@
-"""ports · Repository — 센서 시계열·명령 로그 영속 계약.
-
-도메인 시계열(public.sensor_readings) 쓰기·조회와 명령 로그(runtime.command_logs)
-쓰기·조회·ACK 정착을 telemetry 가 자기 계약으로 소유하는 독립 driven 포트다. 몸통은
-비어 있다 — 실제 SQL 은 구현 어댑터가 진다. 슬롯 이름은 배치표 §8 정본이다:
-쓰기 `create`(C) · `issue`(원자) · `settle`(원자), 조회 `get_max_cmd_id` ·
-`get_command_logs` · `find_sensor_readings`.
-
-주요 협력자:
-  · 구현체 PostgresTelemetryRepository (outbound 어댑터).
-  · ReportService — MQTT 리포트 수신 → 자동등록 → 시계열 적재 도메인 서비스.
-  · CommandService — cmd_id 채번·명령 로그 발급·ACK 정착 도메인 서비스
-    (device_commands ACK 갱신은 별도 계약이라 DeviceCommandRepository가 진다).
-  · GetSensorReadingLogsUsecase — 대시보드 센서 측정값 조회(커서 페이지네이션).
-
-NOTE **수신 원본 원장은 이 포트에 없다.** 허브가 보낸 리포트 원본은 구조화 로그(로키)로만
-남고, 이 포트에는 그것을 쓰거나 읽는 슬롯이 없다. 근거는 읽는 소비자가 없다는 세 층 교차
-실측이다 — 컨테이너 stdout 7일에서 `GET /` 63,738건 중 `/devices/reports` 0건 ·
-`greengorae-dashboard` 레포의 API 경로 52개에 참조 없음 · 앱 안 다른 소비자 없음.
-노드·허브 상태 추적 원장을 **정본으로 세우는 것**은 백로그 I 다.
-
-NOTE **이 포트는 MQTT 고빈도 경로다.** `create` 를 부르는 곳은
-`ReportService.process_report` 이고, 그 호출은 `try/except Exception` 안에 있어
-예외가 `logger.exception` 으로 **삼켜진다**(이벤트 `sensor_readings_save_failed`) —
-실패가 곧 센서 리딩 유실인데 파이프라인은 계속 돈다. 그 성질은 의도된 것이지만
-**대가가 크다**: 되찾을 곳은 로키뿐이고 보존이 30일이다(백로그 H) — 그 뒤로는
-되찾을 수 없는 유실이다. 여기 새 실패 모드를 더할 때 그 값이 이 유실을 넘는지 따로 재라.
-`create` 의 `RETURNING` 비용 실측은 어댑터 주석에 있다.
-NOTE **이 삼킴은 `create` 자리에만 있다.** 같은 포트의 `issue`/`settle` 은
-`CommandService` 가 부르고 거기엔 이 try 가 없다 — "이 포트의 쓰기는 다 삼켜진다"로
-읽지 마라. 호출부를 세는 명령: `grep -rn "TelemetryRepository" app --include=*.py`
-(주입 지점을 세고, 각 서비스 안에서 슬롯 호출을 다시 본다).
-"""
+"""ports · Repository — 센서 시계열·명령 로그 영속 계약."""
 
 from datetime import datetime
 from typing import Literal, Protocol

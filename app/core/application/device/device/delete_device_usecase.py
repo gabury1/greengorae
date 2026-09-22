@@ -1,15 +1,4 @@
-"""application · Usecase — 관리자가 잘못 올린 대장 한 줄을 지운다.
-
-**폐기(`retire`)와 다르다.** 폐기는 *"있었던 물건이 수명을 다했다"* 라 이력이 남아야 하고
-되돌릴 수 있어야 하지만, 삭제는 *"애초에 잘못 적었다"* 라 남을 이력이 없다. 특히 MAC 은
-PK 라 고칠 수 없으므로, **오타 등록을 회수하는 유일한 길이 이 창구다** — 오타 기기는
-announce 가 실제 MAC 으로 오기 때문에 언제나 미배치라 이 삭제가 막히지 않는다.
-
-- 밟는 순서: 대상 확인(404) → 배치 줄 확인(409) → 삭제 → 감사.
-- 규칙을 맡기는 협력자: `DeviceQueries.find_device_placement`(배치 판정) ·
-  `DeviceRepository`(정본 R·D).
-- 트랜잭션을 열지 않는다 — 쓰기가 `DeviceRepository.delete` 호출 하나다.
-"""
+"""application · Usecase — 관리자가 잘못 올린 대장 한 줄을 지운다."""
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.device.placement_conflict import ensure_not_deployed
@@ -44,7 +33,10 @@ class DeleteDeviceUsecase:
 
         Raises:
             AppException: 그 MAC 의 대장 줄이 없으면 DEVICE_NOT_FOUND(404), 배치 줄이
-                있으면 DEVICE_DEPLOYED(409).
+                있으면 DEVICE_DEPLOYED(409). 뗀 노드(창고 취급)가 남긴
+                이력(sensor_readings·device_commands)이 있으면
+                DEVICE_HAS_HISTORY(409) — 저장소가 던진다(`PostgresDeviceRepository.
+                delete`).
         """
         mac = MacAddress.model_validate(mac_address)
 
@@ -54,8 +46,8 @@ class DeleteDeviceUsecase:
         if device is None:
             raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
 
-        # 2 배치 판정. 창(판정과 삭제 사이에 announce 가 배치를 만드는 것)은 남지만 그때는
-        #   FK 가 막는다 — 조용히 배치를 지우는 것보다 시끄러운 실패가 낫다(포트 NOTE).
+        # 2 배치 판정. 판정과 삭제 사이에 노드가 배치되면 저장소가 잠금 안에서 다시 가려
+        #   409 로 막는다. 허브는 FK 가 막는다 — 조용히 배치를 지우는 것보다 낫다(포트 NOTE).
         ensure_not_deployed(self.device_queries, mac, action="삭제")
 
         self.device_repository.delete(mac_address=mac)

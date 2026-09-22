@@ -1,15 +1,4 @@
-"""domain · Service — 절감 kWh는 후보별 실제 rated_kw로만 계산한다.
-
-절감 kWh 정본 산식이다. ACK 된 자동제어 판단(avoided_runtime_min)이 있고 decided_action 이
-SAVING_ACTIONS(COOL_OFF·FAN_ONLY)에 속하는 후보만 골라, 후보(에어컨)별 rated_kw 로 개별
-계산한 뒤 합산한다 — 후보별 실제 rated_kw 편차를 반영하지 못하는 '균일 평균값 × 대수'
-방식은 폐기 대상(D1)이라 쓰지 않는다. avoided_runtime_min·rated_kw 중 하나라도 없는 후보가
-섞이면 확신도를 insufficient_data 로 낮춰 반환한다.
-period·method·basis 같은 표시용 메타는 호출자가 정한 값을 그대로 실어 나를 뿐 그 의미는 정하지
-않고, is_metered는 항상 False로 고정 — 실측 계량과의 구분은 이 서비스가 아니라 호출자 몫이다.
-주입 포트가 없다 — 재료는 조회 계약(`SavingsEstimateInputsView`)으로 통째로 들어오고,
-그 포트를 쥐는 것은 호출자다.
-"""
+"""domain · Service — 절감 kWh는 후보별 실제 rated_kw로만 계산한다."""
 
 from app.core.domain.models import DashboardSavingsEstimate
 from app.core.ports.contracts.insights import SavingsEstimateInputsView

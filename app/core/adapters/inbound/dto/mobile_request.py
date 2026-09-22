@@ -1,17 +1,4 @@
-"""모바일 앱 → tempio-server 인바운드 HTTP 요청 바디 스키마 모음.
-
-목적: 쾌적도 피드백·온도범위·영업시간(주간/예외일) 설정 등 모바일이 POST/PUT로
-보내는 JSON을 pydantic 모델로 검증·파싱해, 유스케이스에 넘길 안전한 입력을 만든다.
-핵심책임: wire 형태 정의와 입력 검증만 담당(모든 모델 extra="forbid"로 오탈자 필드 거부).
-여기 검증은 "채널이 받아도 되는 모양이냐"까지다 — 업무가 성립하는 값이냐는 안쪽이 본다.
-
-NOTE **도메인과 닿는 곳은 둘이다** — 어휘를 고르는 필드 둘이 도메인 enum 을 필드 타입으로
-들고(`FeedbackType` · `OperationMode`), 피드백 유지 시간의 `Field` 한도가 도메인 상수
-(`MIN/MAX_FEEDBACK_HOLD_MINUTES` · `FEEDBACK_HOLD_STEP_MINUTES`)를 가져다 쓴다. 나머지는 원시값만 담는다. 앱 표기(`"down"`)를 그 어휘로 세우는 일은
-어휘 자신이 하므로(멤버가 표기를 인자로 든다) 여기에는 변환기도 사전도 없다. 대신 **그 어휘
-목록이 곧 wire 계약**이 된다 — 일부러 묶은 것이고, 근거와 되돌리는 법은 `FeedbackType` 쪽에
-적었다(2026-08-03).
-"""
+"""모바일 앱 → tempio-server 인바운드 HTTP 요청 바디 스키마 모음."""
 
 from datetime import date, time
 from typing import Literal, Optional

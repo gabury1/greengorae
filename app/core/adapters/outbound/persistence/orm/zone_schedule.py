@@ -1,48 +1,4 @@
-"""`zone_schedules` declarative 모델 — 존 시간표의 전환점 한 행.
-
-*"이 요일 이 시각부터 몇 도"* 하나를 담는다. 컬럼·제약을 스키마와 1:1로 지고, 그 밖의
-것은 아무것도 지지 않는다 — 값 규칙과 *"그 시각의 설정"* 판정은 도메인이,
-조회 조립은 저장소 어댑터가 진다.
-
-- 도메인 `ZoneSchedule` 과 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은 스키마가
-  바뀔 때 바뀐다 — `at` 이 저쪽에서는 `datetime.time` 이고 여기서는 `Time` 이다.
-- **채번 `id` 가 없다.** PK 가 `(zone_id, iso_weekday, at)` 자연키다(D9) — 이 전환점을
-  가리키는 FK 가 없고(이력은 좌표를 FK 가 아니라 값으로 복사한다), 좌표가 곧 신원이라
-  채번한 id 를 두면 그 유일성을 UNIQUE 로 한 벌 더 걸어야 한다. `DeviceRow` 가 같은
-  모양이다(그쪽은 MAC).
-- **`setpoint_c IS NULL` 은 "끄기 또는 규칙" 이다 — 더 이상 "끄기" 와 동의어가 아니다**
-  (S3 정정, 2026-09-21). `OFF`·`RULE` 둘 다 이 칸을 비운다. 아래 온도 CHECK 가 여전히
-  `IS NULL OR` 로 시작하는 이유는 그대로다 — NULL 까지 범위로 재면 두 값 다 적을 수
-  없어진다. **어느 쪽인지는 `setpoint_c` 가 아니라 `kind` 가 가른다** — 바로 아랫줄.
-- **`kind` 는 `setpoint_c`·`rule` 이 못 가르는 것을 명시로 적는 칸이다**(NOT NULL).
-  `SETPOINT`·`OFF`·`RULE` 세 값이고(S3), 도메인 `ZoneSchedule.kind` 가 이제 독립 필드다 —
-  `RULE` 도 `setpoint_c IS NULL` 이라 그 값 하나로는 `OFF` 와 못 가른다.
-  `ck_zone_schedules_kind_value` 가 `kind`·`setpoint_c`·`rule` 세 칸의 짝을 강제한다.
-  마이그레이션 정본은 `20260920_0001`(칼럼 신설) · `20260921_0001`(`RULE` 확장).
-- **`rule` 은 `kind=RULE` 일 때만 값이 있는 jsonb 다**(nullable). `JSONB(none_as_null=True)`
-  로 선언한다 — 기본값 그대로면 파이썬 `None` 이 `'null'::jsonb` 로 나가
-  `rule IS NULL`/`rule IS NOT NULL` 로 재는 CHECK 와 조회가 SQL 층에서 조용히 깨진다
-  (선례: `stores.business_hours`, `orm/store.py`). 모양은
-  `ck_zone_schedules_rule_shape` 가 잰다(jsonpath) — 정본은 도메인
-  `ZoneScheduleRule`·마이그레이션 `20260921_0001`(`RULE` 확장) ·
-  `20260921_0002`(`action` 멤버십 추가).
-- **`memo` 는 전환점에 붙는 메모다**(nullable). 저장 단위가 전환점이라 붙을 자리가 여기다 —
-  사장님이 온도 바꾸기 시트에서 적고, 그 값을 실어 나르는 것은 이미 있던 시간표 조회·저장
-  창구다(새 표도 새 창구도 서지 않는다). 마이그레이션 정본은 `20260915_0002`.
-- FK: `ZoneScheduleRow.zone_id → zones.id`(ON DELETE CASCADE, orm/zone.py)는 대상 테이블이
-  같은 Base.metadata 에 매핑된 뒤에야 붙는다 — 문자열 대상이라 import 순서는 무관하고,
-  배럴(orm/__init__.py)이 전 엔티티 전량 등록을 보장한다.
-- **CASCADE 다.** 존이 없으면 시간표가 무의미하고, 이력처럼 남겨 둘 값도 아니다 — 그래서
-  존 삭제 슬롯(`PostgresZoneRepository.delete`)이 이 테이블 때문에 늘어나지 않는다.
-  그 슬롯의 docstring 이 지는 것은 *지울 수 없어 귀속만 푸는* 참조들이다.
-- `store_id` 가 없다. 제어 질의가 `aircons.zone_id → 전환점` 이라 매장 축으로 긁을 자리가
-  없고, 두면 `zones.store_id` 와 두 벌이라 존이 옮겨갈 때 갱신 누락이 생긴다(D3).
-- DB CHECK 를 `__table_args__` 에 미러링한다(D25 — ORM 이 스키마 진실원). 마이그레이션
-  정본은 `20260821_0001`.
-- 별도 인덱스가 없다. 조회가 *"그 요일에서 `at` 보다 앞선 마지막"* 이라 PK 앞머리
-  `(zone_id, iso_weekday)` 탐색으로 닫힌다.
-- `relationship()` 없음 — 존+시간표 조회는 명시 join 유지(레포 전역 0개).
-"""
+"""`zone_schedules` declarative 모델 — 존 시간표의 전환점 한 행."""
 
 from __future__ import annotations
 

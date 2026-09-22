@@ -1,13 +1,4 @@
-"""소셜 인증(OAuth/OIDC) provider 검증 포트.
-
-목적: 외부 소셜 자격증명을 검증해 신원(SocialAccount)으로 환원하는 계약을 정의한다.
-핵심책임:
-  - SocialCredential: 애플리케이션→verifier로 넘기는 입력 값객체(코드/access/id 토큰 등).
-  - SocialAccount: 검증 성공 시 돌려받는 신원 값객체(subject, email, 검증여부).
-  - SocialProviderVerifier: verify(credential)->account 계약(Protocol).
-주요 협력자: app.core.domain.models.member.member.OauthProvider(provider 열거)를 재사용하고, 실제 구현은
-  provider별 outbound 어댑터가 담당한다. 유스케이스는 이 Protocol에만 의존한다.
-"""
+"""소셜 인증(OAuth/OIDC) provider 검증 포트."""
 
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable

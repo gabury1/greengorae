@@ -1,21 +1,4 @@
-"""PostgresTelemetryRepository — TelemetryRepository 포트의 Postgres 구현.
-
-센서 원격측정 2테이블(public.sensor_readings·runtime.command_logs)의 쓰기·조회만 진다.
-업무 판정은 하지 않는다 — 규칙은 usecase/도메인 서비스가 이미 적용한 뒤 이 저장소를
-부르므로, 여기서는 변환과 왕복만 한다. 슬롯 이름은 배치표 §8 정본이다 —
-C `create`(sensor_readings) · 원자 `issue`/`settle`(runtime.command_logs).
-
-주요 협력자:
-  · `Engine` — container.py가 프로세스 단일 인스턴스로 만들어 주입한다. 자원은 컨테이너가
-    소유한다.
-
-- 질의는 SQLAlchemy Core `select()`/`insert()`/`update()` 표현식(ORM 엔티티
-  `__table__`)으로 짠다 — 손으로 쓴 질의문 없음. `runtime.command_logs`는
-  `orm/telemetry.py`가 이미 `__table_args__ = {"schema": "runtime"}`로 선언해 두어,
-  `__table__`을 쓰면 스키마가 저절로 따라온다.
-- Row 매핑은 postgres_device_command_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
-  (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
-"""
+"""PostgresTelemetryRepository — TelemetryRepository 포트의 Postgres 구현."""
 
 from __future__ import annotations
 

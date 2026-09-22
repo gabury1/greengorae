@@ -1,18 +1,4 @@
-"""application · Usecase — 설치 완료 수동 처리.
-
-설치 SOP 3단계의 "완료" 버튼이다. 작업서를 닫고 딸린 매장을 승격하는 두 쓰기를 한
-트랜잭션으로 묶고, 그 안에서 응답 상세까지 읽는다. 판정은 소유하지 않는다 — 닫을 수
-있나는 `WorkOrder` 가, 처음 여는 매장인가는 `Store` 가 답한다.
-
-- **잠그는 순서가 계약이다** — work_orders → stores. 반대로 잡는 경로가 생기면 교착이
-  열리는데, 그 순서를 강제하는 것은 `execute` 의 문장 순서뿐이라 2·3 단계를 뒤집지 마라.
-- **상세를 커밋 전에 읽는다.** 커밋 뒤로 미루면 "상태는 바뀌었는데 응답이 500" 경로가
-  열린다. 그 읽기가 안에 있어도 되는 것은 조회 슬롯이 주변 세션에 합류하기 때문이다.
-- **이 시각(`clock`)은 저장되지 않는다** — `WorkOrder.complete` 가 요구하는 `now` 를
-  채우지만 저장소는 그 값을 `.values()` 에 안 넣고 `func.now()`(DB 시계)를 찍는다
-  (규약 §6 판정 (c)). `Store.activate` 쪽도 같다 — 매장 U 슬롯이 `updated_at=func.now()`
-  다.
-"""
+"""application · Usecase — 설치 완료 수동 처리."""
 
 from datetime import datetime
 from typing import Callable, Optional

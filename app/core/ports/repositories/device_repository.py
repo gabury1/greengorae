@@ -1,77 +1,4 @@
-"""ports · Repository — 기기 대장(`devices`) 한 줄의 등록·되찾기·수정·삭제 계약.
-
-몸통은 비어 있다. 이 파일이 지는 것은 슬롯 여섯의 계약뿐이고, SQL 은 구현 어댑터
-(`adapters/outbound/persistence/repositories/postgres_device_repository.py`)가 진다.
-
-    C     create(device) -> Device
-    R     find(*, mac_address, for_update=False) -> Device | None
-    R     find_by(*, serial_no, for_update=False) -> Device | None
-    R     find_all() -> list[Device]
-    U     update(*, mac_address, mutate) -> Device
-    D     delete(*, mac_address) -> None
-
-- 향하는 상대는 우리 저장소다. **한 포트가 지는 엔티티는 물건(`Device`) 하나다** —
-  배치(`hubs`/`nodes`)는 각자 포트를 이미 갖고 있고, 한 클래스에 담으면 표준 CRUD
-  슬롯 이름이 부딪혀 슬롯화 자체가 성립하지 않는다.
-- 트랜잭션 경계는 위층(`ports/unit_of_work.py` 의 `UnitOfWork`)이 열고, 락은 이 계약과
-  그 구현이 진다.
-
-## 정본 6슬롯을 전부 연다 — 이 레포에서 처음이다
-
-허브는 C·D 를 비우고(생성 경로가 `announce` 뿐, 삭제 코드가 0건) 에어컨은 `find_by`·
-`find_all` 을 비웠다. 대장은 반대다 — **물건은 사람이 손으로 올리고 고치고 지운다.**
-등록(C)·재고 목록(R)·메모 수정(U)·오등록 회수(D)가 전부 사람의 창구라 빈 슬롯이 없다.
-
-NOTE **오늘 `app/` 안의 호출자는 아직 0이다.** 창구(유즈케이스·라우터)는 다음 슬라이스가
-들여온다 — 이 판은 계약과 구현을 먼저 세워 그 위에 창구를 얹게 한다. 그래서 여기서
-"점유자 0인 슬롯을 선언하지 않는다"(허브 포트 docstring)와 부딪히는 것처럼 보이는데,
-그 규율이 막는 것은 **아무도 안 쓸 슬롯**이지 아직 안 붙은 창구가 아니다. 여섯이 전부
-설계문서의 API 표(등록·목록·수정·삭제·폐기)에 이름으로 대응한다.
-
-## 매장 경계 인자가 없다
-
-`devices` 에 `store_id` 컬럼이 **없다.** 물건은 배치보다 오래 살고, 창고에 있는 동안은
-어느 매장에도 안 매달린다 — 매장은 배치 줄(`hubs.store_id`)이 지는 사실이다.
-그래서 이 포트의 슬롯은 03 설계문서 규칙 4 의 부류(Store·Member·Membership·
-RefreshToken·WorkOrder)에 하나 더 얹힌다: 죽은 `store_id` 를 "계약 통일"로 두면
-*이 엔티티에 매장 경계가 있다* 는 거짓 신호가 된다.
-그 부재를 재는 것은 산문이 아니라 래칫이다 —
-`tests/unit/test_orm_conventions.py` 의 `_STORE_UNBOUND_FIND_ALL` 에 **이 파일과 구현
-어댑터 둘 다** 등록돼 있고, 그 등록값이 `None`(경계 인자 자체가 없는 전역 목록)이다.
-
-## 키가 자연키다 — `find`/`update`/`delete` 가 `MacAddress` 를 받는다
-
-다른 포트의 R·U·D 는 서버가 채번한 `UUID` 를 받지만 이 테이블의 PK 는 하드웨어가 각인해
-온 MAC 이다. 그래서 키 타입이 `str` 이 아니라 값객체(`MacAddress`)다 — 표기가 한 글자만
-흔들려도(`aabbccddee01` / `AA:BB:CC:DD:EE:01`) 같은 물건이 두 줄로 갈리거나 조회가 조용히
-0행이 된다. 값객체를 지나면 canonical 표기가 **타입으로** 보장되고, 형식이 깨진 값은
-저장소가 아니라 그 값객체가 거부한다(`domain/models/device/values/mac_address.py`).
-`find_by` 만 `str` 을 받는다 — 그 키(`serial_no`)는 제조사가 찍은 임의 문자열이라
-정규화 규칙이 없다.
-
-## `find` 과 `find_by` 가 서로 다른 키를 진다
-
-  · `find(mac_address=)`  — PK(`pk_devices`). 대장의 정본 식별자다.
-  · `find_by(serial_no=)` — `uq_devices_serial_no`(조건 없는 전면 유니크).
-
-허브·노드에서는 PK 가 uuid 라 MAC 이 `find_by` 자리에 들어가지만, 여기서는 MAC 이 곧 PK 라
-그 자리가 `find` 다. 두 슬롯이 같은 키를 지면 한쪽은 이름만 다른 사본이 된다.
-근거를 확인했다는 서명은 `tests/unit/test_orm_conventions.py` 의
-`_EXPECTED_FIND_BY_DEFS/CALLS` 재고 수로 남는다.
-
-NOTE **`serial_no` 는 nullable 이라 `find_by(serial_no=None)` 은 아무 행도 안 맞는다.**
-Postgres 의 UNIQUE 는 NULL 을 서로 다르게 보므로 미기재 행이 여럿 공존하는데,
-`= NULL` 은 그 여럿 중 아무것도 매치하지 않는다 — 즉 "여러 행 중 아무거나"가 아니라
-"항상 0행"이라 `| None` 이 거짓말이 되지는 않는다. 그래도 부르는 쪽이 미기재를 키로
-넘기면 언제나 `None` 을 받으므로, 값이 있는 것만 이 슬롯에 넘겨야 한다.
-
-## `announce` 슬롯이 없다 — 대장은 기기가 만들지 않는다
-
-허브·노드 포트의 원자 `announce`(MAC 자연키 get-or-create)가 여기 없는 것은 누락이
-아니라 이 판의 요점이다. **물건은 사람이 등록하고, `announce` 는 그 등록을 확인만
-한다**(설계 결정 3.1·3.2). 여기에 upsert 를 열면 등록 안 된 MAC 이 전원만 꽂으면
-대장에 실리게 되어 게이트가 무의미해진다.
-"""
+"""ports · Repository — 기기 대장(`devices`) 한 줄의 등록·되찾기·수정·삭제 계약."""
 
 from typing import Callable, Optional, Protocol, runtime_checkable
 
@@ -269,18 +196,36 @@ class DeviceRepository(Protocol):
         하고 되돌릴 수 있어야 하지만, 삭제는 "애초에 잘못 적었다"라 남을 이력이 없다.
         그래서 D 와 U 가 둘 다 열려 있고 서로를 대신하지 않는다.
 
-        **자식을 정리하지 않는다.** `AirconRepository.delete` 가 노드 해제·제어 흔적
-        정리를 자기 트랜잭션 안에 두는 것과 갈리는 자리다 — 거기서는 자식을 안 치우면
-        FK 위반이 **번역 없는 500** 이 되지만, 여기서는 배치 줄이 있는 물건을 지우는 것
-        자체가 업무상 금지다(설계 결정 Q3: 배치 줄이 있으면 409). 저장소가 자식을
-        치우면 그 금지를 저장소가 조용히 뚫는 셈이고, "폐기 대신 삭제를 눌러 배치가
-        사라지는" 사고가 열린다.
-        → 배치 유무 판정은 위층이 먼저 하고, 여기 도달하는 것은 미배치 물건뿐이다.
+        **배치 중인 물건은 안 치운다.** `hubs` 행이 있거나 `nodes` 행의 `hub_id` 가 찼으면
+        그 물건은 배치 중이고, 배치 중인 물건을 지우는 것 자체가 업무상 금지다(설계 결정
+        Q3: 배치 줄이 있으면 409). 위층(`ensure_not_deployed`)이 먼저 판정하지만, 이
+        슬롯도 **devices 행을 잠근 뒤 그 MAC 의 `nodes` 행을 hub_id 와 무관하게 다시
+        잠가** 같은 판정을 자기 락 안에서 되짚는다 — 그 두 판정 사이에 관리자가 노드를
+        재배치(attach)했으면 여기서 처음 드러나도 같은 결론(`DEVICE_DEPLOYED`, 409)
+        이어야 조용히 배치가 사라지지 않는다.
 
-        NOTE **그 판정과 이 삭제 사이가 창이다.** 그 사이에 announce 가 배치 줄을 만들면
-        아래 FK 가 막아 `IntegrityError` 가 된다 — 조용히 배치를 지우는 것보다는 시끄러운
-        실패가 낫다는 판단이다. 창을 닫으려면 판정이 이 슬롯 안으로 들어와야 하고, 그때는
-        `409` 판정 규칙이 저장소로 내려온다.
+        **뗀 노드(창고, `hub_id IS NULL`로 확인됐다)는 이 슬롯이 직접 정리한다.** 그
+        행 자체가 `devices` 를 FK 로 참조하고 있어(`fk_nodes_mac_address_devices` 등)
+        그냥 두면 `devices` 삭제가 항상 FK 위반이다. 이력(`sensor_readings`·
+        `device_commands`, 둘 다 FK `NO ACTION`)이 없으면 그 노드 행을 이 트랜잭션에서
+        함께 지운다(`work_order_devices.node_id` 는 `ON DELETE SET NULL` 이라 스스로
+        정리된다). 이력이 있으면 조용히 지우는 대신 거절한다 — 삭제 한 번에 "언제 뭘
+        쟀고 뭘 시켰나"가 사라지면 안 된다.
+
+        **락 순서 — devices 먼저, 그다음 nodes.** `NodePlacementService.attach` 가
+        같은 두 테이블을 devices(`FOR SHARE`) → nodes(`FOR UPDATE`) 순으로 잠근다 —
+        이 슬롯이 반대 순서(nodes 먼저)로 잠그면 AB-BA 교착이다. **`nodes` 를 `hub_id IS NULL` 술어로 걸어
+        잠그지 않는다** — 술어가 안 맞는 행은 0행 락(아무것도 안 잠근다)이라, attach
+        가 그 사이 커밋해 hub_id 를 채우면 뗀 노드인 줄 알고 지나쳐 아래 devices
+        삭제가 FK 로 터진다. 행이 있으면 hub_id 값과 무관하게 잠그고, 배치 여부는
+        그 값으로 여기서 직접 가른다.
+
+        NOTE **허브 쪽 창은 여전히 남는다.** 위층 판정과 이 삭제 사이에 허브 announce
+        가 새로 등록하면 아래 FK 가 막아 `IntegrityError` 가 된다 — 이 슬롯은 `hubs`
+        테이블을 안 만지므로 devices 락으로도 못 닫는 창이다(그 INSERT 가 이 트랜잭션이
+        락을 잡기 **전에** 이미 커밋됐을 수 있다). 조용히 배치를 지우는 것보다는
+        시끄러운 실패가 낫다는 판단이라 그대로 둔다. 노드 쪽은 위 재판정으로 이 창
+        밖이다.
 
         반환형은 `-> None` 이다. 에어컨 D 가 `-> int` 인 것은 해제된 노드 수가 그대로
         응답 본문(`unpaired_nodes`)이 되는 wire 계약이라서인데, 여기서는 셀 자식이 없다.
@@ -289,8 +234,13 @@ class DeviceRepository(Protocol):
             AppException(DeviceErrorCode.DEVICE_NOT_FOUND): 그 MAC 의 대장 줄이 없을 때.
                 **조용한 성공을 만들지 않는다** — 0행 삭제를 성공으로 접으면 오타 MAC 을
                 지운 사람이 지운 줄 안다.
-            sqlalchemy.exc.IntegrityError: 배치 줄이 그 MAC 을 가리키고 있을 때
-                (`fk_hubs_mac_address_devices` · `fk_nodes_mac_address_devices` 와 종류
-                복합 FK 둘). 위 NOTE 의 창에서만 도달한다.
+            AppException(DeviceErrorCode.DEVICE_DEPLOYED): devices 락 뒤 다시 읽은
+                `nodes` 행의 `hub_id` 가 찼을 때 — 위층 판정 이후 이 락 사이에 재배치된
+                경우다.
+            AppException(DeviceErrorCode.DEVICE_HAS_HISTORY): 뗀 노드가 `sensor_readings`
+                또는 `device_commands` 이력을 남기고 있을 때.
+            sqlalchemy.exc.IntegrityError: 배치 중인 **허브**가 그 MAC 을 가리키고
+                있을 때(`fk_hubs_mac_address_devices` · 종류 복합 FK). 위 NOTE 의 창에서만
+                도달한다.
         """
         ...

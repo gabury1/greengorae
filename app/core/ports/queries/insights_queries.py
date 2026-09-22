@@ -1,17 +1,4 @@
-"""인사이트 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 집계만 진다.
-
-절감 추정 입력은 매장의 활성 에어컨 **수**(`count(*)`)와 판단 후보 목록을 한 덩이로
-내는 집계라, Aircon 엔티티 리스트로는 답할 수 없다 — 그래서 정본 포트가 아니라 여기 온다.
-
-- 구현체는 PostgresInsightsQueries (outbound 어댑터).
-- GetMobileHomeUsecase(홈 화면 절감 조각) — 유일한 소비자.
-- app.core.ports.contracts.dashboard.SavingsEstimateInputsView (반환 read model).
-
-지금 `candidates`는 항상 비어 있다 — 근거를 대던 자동제어 판단 이력이 없다.
-그래서 savings_estimate_service는 언제나 `insufficient_data`를 낸다. 이 계약을
-남겨둔 이유는 **응답 형태를 유지**하기 위해서다(모바일 홈이 이 조각을 읽는다).
-절감을 되살리려면 이 포트가 아니라 **근거를 만드는 쪽(자동제어)**을 먼저 붙여라.
-"""
+"""인사이트 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 집계만 진다."""
 
 from typing import Protocol, runtime_checkable
 

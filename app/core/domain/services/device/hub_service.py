@@ -1,31 +1,4 @@
-"""domain · Service — 허브가 어느 매장 것이 되고, 떨어질 때 무엇이 함께 끊기는가.
-
-허브의 매장 귀속·해제 판정과, 해제가 하위 노드의 에어컨 매핑까지 끌고 가야 한다는 규칙을
-소유한다. 귀속은 허브 하나의 상태로 끝나지만 해제는 **허브와 그 하위 노드들**에 걸쳐 있어
-한 엔티티에 담기지 않는다. 허브 식별자 해석(UUID|MAC)도 여기 있다 — 저장된 매핑을 봐야
-답이 나오는 판정이라 값만으로는 풀 수 없다.
-
-- assign: 미할당 허브가 없으면 HUB_NOT_UNREGISTERED, 이미 선점됐으면 HUB_ALREADY_REGISTERED,
-  매장이 없으면 STORE_NOT_FOUND. 통과하면 소속 배정과 이름 붙이기가 **한 콜백**이다.
-- unassign: 소속 해제와 하위 노드↔에어컨 매핑 해제가 **한 트랜잭션**이다. 잠그는 순서는
-  hubs → nodes 로 고정이다(`unassign` 본문의 데드락 주의 참조). 반환은 끊은 매핑 수와
-  뗀 허브의 MAC(`HubUnassignment`) — 경계를 판정하며 읽은 값이라 부르는 쪽이 감사에
-  실으려고 같은 행을 다시 읽지 않아도 된다.
-- **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은 세션을 모른다
-  (응용의 `hub_audit` 이 진다).
-- 조회 메서드들은 판정 없이 그대로 흘린다.
-
-주요 협력자
-- `HubRepository`(포트): 허브 영속성의 유일한 출구.
-- `NodeRepository`(포트): 해제 시 하위 노드↔에어컨 매핑을 끊는다(`unpair_all`).
-- `UnitOfWork`(포트): 위 둘을 한 트랜잭션으로 묶는 경계. 갈리면 그 사이에 낀 페어링이
-  "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
-- `StoreQueries`(조회 포트): 할당 대상 매장의 존재 확인(`exists`). 정본이 아니라 조회
-  갈래인 근거는 `ports/queries/store_queries.py` 의 `exists` docstring.
-- `DeviceQueries`(조회 포트): 노드까지 조인한 투영(`HubWithNodesView`).
-- `Hub`(엔티티): 소속 배정·해제·할당 여부 판정의 정본(`assign_to_store`·`release_from_store`·
-  `is_assigned`).
-"""
+"""domain · Service — 허브가 어느 매장 것이 되고, 떨어질 때 무엇이 함께 끊기는가."""
 
 import logging
 from datetime import datetime

@@ -259,3 +259,112 @@ class TestAnnounceGate:
         assert rejected[0]["payload"]["mac_address"] == HUB_MAC
         assert rejected[0]["payload"]["reason"] == "unregistered"
         assert rejected[0]["payload"]["role"] == "hub"
+
+
+class TestUpsertNodeHubMismatch:
+    """`announce` 의 `None`(다른 허브가 이미 주인) 을 `NODE_HUB_MISMATCH` 로 번역한다.
+
+    이 번역이 없으면 `ReportService` 가 `node=None` 으로 그냥 지나가 "등록 실패"와
+    "소속 충돌"을 구분 못 하고 리딩만 조용히 버린다.
+    """
+
+    def test_a_node_owned_by_another_hub_raises_node_hub_mismatch(
+        self,
+        device_assignment_service: DeviceAssignmentService,
+        fake_repo,
+        fake_device_ledger,
+    ):
+        _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
+        other_hub = make_hub(mac_address="AA:BB:CC:DD:EE:99")
+        reporting_hub = make_hub(mac_address=HUB_MAC)
+        for hub in (other_hub, reporting_hub):
+            fake_repo.hubs[hub.id] = hub
+            fake_repo._hub_mac_index[hub.mac_address] = hub.id
+        from tests.conftest import make_node
+
+        existing = make_node(hub_id=other_hub.id, mac_address=NODE_MAC, node_type="SENSOR_NODE")
+        fake_repo.nodes[existing.id] = existing
+
+        with pytest.raises(AppException) as exc:
+            device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_HUB_MISMATCH
+        # 소속이 안 바뀐다 — 원래 허브 그대로다.
+        assert fake_repo.nodes[existing.id].hub_id == other_hub.id
+
+    def test_the_mismatch_logs_the_mac_and_the_reporting_hub(
+        self,
+        device_assignment_service: DeviceAssignmentService,
+        fake_repo,
+        fake_device_ledger,
+        caplog,
+    ):
+        _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
+        other_hub = make_hub(mac_address="AA:BB:CC:DD:EE:99")
+        reporting_hub = make_hub(mac_address=HUB_MAC)
+        for hub in (other_hub, reporting_hub):
+            fake_repo.hubs[hub.id] = hub
+            fake_repo._hub_mac_index[hub.mac_address] = hub.id
+        from tests.conftest import make_node
+
+        existing = make_node(hub_id=other_hub.id, mac_address=NODE_MAC, node_type="SENSOR_NODE")
+        fake_repo.nodes[existing.id] = existing
+
+        with caplog.at_level("INFO"):
+            with pytest.raises(AppException):
+                device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        obs = [getattr(r, "_obs", None) for r in caplog.records]
+        mismatched = [o for o in obs if o and o.get("event") == "node_report_hub_mismatch"]
+        assert mismatched, "소속 충돌이 구조화 로그에 안 남았다"
+        assert mismatched[0]["payload"] == {"mac_address": NODE_MAC, "reporting_hub_mac": HUB_MAC}
+        assert mismatched[0]["log_group"] == "telemetry"
+
+    def test_an_unassigned_node_does_not_get_claimed_by_a_report(
+        self,
+        device_assignment_service: DeviceAssignmentService,
+        fake_repo,
+        fake_device_ledger,
+        caplog,
+    ):
+        """사람이 뗀 노드(`hub_id is None`)는 보고로 소속이 안 채워진다."""
+        _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
+        reporting_hub = make_hub(mac_address=HUB_MAC)
+        fake_repo.hubs[reporting_hub.id] = reporting_hub
+        fake_repo._hub_mac_index[reporting_hub.mac_address] = reporting_hub.id
+        from tests.conftest import make_node
+
+        existing = make_node(hub_id=None, mac_address=NODE_MAC, node_type="SENSOR_NODE")
+        fake_repo.nodes[existing.id] = existing
+
+        with caplog.at_level("INFO"):
+            with pytest.raises(AppException) as exc:
+                device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_HUB_MISMATCH
+        assert fake_repo.nodes[existing.id].hub_id is None  # 여전히 무소속이다
+
+        obs = [getattr(r, "_obs", None) for r in caplog.records]
+        events = [o.get("event") for o in obs if o]
+        assert "node_report_unassigned" in events
+        assert "node_report_hub_mismatch" not in events  # 원인이 다르니 다른 이벤트다
+
+    def test_reporting_to_the_same_hub_is_not_a_mismatch(
+        self,
+        device_assignment_service: DeviceAssignmentService,
+        fake_repo,
+        fake_device_ledger,
+    ):
+        """같은 허브의 재보고는 정상 갱신이다 — 회귀 방지(멱등 경로가 안 깨졌는지)."""
+        _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
+        hub = make_hub(mac_address=HUB_MAC)
+        fake_repo.hubs[hub.id] = hub
+        fake_repo._hub_mac_index[hub.mac_address] = hub.id
+        from tests.conftest import make_node
+
+        existing = make_node(hub_id=hub.id, mac_address=NODE_MAC, node_type="SENSOR_NODE")
+        fake_repo.nodes[existing.id] = existing
+
+        result = device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        assert result.hub_id == hub.id

@@ -13,6 +13,7 @@ from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -33,6 +34,9 @@ from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
+from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
+from app.core.domain.services.device.node_placement_service import NodePlacementService
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 
 
 # ---------------------------------------------------------------------------
@@ -60,6 +64,15 @@ class FakeDeviceRepository(AirconRepository):
         self.nodes: dict[UUID, Node] = {}
         self.aircons: dict[UUID, Aircon] = {}
         self._hub_mac_index: dict[str, UUID] = {}
+        # 허브 화이트리스트 대역 전용 — 실 어댑터(`PostgresNodeRepository`·
+        # `PostgresHubRepository`)는 devices 를 조인해서 얻는 사실을, 이 fake 는 그
+        # 테이블을 안 쥐고 있어 손으로 표시하는 집합·딕셔너리로 대신한다.
+        self.retired_node_macs: set[str] = set()  # 이 MAC 의 대장 줄이 폐기됐다
+        self.hub_whitelist_reports: dict[UUID, tuple[dict, datetime]] = {}
+        # 409 detail 에 실을 매장 이름. 이 fake 는 `stores` 테이블 자체를 안 쥐므로,
+        # 이름이 필요한 테스트만 이 딕셔너리를 채운다(없으면 `None` — 실 어댑터가 없는
+        # 매장 이름을 지어내지 않는 것과 같다).
+        self.store_names: dict[UUID, str] = {}
 
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
         hub = self.hubs.get(hub_id)
@@ -197,7 +210,7 @@ class FakeNodeRepository(NodeRepository):
 
     # -- 원자 --
 
-    def announce(self, node: Node) -> Node:
+    def announce(self, node: Node) -> Optional[Node]:
         # 시각 셋은 엔티티 값이 아니라 저장소 시계다(실 어댑터의 `now()` 자리).
         now = datetime.now(timezone.utc)
         # mac 자연키로 get-or-create — 실 어댑터의 `ON CONFLICT (mac_address)` 자리다.
@@ -205,6 +218,10 @@ class FakeNodeRepository(NodeRepository):
         #    하트비트가 덮으면 안 된다(실 어댑터 `set_` 과 같은 키만 둔다).
         for existing in self.nodes.values():
             if existing.mac_address == node.mac_address:
+                # 기존 행의 허브가 다르면 소속을 안 바꾸고 `None`. 존재 보장이 소속까지
+                # 덮으면 관리자가 배치한 노드를 옛 허브의 재보고가 조용히 훔쳐 간다.
+                if existing.hub_id != node.hub_id:
+                    return None
                 updated = existing.model_copy(
                     update={
                         "hub_id": node.hub_id,
@@ -246,6 +263,94 @@ class FakeNodeRepository(NodeRepository):
                 self.nodes[other_id] = evicted
         self.nodes[node_id] = claimed
         return claimed
+
+    def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
+        """그 허브 밑 노드 전체 — MAC 과 폐기 여부. **판정하지 않는다**(포트 docstring).
+
+        폐기 제외는 이 슬롯이 안 한다 — `HubWhitelistService.addresses_of` 한 곳에서만
+        한다. `retired_node_macs` 는 이 fake 전용 표시(위 `FakeDeviceRepository` 참조) —
+        실 어댑터는 `devices.retired_at` 을 조인해서 잰다.
+
+        저장값(`node.mac_address`)은 이미 canonical 대문자라는 불변식에 기댄다(`attach`
+        가 게이트의 정규형만 저장한다) — 그래서 여기서 `.upper()` 로 다시 접지 않는다.
+        """
+        return tuple(
+            NodeMacView(
+                mac_address=node.mac_address,
+                retired=node.mac_address in self.state.retired_node_macs,
+            )
+            for node in self.nodes.values()
+            if node.hub_id == hub_id
+        )
+
+    def attach(self, *, store_id: UUID, hub_id: UUID, mac_address: str, decide) -> Node:
+        """허브 멤버 전체를 모아 판정 콜백에 넘기고, 그 결과를 그대로 저장한다.
+
+        실 어댑터는 hubs 행 락(`id`·`store_id` 술어) → 그 MAC 의 nodes 행 락 → 멤버
+        조회 순으로 원자로 묶는다(포트 docstring). fake 에는 경합이 없으므로 그 순서를
+        딕셔너리 조회로 대신한다.
+
+        허브가 없거나 그 매장 것이 아니면 `HUB_NOT_FOUND` 다 — 실 DB 는 `hubs FOR
+        UPDATE` 가(`id`·`store_id` 둘 다 술어라) 0행이라 여기서도 같은 실패 형태를 낸다.
+
+        `device_retired` 는 원자가 대장 행을 **다시** 잠그고 읽은 값이다. `RegistryGateService`
+        가 이 원자보다 먼저 잠금 없이 읽은 값과 달리, 여기 값은 지금 이 순간의 것이라
+        게이트 통과 이후의 동시 폐기를 잡는다 — 대역은 경합이 없으니 `retired_node_macs`
+        를 그 자리에서 다시 읽는 것으로 "재잠금·재확인"을 흉내낸다.
+
+        `existing_hub_store_id` 는 대상이 다른 허브에 있으면 그 허브의 매장을 함께 실어,
+        `decide` 가 "같은 매장이니 옮긴다"를 판정할 수 있게 한다. `decide` 가 같은 `id`
+        · 다른 `hub_id` 를 돌려주면(이동) 그대로 `self.nodes[result.id] = result` 로
+        덮어써 옮긴다 — 실 어댑터처럼 멱등/이동을 갈라 쓰기를 건너뛸 필요가 없다(대역은
+        쓰기 비용을 안 잰다).
+        """
+        hub = self.state.hubs.get(hub_id)
+        if hub is None or hub.store_id != store_id:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        existing = next((n for n in self.nodes.values() if n.mac_address == mac_address), None)
+        existing_other_hub = (
+            self.state.hubs.get(existing.hub_id)
+            if existing is not None and existing.hub_id != hub_id
+            else None
+        )
+        existing_hub_store_id = existing_other_hub.store_id if existing_other_hub is not None else None
+        # 409 detail 이 실을 이름 둘. 매장 이름은 이 fake 가 `stores` 테이블을 안 쥐므로
+        # `state.store_names` 에 손으로 채운 것만 있다.
+        existing_hub_name = existing_other_hub.name if existing_other_hub is not None else None
+        existing_store_name = (
+            self.state.store_names.get(existing_hub_store_id) if existing_hub_store_id is not None else None
+        )
+        members = self.list_member_macs(hub_id)
+        device_retired = mac_address in self.state.retired_node_macs
+        result = decide(
+            NodeAttachFacts(
+                existing=existing,
+                members=members,
+                device_retired=device_retired,
+                existing_hub_store_id=existing_hub_store_id,
+                existing_hub_name=existing_hub_name,
+                existing_store_name=existing_store_name,
+            )
+        )
+        self.nodes[result.id] = result
+        return result
+
+    def detach(self, *, store_id: UUID, hub_id: UUID, node_id: UUID, decide):
+        """허브에서 뗀다 — 행은 남고 `decide` 가 정한 값으로 갱신한다.
+
+        매장 경계 실패는 `HUB_NOT_FOUND`, 그 허브 소속이 아니면 `NODE_NOT_CONNECTED`.
+        """
+        hub = self.state.hubs.get(hub_id)
+        if hub is None or hub.store_id != store_id:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        node = self.nodes.get(node_id)
+        if node is None or node.hub_id != hub_id:
+            raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
+        old_aircon_id = node.aircon_id
+        mac_address = node.mac_address
+        result = decide(node)
+        self.nodes[node_id] = result
+        return NodeUnplacement(node_id=result.id, mac_address=mac_address, unpaired_aircon_id=old_aircon_id)
 
     def unpair_all(self, *, hub_id: UUID) -> int:
         # `aircon_id is not None` 술어 — rowcount 가 곧 응답 본문의 unpaired_nodes 다.
@@ -368,6 +473,22 @@ class FakeHubRepository(HubRepository):
     # 자식 노드 해제는 `FakeNodeRepository.unpair_all` 이다. 둘을 묶는 것은
     # `HubService.unassign` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
 
+    def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
+        """허브가 보낸 원문을 그대로 덮어쓴다 — `Hub` 엔티티 왕복을 안 타는 전용 원자.
+
+        `Hub` 는 이 값을 필드로 안 갖는다 — fake 도 같은 이유로 `hubs` 딕셔너리가
+        아니라 별도 저장소(`state.hub_whitelist_reports`)에 둔다.
+        """
+        self.state.hub_whitelist_reports[hub_id] = (report, observed_at)
+
+    def get_whitelist_report(self, *, hub_id: UUID) -> tuple[Optional[dict], Optional[datetime]]:
+        """`record_whitelist_report` 가 써 둔 원문과 관측 시각을 그대로 읽는다.
+
+        `hubs` 딕셔너리가 아니라 같은 별도 저장소(`state.hub_whitelist_reports`)를 본다 —
+        `Hub` 엔티티가 이 값을 안 갖는 것과 같은 이유다.
+        """
+        return self.state.hub_whitelist_reports.get(hub_id, (None, None))
+
     # -- R --
 
     def find(
@@ -379,6 +500,10 @@ class FakeHubRepository(HubRepository):
     ) -> Optional[Hub]:
         # `for_update` 는 dict 대역에 잠글 것이 없어 무시한다 — 받는 것 자체가 계약이라
         # 시그니처만 맞춘다(실 어댑터의 `with_for_update()` 자리).
+        # `hub_id` 는 포트 시그니처가 `UUID`(Optional 아님)라 None 이 오면 그 자체가
+        # 호출부 가드 누락이다 — dict.get(None) 이 우연히 None 을 돌려주는 것에 기대면
+        # 그 가드가 지워져도 이 대역이 계속 초록으로 남는다.
+        assert hub_id is not None, "hub_id=None 은 호출부가 조회 전에 걸렀어야 한다"
         hub = self.hubs.get(hub_id)
         if hub is None:
             return None
@@ -449,6 +574,12 @@ class FakeDeviceLedgerRepository(DeviceRepository):
 
     def __init__(self):
         self.devices: dict[str, Device] = {}
+        # 삭제 규칙(`PostgresDeviceRepository.delete`)을 흉내 내기 위한 최소 상태다 —
+        # 실물은 nodes·sensor_readings·device_commands 세 테이블을 보지만, 이 대역은
+        # 그 판정에 필요한 축 둘만 든다: 그 MAC 이 노드로서 어느 허브에 배치돼 있는가
+        # (`None` 이면 뗀 노드 = 창고), 그리고 이력을 남겼는가.
+        self.node_hub_by_mac: dict[str, Optional[UUID]] = {}
+        self.node_history_macs: set[str] = set()
 
     # -- C --
 
@@ -488,8 +619,19 @@ class FakeDeviceLedgerRepository(DeviceRepository):
     # -- D --
 
     def delete(self, *, mac_address: MacAddress) -> None:
-        if self.devices.pop(mac_address.value, None) is None:
+        """실물의 삭제 규칙을 흉내 낸다 — 뗀 노드(이력 없음)는 함께 지우고, 이력이
+        있으면 거절하고, 배치(hub_id 가 참) 중이면 `DEVICE_DEPLOYED` 로 거절한다.
+        """
+        mac = mac_address.value
+        if mac not in self.devices:
             raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
+        if mac in self.node_hub_by_mac:
+            if self.node_hub_by_mac[mac] is not None:
+                raise AppException(DeviceErrorCode.DEVICE_DEPLOYED)
+            if mac in self.node_history_macs:
+                raise AppException(DeviceErrorCode.DEVICE_HAS_HISTORY)
+            del self.node_hub_by_mac[mac]
+        del self.devices[mac]
 
 
 # ---------------------------------------------------------------------------
@@ -986,11 +1128,37 @@ def fake_device_ledger() -> FakeDeviceLedgerRepository:
 
 
 @pytest.fixture
-def device_assignment_service(fake_node_repo, fake_hub_repo, fake_device_ledger) -> DeviceAssignmentService:
+def registry_gate(fake_device_ledger) -> RegistryGateService:
+    return RegistryGateService(fake_device_ledger)
+
+
+@pytest.fixture
+def device_assignment_service(fake_node_repo, fake_hub_repo, registry_gate) -> DeviceAssignmentService:
     return DeviceAssignmentService(
         hub_repository=fake_hub_repo,
         node_repository=fake_node_repo,
-        device_repository=fake_device_ledger,
+        registry_gate=registry_gate,
+    )
+
+
+class _NoOpHubWhitelistPublisher:
+    """`HubWhitelistPublisher` 포트의 대역 — 발행을 그냥 삼킨다(호출 여부만 필요할 때)."""
+
+    async def publish_hub_whitelist(self, *, hub_mac: str, command) -> None:
+        pass
+
+
+@pytest.fixture
+def hub_whitelist_service(fake_node_repo, fake_hub_repo) -> HubWhitelistService:
+    return HubWhitelistService(fake_node_repo, fake_hub_repo, _NoOpHubWhitelistPublisher())
+
+
+@pytest.fixture
+def node_placement_service(fake_node_repo, registry_gate, hub_whitelist_service) -> NodePlacementService:
+    return NodePlacementService(
+        node_repository=fake_node_repo,
+        registry_gate=registry_gate,
+        hub_whitelist_service=hub_whitelist_service,
     )
 
 

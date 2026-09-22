@@ -1,11 +1,4 @@
-"""application · Usecase — 노드를 하드 리셋하는 명령을 발행한다.
-
-되돌릴 수 없는 물리 동작이라 누가 시켰는지를 반드시 남긴다.
-
-- `NodeConfigService` 로 리셋 명령을 빌드하고 `CommandService` 로 발행한 뒤 감사를 남긴다.
-- 리셋 명령의 어휘는 `NodeConfigService` 가 진다 — 여기서 규칙을 짓지 않는다.
-- 트랜잭션을 열지 않는다.
-"""
+"""application · Usecase — 노드를 하드 리셋하는 명령을 발행한다."""
 
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result.command_issued_result import CommandIssuedResult

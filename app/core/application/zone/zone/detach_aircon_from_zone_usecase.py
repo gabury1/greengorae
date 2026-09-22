@@ -1,14 +1,4 @@
-"""application · Usecase — 에어컨 한 대를 존에서 뗀다.
-
-붙이는 쪽(`AssignAirconToZoneUsecase`)과 **파일이 갈린다.** 둘이 같은 컬럼을 쓰지만 감사
-이벤트가 다르고(`zone_aircon_detached` vs `…_assigned`), 실패 어휘도 다르고
-(`ZONE_AIRCON_NOT_ASSIGNED` 404 vs `ZONE_AIRCON_NOT_IN_STORE` 400), 무엇보다 이쪽에는
-**"정말 그 존에 붙어 있나" 라는 판정이 하나 더 있다.**
-
-- 협력자: `AirconRepository` 하나. **존 저장소를 안 받는다** — 존 실재를 따로 묻지 않기
-  때문이다(아래 `execute` 의 NOTE).
-- 진입점은 `execute` 하나다.
-"""
+"""application · Usecase — 에어컨 한 대를 존에서 뗀다."""
 
 from uuid import UUID
 

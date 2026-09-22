@@ -1,11 +1,4 @@
-"""대시보드 도메인 모델 — 계산 결과와 명령 결과 값객체.
-
-목적: 조회 투영이 아닌 것만 남긴다 — 도메인 서비스가 계산해 내는 절감량 추정
-      (DashboardSavingsEstimate).
-핵심책임: 필드·타입·기본값만 규정. 계산·판정·I/O는 전혀 하지 않는다(순수 데이터).
-주요 협력자: 없음(도메인 최심부). 조회 전용 read model(StoreDetailView 등)은
-      `ports/contracts/dashboard.py` 에 있다.
-"""
+"""대시보드 도메인 모델 — 계산 결과와 명령 결과 값객체."""
 
 from typing import Optional
 

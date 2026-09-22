@@ -1,11 +1,4 @@
-"""application · Usecase — 매장의 존 목록(각 존의 배정 에어컨·운영 모드 포함)을 조회한다.
-
-**채널이 둘이고 유즈케이스는 하나다.** 대시보드와 점주 앱이 같은 목록을 읽는데 이
-유즈케이스는 세션을 아예 모르므로(`execute(store_id)`) 채널마다 다시 세우지 않는다 —
-매장 경계는 각 라우터가 진다. 대신 **나가는 모양은 갈린다**: 점주 앱은 IR 프로토콜 같은
-설치·운영자 값을 받지 않으므로 좁힌 한 벌(`MobileZoneListResult`)이 이 파일에 함께 산다.
-둘을 함께 두는 것은 존 필드가 하나 늘 때 짝을 한 파일에서 보게 하기 위해서다.
-"""
+"""application · Usecase — 매장의 존 목록(각 존의 배정 에어컨·운영 모드 포함)을 조회한다."""
 
 from datetime import datetime, time
 from typing import Callable

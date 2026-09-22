@@ -1,8 +1,4 @@
-"""application · Helper — 토큰 식별자를 감사 로그에 실을 형태로 줄인다.
-
-회전과 로그아웃이 나눠 쓴다. 두 흐름이 같은 토큰을 다루므로 로그에서 이어 보려면 표기가
-같아야 하는데, 각자 적으면 자릿수만 달라져도 상관관계가 끊긴다.
-"""
+"""application · Helper — 토큰 식별자를 감사 로그에 실을 형태로 줄인다."""
 
 import hashlib
 from uuid import UUID

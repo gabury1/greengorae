@@ -1,22 +1,4 @@
-"""ports · View — 존 하나로는 답할 수 없는 조회 투영들.
-
-넷이 산다. `ZoneWithAirconsView` 는 존 + 배정 에어컨, `ZoneWithModeView` 는 존 +
-*"지금 무슨 모드로 도나"*, `ZoneScheduleRunView` 는 존 + *"지금 몇 도로 돌고 언제 바뀌나"*,
-`ZoneScheduleChangeView` 는 *"그 존의 시간표를 누가 언제 어떻게 고쳤나"* 다. 한 파일에 두는
-근거는 축이 같아서다 — 넷 다 존을 주어나 좌표로 삼고 다른 표를 얹은 투영이라, 존의 조회
-어휘를 찾는 사람이 한 곳만 보면 된다.
-
-## 존과 그 존에 배정된 에어컨
-
-존 하나로는 답할 수 없는 모양이다. 관계 방향이 반대라(`aircons.zone_id` 가 존을 가리킨다)
-`Zone` 엔티티는 자기 에어컨 목록을 품지 않고, 품게 만들면 엔티티가 다른 테이블을 알게 된다
-— 그래서 조합은 경계 계약인 여기서 한다(`AirconWithNodesView` 와 같은 자리·같은 근거).
-
-- 도메인 엔티티(`Zone`·`Aircon`)를 그대로 품고 관계만 얹으며, 불변식을 새로 강제하지
-  않는다(validator 0).
-- **빈 존이 정상 상태다.** 존을 먼저 만들고 에어컨을 나중에 배정하는 것이 실제 순서라
-  `aircons` 는 빈 리스트일 수 있다.
-"""
+"""ports · View — 존 하나로는 답할 수 없는 조회 투영들."""
 
 from datetime import datetime, time
 from typing import Optional

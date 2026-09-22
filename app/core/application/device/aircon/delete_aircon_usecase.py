@@ -1,13 +1,4 @@
-"""application · Usecase — 관리자가 매장의 에어컨 한 대를 삭제한다.
-
-매장 경계 안의 에어컨을 지우고, 함께 해제된 노드 수까지 감사로 남긴다. 판정은 짓지 않고
-`AirconService`(매장 경계 확인 · 노드 해제 · 삭제를 한 트랜잭션으로 수행)에 맡긴다.
-
-- `AirconService.decommission` 한 번으로 매장 경계 확인·노드 해제·삭제를 저장소의
-  원자적 호출 하나로 묶어 넘긴다.
-- 값 규칙은 짓지 않는다 — 존재·경계 판정은 저장소의 잠그는 SELECT 가 진다.
-- 함께 해제된 노드 수를 감사로 남긴다.
-"""
+"""application · Usecase — 관리자가 매장의 에어컨 한 대를 삭제한다."""
 
 from uuid import UUID
 from app.core.application.device.aircon.aircon_audit import emit_aircon_audit

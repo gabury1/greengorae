@@ -1,30 +1,4 @@
-"""존 시간표 조회 포트(질의 계약) — 매장의 존 전부가 *"지금 몇 도로 돌고 언제 바뀌나"*.
-
-정본 포트(`ports.repositories.zone_schedule_repository`)가 존 하나의 전환점을 주고받는
-자리라면, 여기는 **존 N개의 지금 구간을 한 번에** 내는 조인 투영이 온다. 존마다
-*"그 요일에서 앞선 마지막 전환점"* 을 골라야 하므로 정본으로는 안 된다 — 존 목록을 읽고
-존마다 `ZoneScheduleService.run_of`(→ `find_all`)를 부르면 N+1 이고, 그 N 은 화면이 그리는
-존 수 그대로다. 형제 조회 포트 `ZoneModeQueries` 가 운영 모드에서 같은 문제를 같은 모양으로
-풀었다.
-
-**판정이 도메인 서비스와 갈라지지 않는다.** 술어가 같은 것이라는 사실을 그 서비스가 미리
-적어 뒀다 — *"앞쪽 술어는 저장 질의(`... WHERE at <= ? ORDER BY at DESC LIMIT 1`)와 같은
-것이라, 나중에 판정을 SQL 로 내려도 답이 같다"*(`ZoneScheduleService` 모듈 docstring).
-목록을 인자로 받는 메서드를 그 서비스에 새로 얹는 길은 그 파일이 막아 뒀다(*"읽는 메서드와
-목록을 받는 메서드를 한 클래스에 섞지 않는다"*).
-
-**기존 `ZoneQueries`·`ZoneScheduleChangeQueries` 에 얹지 않는다.** 근거는 `ZoneModeQueries`
-가 적은 것과 같다 — import-linter 독립성 계약이 파일 단위라, 축을 얹으면 그 계약 노드
-하나가 두 축을 함께 뜻하게 되고 둘 중 하나가 남의 어댑터를 import 해도 교차로 안 잡힌다.
-
-- 구현체는 `PostgresZoneScheduleQueries`(outbound 어댑터) — 정본 구현
-  (`PostgresZoneScheduleRepository`)과 **파일이 갈려 있다.** 서로 import 하지 않는다.
-- 반환 read model 은 `app.core.ports.contracts.zone` 에 있다.
-
-**경계 인자가 키워드 전용이다.** 형제 `ZoneModeQueries` 와 같은 철자다 — 인자 셋이 전부
-조회 결과를 바꾸는 축이라(요일과 시각이 곧 판정 좌표다) 위치로 세면 순서가 곧 의미가 되고,
-`iso_weekday` 와 `at` 을 바꿔 부르는 것이 문법적으로 가능해진다.
-"""
+"""존 시간표 조회 포트(질의 계약) — 매장의 존 전부가 *"지금 몇 도로 돌고 언제 바뀌나"*."""
 
 from datetime import time
 from typing import Protocol, runtime_checkable

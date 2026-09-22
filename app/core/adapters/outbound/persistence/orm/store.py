@@ -1,11 +1,4 @@
-"""`stores` declarative 모델.
-
-- StoreRow가 이 파일에서 처음 매핑돼, 다른 파일의 `*.store_id → stores.id` FK가 해소된다.
-- JSONB 컬럼(`business_hours`/`schedule`)은 값 전체 재할당이라
-  `MutableDict.as_mutable(...)`이 불필요.
-- DB CHECK 제약을 `__table_args__`에 미러링한다(D25 — ORM이 스키마 진실원).
-- `relationship()` 없음.
-"""
+"""`stores` declarative 모델."""
 
 from __future__ import annotations
 

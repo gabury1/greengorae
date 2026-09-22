@@ -1,17 +1,4 @@
-"""domain · Entity — 사람이 건 제어 오버라이드(수동 개입·예약) 한 건.
-
-`control_overrides` 테이블 한 행에 대응하는 엔티티다. `id`로 동일성이 정해지고
-`status`(scheduled→active→done/cancelled)라는 수명주기를 지니므로 값객체가 아니다.
-자기 불변식만 pydantic model_validator로 강제하고, "지금 이 오버라이드가 유효한가",
-"목표온도를 얼마로 할까" 같은 판정은 하지 않는다 — 그건 이 모델을 조합하는 도메인
-서비스의 몫이고, 로드/저장은 아웃바운드 어댑터가 한다. 이 파일은 포트도 어댑터도 모른다.
-
-- 지키는 불변식은 둘이다: effective_from/effective_until 타임존 필수, setpoint 종류의
-  payload.target_temp_c 필수.
-- 방벽 겹 수가 규칙마다 다르다. `kind`·`status`는 DB CHECK가 따로 있어 2겹이지만
-  (`ck_control_overrides_kind`·`_status`), **타임존 필수는 DB가 안 막는다** — 그
-  규칙만은 여기가 유일한 겹이다. naive datetime을 흘리면 제어가 오발동한다.
-"""
+"""domain · Entity — 사람이 건 제어 오버라이드(수동 개입·예약) 한 건."""
 
 from datetime import datetime
 from typing import Any, Literal

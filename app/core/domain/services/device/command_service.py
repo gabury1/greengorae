@@ -1,22 +1,4 @@
-"""domain · Service — 명령이 어느 번호·어느 허브로 나가고, ACK 가 무엇을 종착시키는가.
-
-허브로 나가는 명령의 신원(cmd_id 채번 · 허브 식별자 해석)과 그 명령이 남기는 흔적(발행 전
-로그 · ACK 정착)을 소유한다. cmd_id 는 허브 하나에 매인 값이 아니라 전 프로세스가 나눠 쓰는
-순환 번호라 어느 한 엔티티의 상태로 답할 수 없고, ACK 한 건은 두 테이블(command_logs ·
-device_commands)에 걸쳐 정착하므로 한 엔티티에 담기지 않는다.
-
-- cmd_id 는 1~65535 순환이고 0 은 "미채번" 센티널이라 절대 내지 않는다.
-- 로그 발급이 MQTT 발행보다 **먼저**다 — ACK 가 참조할 pending 행이 있어야 한다.
-- ACK 의 성공/실패는 이 서비스 경계에서 어휘로 번역돼 내려간다(bool 은 밖으로 안 나간다).
-
-주요 협력자
-- `TelemetryRepository`(포트): cmd_id seed, CommandLog 발급(`issue`)·조회, ACK 정착(`settle`).
-- `DeviceCommandRepository`(포트): device_commands 정본 R+U. command_logs 와 다른 테이블·
-  다른 계약이라 따로 받는다 — cmd_id 채번은 telemetry 쪽이 진다.
-- `CommandPublisher`(포트): CommandEnvelope 를 MQTT 로 발행.
-- `HubService`(동레이어 서비스): 허브 식별자(UUID|MAC)를 발행용 MAC 으로 해석.
-- `Command`·`CommandEnvelope`·`CommandLog`: 주고받는 데이터 형태.
-"""
+"""domain · Service — 명령이 어느 번호·어느 허브로 나가고, ACK 가 무엇을 종착시키는가."""
 
 import asyncio
 import json

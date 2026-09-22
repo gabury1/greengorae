@@ -1,17 +1,4 @@
-"""adapters/outbound · Postgres 스키마 준비 프로브 — `PostgresRepository` 가 아니다.
-
-기동 시 여러 도메인에 걸친 필수 테이블(`_REQUIRED_TABLES`)이 실제로 있는지 한 번의 왕복으로
-묻는다. 저장하거나 조회하는 도메인 데이터가 없다 — 대상 자체가 "테이블이 있나 없나"라
-어느 한 저장소 포트에도 속하지 않는다(그래서 이 파일이 `repositories/` 폴더가 아니라
-`persistence/` 최상위에 있다).
-
-- 업무 판정을 지지 않는다. 있는 판정은 "필수 테이블이 다 있나"뿐이고, 없으면 그 자리에서
-  `AppException(InfraErrorCode.DB_NOT_READY)` 로 fail-fast 한다 — 도메인 규칙을 평가하지
-  않는다.
-- 호출자는 HTTP 요청이 아니라 `container.build_app_container()`(앱 기동 시퀀스)다. 그래서
-  여기서 던지는 예외는 `error_handler.py` 의 HTTP 응답 경로에 닿지 않고, `main.py` 의
-  lifespan 이 기동 자체를 실패시킨다(클래스 docstring 의 근거 문단 참조).
-"""
+"""adapters/outbound · Postgres 스키마 준비 프로브 — `PostgresRepository` 가 아니다."""
 
 from __future__ import annotations
 

@@ -1,13 +1,4 @@
-"""ports · View — 장치 엔티티를 조합해 돌려주는 조회 투영(에어컨+노드, 허브+노드).
-
-리포지토리 포트가 "에어컨 하나와 거기 매핑된 노드들", "허브 하나와 그 밑 노드 목록"을
-한 덩어리로 반환할 때 쓰는 투영이다. 도메인 엔티티(Aircon·Hub·Node)를 그대로 품고
-관계만 얹으며, 불변식을 새로 강제하지 않는다(validator 0).
-
-- 미배정이 정상 상태다: 센서/IR 노드 슬롯은 Optional, 허브의 노드 목록은 빈 리스트 가능.
-- node_type→슬롯 매핑 규칙은 from_nodes 한 곳에만 둔다 — 저장소 조립부에
-  "SENSOR_NODE"/"IR_NODE" 리터럴이 흩어지지 않게 하려는 것.
-"""
+"""ports · View — 장치 엔티티를 조합해 돌려주는 조회 투영(에어컨+노드, 허브+노드)."""
 
 from pydantic import BaseModel
 from typing import Iterable, Optional

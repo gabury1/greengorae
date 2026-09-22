@@ -1,15 +1,4 @@
-"""common · Exception — 인증/인가(auth) 실패의 에러코드 카탈로그.
-
-API 키·토큰·소셜 provider·세션 개통·refresh token 등 "이 요청자가 누구인가"를 확정하지
-못했을 때의 거절 사유를 (HTTPStatus, 한국어 메시지) 쌍으로 한 자리에 모은다. HTTP로의 실제
-번역은 인바운드 어댑터의 예외 핸들러 몫이다.
-
-- 상태코드가 실패의 성격을 담는다 — 인증 실패=401, 권한 없음=403, 상태 충돌=409,
-  잘못된 요청=400. 소비자가 이 값으로 처리를 가른다.
-- 연결 키(초대) 발급·소비와 멤버십 불변식의 실패는 여기 없다.
-  `errorcode.membership_error_code.MembershipErrorCode` 가 든다 — 던지는 자리가 membership
-  갈래이고, 인증이 아니라 관계의 실패다.
-"""
+"""common · Exception — 인증/인가(auth) 실패의 에러코드 카탈로그."""
 
 from http import HTTPStatus
 

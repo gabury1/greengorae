@@ -35,7 +35,9 @@ HUB_MAC = "FE:00:00:00:00:F2"
 NODE_MAC = "FE:00:00:00:00:F3"
 SPARE_MAC = "FE:00:00:00:00:F4"  # 창고 — 배치 줄이 없는 대장 줄
 RETIRED_MAC = "FE:00:00:00:00:F5"  # 폐기 — `retired_at` 이 찍힌 줄
-ALL_MACS = (HUB_MAC, NODE_MAC, SPARE_MAC, RETIRED_MAC)
+DETACHED_NODE_MAC = "FE:00:00:00:00:F6"  # 뗀 노드 — nodes 행은 있고 hub_id 만 NULL
+DETACHED_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000f6")
+ALL_MACS = (HUB_MAC, NODE_MAC, SPARE_MAC, RETIRED_MAC, DETACHED_NODE_MAC)
 
 
 @pytest.fixture()
@@ -69,6 +71,7 @@ def _seed(engine) -> None:
             (NODE_MAC, "SENSOR_NODE"),
             (SPARE_MAC, "IR_NODE"),
             (RETIRED_MAC, "IR_NODE"),
+            (DETACHED_NODE_MAC, "SENSOR_NODE"),
         )
         conn.execute(
             text("update devices set retired_at = now() where mac_address = :mac"),
@@ -92,11 +95,22 @@ def _seed(engine) -> None:
             ),
             {"id": str(NODE_ID), "hub_id": str(HUB_ID), "mac": NODE_MAC},
         )
+        # 뗀 노드 — nodes 행은 남아 있고 hub_id 만 NULL(관리자가 허브에서 뗐다).
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, null, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(DETACHED_NODE_ID), "mac": DETACHED_NODE_MAC},
+        )
 
 
 def _cleanup(engine) -> None:
     with engine.begin() as conn:
         conn.execute(text("delete from nodes where id = :id"), {"id": str(NODE_ID)})
+        conn.execute(text("delete from nodes where id = :id"), {"id": str(DETACHED_NODE_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
         conn.execute(text("delete from devices where mac_address = any(:macs)"), {"macs": list(ALL_MACS)})
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
@@ -145,6 +159,10 @@ def test_list_devices_filters_by_type_deployment_and_retirement(engine):
     # 배치 여부는 배치 줄의 존재다. 창고 물건은 매장이 없으니 두 칸이 함께 빈다.
     assert warehouse[SPARE_MAC] == ("IR_NODE", None)
     assert HUB_MAC in deployed and SPARE_MAC not in deployed
+    # 뗀 노드(hub_id IS NULL) — nodes 행 자체는 있지만 허브까지 안 이어졌으므로 창고다.
+    # `find_device_placement` 와 같은 기준(허브까지 이어진 노드만 배치)이어야 한다.
+    assert DETACHED_NODE_MAC in warehouse
+    assert DETACHED_NODE_MAC not in deployed
     # 종류 필터는 어휘를 그대로 받는다.
     assert SPARE_MAC in ir_only and HUB_MAC not in ir_only
     # 폐기 필터를 켜면 반대쪽만 보인다.

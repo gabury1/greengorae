@@ -1,8 +1,4 @@
-"""domain · Entity — 손님 쾌적도 피드백.
-
-손님이 남긴 반응 한 건. 식별자로 추적되지만 낸 뒤로는 안 바뀌는 불변 이력이라
-전이 메서드는 없다.
-"""
+"""domain · Entity — 손님 쾌적도 피드백."""
 
 from __future__ import annotations
 

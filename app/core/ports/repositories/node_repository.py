@@ -1,48 +1,4 @@
-"""ports · Repository — 노드(`nodes`) 한 행의 알림·슬롯 점유·되찾기·전이 계약.
-
-몸통은 비어 있다. 이 파일이 지는 것은 슬롯의 계약뿐이고 SQL 은 구현 어댑터
-(`adapters/outbound/persistence/repositories/postgres_node_repository.py`)가 진다. 허브·에어컨은
-포트를 따로 진다 — 표준 CRUD 슬롯(find/find_by/find_all/create/update/delete)은 엔티티당
-한 세트라, 셋이 한 클래스에 있으면 이름이 충돌해 슬롯화 자체가 성립하지 않는다.
-
-여는 자리는 원자 셋(`announce`·`claim_slot`·`unpair_all`), R 셋(`find`·`find_by`·
-`find_all`), U 하나다. C 와 D 는 없다:
-
-- **C 없음** — 노드 행은 사람이 만들지 않는다. 현장 장비가 스스로 리포트할 때
-  `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
-  `uq_nodes_mac_address` 를 두고 경쟁한다(허브와 같은 근거).
-- **D 없음** — 노드를 지우는 코드가 0건이다. 에어컨에서 떼는 것은 삭제가 아니라 U 이고,
-  부모가 사라질 때의 일괄 해제는 `AirconRepository.delete`(정본 D) 안과 이 포트의
-  `unpair_all` 에 있다(후자가 허브 해제 쪽 몫이다 — 아래 그 슬롯 docstring).
-
-**점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
-
-**`nodes` 에 `store_id` 컬럼이 없다.** 그래서 매장 경계는 hubs 조인 한 번이고, 이 포트
-안에서 자리가 셋으로 갈린다:
-
-    find_all(*, store_id=…)   hubs 조인으로 경계를 건다 (선택 필터 기본값은 `UNSET` 이고
-                              `None` 은 SQL NULL 이다 — 그 슬롯 docstring 참조)
-    claim_slot(...)           **쓰는 문장의 WHERE 에** hubs 조인 + 매장 술어를 넣는다
-    find(id) · update(id, …)  경계 인자가 없다 — 미해결 ③ 이 아직 안 닫혔다
-
-마지막 줄은 오늘 상태의 정직한 기록이지 승인이 아니다. 그 둘의 호출자는 페어링 검증
-(`node_service.validate_for_pairing`)과 해제(`node_service.unpair`)이고, 라우터가 경로에
-받는 `store_id` 는 어느 쪽에도 전달되지 않는다(`dashboard_router` 의 페어링·해제 두
-엔드포인트). 포트에 경계 arm 을 다는 것은 미해결 ③ 의 결정(`nodes` 에 컬럼을 두느냐,
-조인을 포트가 지느냐)이 난 뒤의 별건이다.
-
-**부모가 사라질 때의 노드 해제는 부모 쪽 쓰기와 같은 트랜잭션이어야 한다.** 갈리면 그
-틈에 페어링이 껴서, 에어컨 쪽은 FK(NO ACTION)가 DELETE 를 막고(번역 없는 500) 허브 쪽은
-"매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는" 행이 남는다(조회가 전부 hubs
-를 조인하므로 화면에는 안 보인다). 그 트랜잭션을 지는 자리는 둘로 갈린다 — 허브 쪽은
-`HubService.unassign` 의 `UnitOfWork` 블록이 지고 노드 문장이 이 포트의 `unpair_all`
-이며(그래서 `HubService` 가 이 포트를 받는다), 에어컨 쪽은 `AirconRepository.delete` 가
-자기 안에 들고 있다. 그 비대칭의 근거는 그쪽 docstring 의 락 순서 문단이다.
-
-NOTE **R 단건 슬롯의 `for_update` 는 계약만 열려 있다.** 켜는 호출부가 없고, 이 포트의
-구현은 R 슬롯이 `UnitOfWork` 의 주변 세션에 합류하지 않아 오늘은 켜도 락이 슬롯 밖으로
-살아남지 않는다 — 근거는 `find` docstring.
-"""
+"""ports · Repository — 노드(`nodes`) 한 행의 알림·슬롯 점유·되찾기·전이 계약."""
 
 from datetime import datetime
 from typing import Callable, Optional, Protocol, runtime_checkable
@@ -50,6 +6,7 @@ from uuid import UUID
 
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
+from app.core.ports.contracts.hub_whitelist import NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
@@ -61,8 +18,19 @@ class NodeRepository(Protocol):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def announce(self, node: Node) -> Node:
+    def announce(self, node: Node) -> Optional[Node]:
         """노드가 자기를 알린다 — hub_id 아래 노드를 mac_address 기준으로 멱등 생성/갱신한다.
+
+        기존 행의 허브가 다르면(사람이 이미 다른 허브 밑에 배치해 뒀다면) 이 반환은
+        `None` 이다 — **존재 보장(get-or-create)이 소속(hub_id)까지 덮지는 않는다.**
+        기존 행이 무소속(`hub_id IS NULL`, 관리자가 뗀 노드)이어도 지금 보고한
+        `hub_id` 와 다르므로 같은 이유로 `None` 이다 — 되돌린 노드는 재배치 없이
+        하트비트만으로 조용히 되살아나지 않는다.
+        이 사실은 어댑터 SQL 에 사는 규칙이다: 포트를 보는 사람이 SQL 을 안 열어 봐도
+        알아야 한다. 그 판정을 번역하는 것은 호출부(`DeviceAssignmentService.upsert_node`)
+        의 몫이다 — `NODE_HUB_MISMATCH` 로 옮기고 `node_report_hub_mismatch` 로그를
+        남긴다. 다른 허브가 이미 주인이 아니면(처음 보는 MAC, 또는 같은 허브가 보낸
+        재보고) 지금까지처럼 `Node` 를 돌려준다.
 
         **왜 C 슬롯이 아니라 원자인가 — 못 쪼개서가 아니라 왕복 때문이다.**
         노드도 자기가 처음인지 모른다. 처음 보는 MAC 이면 최초 등록, 아는 MAC 이면
@@ -95,6 +63,9 @@ class NodeRepository(Protocol):
         `app/common/clock.py` §6 판정이 `nodes.updated_at` 을 DB 시계 유지로 못박았다.
         허브 `announce` 와 동형이며, 근거는 그쪽 docstring 에 자세하다.
 
+        Returns:
+            갱신·생성된 노드. **다른 허브가 이미 주인이면 `None`**(위 참조).
+
         Raises:
             ValueError: `node_type` 이 `SENSOR_NODE`/`IR_NODE` 밖이면 **엔티티 생성 시점**에
                 터진다(`Node.provision` 의 `NodeType(...)`) — SQL 까지 가지 않는다. 펌웨어
@@ -104,6 +75,143 @@ class NodeRepository(Protocol):
             sqlalchemy.exc.IntegrityError: `hub_id` 가 실재하지 않는 허브를 가리키면(FK)
                 번역되지 않고 전파된다. 정상 경로에서는 호출측(도메인 서비스)이 허브 존재를
                 먼저 확인하므로 실질적으로 발생하지 않는다.
+        """
+        ...
+
+    def attach(
+        self,
+        *,
+        store_id: UUID,
+        hub_id: UUID,
+        mac_address: str,
+        decide: Callable[[NodeAttachFacts], Node],
+    ) -> Node:
+        """관리자가 노드를 이 허브 밑에 배치한다 — 판정은 콜백에 맡기는 원자.
+
+        **왜 원자인가.** 배치는 사실을 락 안에서 함께 봐야 한다 — 그 MAC 의 기존
+        행(있다면 어느 허브 것인지), 그리고 이 허브 밑 멤버 전체. 조회와 판정을 갈라
+        두 왕복으로 하면 그 사이에 다른 배치가 끼어 한도를 두 배로 넘길 수 있다
+        (동시 배치 경합).
+
+        **매장 경계를 이 원자 안에서 닫는다.** `store_id` 를 받아 `hubs` 락 술어에
+        함께 건다 — 그러지 않으면 호출부(usecase)가 확인한 매장 경계와 이 원자의 락
+        획득 사이에 다른 트랜잭션이 허브를 다른 매장으로 옮길 수 있다
+        (`HubService.assign`/`unassign`). `HubService.unassign`/`assign` 도 같은
+        `hubs` 행을 `FOR UPDATE` 로 잠그므로 두 경로가 직렬화된다.
+
+        **같은 매장 안의 이동을 지원한다.** 대상 MAC 이 이미 다른 허브에 있으면, 그
+        다른 허브도 함께(`id` 오름차순으로) 잠그고 그 허브의 `store_id` 를
+        `NodeAttachFacts.existing_hub_store_id` 로 `decide` 에 실어 넘긴다. `decide`
+        가 "같은 매장이니 옮긴다"고 판단하면(같은 `id`, 다른 `hub_id` 를 돌려주면) 이
+        원자는 `INSERT` 대신 `UPDATE` 한 문장으로 `hub_id` 만 바꾼다 — 행·이력·
+        에어컨 페어링은 그대로다. 자세한 락 순서·낡은-엿봄 처리는 구현 파일의
+        docstring 이 진다.
+
+        구현 순서: 대상 MAC 의 기존 `hub_id` 를 잠금 없이 엿본다 → target(과 다르면
+        엿본 허브도) `id` 오름차순 `FOR NO KEY UPDATE`(`id`·`store_id` 술어) → 대장 존재 확인
+        → 그 MAC 의 `devices` 행 `FOR SHARE`(재판정용 재잠금) → 그 MAC 의 `nodes` 행
+        `FOR UPDATE` → 이 허브 밑 멤버 전체(대장 조인, 폐기 포함 — **안 거른다**) →
+        `decide(facts)` → 그 결과로 멱등이면 무시, 이동이면 `UPDATE`, 신규면
+        `INSERT … ON CONFLICT (mac_address) DO NOTHING`.
+        **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService.attach`)이
+        사실을 보고 반환할 `Node` 를 정하거나 도메인 예외를 던진다. "몇 명이 활성인가"도
+        이 포트가 안 센다 — `HubWhitelistService.addresses_of(facts.members)` 의 길이가
+        유일한 셈법이고, 그 계산은 `decide` 콜백 쪽(도메인)에 산다(포트 `NodeAttachFacts`
+        docstring).
+
+        **`devices` 행 재잠금.** 배치 앞단의 `RegistryGateService`
+        가 이 원자보다 먼저, 잠금 없는 별도 트랜잭션에서 폐기 여부를 읽는다 — 그 판정과
+        이 원자의 락 획득 사이에 다른 트랜잭션이 같은 물건을 폐기하면 이미 폐기된 물건이
+        배치될 수 있는 창이 있었다. 이 슬롯은 대장 행을 `FOR SHARE` 로 **다시** 잠그고
+        그 자리에서 읽은 `retired_at` 을 `NodeAttachFacts.device_retired` 에 실어
+        `decide` 콜백에 넘긴다 — 폐기 판정 자체는 여전히 도메인(`decide`)이 진다, 이
+        슬롯은 잠근 사실만 나른다. `FOR SHARE` 를 고른 이유는 폐기 쪽
+        (`RetireDeviceUsecase` → `DeviceRepository.update`)이 같은 행을 `FOR UPDATE`
+        로 잠그므로 그것과는 충돌해 직렬화되면서(원하는 것), 서로 다른 MAC 을 동시에
+        배치하는 흔한 경로끼리는 충돌하지 않기 때문이다. 폐기 쪽 코드는 고칠 필요가
+        없다 — 이 슬롯의 락이 두 경로를 직렬화하므로 어느 쪽이 먼저 커밋해도 그 뒤
+        커밋되는 트랜잭션은 갱신된 값을 본다.
+
+        **`ON CONFLICT DO NOTHING` 이고 0행이면 `NODE_PLACEMENT_CONFLICT` 다.** 그 MAC 이
+        아직 어디에도 없다고 두 트랜잭션이 동시에 판단해 각자 새 행을 `INSERT` 하려는
+        경합(0행 락 반증 — 없는 키를 잠가도 잠기지 않는다는 것이 포트 전반의 실측이다)을
+        `uq_nodes_mac_address` 가 막고, 진 쪽의 INSERT 는 조용히 0행이 된다. 그 0행을
+        번역하는 것은 이 슬롯이다 — 도메인은 "경합에서 졌다"만 알면 된다.
+
+        Args:
+            store_id: 그 허브가 속해야 하는 매장 — 경계. 락 술어에 직접 걸려 이 원자
+                자신이 재확인한다(위 NOTE B).
+            hub_id: 배치 대상 허브.
+            mac_address: 배치할 노드의 MAC(대장 표기 그대로).
+            decide: `NodeAttachFacts` (기존 행·허브 멤버 전체)를 보고 저장할 `Node` 를
+                정하는 콜백. 도메인 예외를 던지면 이 원자는 아무것도 안 쓰고 롤백한다.
+
+        Returns:
+            `decide` 가 돌려준 `Node` — 새로 배치됐거나, 이미 그 허브 밑이라 그대로
+            돌아온 기존 행(멱등)이거나, 같은 매장의 다른 허브에서 옮겨진 행이다.
+            이동 여부·옛 허브는 이 포트가 아니라
+            `NodePlacementService.attach` 의 반환값(`NodePlacementOutcome`)이 싣는다 —
+            이 포트는 `decide` 콜백과의 계약(`Node` 하나)을 그대로 지킨다.
+
+        Raises:
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않거나
+                `store_id` 가 안 맞으면(락이 0행) — 호출측 usecase 가 먼저 확인하지만,
+                그 확인과 이 락 사이의 경합(허브가 다른 매장으로 옮겨짐)은 이 재확인만
+                잡는다.
+            AppException(DeviceErrorCode.NODE_PLACEMENT_CONFLICT): 같은 MAC 을 두 허브가
+                동시에 배치해 이 트랜잭션의 INSERT 가 0행일 때(위 문단), 또는 엿본
+                기존 허브가 낡아 우리가 안 잠근 허브를 가리킬 때(구현 파일 docstring).
+            그 밖: `decide` 가 던진 도메인 예외가 그대로 올라간다(예: **다른 매장**의
+                다른 허브에 이미 있으면 `NODE_PLACED_ON_OTHER_HUB`·
+                `HUB_NODE_LIMIT_EXCEEDED`).
+        """
+        ...
+
+    def detach(
+        self, *, store_id: UUID, hub_id: UUID, node_id: UUID, decide: Callable[[Node], Node]
+    ) -> NodeUnplacement:
+        """노드를 허브에서 뗀다 — 행은 남기고 `hub_id`·`aircon_id` 를 비우는 원자.
+
+        구현 순서: `hubs` 행을 `id`·`store_id` 술어로 `FOR UPDATE`(0행이면
+        `HUB_NOT_FOUND`) → 대상 `nodes` 행 `FOR UPDATE`(그 허브 소속이 아니면
+        `NODE_NOT_CONNECTED`) → `decide(node)` → 그 결과로 `UPDATE`.
+
+        **매장 경계를 이 원자 안에서 닫는다** — `hubs` 락 술어가 `id`·`store_id` 둘 다
+        걸어, 호출부가 확인한 뒤 이 락 사이에 허브가 다른 매장으로 옮겨지는 경합을
+        잡는다. 락 순서는 `claim_slot`(정본, aircons → hubs → nodes)의 부분열
+        (hubs → nodes)이다.
+
+        **판정은 이 포트가 안 진다** — `decide` 콜백(정본은 `NodePlacementService`)이
+        받은 `Node` 를 저장할 `Node` 로 바꾼다(전이는 `Node.unplace`). 이 슬롯은 그
+        전후 차이(`aircon_id`)로 `NodeUnplacement` 를 조립할 뿐이다.
+
+        Args:
+            store_id: 그 허브가 속해야 하는 매장 — 경계. 이 원자 자신이 락 술어로
+                재확인한다.
+            hub_id: 그 노드가 있어야 하는 허브.
+            node_id: 뗄 대상.
+            decide: 잠근 `Node` 를 받아 저장할 `Node` 를 정하는 콜백.
+
+        Returns:
+            뗀 노드의 `NodeUnplacement`(함께 풀린 `aircon_id` 포함, 없었으면 `None`).
+
+        Raises:
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_id` 가 실재하지 않거나
+                `store_id` 가 안 맞으면.
+            AppException(DeviceErrorCode.NODE_NOT_CONNECTED): `node_id` 가 그 허브
+                소속이 아니면.
+        """
+        ...
+
+    def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
+        """이 허브 밑의 노드 전체 — MAC 과 폐기 여부(대장 조인). **판정하지 않는다.**
+
+        **폐기 제외는 여기서 하지 않는다.** 이 슬롯은 **원문 그대로**(폐기 포함)
+        `NodeMacView` 로 돌려주고, 폐기 제외·canonical 소문자·정렬은 전부
+        `HubWhitelistService.addresses_of` 한 곳에서만 한다 — SQL 과 도메인 두 곳에
+        갈리면 한쪽만 고치는 사고가 난다(`registry_gate` 가 이미 겪은 것과 같은 모양).
+        대장 조인은 여전히 필요하다 — `retired` 필드를 채우려면 `devices.retired_at`
+        을 봐야 하기 때문이다.
         """
         ...
 
@@ -256,7 +364,12 @@ class NodeRepository(Protocol):
     # ------------------------------------------------------------------ #
 
     def find(self, node_id: UUID, *, for_update: bool = False) -> Optional[Node]:
-        """노드 하나를 찾는다. **매장 경계 인자가 없다** — 위 모듈 docstring(미해결 ③) 참조.
+        """노드 하나를 찾는다.
+
+        **매장 경계 인자가 없다.** `nodes` 에 `store_id` 컬럼이 없어 경계를 걸려면
+        hubs 조인이 필요한데 이 슬롯은 하지 않는다 — 결정이 난 게 아니라 미해결이다.
+        실제 호출자(페어링 검증·해제)가 `store_id` 를 이 슬롯에 안 넘기고 있다는
+        사실의 정직한 기록일 뿐이다.
 
         복원은 **저장값 그대로**다(표시 판정 없음) — 이 결과가 페어링 검증·작업서 생성의
         입력이라, 표시용 `OFFLINE` 이 섞이면 그 판정이 오염된다. 오염이 실제로 무엇을
@@ -410,7 +523,8 @@ class NodeRepository(Protocol):
         하트비트(`announce`)가 이미 `now()` 로 찍고 있고 그 값이 DTO 없이 wire 로 나가기
         때문이다 — 한 컬럼이 두 시계로 갈리는 것을 막는다(허브 U 와 같은 결정).
 
-        **매장 경계 인자가 없다** — 위 모듈 docstring(미해결 ③) 참조.
+        **매장 경계 인자가 없다** — `find` 와 같은 이유(`nodes` 에 `store_id` 컬럼이
+        없다)이고, 같은 미해결이다.
 
         **`mutate` 계약 — 엔티티 메서드만 부른다.** 콜백이 도는 동안 1단계의 행 락이
         유지된다. 콜백 안에서 저장소를 조회하거나 MQTT 를 발행하면 그 왕복·네트워크

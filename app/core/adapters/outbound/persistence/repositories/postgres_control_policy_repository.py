@@ -1,9 +1,4 @@
-"""ControlPolicyRepository 포트의 Postgres 구현 어댑터.
-
-매장 대표 제어정책 한 행의 목표 온도범위를 갱신하고 반영값을 되읽는다. 업무 판정은 여기
-없다 — 값 검증은 usecase 가 `TemperatureRange` 로 이미 걸었고, 이 파일이 지는 것은
-`ControlPolicyRow` 매핑과 경계 타입 사이의 왕복뿐이다.
-"""
+"""ControlPolicyRepository 포트의 Postgres 구현 어댑터."""
 
 from __future__ import annotations
 

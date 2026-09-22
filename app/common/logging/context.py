@@ -1,14 +1,4 @@
-"""요청 단위 로그 상관관계(request_id) 배선.
-
-목적: 한 HTTP 요청이 처리되는 동안 발생한 모든 로그가 동일한 request_id를
-      갖도록 요청 스코프 식별자를 심고 전파한다.
-핵심 책임:
-  - request_id_var: 요청별 id를 담는 contextvar(로그 formatter가 읽어 envelope에 병합).
-  - get_request_id(): 현재 컨텍스트의 id 조회(요청 밖이면 None).
-  - RequestIdMiddleware: 요청마다 id 생성/존중 → contextvar 세팅 → 응답 헤더 반환.
-주요 협력자: Starlette 미들웨어 스택(구동측), 로깅 formatter(이 contextvar를 소비하는 쪽).
-            도메인·애플리케이션 코드와는 직접 협력하지 않는다.
-"""
+"""요청 단위 로그 상관관계(request_id) 배선."""
 
 import uuid
 from contextvars import ContextVar

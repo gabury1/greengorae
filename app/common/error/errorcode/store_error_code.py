@@ -1,19 +1,4 @@
-"""common · Exception — store 도메인(매장) 실패의 에러코드 카탈로그.
-
-여러 application usecase·domain service·저장소가 저마다 확정하는 "매장 없음", 그리고 매장
-상태전이·프로필 값 규칙·저장된 스케줄 손상 같은 store 도메인의 업무 제약 실패를 (HTTPStatus,
-한글 메시지) 쌍으로 모은다. 어느 채널이 호출했는지와 무관하다 — 채널 이름이 붙은 코드를
-도메인·저장소가 던지면 안쪽이 바깥 채널의 어휘를 아는 셈이 된다. HTTP 로의 실제 번역은
-인바운드 어댑터의 예외 핸들러 몫이다.
-
-- **"매장 없음"은 `STORE_NOT_FOUND` 하나다.** 같은 404 를 채널마다 다른 이름으로 들면
-  호출자가 어느 것을 던질지 매번 고르게 되고, 그 선택이 채널 지식이 된다.
-- NOTE **멤버 이름이 곧 응답 `code` 값이다** — `error_handler.py` 가 enum 멤버 이름을 그대로
-  싣는다. 다만 대시보드 FE 는 `greengorae-dashboard/src/lib/api/status.ts` 에서 `NOT_FOUND`
-  로 끝나는지만 보는 **부분일치**라 접두 변화에는 안 깨진다(실측). 정확일치 분기가 새로
-  생기면 그 전제가 무너지므로 개명 전에 다시 떠야 한다.
-- 채널 접두(`DASHBOARD_`)가 남은 자리가 하나 있다. 그 멤버의 주석에 근거를 적어 뒀다.
-"""
+"""common · Exception — store 도메인(매장) 실패의 에러코드 카탈로그."""
 
 from http import HTTPStatus
 

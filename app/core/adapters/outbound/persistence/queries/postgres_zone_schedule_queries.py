@@ -1,39 +1,4 @@
-"""adapters/outbound · PostgresRepository — `ZoneScheduleQueries` 의 Postgres 구현.
-
-전환점 표를 두 번 읽어 존별 투영을 세운다 — *"지금 도는 구간"* 과 *"다음 전환"* 이다. 정본
-구현(`PostgresZoneScheduleRepository`)과 **파일이 갈려 있다**: import-linter 독립성 계약이
-파일 단위라 서로 import 하지 않는다(`PostgresZoneQueries` ↔ `PostgresZoneRepository` 가 같은
-자리·같은 근거).
-
-## `DISTINCT ON` — 존마다 한 행만 남긴다
-
-*"존별로 그 요일에서 앞선 마지막 전환점"* 은 존 수만큼의 `LIMIT 1` 이다. 존마다 문장을
-내면 N+1 이고 그 N 은 화면이 그리는 존 수 그대로다. `DISTINCT ON (zone_id) … ORDER BY
-zone_id, at DESC` 가 그것을 문장 하나로 접는다 — 정렬 선두가 `zone_id` 여야 하고 그 다음
-키가 곧 *"어느 것을 남기나"* 라, 이 두 줄은 짝이다. 방향을 뒤집으면 그 요일 **첫** 전환점이
-남아 화면이 아침 값을 밤에 그린다. 형제 `PostgresZoneModeQueries` 가 같은 장치를 쓴다.
-
-같은 장치를 미래 축에 한 번 더 쓴다(`ORDER BY zone_id, at` 오름차순) — 그쪽은 *"다음
-전환"* 이라 가장 이른 것이 답이다. 두 문장의 정렬 방향이 반대인 것이 실수가 아니다.
-
-**문장 수는 존 수와 무관하게 둘이다.** 존 목록을 따로 읽지 않는 것은 포트 계약이 *"둘 중
-하나라도 답이 있는 존만 낸다"* 이기 때문이다 — 시간표가 빈 존의 답은 두 칸 모두 `None`
-이고, 그 줄은 없는 줄과 글자 하나까지 같다.
-
-**`zones` 를 읽는다.** `zone_schedules` 에 `store_id` 컬럼이 없어서(D3) 매장 경계가 그
-조인으로만 걸린다 — 빼면 남의 매장 존의 설정값이 그대로 딸려 나온다. 저장소 교차는
-아니다: 독립성 계약의 노드는 `postgres_*` 모듈이고 `orm/*` 은 공유 헬퍼라 빠져 있다
-(정본 구현 `postgres_zone_schedule_repository` 가 같은 조인을 같은 근거로 쓴다).
-
-**업무 판정을 여기서 새로 짜지 않는다.** 두 술어의 정본은 도메인
-(`ZoneScheduleService.run_of` · `.switches_after`)이고, 같은 것을 문장으로 내려도 답이
-같다는 사실은 그 서비스 모듈 docstring 이 미리 적어 뒀다. 경계가 한쪽만 포함(`at <= ?`)
-이고 다른 쪽은 배제(`at > ?`)인 것도 거기서 온 것이다.
-
-**엔티티를 안 세운다.** 이 슬롯이 내는 것은 존별 투영이라 전환점 행을 통째로 복원할 일이
-없고, 그래서 `support/*_row_converters` 에 공유 변환기를 두지 않았다(형제 조회 어댑터와
-같은 자리).
-"""
+"""adapters/outbound · PostgresRepository — `ZoneScheduleQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 

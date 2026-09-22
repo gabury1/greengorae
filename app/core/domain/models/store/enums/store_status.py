@@ -1,14 +1,4 @@
-"""domain · Enum — 매장 생애주기 상태.
-
-매장 한 곳이 지금 어느 단계에 있는지를 가르는 어휘. `stores.status` 컬럼이 담는 값의
-정본이고, 저장소·응답 어디서 읽든 이 어휘를 거친다.
-
-- 준비 중(ONBOARDING)에서 출발해 운영 중·중지를 오가고, 보관 종료(ARCHIVED)가 종착이다.
-  "이 상태에서 저 상태로 갈 수 있나"는 여기가 아니라 엔티티(`Store.can_activate` 등)가 진다.
-- 저장 제약과 짝이다 — `ck_stores_status`(어댑터 `persistence/orm/store.py`)가 같은 네 값을
-  들고 있다. 값을 더하거나 빼면 두 곳을 함께 고친다.
-- 두 술어(`is_controllable`·`is_connectable`)를 어휘가 진다. 이유는 각 술어 docstring에 있다.
-"""
+"""domain · Enum — 매장 생애주기 상태."""
 
 from enum import StrEnum
 

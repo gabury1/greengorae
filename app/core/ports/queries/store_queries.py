@@ -1,48 +1,4 @@
-"""StoreQueries 포트 — 매장(stores) 도메인의 조회(투영) 계약.
-
-목적: 엔티티 하나로 답할 수 없는 것(여러 엔티티를 조인한 투영·집계·화면 전용 조립)을
-      정본 포트(StoreRepository)에서 떼어내, 조회 전용 계약으로 따로 세운다.
-      정본이 엔티티를 주고받는 자리이므로, 저장소가 View 조립소가 되지 않도록 자리를 가른다.
-주요 협력자:
-  · 구현체 PostgresStoreQueries (outbound 어댑터) — 정본 구현(PostgresStoreRepository)과
-    파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
-  · ListStoresUsecase / GetStoreDetailUsecase (대시보드 매장 목록·상세).
-  · GetMobileHomeUsecase (모바일 홈 현황·에어컨별 스냅샷).
-  · app.core.ports.contracts.* (매장/대시보드 read model).
-
-여기 오는 기준은 반환 타입이 아니라 **메서드의 성격**이다 — 단일 엔티티(목록 포함)로
-답할 수 있으면 정본(`ports/repositories/store_repository.py`)에 남는다.
-
-셋 다 "엔티티를 세우면 손해가 나는 읽기" 다:
-  · `exists`      — 존재 판정에 행 내용이 필요 없다. 엔티티로 답하면 `Store` 재구성이
-                    끼어들어, 오늘 500 이 날 수 없는 세 선행검증 경로가 새 실패 모드를
-                    물려받는다(정본 포트 모듈 docstring 에 좌표).
-  · `get_settings`— stores ⨝ control_policies 투영이라 엔티티 하나로 못 답한다.
-  · `get_schedule`— **관용 파싱이 여기서만 정당하다.** 깨진 JSONB 를 빈 값으로 강하하는
-                    것은 읽기 전용이고, 같은 관용이 쓰기(U)에 있으면 통짜 UPDATE 가
-                    그 빈 값을 영구 저장한다(04 §I). 그래서 엄격한 짝이 정본 U 에,
-                    관용이 여기에 있다.
-
-NOTE **`store_id` 타입이 이 포트 안에서 갈려 있다 — 닫지 않았다.** `exists` 만 `UUID` 이고
-나머지는 `str` 이다. 세는 법:
-`grep -HnE 'def .*store_id' app/core/ports/queries/store_queries.py`
-(`-H` 는 장식이 아니다 — 단일 파일을 훑는 grep 은 파일명을 안 붙이고, 그러면
-`tests/unit/test_counting_commands_are_alive.py` 가 이 명령의 자기참조를 못 잰다.)
-
-  · `exists` 가 `UUID` 인 이유: 호출자가 **이미 `UUID` 를 들고 있다**
-    (`AirconService.create` · `HubService.assign` · `CreateWorkOrderUsecase.execute` 의
-    `store_id: UUID`). `str` 로 맞추면 그 자리마다 `str(...)` 이 생기고 타입 정보를 잃는다.
-  · 나머지가 `str` 인 이유: 호출자가 **문자열을 들고 있다**. 대시보드 조회 라우트가
-    `store_id: str` 로 받고(`GET /dashboard/stores/{store_id}/schedule`), 모바일은
-    `MobileSession.store_id` 가 `str` 이다. 여기를 `UUID` 로 바꾸면 그 경계마다
-    `UUID(...)` 가 생기는데, **라우터 쪽은 사용자 입력이라 도달 가능한 `ValueError`**
-    가 된다. 오늘 그 라우트의 비-UUID 입력은 번역 없는 500 이고, 그 창은 **안 닫혔다**
-    (라우트 선언을 `UUID` 로 바꿔 422 로 거르는 것이 닫는 방법이다 — 쓰기 쪽
-    `PUT /schedule` 은 이미 그렇게 닫혀 있다).
-
-정본 쪽(`StoreRepository`·`ControlPolicyRepository`)은 `UUID` 로 통일돼 있다 — 갈린 것은
-이 조회 포트 안이다.
-"""
+"""StoreQueries 포트 — 매장(stores) 도메인의 조회(투영) 계약."""
 
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID

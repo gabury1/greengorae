@@ -1,17 +1,4 @@
-"""application · Usecase — 관리자가 매장의 존 하나를 지운다.
-
-매장 경계 안의 존을 지우고, 누가 지웠는지를 감사로 남긴다. 판정은 짓지 않는다 — 매장 경계
-확인·**존을 가리키던 참조 해제**·행 삭제를 한 트랜잭션으로 묶는 것은 저장소 D 슬롯이다.
-푸는 참조는 둘이다: 배정된 에어컨(`aircons.zone_id`)과 그 존에 매달린 피드백
-(`comfort_feedback.zone_id`. 행을 지우지 않고 귀속만 되돌린다 — 근거는 포트 docstring).
-
-- **`ZoneRepository` 를 직접 받는다.** 얹을 판정이 없어 도메인 서비스를 지나지 않는다
-  (`ZoneService` 모듈 docstring) — 경계 술어가 그 슬롯의 잠그는 문장 안에 있다.
-- `ZoneRepository.delete` 한 번으로 그 넷(경계 확인 · 배정 해제 · 피드백 귀속 해제 · 행
-  삭제)을 저장소의 원자적 호출 하나로 묶어 넘긴다. 가르면 그 사이에 배정이나 새 피드백이
-  끼어 DELETE 가 FK 로 막힌다(포트 docstring — FK 둘이 NO ACTION 이다).
-- **접기(`deactivate`)와 다른 동작이다.** 접기는 상태 전이라 `UpdateZoneUsecase` 로 간다.
-"""
+"""application · Usecase — 관리자가 매장의 존 하나를 지운다."""
 
 from uuid import UUID
 

@@ -1,15 +1,4 @@
-"""피드백 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 투영만 진다.
-
-정본 포트(`ports.repositories.feedback_repository.FeedbackRepository`)가 쾌적도 피드백
-엔티티를 주고받는 자리라면, 여기는 서로 다른 두 원천(comfort_feedback + device_commands)을
-UNION으로 합치고 표시용 위치 이름(에어컨/노드의 install_location)까지 붙여 내는 조인
-투영이 온다 — ComfortFeedback 엔티티 리스트로는 답할 수 없다.
-
-- 구현체는 PostgresFeedbackQueries(outbound 어댑터) — 정본 구현(PostgresFeedbackRepository)과
-  파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
-- 소비자는 GetRecentEventsUsecase(모바일 '최근 이벤트' 피드).
-- 반환 read model은 app.core.ports.contracts.store에 있다.
-"""
+"""피드백 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 투영만 진다."""
 
 from datetime import datetime
 from typing import Protocol, Sequence, runtime_checkable
