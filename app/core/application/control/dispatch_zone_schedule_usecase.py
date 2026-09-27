@@ -31,15 +31,12 @@ from app.core.ports.repositories.device_command_repository import DeviceCommandR
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 
-# 켜기가 언제나 타는 운전 모드. `Command._IR_MODE_MAP` 의 키이고, 그 표가 펌웨어
-# uint 계약(protocol.h)으로 옮긴다. 시간표에 모드 칸이 생기는 날 이 상수가 그 값에 자리를
-# 내준다.
+# 켜기는 언제나 냉방이다. 시간표에 모드 칸이 생기면 그 값으로 바뀐다.
 _COOL = "COOL"
 
 logger = logging.getLogger(__name__)
 
-# DB `error_message` 는 화면까지 나가는 값이다 — raw 예외 대신 고정 사유만 남긴다
-# (`ManualControlUsecase.PUBLISH_FAILED_REASON` 과 같은 자리·같은 이유).
+# 화면까지 나가는 값이라 raw 예외 대신 고정 사유만 남긴다.
 PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
 
 
@@ -88,9 +85,7 @@ class DispatchZoneScheduleUsecase:
         self.device_command_queries = device_command_queries
         self.device_command_repository = device_command_repository
         self.command_service = command_service
-        # 규칙 구간(S4)의 재료 셋. 존 목록(`ListZonesUsecase`)과 **같은 포트·같은 인스턴스**를
-        # 쓴다 — 두 벌이면 화면과 실제가 갈린다(각 서비스 docstring, 그리고 이 파일 모듈
-        # docstring의 2026-09-21 NOTE).
+        # 규칙 판정 재료. 존 목록(`ListZonesUsecase`)과 같은 인스턴스를 써야 화면과 실제가 안 갈린다.
         self.store_queries = store_queries
         self.zone_temperature_service = zone_temperature_service
         self.zone_schedule_rule_judgement_service = zone_schedule_rule_judgement_service
@@ -98,36 +93,28 @@ class DispatchZoneScheduleUsecase:
         self.clock = clock
 
     async def execute(self) -> ZoneScheduleDispatchResult:
-        """틱 한 번 — 지금 시각의 지배 설정값을 존마다 다시 내보낸다.
+        """틱 한 번 — 지금 시각의 설정값을 존마다 다시 내보낸다.
 
-        1. 시계를 한 번 읽어 매장 벽시계(KST) 좌표로 접는다.
-        2. 매장 목록을 읽고 제어 대상이 아닌 매장을 뺀다(`Store.is_controllable`).
-        2.5 매장마다 오늘(1의 KST 날짜) 쉬는지 한 번 판정한다
-           (`StoreBusinessHoursService.is_closed_on`). 쉬면 존 목록도 안 읽고 건너뛰며
-           `stores_skipped_closed` 를 센다. **끄기도 안 쏜다** — 수동 모드와 같은
-           건너뛰기라, 사람이 켜 둔 에어컨을 서버가 5분마다 끄지 않는다. 영업시간이 없는
+        1. 시계를 한 번 읽어 매장 벽시계(KST)로 접는다.
+        2. 제어 대상 매장만 남긴다.
+        3. 오늘 쉬는 매장은 건너뛴다. 끄기도 안 쏜다 — 수동 모드와 같다. 영업시간이 없는
            매장은 쉬는 날로 보지 않는다.
-        3. 매장마다 존과 배정 에어컨을 한 번에 읽고, 접힌 존을 뺀다(`Zone.is_controllable`).
-        4. 존마다 지금을 지배하는 **전환점**을 묻는다. **답은 언제나 나온다** — 이레의
-           `00:00` 전환점이 서 있어서다(`ZoneSchedule` 모듈 docstring). 그 전환점의 값이
-           `None` 이면 지금이 꺼짐 구간이고, 그때는 끄기를 재단언한다. 전환점 자체가
-           안 나오면 그 존은 불변식이 깨진 것이라 관측 로그를 한 줄 낸다(아래 NOTE).
-        5. 그 존의 운영 모드를 묻는다. `AUTO` 가 아니면 건너뛴다.
-        5.5. **전환점이 `kind=RULE` 이면**(S4) 그 매장의 존별 대표 실온을 (매장당 한
-           번만) 읽어 조건을 판정한다(`ZoneScheduleRuleJudgementService.judge`). `NO_READING` 이면
-           아무것도 안 쏘고 `rule_no_reading` 을 센다, `IDLE` 이면 직전 결정을 유지하고
-           아무것도 안 쏜다, `FIRED` 면 걸린 조건의 값을 쏘고 구조화 로그
-           (`zone_rule_fired`)를 남긴다. 그렇지 않으면 전환점의 값을 그대로 쓴다.
-        6. 그 존의 에어컨마다 지금의 설정 온도를 내보낸다(`_fire`).
+        4. 매장의 존과 배정 에어컨을 한 번에 읽고, 제어 대상 존만 남긴다.
+        5. 존마다 지금을 지배하는 전환점을 찾는다. 요일마다 `00:00` 전환점이 있어 늘
+           나온다 — 안 나오면 관측 로그를 남긴다.
+        6. 자동 모드가 아니면 건너뛴다.
+        7. 설정값을 정한다. 규칙 구간이면 지금 실온으로 판정한다 — 실온을 모르면 건너뛰고,
+           어느 조건에도 안 걸리면 꺼짐, 걸리면 그 조건의 값이다. 아니면 전환점의 값이고
+           `None` 이면 꺼짐이다.
+        8. 그 존의 에어컨마다 내보낸다.
 
-        한 존이 터져도 나머지 존·매장은 계속 돈다 — 틱은 데몬이라 한 매장의 사정으로
-        멈추면 그날 나머지 매장의 시간표가 전부 사라진다.
+        한 존이 터져도 나머지는 계속 돈다 — 틱이 멈추면 그날 나머지 매장의 시간표가 사라진다.
 
         Returns:
-            이 틱이 무엇을 했는지. 아무것도 안 쏜 틱도 정상이고, 그때 `zones_dispatched` 가 0이다.
+            이 틱이 한 일. 아무것도 안 쏜 틱도 정상이다.
         """
 
-        # 1 시계를 한 번만 읽는다 — 매장마다 다시 읽으면 한 틱이 두 좌표를 본다.
+        # 1 시계는 한 번만 읽는다 — 매장마다 읽으면 한 틱이 두 시각을 본다.
         now = self.clock()
         tick_at = to_kst(now)
 
@@ -140,7 +127,7 @@ class DispatchZoneScheduleUsecase:
         failed = 0
         unreachable = 0
 
-        # 2 매장 목록. 여기서 터지면 이 틱은 통째로 없던 일이다.
+        # 2 제어 대상 매장. 목록 조회가 터지면 이 틱은 없던 일이다.
         try:
             stores = self.store_repository.find_all()
         except Exception:
@@ -161,7 +148,7 @@ class DispatchZoneScheduleUsecase:
             if not store.is_controllable():
                 continue
 
-            # 2.5 오늘 쉬는 매장인가 — 매장당 한 번, 매장 벽시계 날짜로 판정한다.
+            # 3 오늘 쉬는 매장인가.
             on_date = tick_at.date()
             if self.store_business_hours_service.is_closed_on(store.business_hours, on_date):
                 stores_skipped_closed += 1
@@ -173,17 +160,14 @@ class DispatchZoneScheduleUsecase:
                 )
                 continue
 
-            # 3 존 + 배정 에어컨을 매장당 한 번에 읽는다.
+            # 4 존과 배정 에어컨을 매장당 한 번에 읽는다.
             try:
                 zone_views = self.zone_queries.find_zones_with_aircons(store.id)
             except Exception:
                 self._observe_failure("list_zones", now, store_id=str(store.id))
                 continue
 
-            # 존별 대표 실온(S4) — **지연 조회**다. 이 매장에 규칙 구간을 쓰는 존이 하나도
-            # 없으면 한 번도 안 묻는다. 첫 규칙 존을 만나는 순간 매장 단위로 한 번만
-            # 읽어 이후 같은 매장의 규칙 존들이 이 dict 를 나눠 쓴다 — 존마다 물으면 그
-            # 수가 규칙 존 수만큼 늘어난다(`StoreQueries.list_store_aircon_snapshots` 계약).
+            # 존별 실온은 규칙 존을 처음 만날 때 매장당 한 번만 읽는다.
             temperatures: dict[UUID, float] | None = None
 
             for zone_view in zone_views:
@@ -193,9 +177,7 @@ class DispatchZoneScheduleUsecase:
                 zones_examined += 1
 
                 try:
-                    # 4 지금을 지배하는 전환점. 값이 아니라 좌표까지 받는 것은 **그 요일이
-                    #   전환점으로 열렸는지**를 같은 읽기로 함께 알기 위해서다 — 존당 조회는
-                    #   그대로 한 번이다.
+                    # 5 지금을 지배하는 전환점.
                     run = self.zone_schedule_service.run_of(
                         store_id=store.id,
                         zone_id=zone.id,
@@ -210,11 +192,8 @@ class DispatchZoneScheduleUsecase:
                             zone_id=str(zone.id),
                             iso_weekday=tick_at.isoweekday(),
                         )
-                    # `None` 이면 꺼짐 구간이고 그것도 쏠 값이다. 값 자체는 5의 모드 게이트
-                    # **뒤**에 정한다 — 규칙 판정은 값싼 계산이 아니라서 AUTO 가 아닌 존까지
-                    # 실온을 읽을 이유가 없다(정본 문서 §4 의사코드와 같은 순서).
-
-                    # 5 자동으로 도는 존인가. 지시가 하나도 없는 존의 답은 AUTO 다.
+                    # 6 자동으로 도는 존인가. 지시가 없으면 AUTO 다. 설정값은 이 뒤에 정한다 —
+                    #   수동 존까지 실온을 읽을 이유가 없다.
                     effective = self.zone_operation_mode_repository.find_effective(zone_id=zone.id, now=now)
                     mode = self.zone_mode_service.resolve_mode(
                         [effective] if effective is not None else [], now
@@ -230,8 +209,7 @@ class DispatchZoneScheduleUsecase:
                         )
                         continue
 
-                    # 5.5 규칙 구간(S4)이면 지금 실온으로 조건을 판정한다 — 존 목록(#3)과
-                    # 같은 함수를 쓴다. 그렇지 않으면 지금까지처럼 전환점의 값을 그대로 쓴다.
+                    # 7 설정값. 규칙 구간이면 지금 실온으로 판정한다.
                     if run is not None and run.kind is ScheduleKind.RULE:
                         if temperatures is None:
                             snapshots = self.store_queries.list_store_aircon_snapshots(str(store.id))
@@ -240,11 +218,7 @@ class DispatchZoneScheduleUsecase:
                         judgement = self.zone_schedule_rule_judgement_service.judge(run.rule, temperature_c)
                         if judgement.state is RuleJudgementState.NO_READING:
                             rule_no_reading += 1
-                            # 어느 존인지를 남긴다 — 틱 단위 카운트(`rule_no_reading`)만으로는
-                            # 어느 존의 센서가 죽었는지 못 짚는다. 문서 §8 이 경고한 자리가
-                            # 정확히 여기다: 센서 펌웨어가 측정 실패 시 가짜 값을 실측과 구분
-                            # 없이 보내면 규칙이 밤새 한 번도 안 걸리는데, 존 축이 없는 로그는
-                            # 숫자만 남기고 범인을 못 짚는다.
+                            # 카운트만으로는 어느 존의 센서가 비었는지 못 짚어 존 단위로 남긴다.
                             self._observe(
                                 "zone_rule_no_reading",
                                 "실온을 몰라 규칙을 판정할 수 없다 — 아무것도 안 쏜다",
@@ -278,7 +252,7 @@ class DispatchZoneScheduleUsecase:
 
                     zones_dispatched += 1
 
-                    # 6 그 존의 에어컨 전부에 같은 값을 내보낸다.
+                    # 8 그 존의 에어컨 전부에 같은 값을 내보낸다.
                     for aircon in zone_view.aircons:
                         outcome = await self._fire(
                             store_id=store.id,
@@ -345,12 +319,8 @@ class DispatchZoneScheduleUsecase:
             )
             return None
 
-        # 끄기(`setpoint_c is None`)는 전원 끄기 하나로 나간다 — 그때 온도도 모드도 안 싣는다.
-        #
-        # 켜기는 언제나 냉방이다. 시간표가 든 값은 온도 하나지만 *"이 시각에 24도"* 가 뜻하는
-        # 것은 냉방으로 24도이고, 송풍으로 24도는 성립하지 않는 말이다. 모드를 안 실으면
-        # 펌웨어가 지금 모드를 유지하므로(`doc["mode"]|default`), 사장님이 리모컨으로 송풍을
-        # 켜 둔 채 나간 존은 온도만 바뀐 채 계속 송풍이 된다. 풍량은 그런 뜻이 없어 안 싣는다.
+        # 끄기는 전원만 끈다. 켜기는 냉방 모드를 함께 싣는다 — 안 실으면 펌웨어가 지금 모드를
+        # 유지해, 리모컨으로 송풍을 켜 둔 존은 온도만 바뀐 채 계속 송풍이 된다.
         is_on = setpoint_c is not None
         wire_command = Command.build_ir_command(
             target.ir_node_mac,
@@ -431,5 +401,5 @@ class DispatchZoneScheduleUsecase:
 
     @staticmethod
     def _observe(event: str, message: str, **payload) -> None:
-        """관측 payload 를 한 모양으로 싣는다 — 흐름 한가운데서 여러 줄을 먹던 것을 한 줄로."""
+        """관측 로그를 한 모양으로 남긴다."""
         logger.info(message, extra={"_obs": {"event": event, "log_group": "control", "payload": payload}})
