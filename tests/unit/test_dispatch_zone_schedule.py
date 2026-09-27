@@ -221,9 +221,13 @@ def _store(
     )
 
 
-def _business_hours(*, closed_days: tuple[str, ...] = (), overrides: list[dict] | None = None) -> BusinessHours:
+def _business_hours(
+    *, closed_days: tuple[str, ...] = (), overrides: list[dict] | None = None
+) -> BusinessHours:
     """매일 09:00~21:00 을 바탕으로 `closed_days` 의 요일만 쉬는 영업시간."""
-    weekly = {day: None if day in closed_days else {"open": "09:00", "close": "21:00"} for day in WEEKDAY_KEYS}
+    weekly = {
+        day: None if day in closed_days else {"open": "09:00", "close": "21:00"} for day in WEEKDAY_KEYS
+    }
     return BusinessHours.model_validate({"weekly": weekly, "overrides": overrides or []})
 
 
@@ -1082,7 +1086,9 @@ class TestStoreClosed:
         )
         bench.zone_queries.views_by_store[open_store_id] = [
             ZoneWithAirconsView(
-                zone=Zone(id=open_zone_id, store_id=open_store_id, name="주방", created_at=NOW, updated_at=NOW),
+                zone=Zone(
+                    id=open_zone_id, store_id=open_store_id, name="주방", created_at=NOW, updated_at=NOW
+                ),
                 aircons=[open_aircon],
             )
         ]

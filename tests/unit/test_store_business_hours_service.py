@@ -23,7 +23,9 @@ def _weekly(**days: Any) -> dict[str, Any]:
     return base
 
 
-def _hours(weekly: dict[str, Any] | None = None, overrides: list[dict[str, Any]] | None = None) -> BusinessHours:
+def _hours(
+    weekly: dict[str, Any] | None = None, overrides: list[dict[str, Any]] | None = None
+) -> BusinessHours:
     return BusinessHours.model_validate(
         {"weekly": weekly if weekly is not None else _weekly(), "overrides": overrides or []}
     )
