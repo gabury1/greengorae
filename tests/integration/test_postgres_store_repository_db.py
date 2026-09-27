@@ -251,6 +251,55 @@ def test_update_raises_on_a_broken_business_hours_instead_of_overwriting_it(engi
     assert stored == {}
 
 
+def _set_business_hours(engine, raw: str | None) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("update stores set business_hours = cast(:raw as jsonb) where id = :id"),
+            {"raw": raw, "id": str(STORE_ID)},
+        )
+
+
+def test_get_settings_restores_stored_business_hours_as_value_object(engine):
+    """조회도 저장된 JSONB 를 `BusinessHours` 로 복원한다 — U 슬롯이 쓴 값을 그대로 되읽는다."""
+    repo = PostgresStoreRepository(sessionmaker(engine))
+    repo.update(
+        STORE_ID,
+        lambda store: store.change_business_hours(BusinessHours.model_validate(_BUSINESS_HOURS), now=_NOW),
+    )
+
+    settings = PostgresStoreQueries(sessionmaker(engine)).get_settings(str(STORE_ID))
+
+    assert settings is not None
+    assert settings.business_hours == BusinessHours.model_validate(_BUSINESS_HOURS)
+
+
+def test_get_settings_keeps_null_business_hours_as_unset(engine):
+    """SQL NULL 은 "설정 안 함"이다 — 막지 않고 None 으로 둔다(픽스처 행이 NULL 이다)."""
+    settings = PostgresStoreQueries(sessionmaker(engine)).get_settings(str(STORE_ID))
+
+    assert settings is not None
+    assert settings.business_hours is None
+
+
+def test_get_settings_blocks_a_broken_business_hours_like_the_update_slot(engine):
+    """깨진 `business_hours` 를 조회도 정본 복원과 같은 409 로 막는다 — 빈 값으로 내리지 않는다.
+
+    `schedule` 의 조회 관용(`get_schedule`)과 다르게 간다. 이 값은 휴무 판정의 재료라,
+    빈 값으로 내리면 사장님 화면과 판정이 틀린 값을 아무 신호 없이 믿는다. 저장값은 안 다친다.
+    """
+    _set_business_hours(engine, '{"weekly": {"mon": {"open": "09:00", "close": "22:00"}}}')
+
+    with pytest.raises(AppException) as exc:
+        PostgresStoreQueries(sessionmaker(engine)).get_settings(str(STORE_ID))
+
+    assert exc.value.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text("select business_hours from stores where id = :id"), {"id": str(STORE_ID)}
+        ).scalar_one()
+    assert stored == {"weekly": {"mon": {"open": "09:00", "close": "22:00"}}}
+
+
 def test_update_raises_store_not_found_for_an_unknown_id(engine):
     """부재는 `None` 반환이 아니라 **타입 있는 도메인 예외**다(정본 U 계약: `-> Store` 고정)."""
     repo = PostgresStoreRepository(sessionmaker(engine))

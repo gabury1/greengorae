@@ -126,7 +126,7 @@ def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours(
     assert repo.store.updated_at == now
     # 저장된 것과 돌려주는 것이 같은 값이되 **타입이 다르다** — 유즈케이스는 값객체를
     # 그대로 흘리지 않고 `BusinessHoursResult` 로 옮겨 담는다(응답 봉투에 message 도 함께).
-    assert result.business_hours == BusinessHoursResult.of_stored_dict(expected)
+    assert result.business_hours == BusinessHoursResult.of(BusinessHours.model_validate(expected))
     assert result.message == "다음 자동제어 판단부터 반영됩니다"
 
 

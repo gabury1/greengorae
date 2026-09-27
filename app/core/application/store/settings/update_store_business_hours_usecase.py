@@ -130,12 +130,10 @@ class UpdateStoreBusinessHoursUsecase:
             },
         )
 
-        # 5 저장된 것을 조회와 같은 모양으로 되비춘다 — 두 경로가 갈리면 계약이 갈린다.
-        return BusinessHoursUpdateResult(
-            business_hours=BusinessHoursResult.of_stored_dict(
-                updated.business_hours.model_dump() if updated.business_hours is not None else {}
-            ),
-        )
+        # 5 저장된 것을 조회와 같은 길(`BusinessHoursResult.of`)로 되비춘다 — 두 경로가 갈리면
+        #   계약이 갈린다.
+        assert updated.business_hours is not None, "방금 영업시간을 넣은 매장이 영업시간 없이 돌아왔다"
+        return BusinessHoursUpdateResult(business_hours=BusinessHoursResult.of(updated.business_hours))
 
     @staticmethod
     def _plain(value: BaseModel | Mapping[str, Any]) -> Any:

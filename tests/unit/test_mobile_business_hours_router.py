@@ -8,6 +8,7 @@ from app.common.dependencies import (
 )
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.application.store.settings.update_store_business_hours_usecase import (
     BusinessHoursUpdateResult,
 )
@@ -22,22 +23,24 @@ class FakeUpdateMobileBusinessHoursUsecase:
     def execute(self, session: MobileSession, weekly, overrides):
         self.calls.append({"session": session, "weekly": weekly, "overrides": overrides})
         return BusinessHoursUpdateResult(
-            business_hours=BusinessHoursResult.of_stored_dict(
-                {
-                    "weekly": {
-                        "mon": {"open": "09:00", "close": "22:00"},
-                        "tue": {"open": "09:00", "close": "22:00"},
-                        "wed": {"open": "09:00", "close": "22:00"},
-                        "thu": {"open": "09:00", "close": "22:00"},
-                        "fri": {"open": "09:00", "close": "23:00"},
-                        "sat": {"open": "00:00", "close": "24:00"},
-                        "sun": None,
-                    },
-                    "overrides": [
-                        {"date": "2026-09-24", "closed": True, "reason": "holiday"},
-                        {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
-                    ],
-                }
+            business_hours=BusinessHoursResult.of(
+                BusinessHours.model_validate(
+                    {
+                        "weekly": {
+                            "mon": {"open": "09:00", "close": "22:00"},
+                            "tue": {"open": "09:00", "close": "22:00"},
+                            "wed": {"open": "09:00", "close": "22:00"},
+                            "thu": {"open": "09:00", "close": "22:00"},
+                            "fri": {"open": "09:00", "close": "23:00"},
+                            "sat": {"open": "00:00", "close": "24:00"},
+                            "sun": None,
+                        },
+                        "overrides": [
+                            {"date": "2026-09-24", "closed": True, "reason": "holiday"},
+                            {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
+                        ],
+                    }
+                )
             )
         )
 

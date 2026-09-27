@@ -29,7 +29,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.domain.models.store.values.business_hours import BusinessHours
-from app.core.ports.contracts.store import BusinessHoursView, WeeklyBusinessHoursView
 from app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository import (
     PostgresControlPolicyRepository,
 )
@@ -48,6 +47,11 @@ POLICY_ID = "019700ff-0000-7000-8000-0000000000f2"
 STORE_NO_POLICY_ID = "019700ff-0000-7000-8000-0000000000f3"
 
 _ALL_STORE_IDS = (STORE_ID, STORE_NO_POLICY_ID)
+# 조회가 `BusinessHours` 로 복원하므로 설정을 읽는 시드는 값객체를 통과하는 모양이어야 한다.
+_BUSINESS_HOURS_JSON = (
+    '{"weekly": {"mon": {"open": "09:00", "close": "22:00"}, "tue": null, "wed": null, '
+    '"thu": null, "fri": null, "sat": null, "sun": null}, "overrides": []}'
+)
 
 
 def _make_engine():
@@ -163,7 +167,7 @@ def store_repo():
 def _seed(min_c, max_c, default_c, store_id=STORE_ID):
     engine = create_engine(DB_URL)
     with engine.begin() as conn:
-        _seed_store(conn, store_id, '{"weekly": {}, "overrides": []}')
+        _seed_store(conn, store_id, _BUSINESS_HOURS_JSON)
         _seed_policy(conn, store_id, min_c, max_c, default_c)
     return engine
 
@@ -212,14 +216,13 @@ def test_get_settings_returns_active_policy_range(queries):
 def test_get_settings_falls_back_when_store_has_no_policy(queries):
     engine = create_engine(DB_URL)
     with engine.begin() as conn:
-        _seed_store(conn, STORE_NO_POLICY_ID, '{"weekly": {}, "overrides": []}')
+        _seed_store(conn, STORE_NO_POLICY_ID, _BUSINESS_HOURS_JSON)
 
     settings = queries.get_settings(STORE_NO_POLICY_ID)
 
     assert settings is not None
     assert settings.temperature_range is None
-    # 어댑터는 이제 타입 있는 투영을 돌려준다 — 전에는 저장된 dict 를 그대로 흘렸다.
-    assert settings.business_hours == BusinessHoursView(weekly=WeeklyBusinessHoursView(), overrides=[])
+    assert settings.business_hours == BusinessHours.model_validate_json(_BUSINESS_HOURS_JSON)
 
 
 def test_update_without_active_policy_returns_none(repo):

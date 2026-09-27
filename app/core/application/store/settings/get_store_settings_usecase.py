@@ -37,9 +37,9 @@ class GetStoreSettingsUsecase:
         """세션이 가리키는 매장의 설정을 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_settings` 로 설정 투영을 읽는다 — 깨진 `business_hours` JSONB 는
-           어댑터가 빈 값으로 강하한다.
+           어댑터가 `StoreErrorCode.STORE_SCHEDULE_CORRUPTED` 로 막는다.
         2. 없으면 도메인 에러로 승격한다.
-        3. `StoreSettingsResult` 로 옮겨 담는다 — 요일 일곱을 채우는 정규화가 이때 일어난다.
+        3. `StoreSettingsResult` 로 옮겨 담는다 — 도메인 값객체를 응답에 그대로 흘리지 않는다.
 
         Args:
             session: 어느 매장 설정인지를 정한다. `store_id` 만 쓴다.
@@ -47,6 +47,7 @@ class GetStoreSettingsUsecase:
             온도범위와 영업시간. 둘은 각각 따로 빌 수 있다(미설정).
         Raises:
             AppException: 설정이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
+                저장된 영업시간이 깨졌으면 `StoreErrorCode.STORE_SCHEDULE_CORRUPTED`(어댑터가 올린다).
         """
         settings = self.store_queries.get_settings(session.store_id)
         if settings is None:
