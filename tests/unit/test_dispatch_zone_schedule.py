@@ -1,7 +1,7 @@
 """application/control — 존 시간표 발사 유즈케이스(5분 틱 한 번)의 경계 테스트.
 
-여기서 못박는 것은 아홉이다 — **"안 쏘는 것"** 셋(1~3), **"쏘는 것"** 다섯(4~8),
-그리고 **"쏘면서 알리는 것"** 하나(9).
+여기서 못박는 것은 열이다 — **"안 쏘는 것"** 셋(1~3), **"쏘는 것"** 다섯(4~8),
+**"쏘면서 알리는 것"** 하나(9), 그리고 **"쉬는 날은 끄기도 안 쏘는 것"** 하나(10).
 
 1. **`AUTO` 가 아닌 존은 건너뛴다.** 자동을 끄는 창구가 `zone_operation_modes` 하나라는
    결정이 실재하는지. 리모컨과 서버가 싸우지 않게 하는 유일한 관문이다.
@@ -23,6 +23,9 @@
 9. **고를 전환점이 하나도 없는 틱은 관측 로그로 나간다.** 그 존과 *"자정이 끄기"* 인 존은 쏘는 값이
    같아(둘 다 끄기) 명령만 보아서는 안 갈린다 — 안전하게 실패하는 것과 실패한 줄 모르는
    것은 다르다. 발사 자체는 끄기로 그대로 진행한다.
+10. **매장이 쉬는 날은 그 매장의 존을 읽지도 않고 아무것도 안 쏜다** — 끄기도 아니다.
+   수동 모드와 같은 건너뛰기라, 사람이 켜 둔 에어컨을 서버가 5분마다 끄지 않는다.
+   쉬는 날의 판정 날짜는 KST 로 접은 틱의 날짜다. 영업시간이 없으면 판정하지 않는다.
 
 여기서 **안 재는 것**: 지배 전환점 판정 자체(그건 `test_zone_schedule_service.py` 가 진다) ·
 경계 정렬 sleep(`test_zone_schedule_tick.py`) · 실제 DB·브로커.
@@ -43,6 +46,7 @@ from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.business_hours import WEEKDAY_KEYS, BusinessHours
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.rule_action import RuleAction
 from app.core.domain.models.zone.enums.rule_comparison import RuleComparison
@@ -51,6 +55,7 @@ from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.values.rule import RuleCondition, ZoneScheduleRule
 from app.core.domain.models.zone.zone import Zone
+from app.core.domain.services.store_business_hours_service import StoreBusinessHoursService
 from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
     ZoneScheduleRuleJudgementService,
 )
@@ -197,7 +202,11 @@ class RecordingCommandService:
 # ---------------------------------------------------------------------------
 
 
-def _store(status: StoreStatus = StoreStatus.ACTIVE, store_id: UUID | None = None) -> Store:
+def _store(
+    status: StoreStatus = StoreStatus.ACTIVE,
+    store_id: UUID | None = None,
+    business_hours: BusinessHours | None = None,
+) -> Store:
     return Store(
         id=store_id or STORE_ID,
         name="본죽 안양성원점",
@@ -206,9 +215,20 @@ def _store(status: StoreStatus = StoreStatus.ACTIVE, store_id: UUID | None = Non
         store_type="한식",
         status=status,
         floor_area_m2=Decimal("82.5"),
+        business_hours=business_hours,
         created_at=NOW,
         updated_at=NOW,
     )
+
+
+def _business_hours(
+    *, closed_days: tuple[str, ...] = (), overrides: list[dict] | None = None
+) -> BusinessHours:
+    """매일 09:00~21:00 을 바탕으로 `closed_days` 의 요일만 쉬는 영업시간."""
+    weekly = {
+        day: None if day in closed_days else {"open": "09:00", "close": "21:00"} for day in WEEKDAY_KEYS
+    }
+    return BusinessHours.model_validate({"weekly": weekly, "overrides": overrides or []})
 
 
 def _zone(status: ZoneStatus = ZoneStatus.ACTIVE, zone_id: UUID | None = None) -> Zone:
@@ -345,6 +365,7 @@ class _Bench:
             self.reading_queries,
             ZoneTemperatureService(),
             ZoneScheduleRuleJudgementService(),
+            StoreBusinessHoursService(),
             clock=lambda: now,
         )
 
@@ -564,6 +585,7 @@ class TestOperationMode:
             FakeStoreQueries(),
             ZoneTemperatureService(),
             ZoneScheduleRuleJudgementService(),
+            StoreBusinessHoursService(),
             clock=lambda: NOW,
         )
 
@@ -956,3 +978,125 @@ class TestRule:
         bench.command_queries.targets[str(aircons[1].id)] = _target(aircons[1].id)
         await bench.usecase.execute()
         assert bench.reading_queries.asked == [STORE_ID]
+
+
+class TestStoreClosed:
+    """매장이 쉬는 날 — 수동 모드와 같은 건너뛰기다. **끄기도 안 쏜다.**
+
+    `NOW` 는 UTC 월요일 22:05 = KST **화요일**(2026-08-25) 07:05 다. 화요일만 쉬는 매장이
+    건너뛰어지면 판정 날짜가 KST 로 접은 날짜라는 뜻이다 — UTC 날짜(월요일)로 판정하면
+    영업일로 읽혀 명령이 나간다.
+    """
+
+    @pytest.mark.asyncio
+    async def test_휴무일이면_그_매장_존에_아무_명령도_안_나간다(self, caplog):
+        # 시간표는 06:00 에 꺼짐이다 — 평소라면 끄기가 재단언되는 자리라, 끄기조차 안
+        # 나가는지가 여기서 갈린다.
+        bench = _Bench(
+            stores=[_store(business_hours=_business_hours(closed_days=("tue",)))],
+            schedules=[_switch(datetime(2026, 1, 1, 6, 0).time(), None)],
+        )
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        assert bench.command_service.sent == []
+        assert bench.command_repository.created == []
+        # 존 목록조차 안 읽는다 — 그래서 존은 하나도 안 센다.
+        assert bench.zone_queries.asked == []
+        assert bench.mode_repository.asked == []
+        assert result.stores_skipped_closed == 1
+        assert result.zones_examined == 0
+        assert result.zones_dispatched == 0
+        assert result.zones_skipped_manual == 0
+        closed = [
+            record._obs
+            for record in caplog.records
+            if getattr(record, "_obs", {}).get("event") == "zone_schedule_dispatch_store_closed"
+        ]
+        assert len(closed) == 1
+        assert closed[0]["payload"] == {"store_id": str(STORE_ID), "on_date": "2026-08-25"}
+
+    @pytest.mark.asyncio
+    async def test_영업일은_지금과_똑같이_쏜다(self):
+        # 월요일만 쉬는 매장 — KST 화요일인 지금은 영업일이다.
+        bench = _Bench(
+            stores=[_store(business_hours=_business_hours(closed_days=("mon",)))],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+        )
+
+        result = await bench.usecase.execute()
+
+        assert result.stores_skipped_closed == 0
+        assert result.zones_examined == 1
+        assert result.zones_dispatched == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "business_hours",
+        [None, _business_hours(closed_days=WEEKDAY_KEYS)],
+        ids=["값이_없다", "일곱_요일이_전부_비었다"],
+    )
+    async def test_영업시간이_없으면_판정하지_않고_평소대로_돈다(self, business_hours):
+        # 설정하지 않은 매장을 매일 쉬는 매장으로 읽으면 그 매장의 제어가 통째로 선다.
+        bench = _Bench(
+            stores=[_store(business_hours=business_hours)],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+        )
+
+        result = await bench.usecase.execute()
+
+        assert result.stores_skipped_closed == 0
+        assert result.zones_dispatched == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+
+    @pytest.mark.asyncio
+    async def test_날짜_예외로_쉬는_날도_건너뛴다(self):
+        # 요일로는 매일 영업하지만 오늘(KST 2026-08-25)만 날짜 예외로 쉰다.
+        bench = _Bench(
+            stores=[
+                _store(
+                    business_hours=_business_hours(
+                        overrides=[{"date": "2026-08-25", "closed": True, "reason": "임시 휴무"}]
+                    )
+                )
+            ],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+        )
+
+        result = await bench.usecase.execute()
+
+        assert result.stores_skipped_closed == 1
+        assert bench.zone_queries.asked == []
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_쉬는_매장만_건너뛰고_다른_매장은_돈다(self):
+        # 판정은 매장당 한 번이다 — 한 매장의 휴무가 옆 매장으로 새면 안 된다.
+        open_store_id = uuid4()
+        open_zone_id = uuid4()
+        open_aircon = make_aircon(open_store_id, zone_id=open_zone_id)
+        bench = _Bench(
+            stores=[
+                _store(business_hours=_business_hours(closed_days=("tue",))),
+                _store(store_id=open_store_id),
+            ],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 26, zone_id=open_zone_id)],
+        )
+        bench.zone_queries.views_by_store[open_store_id] = [
+            ZoneWithAirconsView(
+                zone=Zone(
+                    id=open_zone_id, store_id=open_store_id, name="주방", created_at=NOW, updated_at=NOW
+                ),
+                aircons=[open_aircon],
+            )
+        ]
+        bench.command_queries.targets[str(open_aircon.id)] = _target(open_aircon.id)
+
+        result = await bench.usecase.execute()
+
+        assert result.stores_skipped_closed == 1
+        assert bench.zone_queries.asked == [open_store_id]
+        assert result.commands_published == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}

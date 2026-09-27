@@ -9,6 +9,7 @@ from app.core.application.auth import MobileSession
 from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
 from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
@@ -117,15 +118,15 @@ def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours(
     assert repo.calls == [UUID(current_session().store_id)]
     # 정규화 결과가 **엔티티에** 실렸는지를 잰다(콜백이 실제로 도는지). 구 fake 는
     # 자기가 들고 있던 dict 를 그대로 돌려줬을 뿐이라 이걸 못 쟀다.
-    assert repo.store.business_hours == expected
+    assert repo.store.business_hours == BusinessHours.model_validate(expected)
     # `schedule` 은 안 건드린다 — 두 필드가 같은 개념의 두 벌이고 잇는 코드가 없다.
     # (`make_store` 가 기본값 아닌 스케줄을 심어 두므로 이 비교가 공허하지 않다.)
     assert repo.store.schedule == make_store().schedule
     assert repo.store.schedule != StoreSchedule()
     assert repo.store.updated_at == now
-    # 저장된 것과 돌려주는 것이 같은 값이되 **타입이 다르다** — 유즈케이스는 dict 를
+    # 저장된 것과 돌려주는 것이 같은 값이되 **타입이 다르다** — 유즈케이스는 값객체를
     # 그대로 흘리지 않고 `BusinessHoursResult` 로 옮겨 담는다(응답 봉투에 message 도 함께).
-    assert result.business_hours == BusinessHoursResult.of_stored_dict(expected)
+    assert result.business_hours == BusinessHoursResult.of(BusinessHours.model_validate(expected))
     assert result.message == "다음 자동제어 판단부터 반영됩니다"
 
 

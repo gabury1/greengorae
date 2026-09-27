@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import (
     Integer,
     Text,
@@ -21,6 +22,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.support.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlPolicyRow,
@@ -36,6 +38,7 @@ from app.core.adapters.outbound.persistence.support.row_converters import (
 )
 from app.core.adapters.outbound.persistence.write_tx import read_tx
 from app.core.domain.models import TemperatureRange
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
@@ -52,7 +55,6 @@ from app.core.ports.contracts.dashboard import (
     StoreSummaryView,
 )
 from app.core.ports.contracts.store import (
-    BusinessHoursView,
     StoreSettingsView,
     StoreStatusSnapshotView,
     StoreAirconSnapshotView,
@@ -180,47 +182,27 @@ class PostgresStoreQueries(StoreQueries):
         )
 
     @staticmethod
-    def _business_hours_or_none(stored: object) -> Optional[BusinessHoursView]:
-        """`stores.business_hours` JSONB 를 관용으로 투영한다(없으면 None).
+    def _business_hours_or_none(stored: object) -> Optional[BusinessHours]:
+        """`stores.business_hours` JSONB 를 `BusinessHours` 로 복원한다. SQL NULL 은 미설정이라 None.
 
-        get_schedule 과 같은 원칙이다(strict write / lenient read) — 이 컬럼은 스키마 없는
-        JSONB 라 `{}`·`weekly: null`·키가 빠진 요일 같은 모양이 저장돼 있을 수 있고, 거기서
-        조회를 500 으로 죽이지 않는다.
-
-        버리는 것은 하나뿐이다 — `date` 없는 override. 그 항목은 어느 날짜의 예외인지
-        식별할 수 없어 실어 보낼 수가 없다. 버린 개수는 경고 로그에 남긴다.
+        **깨진 값은 빈 값으로 내리지 않고 막는다** — 정본 복원(`PostgresStoreRepository._store`)
+        과 같은 `STORE_SCHEDULE_CORRUPTED`(409)다. 옆 칸 `schedule` 의 조회 관용
+        (`get_schedule`)을 따르지 않는 이유는 이 값이 휴무 판정의 재료이기 때문이다 — 빈 값으로
+        내리면 사장님 화면은 "영업시간 없음" 을, 판정은 "영업일" 을 아무 신호 없이 믿는다.
         """
         if stored is None:
             return None
-        if not isinstance(stored, dict):
-            _logger.error("business_hours 가 dict 가 아니다: %r — 빈 값으로 강하", type(stored))
-            return BusinessHoursView()
-
-        # `weekly` 는 걸러 넘기지 않는다 — 투영이 Optional 이라 None 은 그대로 받고,
-        # 그 밖의 이상한 값은 아래 try 가 잡는다(뮤테이션으로 확인: isinstance 체크를
-        # 걷어도 결과가 같다).
-        weekly = stored.get("weekly")
-
-        # `overrides` 는 다르다 — None 이면 아래 순회가 TypeError 로 터지는데 그건 try 밖이다.
-        overrides_raw = stored.get("overrides")
-        overrides = overrides_raw if isinstance(overrides_raw, list) else []
-        kept = [o for o in overrides if isinstance(o, dict) and o.get("date") is not None]
-        if len(kept) != len(overrides):
-            _logger.warning("business_hours override %d개를 버렸다(date 없음)", len(overrides) - len(kept))
-
         try:
-            return BusinessHoursView(weekly=weekly, overrides=kept)
-        except Exception as exc:
-            # get_schedule 과 같은 폭 — 어떤 저장 모양이 와도 조회를 죽이지 않는다.
-            _logger.error("business_hours 투영 실패 — 빈 값으로 강하. err=%s", exc)
-            return BusinessHoursView()
+            return BusinessHours.model_validate(stored)
+        except ValidationError as exc:
+            raise AppException(StoreErrorCode.STORE_SCHEDULE_CORRUPTED) from exc
 
     def get_schedule(self, store_id: str) -> Optional[StoreSchedule]:
         """stores.schedule JSONB 조회 → StoreSchedule 반환.
         매장 없음 → None. 깨진 JSONB → ValidationError 잡아 StoreSchedule() 강하 + 에러 로그.
         """
         # 판정(D-store, 파싱 실패 삼킴): 의도된 관용(strict write / lenient read, 파일 내
-        # get_settings·_mobile_temperature_range_or_none과 같은 원칙)이다 — 사고가
+        # _mobile_temperature_range_or_none과 같은 원칙)이다 — 사고가
         # 아니다. null·비dict·검증 실패는 전부 레거시/외부 변조 방어용이라, 조회를
         # 500으로 죽이는 대신 에러 로그를 남기고 빈 StoreSchedule()로 내려간다.
         #

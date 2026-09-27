@@ -48,7 +48,9 @@ from app.core.application.feedback.create_feedback_usecase import (
     ScheduleAdjustResult,
 )
 from app.core.application.insights import GetRecentEventsUsecase
+from app.core.application.store import GetStoreSettingsUsecase
 from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.application.store.settings.result.temperature_range_result import (
     TemperatureRangeResult,
 )
@@ -295,13 +297,32 @@ def test_wire_mobile_recent_events(wire_app, client):
     assert sources.calls[0]["store_id"] == STORE_ID
 
 
+class _FakeStoreSettingsQueries:
+    """조회 포트 대역 — 설정 투영 하나만 준다."""
+
+    def __init__(self, settings: StoreSettingsView):
+        self.settings = settings
+
+    def get_settings(self, store_id: str) -> StoreSettingsView:
+        return self.settings
+
+
 def test_wire_mobile_settings(wire_app, client):
-    stub(
+    """**실제 유즈케이스**를 태운 wire 스냅샷 — 포트가 건넨 값객체가 응답 모양으로 옮겨지는 길까지 잰다.
+
+    대역 유즈케이스가 투영을 그대로 돌려주면, 값객체의 필드 순서가 응답 바이트에 새는 것을
+    못 잡는다(값객체와 응답의 날짜 예외 필드 순서가 다르다).
+    """
+    bind(
         wire_app,
         get_mobile_settings_usecase,
-        StoreSettingsView(
-            temperature_range=TemperatureRange(min_c=22.0, max_c=26.0),
-            business_hours={"weekly": WEEKLY, "overrides": OVERRIDES},
+        GetStoreSettingsUsecase(
+            _FakeStoreSettingsQueries(
+                StoreSettingsView(
+                    temperature_range=TemperatureRange(min_c=22.0, max_c=26.0),
+                    business_hours=BusinessHours.model_validate({"weekly": WEEKLY, "overrides": OVERRIDES}),
+                )
+            )
         ),
     )
 
@@ -344,7 +365,9 @@ def test_wire_mobile_update_business_hours(wire_app, client):
         wire_app,
         get_update_mobile_business_hours_usecase,
         BusinessHoursUpdateResult(
-            business_hours=BusinessHoursResult.of_stored_dict({"weekly": WEEKLY, "overrides": OVERRIDES})
+            business_hours=BusinessHoursResult.of(
+                BusinessHours.model_validate({"weekly": WEEKLY, "overrides": OVERRIDES})
+            )
         ),
     )
 

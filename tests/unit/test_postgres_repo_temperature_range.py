@@ -23,7 +23,7 @@ from uuid import UUID
 
 from sqlalchemy.dialects import postgresql
 
-from app.core.ports.contracts.store import BusinessHoursView, WeeklyBusinessHoursView
+from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository import (
     PostgresControlPolicyRepository,
@@ -33,9 +33,19 @@ from app.core.adapters.outbound.persistence.repositories.postgres_store_reposito
     PostgresStoreRepository,
 )
 from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.business_hours import BusinessHours
 
 _STORE_ID = UUID("019700ff-0000-7000-8000-00000000c001")
 _NOW = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
+# 앱 표기 그대로의 영업시간 — 저장되는 JSONB 가 이 dict 와 같아야 한다.
+_BUSINESS_HOURS = {
+    "weekly": {
+        **{day: {"open": "09:00", "close": "22:00"} for day in ("mon", "tue", "wed", "thu", "fri")},
+        "sat": None,
+        "sun": None,
+    },
+    "overrides": [],
+}
 
 
 class FakeResult:
@@ -150,7 +160,7 @@ def _store_row(**overrides: Any) -> dict[str, Any]:
 def test_get_settings_returns_temperature_range_from_active_policy():
     queries, session_factory = build_queries(
         {
-            "business_hours": {"weekly": {}, "overrides": []},
+            "business_hours": _BUSINESS_HOURS,
             "min_target_temp": Decimal("24.0"),
             "max_target_temp": Decimal("27.0"),
         },
@@ -174,68 +184,103 @@ def test_get_settings_returns_temperature_range_from_active_policy():
     assert "ACTIVE" in _pg_params(stmt).values()
 
 
-@pytest.mark.parametrize(
-    ("stored", "expect_mon_open"),
-    [
-        pytest.param(None, None, id="컬럼이-null"),
-        pytest.param({}, None, id="빈-dict"),
-        pytest.param({"weekly": None, "overrides": []}, None, id="weekly-가-null"),
-        pytest.param({"weekly": "쓰레기"}, None, id="weekly-가-문자열"),
-        pytest.param("dict-이-아님", None, id="컬럼이-비-dict"),
-        pytest.param({"weekly": {"mon": {"open": "09:00", "close": "22:00"}}}, "09:00", id="요일-하나"),
-        pytest.param({"weekly": {}, "overrides": None}, None, id="overrides-가-null"),
-        pytest.param({"weekly": {}, "overrides": "리스트-아님"}, None, id="overrides-가-문자열"),
-        pytest.param({"weekly": {}, "overrides": 42}, None, id="overrides-가-순회-불가"),
-    ],
-)
-def test_get_settings_survives_any_stored_business_hours_shape(stored, expect_mon_open):
-    """스키마 없는 JSONB 라 저장 모양을 못 믿는다 — 어떤 모양도 조회를 죽이지 않는다.
-
-    전에는 이 관용이 어디에도 없어서 `{}` 하나로 `GET /mobile/settings` 가 500 이었다
-    (7요일 키를 전제한 응답 조립이 라우터에 있었다). 이제 어댑터가 흡수한다 —
-    `get_schedule` 과 같은 원칙(strict write / lenient read)이다.
-    """
+def test_get_settings_restores_stored_business_hours_as_value_object():
+    """저장된 JSONB 는 `BusinessHours` 값객체로 복원된다 — 쓰기 경로와 같은 규칙을 통과한 값이다."""
+    stored = {
+        "weekly": _BUSINESS_HOURS["weekly"],
+        "overrides": [
+            {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
+            {"date": "2026-09-24", "closed": True, "reason": "holiday"},
+        ],
+    }
     queries, _ = build_queries({"business_hours": stored, "min_target_temp": None, "max_target_temp": None})
 
     settings = queries.get_settings("store-1")
 
     assert settings is not None
-    if stored is None:
-        assert settings.business_hours is None
-        return
-    assert settings.business_hours is not None
-    mon = getattr(settings.business_hours.weekly, "mon", None) if settings.business_hours.weekly else None
-    assert (mon.open if mon else None) == expect_mon_open
+    assert isinstance(settings.business_hours, BusinessHours)
+    assert settings.business_hours == BusinessHours.model_validate(stored)
+    assert [o.date for o in settings.business_hours.overrides] == ["2026-09-24", "2026-09-25"]
 
 
-def test_get_settings_drops_overrides_without_date():
-    """`date` 없는 override 는 버린다 — 어느 날짜의 예외인지 식별할 수 없다."""
-    queries, _ = build_queries(
-        {
-            "business_hours": {
-                "weekly": {},
-                "overrides": [
-                    {"date": "2026-09-24", "closed": True},
-                    {"closed": True, "reason": "date 없음"},
-                    "override 가 dict 도 아님",
-                ],
-            },
-            "min_target_temp": None,
-            "max_target_temp": None,
+def test_get_settings_restores_the_pilot_store_shape():
+    """운영에 실재하는 저장 모양(파일럿 매장, 2026-09-28 실측)이 막히지 않고 그대로 읽힌다.
+
+    이 행은 값객체 이전의 손검증 쓰기가 남긴 것이라 키 순서가 알파벳순이다(JSONB 가 정렬한다).
+    """
+    workday = {"open": "06:00", "close": "20:30"}
+    stored = {
+        "weekly": {
+            "fri": workday,
+            "mon": workday,
+            "sat": {"open": "10:00", "close": "20:30"},
+            "sun": None,
+            "thu": workday,
+            "tue": workday,
+            "wed": workday,
         },
-    )
+        "overrides": [],
+    }
+    queries, _ = build_queries({"business_hours": stored, "min_target_temp": None, "max_target_temp": None})
 
     settings = queries.get_settings("store-1")
 
+    assert settings is not None
     assert settings.business_hours is not None
-    assert [o.date for o in settings.business_hours.overrides] == ["2026-09-24"]
+    assert settings.business_hours.weekly.sun is None
+    assert settings.business_hours.weekly.mon == settings.business_hours.weekly.fri
+    assert settings.business_hours.overrides == []
+
+
+def test_get_settings_keeps_null_business_hours_as_unset():
+    """SQL NULL 은 깨진 값이 아니라 "설정 안 함"이다 — 막지 않고 None 으로 둔다."""
+    queries, _ = build_queries({"business_hours": None, "min_target_temp": None, "max_target_temp": None})
+
+    settings = queries.get_settings("store-1")
+
+    assert settings is not None
+    assert settings.business_hours is None
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        pytest.param({}, id="빈-dict"),
+        pytest.param({"weekly": None, "overrides": []}, id="weekly-가-null"),
+        pytest.param({"weekly": "쓰레기"}, id="weekly-가-문자열"),
+        pytest.param("dict-이-아님", id="컬럼이-비-dict"),
+        pytest.param({"weekly": {"mon": {"open": "09:00", "close": "22:00"}}}, id="요일-하나"),
+        pytest.param({"weekly": _BUSINESS_HOURS["weekly"], "overrides": None}, id="overrides-가-null"),
+        pytest.param({"weekly": _BUSINESS_HOURS["weekly"], "overrides": 42}, id="overrides-가-순회-불가"),
+        pytest.param(
+            {"weekly": _BUSINESS_HOURS["weekly"], "overrides": [{"closed": True, "reason": "date 없음"}]},
+            id="override-에-date-없음",
+        ),
+        pytest.param(
+            {"weekly": {**_BUSINESS_HOURS["weekly"], "mon": {"open": "22:00", "close": "09:00"}}},
+            id="open-이-close-뒤",
+        ),
+    ],
+)
+def test_get_settings_blocks_broken_business_hours(stored):
+    """깨진 저장값은 빈 값으로 강하하지 않고 정본 복원과 같은 409 로 막는다.
+
+    빈 값으로 내리면 사장님 화면에는 "영업시간 없음" 이 뜨고, 휴무 판정은 그 매장을
+    영업일로 읽는다 — 틀린 값이 아무 신호 없이 퍼진다.
+    """
+    queries, _ = build_queries({"business_hours": stored, "min_target_temp": None, "max_target_temp": None})
+
+    with pytest.raises(AppException) as exc_info:
+        queries.get_settings("store-1")
+
+    assert exc_info.value.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
 
 
 def test_get_settings_falls_back_to_business_hours_without_policy():
     # Store exists (row present) but no active control policy -> temp cols null.
     queries, _session_factory = build_queries(
         {
-            "business_hours": {"weekly": {}, "overrides": []},
+            "business_hours": _BUSINESS_HOURS,
             "min_target_temp": None,
             "max_target_temp": None,
         },
@@ -245,8 +290,7 @@ def test_get_settings_falls_back_to_business_hours_without_policy():
 
     assert settings is not None
     assert settings.temperature_range is None
-    # 어댑터는 이제 타입 있는 투영을 돌려준다 — 전에는 저장된 dict 를 그대로 흘렸다.
-    assert settings.business_hours == BusinessHoursView(weekly=WeeklyBusinessHoursView(), overrides=[])
+    assert settings.business_hours == BusinessHours.model_validate(_BUSINESS_HOURS)
 
 
 def test_get_settings_returns_none_when_store_missing():
@@ -331,15 +375,15 @@ def test_retune_helper_blocks_nonfinite_preserves_finite():
 
 
 def test_update_business_hours_does_not_filter_by_store_status():
-    business_hours = {"weekly": {}, "overrides": []}
+    business_hours = _BUSINESS_HOURS
     repo, session_factory = build_store_repo(_store_row(business_hours=business_hours))
 
     updated = repo.update(
         _STORE_ID,
-        lambda store: store.change_business_hours(business_hours, now=_NOW),
+        lambda store: store.change_business_hours(BusinessHours.model_validate(business_hours), now=_NOW),
     )
 
-    assert updated.business_hours == business_hours
+    assert updated.business_hours == BusinessHours.model_validate(business_hours)
 
     update_stmt = next(stmt for stmt in session_factory.statements if "update stores" in str(stmt).lower())
     low = _pg_sql(update_stmt)
@@ -362,7 +406,10 @@ def test_update_locks_the_row_before_reading_it():
     """
     repo, session_factory = build_store_repo(_store_row())
 
-    repo.update(_STORE_ID, lambda store: store.change_business_hours({}, now=_NOW))
+    repo.update(
+        _STORE_ID,
+        lambda store: store.change_business_hours(BusinessHours.model_validate(_BUSINESS_HOURS), now=_NOW),
+    )
 
     lock_stmt = session_factory.statements[0]
     low = _pg_sql(lock_stmt)
@@ -380,7 +427,10 @@ def test_update_writes_every_stored_column_but_the_identifier():
     """
     repo, session_factory = build_store_repo(_store_row())
 
-    repo.update(_STORE_ID, lambda store: store.change_business_hours({}, now=_NOW))
+    repo.update(
+        _STORE_ID,
+        lambda store: store.change_business_hours(BusinessHours.model_validate(_BUSINESS_HOURS), now=_NOW),
+    )
 
     update_stmt = next(stmt for stmt in session_factory.statements if "update stores" in str(stmt).lower())
     set_clause = _pg_sql(update_stmt).split(" set ", 1)[1].split(" where ", 1)[0]

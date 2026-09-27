@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, ClassVar, Optional
+from typing import ClassVar, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -12,6 +12,7 @@ from uuid6 import uuid7
 
 from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.enums.store_status import StoreStatus
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
@@ -61,26 +62,18 @@ class Store(BaseModel):
     floor_area_m2: Optional[Decimal] = None  # 면적. 반올림 오차를 피하려 Decimal
     aircon_count: int = 0
 
-    # 영업시간이 두 벌로 존재한다 — 이 필드와 아래 `schedule.operating`.
+    # 매장 영업시간의 **정본**이다 — 앱이 보내는 표기(요일별 한 구간 + 날짜 예외) 그대로다.
+    # 형식·무결성 규칙은 `BusinessHours` 가 생성 시점에 진다. `None` 은 "영업시간 미설정"이다
+    # (한 번도 저장하지 않은 매장) — 빈 주간으로 위장하지 않는다.
     #
-    #    **정본은 `schedule` 이다**(은수 결정). 가르는 근거는 "무엇이 판정에
-    #    쓰이는가"다 — 영업 중인가·특별일·공휴일 판정은 `schedule.operating` 만 읽는다.
-    #    그 판정을 지던 도메인 서비스는 2026-08-25 에 호출부 0 으로 걷혔고, 스케줄 판정은
-    #    제어부와 함께 다시 세운다. 이 필드는 모바일 설정 화면이 저장·조회하는 값일 뿐
-    #    그때도 판정에 들어가지 않는다.
+    # 자동제어가 이 값으로 휴무일을 판정한다 — 쉬는 날이면 그 매장의 존을 건너뛴다.
     #
-    #    그래서 **사장님이 모바일에서 바꾼 영업시간은 제어에 반영되지 않는다.** 둘을 잇는
-    #    코드가 없기 때문이다. 통합 전까지 두 벌인 사실을 숨기지 않는다.
-    #
-    #    지우지 않는다 — 모바일 설정 경로(`GET/PUT /mobile/settings`)가 아직 이 값을
-    #    읽고 쓴다. 새 코드는 `schedule` 을 쓰고, 이 필드는 그 경로가 옮겨간 뒤에 걷는다.
-    # HACK **jsonb 를 그대로 받은 dict 다.** 바로 아래 `schedule` 이 같은 개념을 `StoreSchedule`
-    #   Vo 로 이미 세웠으므로, 이 필드는 그 처리를 못 받은 쪽이다(Entity.md §2).
-    #   **지금 두는 이유**: 이 필드는 걷을 대상이지 Vo 로 세울 대상이 아니다. 모바일 설정
-    #   경로가 옮겨가면 함께 사라진다 — 영업시간 스펙 판에서 처리한다(감사 H1·M11).
-    business_hours: Optional[dict[str, Any]] = None
+    # NOTE 영업시간이 아직 두 벌이다 — 이 필드와 아래 `schedule.operating`. 그쪽은 대시보드가
+    #   읽고 쓰는 옛 칸이고, 둘을 잇는 코드는 없다. 제어는 그쪽을 읽지 않으므로 대시보드에서
+    #   바꾼 영업시간은 제어에 반영되지 않는다.
+    business_hours: Optional[BusinessHours] = None
 
-    # 영업·제어 일정의 **정본**. 위 `business_hours` 와 겹치지만 판정이 읽는 것은 이쪽이다.
+    # 영업·제어 일정의 옛 칸 — 대시보드가 아직 읽고 쓴다. 위 `business_hours` 와 겹친다.
     schedule: StoreSchedule = StoreSchedule()
 
     last_occupied: Optional[bool] = None  # 마지막 재실 판정 결과. 아직 판정 전이면 None
@@ -277,22 +270,22 @@ class Store(BaseModel):
     # `values(business_hours=…)` / `values(schedule=…)` 로 통째로 덮는다.
     #
     # NOTE 두 필드는 **같은 개념의 두 벌**이다(위 `business_hours` 필드 주석 참조).
-    # 정본은 `schedule` 이고, 둘을 잇는 코드는 없다. 그래서 메서드도 둘로 갈라 둔다 —
+    # 둘을 잇는 코드는 없다. 그래서 메서드도 둘로 갈라 둔다 —
     # 한쪽을 바꿔도 다른 쪽은 안 움직인다는 사실이 시그니처에 드러나야 한다.
     # 합치려면 그건 이 전환이 아니라 정본 통일 작업이다.
 
-    def change_business_hours(self, business_hours: dict[str, Any], *, now: datetime) -> None:
+    def change_business_hours(self, business_hours: BusinessHours, *, now: datetime) -> None:
         """모바일 설정의 영업시간(`business_hours` JSONB)을 통째로 교체한다.
 
-        **`schedule` 은 건드리지 않는다.** 제어가 읽는 정본은 그쪽이고 둘을 잇는 코드가
-        없다는 것이 오늘의 상태다(필드 주석의 FIXME).
+        **`schedule` 은 건드리지 않는다.** 두 칸을 잇는 코드가 없다는 것이 오늘의
+        상태다(필드 주석의 NOTE).
 
         "아무것도 안 바뀜"을 거부하지 않는다 — 오늘 이 경로는 같은 값을 다시 저장해도
         200 이고, 리팩터가 그 계약을 조이면 안 된다(04 §F).
 
         Args:
-            business_hours: 검증·정규화를 마친 영업시간 dict. 형식 검증은 호출자
-                (`UpdateStoreBusinessHoursUsecase`)가 이미 했다 — 여기서 다시 안 판다.
+            business_hours: 새 영업시간. 불변식은 `BusinessHours` 자신이 진다 — 여기 오는
+                값은 이미 그 검증을 통과한 인스턴스다.
             now: 수정 시각.
         """
         self.business_hours = business_hours

@@ -60,6 +60,7 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queri
 from app.core.adapters.outbound.persistence.queries.postgres_reading_series_queries import (
     PostgresReadingSeriesQueries,
 )
+from app.core.domain.services.store_business_hours_service import StoreBusinessHoursService
 from app.core.domain.services.zone.zone_schedule_feedback_service import ZoneScheduleFeedbackService
 from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
     ZoneScheduleRuleJudgementService,
@@ -665,6 +666,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             store_queries,
             zone_temperature_service,
             zone_schedule_rule_judgement_service,
+            StoreBusinessHoursService(),
         ),
         settings.zone_schedule_tick_seconds,
     )

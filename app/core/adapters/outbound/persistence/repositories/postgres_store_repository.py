@@ -77,14 +77,17 @@ class PostgresStoreRepository(StoreRepository):
     def _store(row: RowMapping) -> Store:
         """정본 복원 — **저장값 그대로, 엄격하게.**
 
+        `schedule`·`business_hours` 두 JSONB 가 여기서 값객체로 복원되고, 어느 쪽이 깨져도
+        같은 코드로 막힌다(아래).
+
         관용(깨진 `schedule` JSONB → 빈 값 강하)을 여기 두면 안 된다. U 가 통짜 UPDATE
         라 그 빈 값이 (4)에서 되쓰여 **제어 스케줄이 영구 소실**된다(04 §I). 파싱
         실패는 `StoreSchedule` 의 validator 가 막고, 아래에서 타입 있는 에러로 번역된다
         — 관용은 `PostgresStoreQueries.get_schedule` 에만 있다.
 
-        `status`(문자열 → `StoreStatus`)와 `schedule`(dict → `StoreSchedule`) 변환은
-        pydantic 이 한다. 표시 판정을 태우는 자리는 없다 — 매장에는 lazy 오프라인
-        판정 같은 것이 없다.
+        `status`(문자열 → `StoreStatus`)·`schedule`(dict → `StoreSchedule`)·
+        `business_hours`(dict → `BusinessHours`, NULL → `None`) 변환은 pydantic 이 한다.
+        표시 판정을 태우는 자리는 없다 — 매장에는 lazy 오프라인 판정 같은 것이 없다.
 
         **실패는 타입 있는 에러다**(`STORE_SCHEDULE_CORRUPTED`, 409). 관용이 아니다 —
         여전히 막고, 다만 막힌 이유가 읽힌다. 여기 한 자리에 두는 이유는 이 복원을 타는 슬롯이
@@ -112,6 +115,23 @@ class PostgresStoreRepository(StoreRepository):
         `model_dump()` 로 바꾸면 같은 엔티티가 다른 JSONB 로 저장된다.
         """
         return json.loads(store.schedule.model_dump_json())
+
+    @staticmethod
+    def _business_hours_json(store: Store) -> Optional[dict]:
+        """`BusinessHours` → JSONB 로 넣을 순수 dict. 미설정(`None`)이면 `None`(SQL NULL).
+
+        저장 모양은 **앱이 보낸 표기 그대로**다 — 앱 계약(`GET /mobile/settings`)이 이
+        모양을 되읽는다. 그래서 두 부분을 다르게 덤프한다:
+        쉬는 요일은 키를 남기고 값만 `null` 로 두고(요일 일곱이 늘 있다), 날짜 예외 한 줄은
+        값이 있는 칸만 싣는다(휴무 줄에 `open: null` 을 붙이지 않는다).
+        """
+        business_hours = store.business_hours
+        if business_hours is None:
+            return None
+        return {
+            "weekly": business_hours.weekly.model_dump(mode="json"),
+            "overrides": [o.model_dump(mode="json", exclude_none=True) for o in business_hours.overrides],
+        }
 
     # ------------------------------------------------------------------ #
     # C                                                                    #
@@ -151,7 +171,7 @@ class PostgresStoreRepository(StoreRepository):
                         status=store.status.value,
                         floor_area_m2=store.floor_area_m2,
                         aircon_count=store.aircon_count,
-                        business_hours=store.business_hours,
+                        business_hours=self._business_hours_json(store),
                         schedule=self._schedule_json(store),
                         last_occupied=store.last_occupied,
                     )
@@ -320,7 +340,7 @@ class PostgresStoreRepository(StoreRepository):
                         status=entity.status.value,
                         floor_area_m2=entity.floor_area_m2,
                         aircon_count=entity.aircon_count,
-                        business_hours=entity.business_hours,
+                        business_hours=self._business_hours_json(entity),
                         schedule=self._schedule_json(entity),
                         last_occupied=entity.last_occupied,
                         created_at=entity.created_at,
