@@ -44,39 +44,21 @@ PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
 
 
 class ZoneScheduleDispatchResult(BaseModel):
-    """틱 한 번이 무엇을 했는지 — 어댑터가 그대로 로그에 싣고, 테스트가 그대로 잰다."""
+    """틱 한 번이 무엇을 했는지 — 어댑터가 그대로 로그에 싣고, 테스트가 그대로 잰다.
 
-    # 이 틱이 시간표를 읽은 좌표. 매장 벽시계(KST) 로 접은 시각 그대로이고, 경계로 내리지
-    # 않는다 — 창이 없으므로 내릴 이유도 없다.
-    tick_at: datetime
-    # 시간표를 물어본 존의 수. 제어 대상 매장의 제어 대상 존만 센다.
-    zones_examined: int
-    # 그중 지금 값을 **다시 쏜** 존의 수 — 자동으로 도는 존이다.
-    # **명령이 실제로 나갔다는 뜻은 아니다**: 배정 에어컨이 없거나 전부 쏠 대상이 아니면
-    # 이 수가 1이어도 `commands_published` 는 0이다.
-    zones_dispatched: int
-    # 시간표는 있었으나 자동 운영이 아니라 건너뛴 존의 수.
-    zones_skipped_manual: int
-    # 오늘(매장 벽시계 날짜) 쉬는 날이라 건너뛴 **매장**의 수. 존 수가 아니다 — 쉬는 매장은
-    # 존 목록을 읽지 않으므로 존을 셀 재료가 없다. 그 매장의 존은 `zones_examined` 에도
-    # 안 든다. 기본값을 안 두는 이유는 아래 `rule_no_reading` 과 같다.
-    stores_skipped_closed: int
-    # 규칙 구간(`kind=RULE`)인데 실온을 몰라(`RuleJudgementState.NO_READING`) 판정을 못
-    # 하고 건너뛴 존의 수. `zones_dispatched` 에는 안 든다 — 아무것도 못 쐈다(S4).
-    #
-    # ⚠️ **기본값을 안 둔다.** 형제 일곱(`zones_examined`·`zones_dispatched`·
-    # `zones_skipped_manual`·`stores_skipped_closed`·`commands_published`·`commands_failed`·
-    # `aircons_unreachable`)이 전부 필수이므로 이 칸만 "안 채워도 통과"가 되면, 이 칸을
-    # 빠뜨린 채 만든 결과가 조용히 0으로 지어져 그 빠뜨림이 pydantic 검증을 안 거친다
-    # (2026-09-21 검수 실측 — early-return 자리 하나가 실제로 이 칸을 빠뜨렸는데 기본값이
-    # 가려 줬다).
-    rule_no_reading: int
-    # 허브로 내보낸 명령 수. **허브에 보냈다는 뜻이지 에어컨이 그렇게 됐다는 뜻이 아니다.**
-    commands_published: int
-    # 발행이 실패해 원장에 FAILED 로 확정한 명령 수.
-    commands_failed: int
-    # 쏠 대상이 아니라 아무것도 안 보낸 에어컨 수(허브 오프라인·IR 노드 미배정 등).
-    aircons_unreachable: int
+    세는 칸에는 기본값을 두지 않는다. 한 칸을 빠뜨린 채 만들면 조용히 0이 되지 않고
+    생성에서 터져야 한다.
+    """
+
+    tick_at: datetime  # 시간표를 읽은 시각(매장 벽시계 KST)
+    zones_examined: int  # 시간표를 물어본 존 — 제어 대상 매장의 제어 대상 존만
+    zones_dispatched: int  # 값을 다시 쏜 존. 배정 에어컨이 없으면 명령은 0일 수 있다
+    zones_skipped_manual: int  # 수동 모드라 건너뛴 존
+    stores_skipped_closed: int  # 쉬는 날이라 건너뛴 매장. 존 목록을 안 읽어 존으로는 못 센다
+    rule_no_reading: int  # 규칙 구간인데 실온을 몰라 건너뛴 존
+    commands_published: int  # 허브로 보낸 명령. 에어컨이 그렇게 됐다는 뜻은 아니다
+    commands_failed: int  # 발행에 실패해 FAILED 로 확정한 명령
+    aircons_unreachable: int  # 쏠 대상이 아니라 건너뛴 에어컨(허브 오프라인·IR 노드 없음 등)
 
 
 class DispatchZoneScheduleUsecase:
