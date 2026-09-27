@@ -18,20 +18,6 @@ from app.core.ports.repositories.store_repository import StoreRepository
 logger = logging.getLogger(__name__)
 
 
-# FIXME(정본 통일): 여기 저장한 영업시간은 제어에 닿지 않는다.
-#   영업시간이 두 벌로 저장된다 — 이 경로가 쓰는 stores.business_hours(스키마 없는 JSONB)와,
-#   제어가 읽는 stores.schedule.operating(OperatingSchedule). 둘을 잇는 코드는 0건이다.
-#   결과: 사장님이 모바일에서 영업시간을 바꾸면 200을 받고 반영된 줄 알지만, 갱신되는 건
-#   business_hours뿐이고 제어가 보는 값은 그대로다. 이 값을 되읽는 곳도 GET /mobile/settings
-#   (get_store_settings) 하나뿐 — 사장님에게 되비추기만 하고 제어는 이 컬럼을 아예 안 읽는다.
-#   반대편 정본(stores.schedule)은 PUT /dashboard/stores/{id}/schedule로만 쓸 수 있고 그건
-#   플랫폼 관리자 전용이라, 사장님에게는 제어용 영업시간을 바꿀 수단 자체가 없다.
-#   지금 사고로 안 보이는 이유 — 자동제어 루프가 코드에서 삭제돼(TG-222, app/main.py에
-#   scheduler task 생성 경로가 아예 없음) 주기적 영업구간 판정이 일어나지 않는다.
-#   제어 재작성이 루프를 되살리는 순간 발현된다: create_store가 schedule을 안 넣어 대부분의
-#   매장이 server_default(operating.hours: [] = 영업 구간 0개)인 채라 "종일 영업 외"가 된다.
-#   상세·결정 근거: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
-#   (§14 비범위 — business_hours↔schedule 통합은 별도 PR)
 class BusinessHoursUpdateResult(BaseModel):
     """application · Result — 영업시간 저장 결과.
 
