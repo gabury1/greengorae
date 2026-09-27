@@ -56,6 +56,25 @@ def test_overrides_default_to_empty() -> None:
     assert hours.overrides == []
 
 
+def test_overrides_are_held_in_date_order() -> None:
+    """예외는 날짜순으로 담긴다 — 앱이 보낸 순서와 무관하게 같은 값이 같은 모양이 된다."""
+    hours = _hours(
+        overrides=[
+            {"date": "2026-10-09", "open": "12:00", "close": "17:00"},
+            {"date": "2026-10-03", "closed": True},
+        ]
+    )
+    reordered = _hours(
+        overrides=[
+            {"date": "2026-10-03", "closed": True},
+            {"date": "2026-10-09", "open": "12:00", "close": "17:00"},
+        ]
+    )
+
+    assert [o.date for o in hours.overrides] == ["2026-10-03", "2026-10-09"]
+    assert hours == reordered
+
+
 # --- 불변식 1 · 요일 일곱 키 --------------------------------------------------
 
 

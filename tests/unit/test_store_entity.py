@@ -13,6 +13,7 @@ import pytest
 from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
@@ -181,6 +182,12 @@ def _nonempty_schedule() -> StoreSchedule:
     )
 
 
+def _business_hours() -> BusinessHours:
+    """평일 09:00~22:00 · 주말 휴무."""
+    weekly = {day: {"open": "09:00", "close": "22:00"} for day in ("mon", "tue", "wed", "thu", "fri")}
+    return BusinessHours.model_validate({"weekly": {**weekly, "sat": None, "sun": None}})
+
+
 class TestChangeBusinessHoursAndSchedule:
     """U 슬롯의 mutate 자리 — 둘 다 전체 교체(PUT semantics)다."""
 
@@ -188,8 +195,8 @@ class TestChangeBusinessHoursAndSchedule:
         s = _store()
         s.schedule = _nonempty_schedule()
         before = s.schedule.model_copy(deep=True)
-        s.change_business_hours({"weekly": {}, "overrides": []}, now=LATER)
-        assert s.business_hours == {"weekly": {}, "overrides": []}
+        s.change_business_hours(_business_hours(), now=LATER)
+        assert s.business_hours == _business_hours()
         # 두 필드는 같은 개념의 두 벌이고 잇는 코드가 없다 — 한쪽을 바꿔도 다른 쪽은
         # 안 움직인다는 사실을 여기서 고정한다. U 가 통짜 UPDATE 라, 여기서 새는 순간
         # 사장님의 영업시간 저장 한 번이 관리자의 제어 스케줄을 지운다.
@@ -199,8 +206,8 @@ class TestChangeBusinessHoursAndSchedule:
 
     def test_스케줄_교체는_business_hours_를_안_건드린다(self):
         s = _store()
-        s.business_hours = {"weekly": {"mon": {"open": "09:00", "close": "22:00"}}, "overrides": []}
-        before = dict(s.business_hours)
+        s.business_hours = _business_hours()
+        before = s.business_hours
         replacement = _nonempty_schedule()
         s.change_schedule(replacement, now=LATER)
         assert s.schedule is replacement
@@ -211,6 +218,6 @@ class TestChangeBusinessHoursAndSchedule:
         # 오늘 이 경로는 무변경 저장이 200 이다(부분수정의 STORE_PROFILE_NOT_CHANGED 와
         # 다르다). 리팩터가 그 계약을 조이면 안 된다.
         s = _store()
-        s.change_business_hours({"weekly": {}, "overrides": []}, now=LATER)
-        s.change_business_hours({"weekly": {}, "overrides": []}, now=LATER)
-        assert s.business_hours == {"weekly": {}, "overrides": []}
+        s.change_business_hours(_business_hours(), now=LATER)
+        s.change_business_hours(_business_hours(), now=LATER)
+        assert s.business_hours == _business_hours()

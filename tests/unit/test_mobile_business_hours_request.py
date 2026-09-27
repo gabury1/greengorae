@@ -2,11 +2,10 @@
 
 1. DTO 자체의 스키마 검증 — 요일 키 누락·미정의 키 거부.
 2. seam — 그 DTO 인스턴스가 UpdateStoreBusinessHoursUsecase를 실제로 관통하는지.
-   라우터는 `request.weekly`/`request.overrides`(= pydantic 모델)를 그대로 넘기므로
-   프로덕션 요청 하나가 `_model_to_dict`의 **두 분기를 다 탄다** — 실측 `model 3 / dict 7`.
-   `model_dump()`가 재귀 덤프라 최상위만 모델이고 그 아래 요일·override 값은 이미 plain
-   dict이기 때문이다. **`return dict(value)` 분기를 "테스트 전용"으로 오해해 지우지 마라.**
-   유스케이스 단위 테스트(test_mobile_business_hours.py)는 dict로만 부르니 `model_dump`
+   라우터는 `request.weekly`/`request.overrides`(= pydantic 모델)를 그대로 넘기고,
+   유스케이스가 그것을 JSON 모양으로 덤프해 값객체에 넣는다(`_plain`). DTO 의 `date` 는
+   `datetime.date` 라 덤프 없이 넘기면 값객체가 문자열이 아니라며 거절한다.
+   유스케이스 단위 테스트(test_mobile_business_hours.py)는 dict로만 부르니 그 덤프
    분기를 못 덮는다 — **그 분기를 덮는 건 이 파일의 seam 테스트가 유일하다.**
 
 이 파일이 application 계층 밖의 DTO를 import하는 것은 위 두 대상이 모두 DTO이기 때문이다.
@@ -23,6 +22,7 @@ from app.core.adapters.inbound.dto.mobile_request import BusinessHoursOverrideRe
 from app.core.application.auth import MobileSession
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
 from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.business_hours import BusinessHours
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -83,21 +83,23 @@ def test_business_hours_request_models_normalize_through_usecase():
     usecase.execute(session=session, weekly=request.weekly, overrides=request.overrides)
 
     assert repo.calls == [UUID(session.store_id)]
-    assert repo.store.business_hours == {
-        "weekly": {
-            "mon": {"open": "09:00", "close": "22:00"},
-            "tue": {"open": "09:00", "close": "22:00"},
-            "wed": {"open": "09:00", "close": "22:00"},
-            "thu": {"open": "09:00", "close": "22:00"},
-            "fri": {"open": "09:00", "close": "22:00"},
-            "sat": {"open": "09:00", "close": "22:00"},
-            "sun": None,
-        },
-        "overrides": [
-            {"date": "2026-09-24", "closed": True, "reason": "holiday"},
-            {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
-        ],
-    }
+    assert repo.store.business_hours == BusinessHours.model_validate(
+        {
+            "weekly": {
+                "mon": {"open": "09:00", "close": "22:00"},
+                "tue": {"open": "09:00", "close": "22:00"},
+                "wed": {"open": "09:00", "close": "22:00"},
+                "thu": {"open": "09:00", "close": "22:00"},
+                "fri": {"open": "09:00", "close": "22:00"},
+                "sat": {"open": "09:00", "close": "22:00"},
+                "sun": None,
+            },
+            "overrides": [
+                {"date": "2026-09-24", "closed": True, "reason": "holiday"},
+                {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
+            ],
+        }
+    )
 
 
 def test_business_hours_override_accepts_special_hours_without_closed_flag():

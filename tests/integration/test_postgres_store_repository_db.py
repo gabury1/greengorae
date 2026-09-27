@@ -19,6 +19,7 @@ from app.core.adapters.outbound.persistence.queries.postgres_store_queries impor
 from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
     PostgresStoreRepository,
 )
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.domain.models.store.values.schedule import StoreSchedule
 
 from tests.integration.conftest import make_integration_engine
@@ -30,6 +31,18 @@ STORE_ID = UUID("019700ff-0000-7000-8000-0000000000e1")
 LIVE_OWNER_ID = UUID("019700ff-0000-7000-8000-0000000000e2")
 SUSPENDED_OWNER_ID = UUID("019700ff-0000-7000-8000-0000000000e3")
 _NOW = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
+# 앱 표기 그대로의 영업시간 — 쉬는 요일은 키를 남기고 값만 null, 예외는 값이 있는 칸만.
+_BUSINESS_HOURS = {
+    "weekly": {
+        **{day: {"open": "09:00", "close": "22:00"} for day in ("tue", "wed", "thu", "fri", "sat")},
+        "mon": None,
+        "sun": {"open": "10:00", "close": "24:00"},
+    },
+    "overrides": [
+        {"date": "2026-09-24", "closed": True, "reason": "holiday"},
+        {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
+    ],
+}
 
 
 @pytest.fixture()
@@ -162,7 +175,12 @@ def test_update_raises_on_a_broken_schedule_instead_of_overwriting_it(engine):
     # 2026-08-05 부터 **타입 있는 에러**다 — 전에는 번역 없는 pydantic ValidationError 라
     # HTTP 500 으로 나갔다. 관용으로 바뀐 게 아니라 막힌 이유가 읽히게 된 것이다(08 D2).
     with pytest.raises(AppException) as exc:
-        repo.update(STORE_ID, lambda store: store.change_business_hours({"weekly": {}}, now=_NOW))
+        repo.update(
+            STORE_ID,
+            lambda store: store.change_business_hours(
+                BusinessHours.model_validate(_BUSINESS_HOURS), now=_NOW
+            ),
+        )
     assert exc.value.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
 
     # 깨진 값이 그대로 남아 있어야 한다 — 빈 스켈레톤으로 바뀌었으면 파괴가 일어난 것이다.
@@ -193,11 +211,14 @@ def test_update_writes_when_the_schedule_is_intact(engine):
     엄격함이 기능이지 고장이 아니라는 것이 성립한다.
     """
     repo = PostgresStoreRepository(sessionmaker(engine))
-    business_hours = {"weekly": {"mon": None}, "overrides": []}
+    business_hours = _BUSINESS_HOURS
 
-    updated = repo.update(STORE_ID, lambda store: store.change_business_hours(business_hours, now=_NOW))
+    updated = repo.update(
+        STORE_ID,
+        lambda store: store.change_business_hours(BusinessHours.model_validate(business_hours), now=_NOW),
+    )
 
-    assert updated.business_hours == business_hours
+    assert updated.business_hours == BusinessHours.model_validate(business_hours)
     # RETURNING 만 보면 커밋 누락을 못 잡는다 — 별도 연결로 되읽는다.
     with engine.connect() as conn:
         stored = conn.execute(
@@ -206,12 +227,41 @@ def test_update_writes_when_the_schedule_is_intact(engine):
     assert stored == business_hours
 
 
+def test_update_raises_on_a_broken_business_hours_instead_of_overwriting_it(engine):
+    """깨진 `business_hours` JSONB 도 `schedule` 과 같은 코드로 막힌다 — 조용히 덮지 않는다.
+
+    `business_hours` 가 값객체로 복원되므로 요일 키가 없는 `{}` 같은 옛 모양은 읽히지
+    않는다. 여기서 재는 것은 (1) 타입 있는 409 로 올라가는가, (2) 저장값이 안 다쳤는가.
+    """
+    repo = PostgresStoreRepository(sessionmaker(engine))
+    with engine.begin() as conn:
+        conn.execute(
+            text("update stores set business_hours = cast('{}' as jsonb) where id = :id"),
+            {"id": str(STORE_ID)},
+        )
+
+    with pytest.raises(AppException) as exc:
+        repo.update(STORE_ID, lambda store: store.change_schedule(StoreSchedule(), now=_NOW))
+    assert exc.value.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
+
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text("select business_hours from stores where id = :id"), {"id": str(STORE_ID)}
+        ).scalar_one()
+    assert stored == {}
+
+
 def test_update_raises_store_not_found_for_an_unknown_id(engine):
     """부재는 `None` 반환이 아니라 **타입 있는 도메인 예외**다(정본 U 계약: `-> Store` 고정)."""
     repo = PostgresStoreRepository(sessionmaker(engine))
 
     with pytest.raises(AppException) as exc:
-        repo.update(uuid4(), lambda store: store.change_business_hours({}, now=_NOW))
+        repo.update(
+            uuid4(),
+            lambda store: store.change_business_hours(
+                BusinessHours.model_validate(_BUSINESS_HOURS), now=_NOW
+            ),
+        )
     assert exc.value.error_code is StoreErrorCode.STORE_NOT_FOUND
 
 

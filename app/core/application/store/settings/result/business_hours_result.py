@@ -77,11 +77,12 @@ class BusinessHoursResult(BaseModel):
 
     @classmethod
     def of_stored_dict(cls, stored: dict[str, Any]) -> "BusinessHoursResult":
-        """쓰기 경로가 방금 만든 dict → 결과.
+        """쓰기 경로가 방금 저장한 값의 dict → 결과.
 
-        저장 유즈케이스는 자기가 정규화한 dict 를 손에 쥐고 있어 투영을 다시 읽지 않는다.
-        그 dict 는 이미 7요일 키를 갖췄지만, 그 보장을 여기서 다시 세우지 않고 투영과 같은
-        길로 보낸다 — 두 경로가 다른 모양을 내면 그게 곧 계약이 갈리는 자리다.
+        저장 유즈케이스는 저장된 `BusinessHours` 값객체를 손에 쥐고 있어 투영을 다시 읽지
+        않고, 그것을 dict 로 덤프해 넘긴다. 그 dict 는 이미 7요일 키를 갖췄지만, 그 보장을
+        여기서 다시 세우지 않고 투영과 같은 길로 보낸다 — 두 경로가 다른 모양을 내면 그게
+        곧 계약이 갈리는 자리다.
         """
         return cls.of(BusinessHoursView.model_validate(stored))
 

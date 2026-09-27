@@ -131,6 +131,13 @@ class BusinessHours(BaseModel):
     weekly: WeeklyBusinessHours
     overrides: list[BusinessHoursOverride] = Field(default_factory=list)
 
+    @field_validator("overrides", mode="after")
+    @classmethod
+    def sort_overrides_by_date(cls, value: list[BusinessHoursOverride]) -> list[BusinessHoursOverride]:
+        # 입력 순서에는 뜻이 없다 — 날짜순으로 세워야 같은 값이 같은 모양으로 저장·응답된다.
+        # 날짜 표기가 'YYYY-MM-DD' 하나로 고정돼 있어 문자열 순서가 곧 날짜 순서다.
+        return sorted(value, key=lambda override: override.date)
+
     @model_validator(mode="after")
     def validate_no_override_duplicate(self) -> "BusinessHours":
         # 같은 날짜에 예외가 둘이면 어느 쪽이 이기는지 정할 수 없다 — 중복 자체를 막는다.

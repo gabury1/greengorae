@@ -28,6 +28,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app.core.domain.models.store.values.business_hours import BusinessHours
 from app.core.ports.contracts.store import BusinessHoursView, WeeklyBusinessHoursView
 from app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository import (
     PostgresControlPolicyRepository,
@@ -68,7 +69,7 @@ def _cleanup(engine) -> None:
 def _seed_store(
     conn,
     store_id: str,
-    business_hours_json: str = "{}",
+    business_hours_json: str | None = "{}",
     status: str = "ACTIVE",
 ) -> None:
     conn.execute(
@@ -260,14 +261,15 @@ def test_update_business_hours_does_not_filter_by_store_status(store_repo):
         "overrides": [],
     }
     with engine.begin() as conn:
-        _seed_store(conn, STORE_NO_POLICY_ID, "{}", status="ARCHIVED")
+        # 영업시간 미설정(SQL NULL)에서 시작한다 — 복원이 엄격해 `{}` 같은 깨진 값은 못 읽는다.
+        _seed_store(conn, STORE_NO_POLICY_ID, None, status="ARCHIVED")
 
     updated = store_repo.update(
         UUID(STORE_NO_POLICY_ID),
-        lambda store: store.change_business_hours(business_hours, now=_NOW),
+        lambda store: store.change_business_hours(BusinessHours.model_validate(business_hours), now=_NOW),
     )
 
-    assert updated.business_hours == business_hours
+    assert updated.business_hours == BusinessHours.model_validate(business_hours)
     # RETURNING 값만 보면 커밋 누락을 못 잡는다 — 별도 연결로 되읽어 반영을 확인한다.
     with engine.connect() as conn:
         stored = conn.execute(

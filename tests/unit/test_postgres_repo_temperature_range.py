@@ -33,9 +33,19 @@ from app.core.adapters.outbound.persistence.repositories.postgres_store_reposito
     PostgresStoreRepository,
 )
 from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.business_hours import BusinessHours
 
 _STORE_ID = UUID("019700ff-0000-7000-8000-00000000c001")
 _NOW = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
+# 앱 표기 그대로의 영업시간 — 저장되는 JSONB 가 이 dict 와 같아야 한다.
+_BUSINESS_HOURS = {
+    "weekly": {
+        **{day: {"open": "09:00", "close": "22:00"} for day in ("mon", "tue", "wed", "thu", "fri")},
+        "sat": None,
+        "sun": None,
+    },
+    "overrides": [],
+}
 
 
 class FakeResult:
@@ -331,15 +341,15 @@ def test_retune_helper_blocks_nonfinite_preserves_finite():
 
 
 def test_update_business_hours_does_not_filter_by_store_status():
-    business_hours = {"weekly": {}, "overrides": []}
+    business_hours = _BUSINESS_HOURS
     repo, session_factory = build_store_repo(_store_row(business_hours=business_hours))
 
     updated = repo.update(
         _STORE_ID,
-        lambda store: store.change_business_hours(business_hours, now=_NOW),
+        lambda store: store.change_business_hours(BusinessHours.model_validate(business_hours), now=_NOW),
     )
 
-    assert updated.business_hours == business_hours
+    assert updated.business_hours == BusinessHours.model_validate(business_hours)
 
     update_stmt = next(stmt for stmt in session_factory.statements if "update stores" in str(stmt).lower())
     low = _pg_sql(update_stmt)
@@ -362,7 +372,10 @@ def test_update_locks_the_row_before_reading_it():
     """
     repo, session_factory = build_store_repo(_store_row())
 
-    repo.update(_STORE_ID, lambda store: store.change_business_hours({}, now=_NOW))
+    repo.update(
+        _STORE_ID,
+        lambda store: store.change_business_hours(BusinessHours.model_validate(_BUSINESS_HOURS), now=_NOW),
+    )
 
     lock_stmt = session_factory.statements[0]
     low = _pg_sql(lock_stmt)
@@ -380,7 +393,10 @@ def test_update_writes_every_stored_column_but_the_identifier():
     """
     repo, session_factory = build_store_repo(_store_row())
 
-    repo.update(_STORE_ID, lambda store: store.change_business_hours({}, now=_NOW))
+    repo.update(
+        _STORE_ID,
+        lambda store: store.change_business_hours(BusinessHours.model_validate(_BUSINESS_HOURS), now=_NOW),
+    )
 
     update_stmt = next(stmt for stmt in session_factory.statements if "update stores" in str(stmt).lower())
     set_clause = _pg_sql(update_stmt).split(" set ", 1)[1].split(" where ", 1)[0]
