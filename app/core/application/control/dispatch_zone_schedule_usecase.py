@@ -16,6 +16,7 @@ from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgementState
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.services.device.command_service import CommandService
+from app.core.domain.services.store_business_hours_service import StoreBusinessHoursService
 from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
     ZoneScheduleRuleJudgementService,
 )
@@ -56,11 +57,15 @@ class ZoneScheduleDispatchResult(BaseModel):
     zones_dispatched: int
     # 시간표는 있었으나 자동 운영이 아니라 건너뛴 존의 수.
     zones_skipped_manual: int
+    # 오늘(매장 벽시계 날짜) 쉬는 날이라 건너뛴 **매장**의 수. 존 수가 아니다 — 쉬는 매장은
+    # 존 목록을 읽지 않으므로 존을 셀 재료가 없다. 그 매장의 존은 `zones_examined` 에도
+    # 안 든다. 기본값을 안 두는 이유는 아래 `rule_no_reading` 과 같다.
+    stores_skipped_closed: int
     # 규칙 구간(`kind=RULE`)인데 실온을 몰라(`RuleJudgementState.NO_READING`) 판정을 못
     # 하고 건너뛴 존의 수. `zones_dispatched` 에는 안 든다 — 아무것도 못 쐈다(S4).
     #
-    # ⚠️ **기본값을 안 둔다.** 형제 여섯(`zones_examined`·`zones_dispatched`·
-    # `zones_skipped_manual`·`commands_published`·`commands_failed`·
+    # ⚠️ **기본값을 안 둔다.** 형제 일곱(`zones_examined`·`zones_dispatched`·
+    # `zones_skipped_manual`·`stores_skipped_closed`·`commands_published`·`commands_failed`·
     # `aircons_unreachable`)이 전부 필수이므로 이 칸만 "안 채워도 통과"가 되면, 이 칸을
     # 빠뜨린 채 만든 결과가 조용히 0으로 지어져 그 빠뜨림이 pydantic 검증을 안 거친다
     # (2026-09-21 검수 실측 — early-return 자리 하나가 실제로 이 칸을 빠뜨렸는데 기본값이
@@ -90,6 +95,7 @@ class DispatchZoneScheduleUsecase:
         store_queries: StoreQueries,
         zone_temperature_service: ZoneTemperatureService,
         zone_schedule_rule_judgement_service: ZoneScheduleRuleJudgementService,
+        store_business_hours_service: StoreBusinessHoursService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.store_repository = store_repository
@@ -106,6 +112,7 @@ class DispatchZoneScheduleUsecase:
         self.store_queries = store_queries
         self.zone_temperature_service = zone_temperature_service
         self.zone_schedule_rule_judgement_service = zone_schedule_rule_judgement_service
+        self.store_business_hours_service = store_business_hours_service
         self.clock = clock
 
     async def execute(self) -> ZoneScheduleDispatchResult:
@@ -113,6 +120,11 @@ class DispatchZoneScheduleUsecase:
 
         1. 시계를 한 번 읽어 매장 벽시계(KST) 좌표로 접는다.
         2. 매장 목록을 읽고 제어 대상이 아닌 매장을 뺀다(`Store.is_controllable`).
+        2.5 매장마다 오늘(1의 KST 날짜) 쉬는지 한 번 판정한다
+           (`StoreBusinessHoursService.is_closed_on`). 쉬면 존 목록도 안 읽고 건너뛰며
+           `stores_skipped_closed` 를 센다. **끄기도 안 쏜다** — 수동 모드와 같은
+           건너뛰기라, 사람이 켜 둔 에어컨을 서버가 5분마다 끄지 않는다. 영업시간이 없는
+           매장은 쉬는 날로 보지 않는다.
         3. 매장마다 존과 배정 에어컨을 한 번에 읽고, 접힌 존을 뺀다(`Zone.is_controllable`).
         4. 존마다 지금을 지배하는 **전환점**을 묻는다. **답은 언제나 나온다** — 이레의
            `00:00` 전환점이 서 있어서다(`ZoneSchedule` 모듈 docstring). 그 전환점의 값이
@@ -140,6 +152,7 @@ class DispatchZoneScheduleUsecase:
         zones_examined = 0
         zones_dispatched = 0
         zones_skipped_manual = 0
+        stores_skipped_closed = 0
         rule_no_reading = 0
         published = 0
         failed = 0
@@ -155,6 +168,7 @@ class DispatchZoneScheduleUsecase:
                 zones_examined=0,
                 zones_dispatched=0,
                 zones_skipped_manual=0,
+                stores_skipped_closed=0,
                 rule_no_reading=0,
                 commands_published=0,
                 commands_failed=0,
@@ -163,6 +177,18 @@ class DispatchZoneScheduleUsecase:
 
         for store in stores:
             if not store.is_controllable():
+                continue
+
+            # 2.5 오늘 쉬는 매장인가 — 매장당 한 번, 매장 벽시계 날짜로 판정한다.
+            on_date = tick_at.date()
+            if self.store_business_hours_service.is_closed_on(store.business_hours, on_date):
+                stores_skipped_closed += 1
+                self._observe(
+                    "zone_schedule_dispatch_store_closed",
+                    "매장이 쉬는 날이라 그 매장의 존을 건너뛴다 — 아무것도 안 쏜다",
+                    store_id=str(store.id),
+                    on_date=on_date.isoformat(),
+                )
                 continue
 
             # 3 존 + 배정 에어컨을 매장당 한 번에 읽는다.
@@ -293,6 +319,7 @@ class DispatchZoneScheduleUsecase:
             zones_examined=zones_examined,
             zones_dispatched=zones_dispatched,
             zones_skipped_manual=zones_skipped_manual,
+            stores_skipped_closed=stores_skipped_closed,
             rule_no_reading=rule_no_reading,
             commands_published=published,
             commands_failed=failed,

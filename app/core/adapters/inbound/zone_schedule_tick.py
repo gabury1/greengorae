@@ -58,6 +58,7 @@ class ZoneScheduleTick:
                         "zones_examined": result.zones_examined,
                         "zones_dispatched": result.zones_dispatched,
                         "zones_skipped_manual": result.zones_skipped_manual,
+                        "stores_skipped_closed": result.stores_skipped_closed,
                         "rule_no_reading": result.rule_no_reading,
                         "commands_published": result.commands_published,
                         "commands_failed": result.commands_failed,
