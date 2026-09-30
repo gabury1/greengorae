@@ -109,6 +109,9 @@ class MobileZoneScheduleOpRequest(BaseModel):
     `kind` 로 종류를 직접 말할 수 있다. 안 실으면 `setpoint_c`·`rule` 의 모양에서 서버가
     정한다 — `kind` 를 모르는 앱 빌드가 보내는 편집이 그 모양이라 그 길을 닫지 않는다. 모르는
     종류는 어휘가 거부해 422 이고, 값과 어긋난 종류는 모양 규칙이 400 으로 막는다.
+
+    자동제어 중지(`MANUAL`)는 끄기와 값 모양이 같아 `kind` 를 실어야만 세워진다. 이미
+    `MANUAL` 인 전환점을 `kind` 없이 고치려는 `UPDATE` 는 409 다 — 받으면 끄기로 바뀐다.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -124,8 +127,10 @@ class MobileZoneScheduleOpRequest(BaseModel):
         default=None,
         description=(
             "CREATE·UPDATE 가 저장할 전환점의 종류. `setpoint_c`·`rule` 과 맞아야 한다 — "
-            "SETPOINT 는 `setpoint_c` 만, RULE 은 `rule` 만, OFF 는 둘 다 없이 싣는다. "
-            "생략하거나 null 이면 그 둘의 모양에서 정한다."
+            "SETPOINT 는 `setpoint_c` 만, RULE 은 `rule` 만, OFF·MANUAL 은 둘 다 없이 싣는다. "
+            "생략하거나 null 이면 그 둘의 모양에서 정한다(SETPOINT·RULE·OFF 중 하나이고 "
+            "MANUAL 은 나오지 않는다). 저장된 종류가 MANUAL 인 전환점을 고치는 UPDATE 는 "
+            "이 칸을 실어야 한다 — 안 실으면 409 ZONE_SCHEDULE_KIND_REQUIRED."
         ),
     )
     setpoint_c: Optional[int] = Field(

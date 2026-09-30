@@ -27,8 +27,29 @@ from sqlalchemy.orm import sessionmaker
 from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
     PostgresZoneScheduleQueries,
 )
+from app.common.error import AppException, ZoneErrorCode
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_repository import (
+    PostgresZoneRepository,
+)
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository import (
+    PostgresZoneScheduleChangeRepository,
+)
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
+    PostgresZoneScheduleRepository,
+)
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
+from app.core.application.zone.schedule.save_zone_schedule_usecase import (
+    SaveZoneScheduleUsecase,
+    ScheduleOpKind,
+    ZoneScheduleOp,
+)
+from app.core.domain.models.auth.values.session import MobileSession
+from app.core.domain.models.feedback.enums import FeedbackType
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.services.zone.zone_schedule_edit_service import ZoneScheduleEditService
+from tests.integration import test_feedback_hold_db as hold_db
 from tests.integration import test_postgres_zone_schedule_queries_db as queries_db
 from tests.integration import test_postgres_zone_schedule_repository_db as repository_db
 from tests.integration import test_zone_schedules_migration_db as schema_db
@@ -64,6 +85,23 @@ def queries_engine():
     queries_db._seed_zones(engine)
     yield engine
     queries_db._cleanup(engine)
+    engine.dispose()
+
+
+@pytest.fixture()
+def wired_engine():
+    """창구 배선 그대로 도는 세상 — 화요일 00:00 끄기 · 07:00 24 · 14:40 23 · 18:00 22.
+
+    지금은 KST 화요일 14:00 이다(`hold_db.NOW`).
+    """
+    engine = make_integration_engine(
+        DB_URL,
+        required_tables={**_REQUIRED, "zone_schedule_changes": "20260821_0003_add_zone_schedule_changes"},
+    )
+    hold_db._cleanup(engine)
+    hold_db._seed(engine)
+    yield engine
+    hold_db._cleanup(engine)
     engine.dispose()
 
 
@@ -219,6 +257,133 @@ def test_runs_query_carries_the_manual_kind_as_stored(queries_engine) -> None:
         ScheduleKind.SETPOINT,
         24,
     )
+
+
+# ---------------------------------------------------------------------------- #
+# 창구 배선 — 거절이 실 트랜잭션에서 아무것도 안 남기는가                           #
+# ---------------------------------------------------------------------------- #
+
+
+def _save_usecase(engine) -> SaveZoneScheduleUsecase:
+    session_factory = sessionmaker(engine)
+    unit_of_work = SqlAlchemyUnitOfWork(session_factory)
+    schedules = PostgresZoneScheduleRepository(session_factory)
+    changes = PostgresZoneScheduleChangeRepository(session_factory)
+    return SaveZoneScheduleUsecase(
+        PostgresZoneRepository(session_factory),
+        schedules,
+        ZoneScheduleEditService(schedules, changes, unit_of_work),
+        unit_of_work,
+        clock=lambda: hold_db.NOW,
+    )
+
+
+def _save(engine, ops: list[ZoneScheduleOp]):
+    return _save_usecase(engine).execute(
+        actor_member_id=hold_db.MEMBER_ID,
+        cause=ScheduleChangeCause.OWNER,
+        store_id=hold_db.STORE_ID,
+        zone_id=hold_db.ZONE_ID,
+        ops=ops,
+    )
+
+
+def _tuesday(engine) -> list[tuple]:
+    with engine.connect() as conn:
+        return [
+            tuple(row)
+            for row in conn.execute(
+                text(
+                    """
+                    select at, kind, setpoint_c, memo from zone_schedules
+                    where zone_id = :zone_id and iso_weekday = :weekday order by at
+                    """
+                ),
+                {"zone_id": str(hold_db.ZONE_ID), "weekday": hold_db.TUESDAY},
+            )
+        ]
+
+
+def _count(engine, table: str) -> int:
+    with engine.connect() as conn:
+        return conn.execute(
+            text(f"select count(*) from {table} where store_id = :id"), {"id": str(hold_db.STORE_ID)}
+        ).scalar_one()
+
+
+def _op(op: ScheduleOpKind, at: time, **fields) -> ZoneScheduleOp:
+    return ZoneScheduleOp(op=op, iso_weekday=hold_db.TUESDAY, at=at, **fields)
+
+
+def test_a_kindless_update_on_a_manual_row_is_refused_and_leaves_nothing(wired_engine) -> None:
+    """종류를 안 실은 `UPDATE` 가 `MANUAL` 행을 가리키면 409 이고, 행·이력·앞선 편집이 다 그대로다."""
+    _save(wired_engine, [_op(ScheduleOpKind.CREATE, time(12, 0), kind="MANUAL", memo="점심 피크")])
+    before_rows = _tuesday(wired_engine)
+    before_changes = _count(wired_engine, "zone_schedule_changes")
+    assert (time(12, 0), "MANUAL", None, "점심 피크") in before_rows
+
+    with pytest.raises(AppException) as raised:
+        _save(
+            wired_engine,
+            [
+                _op(ScheduleOpKind.CREATE, time(9, 0), kind="SETPOINT", setpoint_c=25),
+                _op(ScheduleOpKind.UPDATE, time(12, 0), memo="메모만 고친다"),
+            ],
+        )
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_KIND_REQUIRED
+    # 끄기로 바뀌지 않았고, 같은 요청의 앞선 09:00 세우기도 그 이력도 되감겼다.
+    assert _tuesday(wired_engine) == before_rows
+    assert _count(wired_engine, "zone_schedule_changes") == before_changes
+
+
+def test_a_kinded_update_turns_the_midnight_row_into_manual(wired_engine) -> None:
+    """요일 경계(`00:00`) 전환점을 `MANUAL` 로 바꾸는 편집이 실 CHECK 를 지난다."""
+    _save(wired_engine, [_op(ScheduleOpKind.UPDATE, time(0, 0), kind="MANUAL")])
+
+    assert _tuesday(wired_engine)[0] == (time(0, 0), "MANUAL", None, None)
+
+
+def test_feedback_in_a_manual_run_is_refused_and_leaves_no_row(wired_engine) -> None:
+    """그 구간의 누름은 409 이고 `comfort_feedback` 도 시간표도 이력도 안 남는다."""
+    _save(wired_engine, [_op(ScheduleOpKind.CREATE, time(13, 0), kind="MANUAL")])
+    before_rows = _tuesday(wired_engine)
+    before_changes = _count(wired_engine, "zone_schedule_changes")
+    session = MobileSession(
+        member_id=str(hold_db.MEMBER_ID), store_id=str(hold_db.STORE_ID), store_role="owner"
+    )
+
+    with pytest.raises(AppException) as raised:
+        hold_db._usecase(wired_engine).execute(session, FeedbackType.STEP_UP, hold_db.ZONE_ID)
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_MANUAL_RUN
+    assert _count(wired_engine, "comfort_feedback") == 0
+    assert _tuesday(wired_engine) == before_rows
+    assert _count(wired_engine, "zone_schedule_changes") == before_changes
+
+
+def test_a_hold_stops_at_a_manual_switch_and_plants_no_restore(wired_engine) -> None:
+    """14:00 +1·60분인데 14:30 이 `MANUAL` 이다 — 14:00 만 서고 15:00 복귀도 14:40 밀기도 없다."""
+    _save(wired_engine, [_op(ScheduleOpKind.CREATE, time(14, 30), kind="MANUAL")])
+    session = MobileSession(
+        member_id=str(hold_db.MEMBER_ID), store_id=str(hold_db.STORE_ID), store_role="owner"
+    )
+
+    result = hold_db._usecase(wired_engine).execute(
+        session, FeedbackType.STEP_UP, hold_db.ZONE_ID, hold_minutes=60
+    )
+
+    assert [(at, kind, setpoint_c) for at, kind, setpoint_c, _ in _tuesday(wired_engine)] == [
+        (time(0, 0), "OFF", None),
+        (time(7, 0), "SETPOINT", 24),
+        (time(14, 0), "SETPOINT", 25),
+        (time(14, 30), "MANUAL", None),
+        (time(14, 40), "SETPOINT", 23),
+        (time(18, 0), "SETPOINT", 22),
+    ]
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.effective_until == time(14, 30)
+    assert (result.schedule.interrupted_by_off_run, result.schedule.stopped_by_rule) == (False, False)
 
 
 # ---------------------------------------------------------------------------- #
