@@ -86,7 +86,7 @@ from app.common.dependencies import (
     get_list_zone_schedule_changes_usecase,
     get_zone_schedule_usecase,
 )
-from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
+from app.common.error import AppException, DeviceErrorCode, StoreErrorCode, ZoneErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.application.insights.list_zone_schedule_changes_usecase import (
     ZoneScheduleChangeResult,
@@ -1670,3 +1670,22 @@ def test_wire_dashboard_path_uuid_validation_error(wire_app, client):
     response = client.get(f"{BASE}/stores/not-a-uuid/aircons")
 
     assert_wire("dashboard_path_uuid_validation_error", response, status_code=422)
+
+
+def test_wire_dashboard_save_zone_schedule_kind_required_error(wire_app, client):
+    # 종류를 안 실은 UPDATE 가 값 모양에서 추론할 수 없는 종류의 전환점을 가리켰을 때의 409.
+    stub(
+        wire_app,
+        get_save_zone_schedule_usecase,
+        raises=AppException(
+            ZoneErrorCode.ZONE_SCHEDULE_KIND_REQUIRED,
+            detail="1요일 12:00:00: 이 전환점은 종류를 함께 보내야 고칠 수 있습니다",
+        ),
+    )
+
+    response = client.patch(
+        f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule",
+        json={"ops": [{"op": "UPDATE", "iso_weekday": 1, "at": "12:00"}]},
+    )
+
+    assert_wire("dashboard_save_zone_schedule_kind_required", response, status_code=409)

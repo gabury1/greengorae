@@ -186,15 +186,49 @@ GET  /api/v1/mobile/zones/{zone_id}/setpoint-history
 **시간표 규칙 판(`zone-schedule-rule`, S1~S4)이 이 자리를 셋 더 넓혔다** — 존 한 줄에
 `schedule_kind`·`rule`·`rule_status` 가 붙는다(대시보드도 같은 이름의 칸을 들되
 `exclude=True` 라 여전히 안 나간다). `schedule_kind` 는 지금 구간의 종류(`SETPOINT`·`OFF`·
-`RULE`)로 늘 실리고, **`setpoint_c` 가 `null` 인 것은 더 이상 "지금은 냉방을 안 하는 구간"
-만 뜻하지 않는다** — `OFF` 구간과 `RULE` 구간이 둘 다 `setpoint_c` 를 비운다. 둘을 가르는
-것이 `schedule_kind` 다. `RULE` 구간에서 지금 실제로 몇 도로 도는지는 `rule_status` 가 답한다
+`RULE`·`MANUAL`)로 늘 실리고, **`setpoint_c` 가 `null` 인 것은 더 이상 "지금은 냉방을 안 하는
+구간" 만 뜻하지 않는다** — `OFF`·`RULE`·`MANUAL` 구간이 모두 `setpoint_c` 를 비운다. 셋을
+가르는 것이 `schedule_kind` 다. `RULE` 구간에서 지금 실제로 몇 도로 도는지는 `rule_status` 가 답한다
 (`FIRED` 면 걸린 조건과 그 설정값, `IDLE` 이면 직전 결정 유지라 값을 모름, `NO_READING` 이면
 센서 부재) — 운영 모드가 `MANUAL` 인 존은 발사기가 건너뛰므로 `rule_status` 가 `null` 이다.
 같은 판이 `GET`·`PATCH /mobile/zones/{zone_id}/schedule` 의 전환점(`ZoneScheduleEntryResult`)
 에도 `kind`·`rule` 을 더하고, `POST /mobile/feedback` 의 `outcome` 에 `RULE_RUN` 을 더한다
 (`RULE` 구간에서 누르면 접수만 하고 조정하지 않는다 — `create_feedback_usecase` 참조).
 스키마·판정 규칙의 정본은 팀 메모리 `desk/euns/greengorae/시간표 규칙 스키마·API.md` 다.
+
+**`MANUAL` 은 자동제어를 멈춘 구간이다.** 그 구간에는 서버가 끄기도 온도도 쏘지 않는다 —
+구간이 시작될 때도 쏘지 않아 에어컨은 직전 상태 그대로 남고, 구간이 끝나면 다음 전환점의
+값이 다음 틱에 나간다. 존 한 줄에서 그 구간은 `schedule_kind` 가 `"MANUAL"` 이고
+`setpoint_c`·`rule`·`rule_status` 가 `null` 이다. **`operation_mode` 는 그대로다** — 철자가
+같은 값(`MANUAL`)을 쓰지만 서로 다른 칸이라, 사장님이 수동을 걸어 두지 않았으면 그 구간에도
+`operation_mode.mode` 는 `"AUTO"` 로 나간다. 그 구간의 `POST /mobile/feedback` 은 접수증이
+아니라 **409 `ZONE_SCHEDULE_MANUAL_RUN`** 이다(`comfort_feedback` 도 시간표도 안 남는다 —
+`outcome` 어휘는 `APPLIED`·`OFF_RUN`·`RULE_RUN` 셋 그대로다). 온도 구간에서 누른 조정은
+뒤따르는 `MANUAL` 전환점에서 멈춘다: `outcome` 은 `APPLIED`, `effective_until` 은 그 전환점의
+시각이고 `interrupted_by_off_run`·`stopped_by_rule` 은 `false` 다.
+
+**시간표 편집(`PATCH .../schedule` 의 `ops[]`)은 `kind` 로 종류를 말한다**(모바일·대시보드 같은
+모양). 값은 응답 `entries[].kind` 와 같은 넷이고 `CREATE`·`UPDATE` 에 싣는다.
+
+| `kind` | `setpoint_c` | `rule` |
+|---|---|---|
+| `"SETPOINT"` | 필수 | 없음 또는 `null` |
+| `"OFF"` | 없음 또는 `null` | 없음 또는 `null` |
+| `"RULE"` | 없음 또는 `null` | 필수 |
+| `"MANUAL"` | 없음 또는 `null` | 없음 또는 `null` |
+
+`kind` 를 생략하거나 `null` 로 보내면 값 모양에서 정한다(온도가 있으면 `SETPOINT`, 규칙이
+있으면 `RULE`, 둘 다 없으면 `OFF`) — `kind` 를 모르는 앱 빌드가 보내는 요청이 그 모양이다.
+이 추론은 세 종류로 고정이고 **`MANUAL` 은 추론되지 않는다.** 거절은 다음과 같다.
+
+| 조건 | 응답 |
+|---|---|
+| `kind` 와 값이 어긋남 · `DELETE` 에 `kind` 를 실음 | 400 `ZONE_SCHEDULE_OP_SHAPE_INVALID` |
+| 모르는 `kind` 문자열 | 422 |
+| `kind` 없는 `UPDATE` 가, 저장된 종류가 값 모양에서 추론할 수 없는 종류(`MANUAL`)인 전환점을 가리킴 | 409 `ZONE_SCHEDULE_KIND_REQUIRED` — 그 전환점은 그대로 남고 같은 요청의 다른 편집도 되감긴다. 받으면 `OFF` 로 바뀌어 그 시간대에 끄기 명령이 나간다 |
+
+`kind` 없는 `DELETE` 는 `MANUAL` 전환점도 지운다. 요일마다 있는 `00:00` 전환점은 지울 수 없으므로,
+자정을 넘기는 중지는 다음 요일의 `00:00` 을 `UPDATE` 로 `MANUAL` 로 바꿔 만든다.
 
 존 한 줄에는 **다음 구간이 무엇인지**도 둘 더 실린다 — `next_schedule_kind` 와
 `next_setpoint_c`. 홈 「다음 예정」("15:00 에 23도로 바뀔 예정")의 재료이고, `next_switch_at`
@@ -205,6 +239,7 @@ GET  /api/v1/mobile/zones/{zone_id}/setpoint-history
 | 설정 온도 | `"SETPOINT"` | 그 온도(℃) |
 | 꺼짐 | `"OFF"` | `null` |
 | 규칙 | `"RULE"` | `null` — 조건에 따라 도는 구간이라 온도를 미리 말할 수 없다. 앱은 "조건 운전" 으로 그린다 |
+| 자동제어 중지 | `"MANUAL"` | `null` — 그 시각부터 서버가 아무것도 쏘지 않는다. 지금 구간도 `MANUAL` 이면 `next_switch_at` 이 지나도 중지가 이어진다 |
 | 없음(`next_switch_at` 이 `null`) | `null` | `null` |
 
 `next_switch_at` 과 같은 기준이라 자정을 넘지 않는다 — 그 요일에 남은 전환점이 없으면 셋 다

@@ -42,7 +42,7 @@ from app.common.dependencies import (
     get_zone_setpoint_history_usecase,
 )
 from app.common.clock import KST
-from app.common.error import AppException, MobileErrorCode
+from app.common.error import AppException, MobileErrorCode, ZoneErrorCode
 from app.core.application.feedback.create_feedback_usecase import (
     FeedbackReceiptResult,
     ScheduleAdjustResult,
@@ -774,3 +774,22 @@ def test_wire_mobile_settings_not_found_error(wire_app, client):
     response = client.get("/api/v1/mobile/settings")
 
     assert_wire("mobile_settings_not_found", response, status_code=404)
+
+
+def test_wire_mobile_save_zone_schedule_kind_required_error(wire_app, client):
+    """종류를 안 실은 `UPDATE` 가 값 모양에서 추론할 수 없는 종류의 전환점을 가리켰을 때의 409."""
+    stub(
+        wire_app,
+        get_save_zone_schedule_usecase,
+        raises=AppException(
+            ZoneErrorCode.ZONE_SCHEDULE_KIND_REQUIRED,
+            detail="1요일 12:00:00: 이 전환점은 종류를 함께 보내야 고칠 수 있습니다",
+        ),
+    )
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{ZONE_ID}/schedule",
+        json={"ops": [{"op": "UPDATE", "iso_weekday": 1, "at": "12:00"}]},
+    )
+
+    assert_wire("mobile_save_zone_schedule_kind_required", response, status_code=409)
