@@ -91,6 +91,13 @@ class ZoneErrorCode(BaseErrorCode):
         HTTPStatus.TOO_MANY_REQUESTS,
         "방금 조절했습니다. 잠시 뒤에 다시 눌러 주세요",
     )
+    # 409: 지금이 자동제어를 멈춘 구간(`kind=MANUAL`)이라 조정을 받지 않는다. 꺼진 구간·규칙
+    # 구간처럼 접수증으로 답하지 않고 거절한다 — 그 구간에는 서버가 아무것도 쏘지 않으므로
+    # 누른 것이 닿을 곳이 없고, 화면도 그 구간에는 버튼을 잠근다(오는 것은 구간 경계를
+    # 갓 넘긴 누름뿐이다). **이 코드가 나가는 요청은 시간표도 comfort_feedback 도 안 남긴다.**
+    # 400 이 아닌 것은 보낸 값이 잘못된 것이 아니라서다 — 구간이 끝나면 같은 요청이 그대로
+    # 성공한다(형제 `ZONE_SCHEDULE_LIMIT_REACHED` 와 같은 등급·같은 근거).
+    ZONE_SCHEDULE_MANUAL_RUN = (HTTPStatus.CONFLICT, "지금은 자동제어를 멈춘 시간입니다")
     # 400: 복귀 예약 시각이 이미 지났다. **같은 순간도 접는다** — 모드 판정이 `<=` 로
     # 경계를 포함하므로(`ZoneModeService.resolve_mode`) `now` 와 같은 시각의 복귀는
     # 세워지는 순간 이미 지난 것이고, 그때 같은 `effective_at` 행이 둘이라 어느 것이

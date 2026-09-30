@@ -48,9 +48,11 @@ class HoldWindow(BaseModel):
 
     # 창 (누른 시각, 끝) 안에서 함께 밀 전환점들, 시각 오름차순. 설정 온도 전환점만 든다.
     later: list[ZoneSchedule]
-    # 복귀 전환점을 세울 시각. `None` 이면 세우지 않는다(규칙 멈춤 · 끝에 기존 전환점 · 끝이 원래 꺼짐).
+    # 복귀 전환점을 세울 시각. `None` 이면 세우지 않는다(규칙 멈춤 · 자동제어 중지 멈춤 ·
+    # 끝에 기존 전환점 · 끝이 원래 꺼짐).
     restore_at: time | None
-    # 조정이 닫히는 시각. 규칙에서 멈추면 그 규칙 전환점의, 원래 꺼짐으로 끝나면 창을 닫는 그 끄기의 시각이다.
+    # 조정이 닫히는 시각. 규칙이나 자동제어 중지에서 멈추면 그 전환점의, 원래 꺼짐으로 끝나면
+    # 창을 닫는 그 끄기의 시각이다.
     effective_until: time | None
     interrupted_by_off_run: bool
     stopped_by_rule: bool
@@ -96,6 +98,9 @@ class ZoneScheduleFeedbackService:
 
         - 창 안의 설정 온도 전환점은 민다. 끄기는 건너뛰고 계속 찾는다(`interrupted_by_off_run`).
         - 규칙 전환점을 만나면 거기서 멈추고 복귀가 없다 — 규칙 구간은 이 누름이 못 건드린다.
+        - 자동제어를 멈춘 전환점(`MANUAL`)을 만나도 거기서 멈추고 복귀가 없다 — 그 구간에는
+          아무것도 쏘지 않으므로 그 안에 전환점을 세우면 안 된다. 규칙과 달리
+          `stopped_by_rule` 은 거짓이다.
         - 끝 시각에 이미 전환점이 있으면 그것이 곧 복귀다 — 새로 안 세우고 그것도 안 민다.
         - 조정 전 끝 시각을 지배하던 전환점(창 안의 마지막 것, 없으면 누른 시각의 구간)이
           끄기면 복귀가 없다 — 이미 꺼지는 자리를 켜면 안 된다. 그때 조정은 마지막으로 민
@@ -122,6 +127,10 @@ class ZoneScheduleFeedbackService:
         end = time(end_minutes // 60, end_minutes % 60)
 
         inside = [switch for switch in switches_after if switch.at < end]
+        # 자동제어를 멈춘 전환점이 창 안에 있으면 그 앞까지만 본다 — 그 뒤는 이 누름이 닿지 않는다.
+        manual_switch = next((switch for switch in inside if switch.kind is ScheduleKind.MANUAL), None)
+        if manual_switch is not None:
+            inside = [switch for switch in inside if switch.at < manual_switch.at]
         rule_switch = next((switch for switch in inside if switch.kind is ScheduleKind.RULE), None)
         if rule_switch is not None:
             inside = [switch for switch in inside if switch.at < rule_switch.at]
@@ -145,6 +154,14 @@ class ZoneScheduleFeedbackService:
                 interrupted_by_off_run=any(
                     switch.kind is ScheduleKind.OFF and switch.at < closing_at for switch in inside
                 ),
+                stopped_by_rule=False,
+            )
+        if manual_switch is not None:
+            return HoldWindow(
+                later=later,
+                restore_at=None,
+                effective_until=manual_switch.at,
+                interrupted_by_off_run=interrupted,
                 stopped_by_rule=False,
             )
         occupied = any(switch.at == end for switch in switches_after)
