@@ -57,16 +57,15 @@ def test_get_store_detail_moves_projection_into_result():
     assert result.latest_metric.temperature_c == 24.5
 
 
-def test_get_store_detail_result_carries_single_owner_only():
-    """소유자가 둘이어도 응답 본문에는 `owner` 하나만 실린다.
+def test_get_store_detail_result_carries_every_owner():
+    """소유자가 둘이면 `owners` 에 둘 다 실리고, `owner` 에는 첫 번째가 실린다.
 
-    투영은 `owners`(복수)를 들고 있지만 `StoreDetailResult` 는 그 필드를 걷었다
-    (`_to_result` 의 TODO(공동소유) 참조). 라우터가 아니라 여기서 좁혀지는 것이
-    이 판의 규율이라, 유즈케이스 반환 자체로 잰다.
+    매장↔소유자는 멤버십을 거치는 N:M 이라 공동소유 매장이 있다. 라우터는 Result 를
+    그대로 통과시키므로, 여기서 빠지면 응답에서도 빠진다 — 유즈케이스 반환 자체로 잰다.
     """
     owners = [
         StoreOwnerView(member_id="member-owner-1", name="김사장", email="owner@example.com"),
-        StoreOwnerView(member_id="member-owner-2", name="박사장"),
+        StoreOwnerView(member_id="member-owner-2", name="박사장", phone="010-1111-2222"),
     ]
     store_detail_repository = FakeStoreDetailRepository(store_detail(owner=owners[0], owners=owners))
     usecase = GetStoreDetailUsecase(store_detail_repository)
@@ -75,7 +74,21 @@ def test_get_store_detail_result_carries_single_owner_only():
 
     assert result.owner is not None
     assert result.owner.member_id == "member-owner-1"
-    assert not hasattr(result, "owners")
+    assert [owner.model_dump() for owner in result.owners] == [
+        {"member_id": "member-owner-1", "name": "김사장", "email": "owner@example.com", "phone": None},
+        {"member_id": "member-owner-2", "name": "박사장", "email": None, "phone": "010-1111-2222"},
+    ]
+
+
+def test_get_store_detail_result_has_no_owner_when_store_has_no_owner_membership():
+    """소유자 멤버십이 아직 없는 매장은 `owners` 가 빈 리스트이고 `owner` 는 없다."""
+    store_detail_repository = FakeStoreDetailRepository(store_detail())
+    usecase = GetStoreDetailUsecase(store_detail_repository)
+
+    result = usecase.execute(store_id=STORE_ID)
+
+    assert result.owner is None
+    assert result.owners == []
 
 
 def test_get_store_detail_raises_when_store_does_not_exist():

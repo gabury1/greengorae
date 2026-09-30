@@ -201,10 +201,21 @@ def test_dashboard_store_detail_includes_owner():
         "email": "owner@example.com",
         "phone": "010-0000-0000",
     }
-    # `owners`(복수)는 응답 계약에서 걷혔다 — 투영은 여전히 들고 있지만 `StoreDetailResult`
-    # 가 `owner` 하나만 싣는다. Fake 가 소유자 둘을 주는데도 안 나가는 것이 그 증거다
-    # (`get_store_detail_usecase._to_result` 의 TODO(공동소유) 참조).
-    assert "owners" not in response.json()["data"]
+    # 공동소유 매장은 소유자 전원이 `owners` 로 나간다 — `owner` 는 그 첫 번째다.
+    assert response.json()["data"]["owners"] == [
+        {
+            "member_id": "member-owner-1",
+            "name": "김사장",
+            "email": "owner@example.com",
+            "phone": "010-0000-0000",
+        },
+        {
+            "member_id": "member-owner-2",
+            "name": "박사장",
+            "email": "owner2@example.com",
+            "phone": None,
+        },
+    ]
 
 
 def test_dashboard_store_detail_includes_aircon_model():
