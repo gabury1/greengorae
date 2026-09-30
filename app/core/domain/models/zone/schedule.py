@@ -100,6 +100,20 @@ class ZoneSchedule(BaseModel):
                 raise ValueError("kind=RULE 이면 setpoint_c 는 없고 rule 은 있어야 합니다")
         return self
 
+    @staticmethod
+    def kind_of_value(*, setpoint_c: int | None, rule: ZoneScheduleRule | dict | None) -> ScheduleKind:
+        """`setpoint_c`·`rule` 의 모양이 가리키는 종류 — 규칙이 있으면 `RULE`, 온도가 있으면 `SETPOINT`, 둘 다 없으면 `OFF`.
+
+        종류를 싣지 않은 편집이 어느 종류인지 정하는 자리이고, 종류를 실은 편집이 자기 값과
+        어긋나는지 재는 자리(`ZoneScheduleOp.validate_shape`)도 같은 답을 쓴다 — 판정이 두
+        벌이면 한쪽만 고친 날 *"여기선 되는데 저장이 거부"* 가 된다.
+        """
+        if rule is not None:
+            return ScheduleKind.RULE
+        if setpoint_c is not None:
+            return ScheduleKind.SETPOINT
+        return ScheduleKind.OFF
+
     @classmethod
     def of_value(
         cls,
@@ -118,17 +132,11 @@ class ZoneSchedule(BaseModel):
         하는 자리(저장소 행 복원 등, 이미 정본 `kind` 를 쥐고 있는 자리)는 일반 생성자를
         쓴다.
         """
-        if rule is not None:
-            kind = ScheduleKind.RULE
-        elif setpoint_c is not None:
-            kind = ScheduleKind.SETPOINT
-        else:
-            kind = ScheduleKind.OFF
         return cls(
             zone_id=zone_id,
             iso_weekday=iso_weekday,
             at=at,
-            kind=kind,
+            kind=cls.kind_of_value(setpoint_c=setpoint_c, rule=rule),
             setpoint_c=setpoint_c,
             rule=rule,
             memo=memo,

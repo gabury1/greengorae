@@ -13,6 +13,7 @@ from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleResult
 from app.core.application.zone.zone_audit import emit_zone_audit
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import DAY_START, ZoneSchedule
 from app.core.domain.services.zone.zone_schedule_edit_service import (
     ZoneScheduleEditService,
@@ -23,9 +24,9 @@ from app.core.ports.unit_of_work import UnitOfWork
 
 # 엔티티 필드 이름 → 사장님이 읽는 말. 값 규칙 거절이 어느 칸에서 났는지만 옮긴다
 # (`_to_schedule`). 여기 없는 칸은 필드 이름 그대로 나가므로, 엔티티에 칸을 더하면 여기도 더한다.
-# `kind` 는 요청이 못 싣는 칸이라(서버가 정한다) 사람이 직접 걸릴 일이 거의 없지만,
-# `of_value` 가 파생한 kind 가 rule/setpoint_c 와 어긋나는 모델 전체 검증자 오류의 loc 가
-# 여기로 떨어질 수 있어 같이 둔다.
+# `kind` 가 값과 어긋난 편집은 `ZoneScheduleOp.validate_shape` 가 먼저 거절하므로 사람이
+# 직접 걸릴 일이 거의 없지만, 엔티티의 모델 전체 검증자 오류의 loc 가 여기로 떨어질 수
+# 있어 같이 둔다.
 _FIELD_NAMES = {
     "iso_weekday": "요일",
     "at": "시각",
@@ -73,6 +74,9 @@ class ZoneScheduleOp(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     op: ScheduleOpKind
+    # `CREATE`·`UPDATE` 가 저장할 전환점의 종류. 안 실으면(`None`) `setpoint_c`·`rule` 의
+    # 모양에서 정한다 — `kind` 를 모르는 앱 빌드가 보내는 편집이 그 모양이다.
+    kind: ScheduleKind | None = None
     # 편집이 가리키는 **지금** 좌표. `CREATE` 면 세울 자리다.
     iso_weekday: int  # 1=월 … 7=일. 범위 판정은 엔티티가 진다
     at: time
@@ -113,10 +117,15 @@ class ZoneScheduleOp(BaseModel):
         ⚠️ **가리키는 좌표(`at`)는 안 막는다.** 초가 실린 옛 행이 이미 앉아 있으면 그것을
         지우거나 고치려면 그 좌표를 그대로 보내야 한다. 막으면 손댈 수 없는 행이 된다.
 
+        **실은 종류는 값과 맞아야 한다.** 종류는 끄기인데 온도가 실려 오면 화면과 서버가 서로
+        다른 종류를 생각하고 있다는 뜻이다 — 어느 쪽을 따를지 조용히 고르지 않고 거절한다.
+        값이 가리키는 종류는 엔티티가 답한다(`ZoneSchedule.kind_of_value`). 지우는 편집에
+        종류가 실려 오는 것도 같은 자리다: 화면은 *"이 종류로 바꿨다"* 를 보낸 것이다.
+
         Raises:
-            ValueError: `DELETE` 가 `to_*` 나 `setpoint_c`·`rule`·`memo` 를, `CREATE` 가
-                `to_*` 를 실었으면. `setpoint_c`·`rule` 이 함께 왔으면. 새로 앉히는 좌표에
-                초·마이크로초가 실렸으면.
+            ValueError: `DELETE` 가 `to_*` 나 `kind`·`setpoint_c`·`rule`·`memo` 를, `CREATE` 가
+                `to_*` 를 실었으면. `setpoint_c`·`rule` 이 함께 왔으면. 실은 `kind` 가 값과
+                어긋나면. 새로 앉히는 좌표에 초·마이크로초가 실렸으면.
         """
         if self.op is ScheduleOpKind.DELETE and (
             self.to_iso_weekday is not None
@@ -126,10 +135,16 @@ class ZoneScheduleOp(BaseModel):
             or self.memo is not None
         ):
             raise ValueError("DELETE 편집은 옮길 좌표나 설정 온도·규칙·메모를 싣지 않습니다")
+        if self.op is ScheduleOpKind.DELETE and self.kind is not None:
+            raise ValueError("DELETE 편집은 종류를 싣지 않습니다")
         if self.op is ScheduleOpKind.CREATE and (self.to_iso_weekday is not None or self.to_at is not None):
             raise ValueError("CREATE 편집은 옮길 좌표를 싣지 않습니다 — 세울 자리가 곧 좌표입니다")
         if self.setpoint_c is not None and self.rule is not None:
             raise ValueError("설정 온도와 규칙을 함께 실을 수 없습니다")
+        if self.kind is not None and self.kind is not ZoneSchedule.kind_of_value(
+            setpoint_c=self.setpoint_c, rule=self.rule
+        ):
+            raise ValueError("종류와 값이 맞지 않습니다 — 종류에 맞는 설정 온도·규칙만 실어 주세요")
         planted = self.at if self.op is ScheduleOpKind.CREATE else self.to_at
         if planted is not None and (planted.second or planted.microsecond):
             raise ValueError("전환점은 분 단위로만 세웁니다 — 초를 뺀 HH:MM 으로 보내 주세요")

@@ -1477,3 +1477,107 @@ def test_모바일_라우터도_setpoint_c와_rule_동시_전송을_400으로_�
     assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
     assert _stored(world) == []
     assert _changes(world) == []
+
+
+# --- 편집이 종류를 명시한다 ---
+#
+# 편집은 `kind` 를 실어 종류를 직접 말할 수 있다. 안 실으면 `setpoint_c`·`rule` 의 모양에서
+# 정한다 — `kind` 를 모르는 앱 빌드가 보내는 요청이 그 모양이라 그 길은 그대로 남는다.
+
+
+@pytest.mark.parametrize(
+    ("kind", "values", "expected"),
+    [
+        ("SETPOINT", {"setpoint_c": 23}, ScheduleKind.SETPOINT),
+        ("OFF", {}, ScheduleKind.OFF),
+        ("RULE", {"rule": _RULE_BODY}, ScheduleKind.RULE),
+    ],
+)
+def test_종류를_명시한_편집은_그_종류로_저장된다(world, store_id, kind, values, expected):
+    op = ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=time(7, 0), kind=kind, **values)
+
+    _save(world, store_id, [op])
+
+    assert [row.kind for row in _stored(world)] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("kind", "values"),
+    [
+        ("SETPOINT", {}),
+        ("SETPOINT", {"rule": _RULE_BODY}),
+        ("OFF", {"setpoint_c": 23}),
+        ("OFF", {"rule": _RULE_BODY}),
+        ("RULE", {}),
+        ("RULE", {"setpoint_c": 23}),
+    ],
+)
+def test_명시한_종류와_값이_어긋나면_편집을_세우지_못한다(kind, values):
+    """어긋난 채로 받으면 서버가 둘 중 하나를 조용히 고르게 된다 — 화면이 생각한 종류와 다를 수 있다."""
+    with pytest.raises(ValidationError, match="종류"):
+        ZoneScheduleOp(op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=time(7, 0), kind=kind, **values)
+
+
+def test_DELETE_편집은_종류를_싣지_않는다():
+    with pytest.raises(ValidationError, match="DELETE"):
+        ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=time(7, 0), kind="OFF")
+
+
+def test_모바일_라우터가_종류를_명시한_편집을_받는다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "SETPOINT", "setpoint_c": 23},
+                {"op": "CREATE", "iso_weekday": MON, "at": "20:00", "kind": "OFF"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    assert [(row.at, row.kind) for row in _stored(world)] == [
+        (time(7, 0), ScheduleKind.SETPOINT),
+        (time(20, 0), ScheduleKind.OFF),
+    ]
+
+
+def test_대시보드_라우터가_종류를_명시한_편집을_받는다(world, store_id):
+    client = _wired_client(world)
+
+    response = client.patch(
+        f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "SETPOINT", "setpoint_c": 23}]
+        },
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    assert [row.kind for row in _stored(world)] == [ScheduleKind.SETPOINT]
+
+
+def test_모바일_라우터가_종류와_값이_어긋난_편집을_400으로_막고_아무것도_안_남긴다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "OFF", "setpoint_c": 23}]},
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+    assert _stored(world) == []
+    assert _changes(world) == []
+
+
+def test_모바일_라우터가_모르는_종류를_422로_막는다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "TURBO"}]},
+    )
+
+    assert response.status_code == 422, response.text[:200]
+    assert _stored(world) == []
