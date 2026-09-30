@@ -61,12 +61,14 @@ class ZoneSchedule(BaseModel):
     iso_weekday: int = Field(ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)  # 1=월 … 7=일
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로 들어간다
 
-    # 전환점 종류 — `SETPOINT`·`OFF`·`RULE`. 기본값 `OFF` 는 `setpoint_c`·`rule` 의 기본값
-    # (둘 다 `None`)과 함께 아무것도 안 넘겨도 일관된 "끄기" 전환점이 서게 한다.
+    # 전환점 종류 — `SETPOINT`·`OFF`·`RULE`·`MANUAL`. 기본값 `OFF` 는 `setpoint_c`·`rule` 의
+    # 기본값(둘 다 `None`)과 함께 아무것도 안 넘겨도 일관된 "끄기" 전환점이 서게 한다.
     kind: ScheduleKind = ScheduleKind.OFF
 
     # None 은 끄기라 범위를 재지 않는다 — 재면 "끄기" 를 표현할 값이 사라진다.
     # `kind=SETPOINT` 일 때만 값이 있다 — 관계는 `validate_kind_shape` 가 잰다.
+    # NOTE `None` 만 보고 끄기라 읽으면 안 된다: `RULE`·`MANUAL` 도 이 칸이 비어 있다.
+    # 끄기인지는 `kind` 가 말한다.
     setpoint_c: int | None = Field(default=None, ge=MIN_SETPOINT_C, le=MAX_SETPOINT_C)
 
     # `kind=RULE` 일 때만 값이 있다 — `setpoint_c` 와 완전 배타적이다(모듈 docstring).
@@ -98,6 +100,9 @@ class ZoneSchedule(BaseModel):
         elif self.kind is ScheduleKind.RULE:
             if self.setpoint_c is not None or self.rule is None:
                 raise ValueError("kind=RULE 이면 setpoint_c 는 없고 rule 은 있어야 합니다")
+        elif self.kind is ScheduleKind.MANUAL:
+            if self.setpoint_c is not None or self.rule is not None:
+                raise ValueError("kind=MANUAL 이면 setpoint_c 와 rule 이 모두 없어야 합니다")
         return self
 
     @staticmethod

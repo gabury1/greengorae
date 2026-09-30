@@ -258,10 +258,10 @@ class TestOfValue:
 
 
 class TestScheduleKindVocabulary:
-    def test_어휘는_세_값이다(self):
+    def test_어휘는_네_값이다(self):
         # `ck_zone_schedules_kind` 가 같은 목록을 든다 — 값을 더하면 저장 제약도 함께
         # 고친다(형제 어휘 `ZoneStatus.test_어휘는_두_값이다` 와 같은 관례).
-        assert {k.value for k in ScheduleKind} == {"SETPOINT", "OFF", "RULE"}
+        assert {k.value for k in ScheduleKind} == {"SETPOINT", "OFF", "RULE", "MANUAL"}
 
     def test_문자열로도_읽힌다(self):
         # StrEnum 이라 저장·응답에서 원시 문자열과 그대로 견준다.
