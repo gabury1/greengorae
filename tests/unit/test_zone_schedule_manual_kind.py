@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.common.error import AppException, ZoneErrorCode
 from app.core.adapters.outbound.persistence.orm.zone_schedule import ZoneScheduleRow
+from app.core.application.zone.zone.list_zones_usecase import MobileZoneListResult
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
@@ -28,6 +29,12 @@ from tests.unit import test_create_feedback as feedback_bench
 from tests.unit import test_dispatch_zone_schedule as dispatch_bench
 from tests.unit import test_expand_feedback_usecase as expand_bench
 from tests.unit import test_zone_schedule_feedback_service as hold_bench
+from tests.unit import test_zone_usecases as zone_bench
+
+# 존 목록 대역의 세상(`world`·`store_id`)을 빌린다 — 픽스처는 이 모듈의 이름으로 보여야
+# pytest 가 찾는다.
+world = zone_bench.world
+store_id = zone_bench.store_id
 
 ZONE_ID = uuid4()
 
@@ -601,3 +608,75 @@ class TestExpand:
             if (schedule.iso_weekday, schedule.at) == (expand_bench.TUE, time(12, 0))
         )
         assert stored == manual
+
+
+# ---------------------------------------------------------------------------
+# 존 목록 — 그 구간의 존은 종류만 `MANUAL` 이고 운영 모드는 그대로다
+# ---------------------------------------------------------------------------
+
+# 존 목록 대역의 기준 시각은 KST 금요일 18:00 이다(`zone_bench.NOW`).
+_FRIDAY = zone_bench.KST_WEEKDAY_OF_NOW
+
+
+def _zone_manual(zone_id, at: time) -> ZoneSchedule:
+    return _manual(at, iso_weekday=_FRIDAY, zone_id=zone_id)
+
+
+class TestZoneList:
+    def test_지금_구간의_종류가_그대로_실리고_값_칸은_빈다(self, world, store_id):
+        zone = zone_bench._open_zone(world, store_id)
+        world["schedule_queries"].schedules[zone.id] = [
+            zone_bench._switch(zone.id, _FRIDAY, time(7, 0), 26),
+            _zone_manual(zone.id, time(12, 0)),
+            zone_bench._switch(zone.id, _FRIDAY, time(22, 0), 24),
+        ]
+        # 실온이 있어도 이 구간은 규칙 판정을 하지 않는다.
+        world["store_queries"].aircon_snapshots = [zone_bench._reading(zone.id, 27.0)]
+
+        item = zone_bench._list(world, store_id).items[0]
+
+        assert item.schedule_kind is ScheduleKind.MANUAL
+        assert item.setpoint_c is None
+        assert item.rule is None
+        assert item.rule_status is None
+        # 구간을 끝내는 다음 전환점은 평소대로 실린다.
+        assert zone_bench._next_of(item) == (time(22, 0), ScheduleKind.SETPOINT, 24)
+
+    def test_운영_모드는_그_구간에도_지시가_없으면_AUTO다(self, world, store_id):
+        zone = zone_bench._open_zone(world, store_id)
+        world["schedule_queries"].schedules[zone.id] = [_zone_manual(zone.id, time(12, 0))]
+
+        item = zone_bench._list(world, store_id).items[0]
+
+        # 시간표 종류와 운영 모드는 철자만 같고 서로 다른 칸이다.
+        assert item.operation_mode.mode is OperationMode.AUTO
+        assert item.schedule_kind is ScheduleKind.MANUAL
+
+    def test_다음_전환점이_그_종류면_종류만_실리고_온도는_없다(self, world, store_id):
+        zone = zone_bench._open_zone(world, store_id)
+        world["schedule_queries"].schedules[zone.id] = [
+            zone_bench._switch(zone.id, _FRIDAY, time(7, 0), 26),
+            _zone_manual(zone.id, time(22, 0)),
+        ]
+
+        item = zone_bench._list(world, store_id).items[0]
+
+        assert item.schedule_kind is ScheduleKind.SETPOINT
+        assert zone_bench._next_of(item) == (time(22, 0), ScheduleKind.MANUAL, None)
+
+    def test_점주_앱_한_줄에_문자열_MANUAL로_나간다(self, world, store_id):
+        zone = zone_bench._open_zone(world, store_id)
+        world["schedule_queries"].schedules[zone.id] = [
+            _zone_manual(zone.id, time(12, 0)),
+            _zone_manual(zone.id, time(22, 0)),
+        ]
+
+        folded = MobileZoneListResult.of(zone_bench._list(world, store_id))
+        dumped = folded.model_dump(mode="json")["items"][0]
+
+        assert dumped["schedule_kind"] == "MANUAL"
+        assert dumped["next_schedule_kind"] == "MANUAL"
+        assert dumped["next_switch_at"] == "22:00:00"
+        assert (dumped["setpoint_c"], dumped["next_setpoint_c"]) == (None, None)
+        assert (dumped["rule"], dumped["rule_status"]) == (None, None)
+        assert dumped["operation_mode"]["mode"] == "AUTO"

@@ -22,8 +22,14 @@ from alembic.operations import Operations
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from sqlalchemy.orm import sessionmaker
+
+from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_queries import (
+    PostgresZoneScheduleQueries,
+)
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
+from tests.integration import test_postgres_zone_schedule_queries_db as queries_db
 from tests.integration import test_postgres_zone_schedule_repository_db as repository_db
 from tests.integration import test_zone_schedules_migration_db as schema_db
 from tests.integration.conftest import DB_URL, make_integration_engine
@@ -48,6 +54,16 @@ def repository_engine():
     repository_db._seed(engine)
     yield engine
     repository_db._cleanup(engine)
+    engine.dispose()
+
+
+@pytest.fixture()
+def queries_engine():
+    engine = make_integration_engine(DB_URL, required_tables=_REQUIRED)
+    queries_db._cleanup(engine)
+    queries_db._seed_zones(engine)
+    yield engine
+    queries_db._cleanup(engine)
     engine.dispose()
 
 
@@ -154,6 +170,55 @@ def test_repository_update_writes_the_manual_kind_both_ways(repository_engine) -
     )
     assert back is not None and back.kind is ScheduleKind.SETPOINT
     assert repository_db._kinds(repository_engine, repository_db.ZONE_ID) == [(1, time(12, 0), "SETPOINT")]
+
+
+# ---------------------------------------------------------------------------- #
+# 존별 지금 구간 조회                                                             #
+# ---------------------------------------------------------------------------- #
+
+
+def _manual_switch(engine, zone_id, iso_weekday: int, at: time) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c, kind)
+                values (:zone_id, :iso_weekday, :at, NULL, 'MANUAL')
+                """
+            ),
+            {"zone_id": str(zone_id), "iso_weekday": iso_weekday, "at": at},
+        )
+
+
+def _run_of_hall(engine, at: time):
+    views = PostgresZoneScheduleQueries(sessionmaker(engine)).find_runs_by_store(
+        store_id=queries_db.STORE_ID, iso_weekday=queries_db.MONDAY, at=at
+    )
+    return next(view for view in views if view.zone_id == queries_db.HALL_ID)
+
+
+def test_runs_query_carries_the_manual_kind_as_stored(queries_engine) -> None:
+    """지금 구간과 다음 구간의 종류가 저장값 그대로 나온다 — 값이 비었다고 끄기로 접지 않는다."""
+    queries_db._switch(queries_engine, queries_db.HALL_ID, queries_db.MONDAY, time(7, 0), 26)
+    _manual_switch(queries_engine, queries_db.HALL_ID, queries_db.MONDAY, time(12, 0))
+    queries_db._switch(queries_engine, queries_db.HALL_ID, queries_db.MONDAY, time(14, 0), 24)
+
+    before = _run_of_hall(queries_engine, time(9, 0))
+    assert before.kind is ScheduleKind.SETPOINT
+    assert (before.next_switch_at, before.next_schedule_kind, before.next_setpoint_c) == (
+        time(12, 0),
+        ScheduleKind.MANUAL,
+        None,
+    )
+
+    during = _run_of_hall(queries_engine, time(13, 10))
+    assert during.kind is ScheduleKind.MANUAL
+    assert (during.setpoint_c, during.rule) == (None, None)
+    assert (during.next_switch_at, during.next_schedule_kind, during.next_setpoint_c) == (
+        time(14, 0),
+        ScheduleKind.SETPOINT,
+        24,
+    )
 
 
 # ---------------------------------------------------------------------------- #
