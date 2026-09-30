@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import time
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -61,12 +62,14 @@ class ZoneSchedule(BaseModel):
     iso_weekday: int = Field(ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)  # 1=월 … 7=일
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로 들어간다
 
-    # 전환점 종류 — `SETPOINT`·`OFF`·`RULE`. 기본값 `OFF` 는 `setpoint_c`·`rule` 의 기본값
-    # (둘 다 `None`)과 함께 아무것도 안 넘겨도 일관된 "끄기" 전환점이 서게 한다.
+    # 전환점 종류 — `SETPOINT`·`OFF`·`RULE`·`MANUAL`. 기본값 `OFF` 는 `setpoint_c`·`rule` 의
+    # 기본값(둘 다 `None`)과 함께 아무것도 안 넘겨도 일관된 "끄기" 전환점이 서게 한다.
     kind: ScheduleKind = ScheduleKind.OFF
 
     # None 은 끄기라 범위를 재지 않는다 — 재면 "끄기" 를 표현할 값이 사라진다.
     # `kind=SETPOINT` 일 때만 값이 있다 — 관계는 `validate_kind_shape` 가 잰다.
+    # NOTE `None` 만 보고 끄기라 읽으면 안 된다: `RULE`·`MANUAL` 도 이 칸이 비어 있다.
+    # 끄기인지는 `kind` 가 말한다.
     setpoint_c: int | None = Field(default=None, ge=MIN_SETPOINT_C, le=MAX_SETPOINT_C)
 
     # `kind=RULE` 일 때만 값이 있다 — `setpoint_c` 와 완전 배타적이다(모듈 docstring).
@@ -98,7 +101,35 @@ class ZoneSchedule(BaseModel):
         elif self.kind is ScheduleKind.RULE:
             if self.setpoint_c is not None or self.rule is None:
                 raise ValueError("kind=RULE 이면 setpoint_c 는 없고 rule 은 있어야 합니다")
+        elif self.kind is ScheduleKind.MANUAL:
+            if self.setpoint_c is not None or self.rule is not None:
+                raise ValueError("kind=MANUAL 이면 setpoint_c 와 rule 이 모두 없어야 합니다")
         return self
+
+    # 값 모양에서 추론할 수 있는 종류 — 아래 `kind_of_value` 가 낼 수 있는 값 전부다.
+    # 저장된 전환점의 종류가 이 밖이면 값만 봐서는 그 종류를 되짚을 수 없으므로, 그 전환점을
+    # 고치는 편집은 종류를 실어야 한다(`SaveZoneScheduleUsecase`). `kind_of_value` 의 갈래를
+    # 바꾸면 이 집합도 함께 바꾼다.
+    INFERABLE_KINDS: ClassVar[frozenset[ScheduleKind]] = frozenset(
+        {ScheduleKind.SETPOINT, ScheduleKind.OFF, ScheduleKind.RULE}
+    )
+
+    @staticmethod
+    def kind_of_value(*, setpoint_c: int | None, rule: ZoneScheduleRule | dict | None) -> ScheduleKind:
+        """`setpoint_c`·`rule` 의 모양이 가리키는 종류 — 규칙이 있으면 `RULE`, 온도가 있으면 `SETPOINT`, 둘 다 없으면 `OFF`.
+
+        종류를 싣지 않은 편집이 어느 종류인지 정하는 자리이고, 종류를 실은 편집이 자기 값과
+        어긋나는지 재는 자리(`ZoneScheduleOp.validate_shape`)도 같은 답을 쓴다 — 판정이 두
+        벌이면 한쪽만 고친 날 *"여기선 되는데 저장이 거부"* 가 된다.
+
+        낼 수 있는 종류는 `INFERABLE_KINDS` 가 전부다. 값 모양이 같은 종류가 둘이면 하나만
+        추론되고, 다른 하나는 종류를 직접 말해야 세워진다.
+        """
+        if rule is not None:
+            return ScheduleKind.RULE
+        if setpoint_c is not None:
+            return ScheduleKind.SETPOINT
+        return ScheduleKind.OFF
 
     @classmethod
     def of_value(
@@ -107,28 +138,23 @@ class ZoneSchedule(BaseModel):
         zone_id: UUID,
         iso_weekday: int,
         at: time,
+        kind: ScheduleKind | None = None,
         setpoint_c: int | None = None,
         rule: ZoneScheduleRule | dict | None = None,
         memo: str | None = None,
     ) -> "ZoneSchedule":
-        """`setpoint_c`·`rule` 의 모양에서 `kind` 를 스스로 정해 세운다.
+        """받은 `kind` 로 세우고, 안 받았으면 `setpoint_c`·`rule` 의 모양에서 스스로 정한다.
 
-        편집 창구(`SaveZoneScheduleUsecase._to_schedule`)는 값을 그대로 건넨다 — 종류를
-        고르는 판정을 채널마다 다시 하면 규칙이 두 벌이 된다(R10). `kind` 를 직접 골라야
-        하는 자리(저장소 행 복원 등, 이미 정본 `kind` 를 쥐고 있는 자리)는 일반 생성자를
-        쓴다.
+        편집 창구(`SaveZoneScheduleUsecase._to_schedule`)는 편집이 실은 종류와 값을 그대로
+        건넨다 — 종류를 고르는 판정을 채널마다 다시 하면 규칙이 두 벌이 된다(R10). 받은
+        종류가 값과 짝이 맞는지는 생성자가 잰다(`validate_kind_shape`). `kind` 를 늘 쥐고
+        있는 자리(저장소 행 복원 등)는 일반 생성자를 쓴다.
         """
-        if rule is not None:
-            kind = ScheduleKind.RULE
-        elif setpoint_c is not None:
-            kind = ScheduleKind.SETPOINT
-        else:
-            kind = ScheduleKind.OFF
         return cls(
             zone_id=zone_id,
             iso_weekday=iso_weekday,
             at=at,
-            kind=kind,
+            kind=kind if kind is not None else cls.kind_of_value(setpoint_c=setpoint_c, rule=rule),
             setpoint_c=setpoint_c,
             rule=rule,
             memo=memo,

@@ -23,6 +23,7 @@ from app.core.domain.models.member.enums.membership_status import MembershipStat
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Email
 from app.core.domain.models.store.values.schedule import StoreSchedule
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 
 
@@ -558,7 +559,10 @@ class ZoneScheduleOpRequest(BaseModel):
     않으므로 여기서도 그 모양을 가르지 않는다). 그래서 `UPDATE` 는 *"안 바꿈"* 을 표현하지
     못하고, 바꾼 뒤의 상태를 통째로 싣는다. `memo` 도 같은 자리다.
 
-    `kind` 는 싣지 않는다 — `setpoint_c`·`rule` 의 모양에서 서버가 정한다(정본 문서 §2).
+    `kind` 로 종류를 직접 말할 수 있다. 안 실으면 `setpoint_c`·`rule` 의 모양에서 서버가
+    정한다(점주 앱 창구 `MobileZoneScheduleOpRequest` 와 같은 규칙이다). 자동제어 중지
+    (`MANUAL`)는 `kind` 를 실어야만 세워지고, 이미 `MANUAL` 인 전환점을 `kind` 없이 고치려는
+    `UPDATE` 는 409 다.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -570,6 +574,16 @@ class ZoneScheduleOpRequest(BaseModel):
     at: time = Field(description="편집이 가리키는 지금 좌표의 시각(HH:MM 또는 HH:MM:SS).")
     to_iso_weekday: Optional[int] = Field(default=None, description="UPDATE 가 옮길 요일. 생략하면 제자리.")
     to_at: Optional[time] = Field(default=None, description="UPDATE 가 옮길 시각. 생략하면 제자리.")
+    kind: Optional[ScheduleKind] = Field(
+        default=None,
+        description=(
+            "CREATE·UPDATE 가 저장할 전환점의 종류. `setpoint_c`·`rule` 과 맞아야 한다 — "
+            "SETPOINT 는 `setpoint_c` 만, RULE 은 `rule` 만, OFF·MANUAL 은 둘 다 없이 싣는다. "
+            "생략하거나 null 이면 그 둘의 모양에서 정한다(SETPOINT·RULE·OFF 중 하나이고 "
+            "MANUAL 은 나오지 않는다). 저장된 종류가 MANUAL 인 전환점을 고치는 UPDATE 는 "
+            "이 칸을 실어야 한다 — 안 실으면 409 ZONE_SCHEDULE_KIND_REQUIRED."
+        ),
+    )
     setpoint_c: Optional[int] = Field(
         default=None,
         description=(

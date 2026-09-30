@@ -1,0 +1,1 @@
+{"status":409,"code":"ZONE_SCHEDULE_KIND_REQUIRED","error":"Conflict","timestamp":"2026-07-01T12:00:00+00:00","message":"1요일 12:00:00: 이 전환점은 종류를 함께 보내야 고칠 수 있습니다","path":"/api/v1/mobile/zones/019700aa-0000-7000-8000-000000000041/schedule"}

@@ -1477,3 +1477,274 @@ def test_모바일_라우터도_setpoint_c와_rule_동시_전송을_400으로_�
     assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
     assert _stored(world) == []
     assert _changes(world) == []
+
+
+# --- 편집이 종류를 명시한다 ---
+#
+# 편집은 `kind` 를 실어 종류를 직접 말할 수 있다. 안 실으면 `setpoint_c`·`rule` 의 모양에서
+# 정한다 — `kind` 를 모르는 앱 빌드가 보내는 요청이 그 모양이라 그 길은 그대로 남는다.
+
+
+@pytest.mark.parametrize(
+    ("kind", "values", "expected"),
+    [
+        ("SETPOINT", {"setpoint_c": 23}, ScheduleKind.SETPOINT),
+        ("OFF", {}, ScheduleKind.OFF),
+        ("RULE", {"rule": _RULE_BODY}, ScheduleKind.RULE),
+    ],
+)
+def test_종류를_명시한_편집은_그_종류로_저장된다(world, store_id, kind, values, expected):
+    op = ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=time(7, 0), kind=kind, **values)
+
+    _save(world, store_id, [op])
+
+    assert [row.kind for row in _stored(world)] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("kind", "values"),
+    [
+        ("SETPOINT", {}),
+        ("SETPOINT", {"rule": _RULE_BODY}),
+        ("OFF", {"setpoint_c": 23}),
+        ("OFF", {"rule": _RULE_BODY}),
+        ("RULE", {}),
+        ("RULE", {"setpoint_c": 23}),
+    ],
+)
+def test_명시한_종류와_값이_어긋나면_편집을_세우지_못한다(kind, values):
+    """어긋난 채로 받으면 서버가 둘 중 하나를 조용히 고르게 된다 — 화면이 생각한 종류와 다를 수 있다."""
+    with pytest.raises(ValidationError, match="종류"):
+        ZoneScheduleOp(op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=time(7, 0), kind=kind, **values)
+
+
+def test_DELETE_편집은_종류를_싣지_않는다():
+    with pytest.raises(ValidationError, match="DELETE"):
+        ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=time(7, 0), kind="OFF")
+
+
+def test_모바일_라우터가_종류를_명시한_편집을_받는다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "SETPOINT", "setpoint_c": 23},
+                {"op": "CREATE", "iso_weekday": MON, "at": "20:00", "kind": "OFF"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    assert [(row.at, row.kind) for row in _stored(world)] == [
+        (time(7, 0), ScheduleKind.SETPOINT),
+        (time(20, 0), ScheduleKind.OFF),
+    ]
+
+
+def test_대시보드_라우터가_종류를_명시한_편집을_받는다(world, store_id):
+    client = _wired_client(world)
+
+    response = client.patch(
+        f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "SETPOINT", "setpoint_c": 23}]
+        },
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    assert [row.kind for row in _stored(world)] == [ScheduleKind.SETPOINT]
+
+
+def test_모바일_라우터가_종류와_값이_어긋난_편집을_400으로_막고_아무것도_안_남긴다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "OFF", "setpoint_c": 23}]},
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+    assert _stored(world) == []
+    assert _changes(world) == []
+
+
+def test_모바일_라우터가_모르는_종류를_422로_막는다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "kind": "TURBO"}]},
+    )
+
+    assert response.status_code == 422, response.text[:200]
+    assert _stored(world) == []
+
+
+# --- 추론할 수 없는 종류의 전환점은 종류를 실어야 고친다 ---
+#
+# 종류를 안 실은 편집은 값 모양에서 종류를 정한다. 그 추론이 낼 수 있는 종류는 정해져 있고
+# (`ZoneSchedule.INFERABLE_KINDS`), 저장된 전환점이 그 밖의 종류면 추론으로 덮어쓰지 않고
+# 거절한다 — 덮어쓰면 그 전환점이 화면이 모르는 사이에 다른 종류로 바뀐다.
+#
+# 추론 밖의 종류를 세우려고 집합을 좁혀 쓴다(`_narrow_inferable`): 규칙 전환점을 추론 밖으로
+# 밀어내면 규칙 자체는 어휘가 무엇이든 그대로 재진다.
+
+
+def _narrow_inferable(monkeypatch) -> None:
+    """추론할 수 있는 종류를 온도·끄기 둘로 좁힌다 — 규칙 전환점이 추론 밖이 된다."""
+    monkeypatch.setattr(ZoneSchedule, "INFERABLE_KINDS", frozenset({ScheduleKind.SETPOINT, ScheduleKind.OFF}))
+
+
+def _rule_op(op: ScheduleOpKind, at: time, **fields) -> ZoneScheduleOp:
+    return ZoneScheduleOp(op=op, iso_weekday=MON, at=at, rule=_RULE_BODY, **fields)
+
+
+def test_추론할_수_있는_종류는_값_모양_추론이_내는_종류_전부다():
+    inferred = {
+        ZoneSchedule.kind_of_value(setpoint_c=23, rule=None),
+        ZoneSchedule.kind_of_value(setpoint_c=None, rule=None),
+        ZoneSchedule.kind_of_value(setpoint_c=None, rule=_RULE_BODY),
+    }
+
+    assert ZoneSchedule.INFERABLE_KINDS == inferred
+
+
+def test_of_value는_받은_종류로_세우고_안_받으면_값에서_정한다():
+    given = ZoneSchedule.of_value(zone_id=uuid4(), iso_weekday=MON, at=OPEN, kind=ScheduleKind.OFF)
+    inferred = ZoneSchedule.of_value(zone_id=uuid4(), iso_weekday=MON, at=OPEN, setpoint_c=23)
+
+    assert given.kind is ScheduleKind.OFF
+    assert inferred.kind is ScheduleKind.SETPOINT
+
+
+def test_of_value가_받은_종류도_값과_짝이_맞아야_한다():
+    with pytest.raises(ValidationError):
+        ZoneSchedule.of_value(zone_id=uuid4(), iso_weekday=MON, at=OPEN, kind=ScheduleKind.OFF, setpoint_c=23)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"memo": "메모만 고친다"},
+        {"to_at": EARLY},
+    ],
+    ids=["메모만", "시각만"],
+)
+def test_종류_없는_UPDATE가_추론_밖_종류의_전환점을_가리키면_409이고_그대로_남는다(
+    world, store_id, monkeypatch, fields
+):
+    _save(world, store_id, [_rule_op(ScheduleOpKind.CREATE, OPEN, memo="원래 메모")])
+    before = _stored(world)
+    before_changes = len(_changes(world))
+    _narrow_inferable(monkeypatch)
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_rule_op(ScheduleOpKind.UPDATE, OPEN, **fields)])
+
+    # 좌표 충돌(`ZONE_SCHEDULE_DUPLICATE`)로 접히지 않는다 — 고칠 것이 좌표가 아니라 보낸 칸이다.
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_KIND_REQUIRED
+    assert raised.value.status == 409
+    assert _stored(world) == before
+    assert len(_changes(world)) == before_changes, "거절된 편집이 이력을 남겼다"
+    assert world["unit_of_work"].rolled_back == 1
+
+
+def test_종류_없는_UPDATE가_거절되면_같은_요청의_앞선_편집도_되감긴다(world, store_id, monkeypatch):
+    _save(world, store_id, [_rule_op(ScheduleOpKind.CREATE, OPEN)])
+    before = _stored(world)
+    _narrow_inferable(monkeypatch)
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_create(SAT, OPEN, 24), _rule_op(ScheduleOpKind.UPDATE, OPEN, memo="메모")])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_KIND_REQUIRED
+    assert _stored(world) == before, "앞 편집이 저장된 채로 남았다"
+
+
+def test_종류를_실은_UPDATE는_추론_밖_종류의_전환점도_고친다(world, store_id, monkeypatch):
+    _save(world, store_id, [_rule_op(ScheduleOpKind.CREATE, OPEN)])
+    _narrow_inferable(monkeypatch)
+
+    _save(world, store_id, [_rule_op(ScheduleOpKind.UPDATE, OPEN, kind=ScheduleKind.RULE, memo="메모")])
+    assert [(row.kind, row.memo) for row in _stored(world)] == [(ScheduleKind.RULE, "메모")]
+
+    # 다른 종류로 바꾸는 편집도 종류를 실으면 받는다.
+    _save(
+        world,
+        store_id,
+        [ZoneScheduleOp(op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=OPEN, kind="SETPOINT", setpoint_c=24)],
+    )
+    assert [(row.kind, row.setpoint_c) for row in _stored(world)] == [(ScheduleKind.SETPOINT, 24)]
+
+
+def test_종류_없는_DELETE는_추론_밖_종류의_전환점도_지운다(world, store_id, monkeypatch):
+    _save(world, store_id, [_rule_op(ScheduleOpKind.CREATE, OPEN)])
+    _narrow_inferable(monkeypatch)
+
+    _save(world, store_id, [_delete(MON, OPEN)])
+
+    assert _stored(world) == []
+
+
+def test_종류_없는_UPDATE가_가리킨_전환점이_없으면_여전히_404다(world, store_id, monkeypatch):
+    _narrow_inferable(monkeypatch)
+
+    with pytest.raises(AppException) as raised:
+        _save(world, store_id, [_update(MON, OPEN, setpoint_c=23)])
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("stored", "sent", "expected"),
+    [
+        ({"setpoint_c": 23}, {"setpoint_c": 25}, (ScheduleKind.SETPOINT, 25)),
+        ({"setpoint_c": 23}, {}, (ScheduleKind.OFF, None)),
+        ({}, {"setpoint_c": 25}, (ScheduleKind.SETPOINT, 25)),
+        ({"rule": _RULE_BODY}, {"setpoint_c": 25}, (ScheduleKind.SETPOINT, 25)),
+        ({"rule": _RULE_BODY}, {"rule": _RULE_BODY}, (ScheduleKind.RULE, None)),
+        ({}, {"rule": _RULE_BODY}, (ScheduleKind.RULE, None)),
+    ],
+)
+def test_종류_없는_UPDATE는_추론할_수_있는_종류_사이에서_값_모양대로_고친다(
+    world, store_id, stored, sent, expected
+):
+    """`kind` 를 모르는 앱 빌드가 보내는 편집 — 온도·끄기·규칙 사이에서는 지금까지와 같다."""
+    _save(world, store_id, [ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=OPEN, **stored)])
+
+    _save(world, store_id, [ZoneScheduleOp(op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=OPEN, **sent)])
+
+    assert [(row.kind, row.setpoint_c) for row in _stored(world)] == [expected]
+
+
+def test_모바일_라우터가_종류_없는_UPDATE의_거절을_409로_낸다(world, store_id, monkeypatch):
+    _save(world, store_id, [_rule_op(ScheduleOpKind.CREATE, OPEN)])
+    before = _stored(world)
+    _narrow_inferable(monkeypatch)
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "UPDATE", "iso_weekday": MON, "at": "07:00", "rule": _RULE_BODY}]},
+    )
+
+    assert response.status_code == 409, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_KIND_REQUIRED"
+    assert _stored(world) == before
+
+
+def test_대시보드_라우터도_같은_거절을_409로_낸다(world, store_id, monkeypatch):
+    _save(world, store_id, [_rule_op(ScheduleOpKind.CREATE, OPEN)])
+    _narrow_inferable(monkeypatch)
+    client = _wired_client(world)
+
+    response = client.patch(
+        f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule",
+        json={"ops": [{"op": "UPDATE", "iso_weekday": MON, "at": "07:00", "rule": _RULE_BODY}]},
+    )
+
+    assert response.status_code == 409, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_KIND_REQUIRED"

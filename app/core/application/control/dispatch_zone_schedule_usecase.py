@@ -102,7 +102,8 @@ class DispatchZoneScheduleUsecase:
         4. 매장의 존과 배정 에어컨을 한 번에 읽고, 제어 대상 존만 남긴다.
         5. 존마다 지금을 지배하는 전환점을 찾는다. 요일마다 `00:00` 전환점이 있어 늘
            나온다 — 안 나오면 관측 로그를 남긴다.
-        6. 자동 모드가 아니면 건너뛴다.
+        6. 자동 모드가 아니면 건너뛴다. 자동 모드여도 지금이 자동제어를 멈춘 구간(`MANUAL`)
+           이면 건너뛴다 — 끄기도 안 쏜다.
         7. 설정값을 정한다. 규칙 구간이면 지금 실온으로 판정한다 — 실온을 모르면 건너뛰고,
            어느 조건에도 안 걸리면 꺼짐, 걸리면 그 조건의 값이다. 아니면 전환점의 값이고
            `None` 이면 꺼짐이다.
@@ -206,6 +207,17 @@ class DispatchZoneScheduleUsecase:
                             store_id=str(store.id),
                             zone_id=str(zone.id),
                             mode=mode.value,
+                        )
+                        continue
+                    # 자동제어를 멈춘 구간이면 아무것도 안 쏜다. 이 전환점은 값이 비어 있어
+                    # (`setpoint_c`·`rule` 둘 다 없다) 여기서 안 막으면 아래가 꺼짐으로 읽고
+                    # 5분마다 끄기를 쏜다.
+                    if run is not None and run.kind is ScheduleKind.MANUAL:
+                        self._observe(
+                            "zone_schedule_dispatch_manual_run",
+                            "자동제어를 멈춘 구간이라 건너뛴다 — 아무것도 안 쏜다",
+                            store_id=str(store.id),
+                            zone_id=str(zone.id),
                         )
                         continue
 
