@@ -88,11 +88,13 @@ class ZoneScheduleRow(Base):
         CheckConstraint(f"kind IN ({_sql_values(ScheduleKind)})", name="ck_zone_schedules_kind"),
         # 짝 — `kind` 와 `setpoint_c`·`rule` 의 **관계**를 재는 것이라 멤버십과 다른
         # 조건이고, `_sql_values` 로 못 조립한다(S3 — 세 갈래로 늘어났다. 정본은 설계 문서
-        # `ck_zone_schedules_kind_value`).
+        # `ck_zone_schedules_kind_value`). 넷째 갈래 `MANUAL` 은 `OFF` 와 값 모양이 같다
+        # (둘 다 비어 있다) — 둘을 가르는 것은 `kind` 칸 하나다(`20260930_0001`).
         CheckConstraint(
             f"(kind = '{ScheduleKind.SETPOINT.value}' AND setpoint_c IS NOT NULL AND rule IS NULL)"
             f" OR (kind = '{ScheduleKind.OFF.value}' AND setpoint_c IS NULL AND rule IS NULL)"
-            f" OR (kind = '{ScheduleKind.RULE.value}' AND setpoint_c IS NULL AND rule IS NOT NULL)",
+            f" OR (kind = '{ScheduleKind.RULE.value}' AND setpoint_c IS NULL AND rule IS NOT NULL)"
+            f" OR (kind = '{ScheduleKind.MANUAL.value}' AND setpoint_c IS NULL AND rule IS NULL)",
             name="ck_zone_schedules_kind_value",
         ),
         # `rule` 의 모양 — 조건 1~2개, 비교·행동 멤버십·기준값·행동·값 칸이 규칙을 지키는지

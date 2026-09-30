@@ -38,6 +38,8 @@ def _no_value_reason(kind: ScheduleKind) -> str:
     규칙으로 바꾼 경우는 꺼진 것이 아니다 — 규칙 구간은 실온이 조건에 안 걸렸을 뿐
     냉방이 도는 상태일 수도 있다.
     """
+    if kind is ScheduleKind.MANUAL:
+        return "자동제어를 멈춘 구간이 되어"
     return "규칙 구간이 되어" if kind is ScheduleKind.RULE else "이 구간이 꺼져"
 
 
@@ -48,8 +50,9 @@ class ScheduleAdjustResult(BaseModel):
     요청은 접수는 되지만 조정할 값이 없는데, 그 사실이 응답에 없으면 화면은 성공만 보고
     아무 설명도 못 한다 — 그것이 1차 파일럿 불만 #4("눌러도 안 올라간다")가 났던 모양이다.
 
-    **거절은 여기 담기지 않는다.** 안전 범위 초과(409)와 연속 입력 제한(429)은 응답이 아니라
-    예외로 나가고, 그 요청은 `comfort_feedback` 에도 아무 행을 남기지 않는다 —
+    **거절은 여기 담기지 않는다.** 안전 범위 초과(409)·자동제어를 멈춘 구간(409)·연속 입력
+    제한(429)은 응답이 아니라 예외로 나가고, 그 요청은 `comfort_feedback` 에도 아무 행을
+    남기지 않는다 —
     `WorkOrderCloseResult.outcome` 이 같은 위치에서 같은 모양을 쓴다(실패 종류를 Literal 에
     적어 두되 오늘 그 값으로 나가는 응답은 없다).
     """
@@ -194,7 +197,8 @@ class CreateFeedbackUsecase:
         조정 대상은 누른 시각에 세우는 전환점과 그 요일에서 그 뒤에 오는 전환점 전부이고,
         냉방이 꺼진 구간이면 접수만 하고 조정은 건너뛴다. 거절(안전 범위 초과·연속 입력
         제한)은 존 락 안에서 나고, 그 요청은 경계가 통째로 되감기므로 어느 표에도 행이 남지
-        않는다 — 좌표 하나가 막으면 전부 거절이다.
+        않는다 — 좌표 하나가 막으면 전부 거절이다. 자동제어를 멈춘 구간의 누름은 조정
+        대상을 고르는 단계(2)에서 거절한다 — 아직 아무것도 안 쓴 자리라 남는 행이 없다.
 
         단계별 상세는 본문의 번호 주석에 있다.
 
@@ -214,6 +218,7 @@ class CreateFeedbackUsecase:
             AppException: 보낸 존이 이 매장 것이 아니면(없는 존 포함) ZONE_NOT_IN_STORE,
                 건드릴 좌표 하나라도 조정 후 값이 안전 범위 밖이면
                 ZONE_SCHEDULE_LIMIT_REACHED(409) — 그 좌표가 detail 에 실린다 —,
+                지금이 자동제어를 멈춘 구간이면 ZONE_SCHEDULE_MANUAL_RUN(409),
                 직전 조정 뒤로 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN(429), 누른 좌표가 고르는
                 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE(400), 유지 시간이 한도 밖이면
                 ZONE_SCHEDULE_INVALID(400).
@@ -239,7 +244,7 @@ class CreateFeedbackUsecase:
 
         # 2 조정 대상을 고른다(읽기만). 꺼진 구간·규칙 구간이면 그 사실을 나타내는 문자열이고,
         #   그것은 거절이 아니라 접수증에 실린다(`_AdjustPlan` 이 서는 것은 설정 온도
-        #   구간뿐이다).
+        #   구간뿐이다). 자동제어를 멈춘 구간이면 여기서 거절이 난다 — 3 의 저장에 닿기 전이다.
         plan_outcome = (
             self._plan_adjust(store_id=store_id, zone_id=zone_id, now=now, hold_minutes=hold_minutes)
             if zone_id is not None
@@ -300,7 +305,7 @@ class CreateFeedbackUsecase:
     def _plan_adjust(
         self, *, store_id: UUID, zone_id: UUID, now: datetime, hold_minutes: int | None = None
     ) -> "_AdjustPlan | Literal['OFF_RUN', 'RULE_RUN']":
-        """조정할 좌표들을 고른다. 아무것도 저장하지 않고, 거절도 여기서 안 난다.
+        """조정할 좌표들을 고른다. 아무것도 저장하지 않는다.
 
         조정 대상 경로임은 호출자가 이미 확인했다 — `zone_id` 가 실려 왔다. 여기서 다시
         확인하지 않는 것은 그 판정이 응답의 `schedule` 필드도 함께 결정하기 때문이다
@@ -320,6 +325,10 @@ class CreateFeedbackUsecase:
         유지 시간이 오면 창 계산을 `plan_hold` 에 맡긴다. 창이 그 요일 끝을 넘으면 그것이 곧
         "그날 끝까지" 라 아래 유지 시간 없는 계산을 그대로 탄다. 그 한도는 `execute` 가
         이미 쟀다.
+
+        Raises:
+            AppException: 누른 시각이 자동제어를 멈춘 구간이면 ZONE_SCHEDULE_MANUAL_RUN.
+                여기서 나는 거절은 이것 하나다 — 값을 봐야 아는 나머지 거절은 존 락 뒤에서 난다.
         """
         # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
         local = to_kst(now)
@@ -338,6 +347,10 @@ class CreateFeedbackUsecase:
         if run.kind is ScheduleKind.RULE:
             # 규칙이 맡은 구간(S4). 접수만 하고 규칙 값은 안 건드린다.
             return "RULE_RUN"
+        if run.kind is ScheduleKind.MANUAL:
+            # 자동제어를 멈춘 구간. 접수도 하지 않고 거절한다 — 이 구간에는 서버가 아무것도
+            # 쏘지 않아 누른 것이 닿을 곳이 없다. 저장 경계를 열기 전이라 남는 행이 없다.
+            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_MANUAL_RUN)
         # 여기 왔으면 `run.kind is SETPOINT` 이고 `run.setpoint_c` 가 있다(불변식).
         remaining = self.zone_schedule_service.switches_after(
             store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at
@@ -359,6 +372,12 @@ class CreateFeedbackUsecase:
                     stopped_by_rule=window.stopped_by_rule,
                     restore_at=window.restore_at,
                 )
+        # 자동제어를 멈춘 전환점을 만나면 거기서 멈춘다 — 그 구간에는 아무것도 쏘지 않으므로
+        # 그 뒤는 이 누름이 닿지 않는다. 그 전환점까지만 남겨 두면 아래 계산이 그것을 조정이
+        # 닫히는 자리(`effective_until`)로 읽는다. 규칙과 달리 `stopped_by_rule` 은 거짓이다.
+        manual_switch = next((switch for switch in remaining if switch.kind is ScheduleKind.MANUAL), None)
+        if manual_switch is not None:
+            remaining = [switch for switch in remaining if switch.at <= manual_switch.at]
         # 규칙 전환점을 만나면 **거기서 멈춘다**(정본 문서 §2 #4) — 규칙 구간에는 규칙만
         # 말하므로(동작 원칙 1) 그 뒤는 이 누름이 손댈 수 없는 영역이다. `remaining` 은
         # 시각 오름차순이므로 첫 규칙 전환점이 곧 그 경계다.
@@ -441,7 +460,8 @@ class CreateFeedbackUsecase:
         Raises:
             AppException: 1단계와 여기 사이에 존이나 그 전환점이 사라졌으면 ZONE_NOT_IN_STORE,
                 누른 좌표가 그 사이에 차 버렸으면 ZONE_SCHEDULE_DUPLICATE, 직전 조정 뒤로 덜
-                기다렸으면 ZONE_SCHEDULE_COOLDOWN, 조정할 값이 없거나 조정 후 값이 안전 범위
+                기다렸으면 ZONE_SCHEDULE_COOLDOWN, 그 사이에 누른 구간이 자동제어 중지가 됐으면
+                ZONE_SCHEDULE_MANUAL_RUN, 조정할 값이 없거나 조정 후 값이 안전 범위
                 밖이면 ZONE_SCHEDULE_LIMIT_REACHED — 어느 쪽이든 트랜잭션이 롤백하므로
                 `comfort_feedback` 에 남는 것도 없다.
         """
@@ -521,6 +541,10 @@ class CreateFeedbackUsecase:
             run = self.zone_schedule_service.run_of(
                 store_id=plan.store_id, zone_id=plan.zone_id, iso_weekday=plan.iso_weekday, at=plan.at
             )
+            if run is not None and run.kind is ScheduleKind.MANUAL:
+                # 고른 뒤 락을 잡는 사이에 이 구간이 자동제어 중지가 됐다 — 락 밖에서 본 것과
+                # 같은 코드로 거절한다. 경계가 되감아 `comfort_feedback` 도 안 남는다.
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_MANUAL_RUN)
             current_c = run.setpoint_c if run is not None else None
             if current_c is None:
                 raise AppException(

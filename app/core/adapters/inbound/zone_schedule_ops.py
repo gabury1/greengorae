@@ -13,6 +13,7 @@ from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     ScheduleOpKind,
     ZoneScheduleOp,
 )
+from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 
 
 class ZoneScheduleOpFields(Protocol):
@@ -28,6 +29,8 @@ class ZoneScheduleOpFields(Protocol):
     def to_iso_weekday(self) -> Optional[int]: ...
     @property
     def to_at(self) -> Optional[time]: ...
+    @property
+    def kind(self) -> Optional[ScheduleKind]: ...
     @property
     def setpoint_c(self) -> Optional[int]: ...
     @property
@@ -61,6 +64,7 @@ def build_zone_schedule_ops(items: Iterable[ZoneScheduleOpFields]) -> list[ZoneS
                 at=item.at,
                 to_iso_weekday=item.to_iso_weekday,
                 to_at=item.to_at,
+                kind=item.kind,
                 setpoint_c=item.setpoint_c,
                 rule=item.rule,
                 memo=item.memo,

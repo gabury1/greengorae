@@ -10,7 +10,7 @@ from app.core.ports.queries.store_queries import StoreQueries
 
 
 class StoreOwnerResult(BaseModel):
-    """`StoreDetailResult.owner` — 소유자 멤버십에서 연락처만 옮긴다.
+    """`StoreDetailResult.owners` 의 한 줄이자 `owner` — 소유자 멤버십에서 연락처만 옮긴다.
 
     소유자 멤버십(`store_role == "owner"`)에서
     연락처만 골라 담는다 — 멤버십 상태·권한은 담지 않는다.
@@ -110,7 +110,10 @@ class StoreDetailResult(BaseModel):
     region: str
     store_type: str  # `CAFE` · `RESTAURANT` 등 업종 어휘.
     status: str  # `ONBOARDING` · `ACTIVE` · `INACTIVE` · `ARCHIVED`.
-    owner: Optional[StoreOwnerResult] = None  # 소유자. 소유자 멤버십이 아직 없는 매장(초대 발급 전)이면 없다.
+    # `owners` 의 첫 번째. 소유자를 한 명으로 읽던 소비자를 위해 남긴다 — 소유자 멤버십이
+    # 아직 없는 매장(초대 발급 전)이면 없다.
+    owner: Optional[StoreOwnerResult] = None
+    owners: list[StoreOwnerResult] = []  # 소유자 전원. 공동소유 매장은 둘 이상이다.
     # 대표 센서의 마지막 측정값. 센서가 한 번도 보고하지 않았으면 없다.
     latest_metric: Optional[StoreDetailMetricResult] = None
     aircons: list[StoreAirconSummaryResult] = []
@@ -147,11 +150,6 @@ class GetStoreDetailUsecase:
     @staticmethod
     def _to_result(detail: StoreDetailView) -> StoreDetailResult:
         """투영을 결과로 옮긴다 — `execute` 가 순서만 보이게 조립을 갈라 뒀다."""
-        # TODO(공동소유): 투영은 `owners`(복수)도 들고 있으나 응답에는 `owner` 하나만
-        # 싣는다. 어댑터가 `owner = owners[0] if owners else None` 으로 채우므로,
-        # 소유자가 둘 이상인 매장은 **두 번째부터가 이 응답에서 사라진다**.
-        # 공동소유를 화면에 세우기로 하면 `owners: list[StoreOwnerResult]` 를 여기에
-        # 되살린다 — 필드 추가라 기존 소비자는 깨지지 않는다.
         return StoreDetailResult(
             id=detail.id,
             name=detail.name,
@@ -169,6 +167,15 @@ class GetStoreDetailUsecase:
                 if detail.owner is not None
                 else None
             ),
+            owners=[
+                StoreOwnerResult(
+                    member_id=owner.member_id,
+                    name=owner.name,
+                    email=owner.email,
+                    phone=owner.phone,
+                )
+                for owner in detail.owners
+            ],
             latest_metric=(
                 StoreDetailMetricResult(
                     temperature_c=detail.latest_metric.temperature_c,
