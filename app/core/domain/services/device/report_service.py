@@ -37,12 +37,15 @@ class ReportService:
         """MQTT에서 수신한 센서 리포트를 DB에 저장한다.
 
         실행 흐름:
-            0. 수신 원본을 구조화 로그로 남긴다 (로키 — DB 원장은 없다)
             1. 허브/노드 자동등록 (upsert — 없으면 생성, 있으면 last_seen 갱신)
-            2. public.sensor_readings 저장 (대시보드/알고리즘이 읽는 도메인 테이블)
+            2. 지금 노드가 속한 존을 푼다 — 자동등록이 노드를 내줬을 때만
+            3. 수신 원본을 구조화 로그로 남긴다 (로키 — DB 원장은 없다)
+               — 허브의 매장과 2의 존을 함께 싣는다. 모르면 null.
+               — 자동등록이 실패하거나 거부돼도 한 줄은 찍는다 (두 칸 null).
+            4. public.sensor_readings 저장 (대시보드/알고리즘이 읽는 도메인 테이블)
                — 측정값(temperature) 있는 리포트만. IR 헬스 리포트는 스킵.
-               — 자동등록 실패로 node UUID를 모르면 스킵 (원본은 0의 로그에 남는다).
-               — 저장 순간 노드가 속한 존을 함께 적는다. 모르면 비우고 저장은 한다.
+               — 자동등록 실패로 node UUID를 모르면 스킵 (원본은 3의 로그에 남는다).
+               — 2의 존을 함께 적는다. 모르면 비우고 저장은 한다.
         """
         _reading = {
             "hub_id": report.hub_id,
@@ -77,18 +80,6 @@ class ReportService:
             _reading["seq"] = report.seq
         if report.reset_anomaly is not None:
             _reading["reset_anomaly"] = report.reset_anomaly
-        # 온도 유무로 이벤트명 분기: IR 생존신호는 센서리딩이 아니라 노드 상태라 의미 분리.
-        _event = "sensor_reading" if report.temperature is not None else "node_status"
-        logger.info(
-            "센서 수신",
-            extra={
-                "_obs": {
-                    "event": _event,
-                    "log_group": "telemetry",
-                    "payload": _reading,
-                }
-            },
-        )
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
         #    시각은 여기서 **한 번만** 읽어 아래까지 내린다(clock 규약 §2) — 자동등록과
         #    센서리딩이 각자 벽시계를 읽으면 같은 리포트가 두 시각으로 갈린다.
@@ -104,16 +95,35 @@ class ReportService:
                 now=now,
             )
         except Exception as e:
-            # 자동등록 실패는 치명적이지 않음 — 원본은 위 로그로 남고, node만 미상 처리.
+            # 자동등록 실패는 치명적이지 않음 — 원본은 아래 로그로 남고, node만 미상 처리.
             # NOTE **대장 게이트의 거부도 여기로 온다**(등록 안 된·폐기된 MAC). 그건 고장이
             # 아니라 정상 판정이라 이 warning 만으로는 사유를 못 가린다 — 사유와 MAC 은
             # 도메인 서비스가 `device_announce_rejected` 구조화 로그로 따로 남긴다.
             logger.warning("device auto-registration failed: %s", e)
-        # 2. 도메인 시계열 저장 (public)
+        # 2. 존 풀이 — 저장 try 밖이다. 그 안이면 조회 실패가 리딩 저장까지 막는다.
+        #    매장도 노드까지 받아들인 보고에만 싣는다. 허브는 지났어도 노드가 거부된 보고는
+        #    그 매장의 기록이 아니다.
+        store_id = hub.store_id if hub is not None and node is not None else None
+        zone_id = self._zone_of(hub, node, report) if node is not None else None
+        _reading["store_id"] = str(store_id) if store_id is not None else None
+        _reading["zone_id"] = str(zone_id) if zone_id is not None else None
+        # 3. 수신 로그 — 자동등록과 존 풀이 뒤라 매장·존을 싣는다. 둘 다 예외를 삼키므로
+        #    이 줄은 등록이 실패하거나 거부돼도 보고마다 정확히 한 번 찍힌다.
+        # 온도 유무로 이벤트명 분기: IR 생존신호는 센서리딩이 아니라 노드 상태라 의미 분리.
+        _event = "sensor_reading" if report.temperature is not None else "node_status"
+        logger.info(
+            "센서 수신",
+            extra={
+                "_obs": {
+                    "event": _event,
+                    "log_group": "telemetry",
+                    "payload": _reading,
+                }
+            },
+        )
+        # 4. 도메인 시계열 저장 (public)
         #    node UUID를 알고(자동등록 성공) 온도가 있을 때만 — 대시보드/알고리즘이 읽는 정규 테이블.
         if node is not None and report.temperature is not None:
-            # 존 풀이는 저장 try 밖이다 — 그 안이면 조회 실패가 리딩 저장까지 막는다.
-            zone_id = self._zone_of(hub, node, report)
             extra = {}
             if report.lux is not None:
                 extra["illuminance_lux"] = report.lux
@@ -160,7 +170,9 @@ class ReportService:
                 )
 
     def _zone_of(self, hub: Hub | None, node: Node, report: SensorReport) -> UUID | None:
-        """저장 순간 이 노드가 속한 존. 모르면 None — 그래도 리딩은 저장한다.
+        """지금 이 노드가 속한 존. 모르면 None — 그래도 리딩은 저장하고 수신 로그도 찍는다.
+
+        리딩이 없는 IR 생존신호도 푼다 — 수신 로그가 존을 싣기 때문이다.
 
         노드에는 존이 없다. 노드가 물린 에어컨의 존이 곧 노드의 존이다.
         에어컨은 **보고한 허브의 매장** 안에서 찾는다. 저장되는 리딩의 노드는 언제나 그

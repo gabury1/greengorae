@@ -257,8 +257,8 @@ def test_valid_reading_round_trips_through_entity_without_precision_loss():
 def test_registration_failure_still_logs_the_raw_report(caplog):
     """자동등록 실패 시 node UUID를 모르므로 public은 스킵 — 원본 로그는 남는다.
 
-    로그를 **자동등록보다 먼저** 남기는 순서가 이 성질을 준다. 순서를 뒤집으면 등록이
-    터진 리포트는 어디에도 안 남는다.
+    로그는 자동등록 뒤에 찍히지만 등록 실패는 삼켜지므로 줄은 남는다. 등록 예외가 로그
+    앞에서 새어 나가면 그 리포트는 어디에도 안 남는다.
     """
     repo = FakeRepo()
     service = ReportService(
@@ -639,3 +639,105 @@ def test_zone_lookup_failure_still_stores_the_reading_and_warns(caplog):
     assert repo.readings[0].zone_id is None
     assert "sensor_reading_zone_lookup_failed" in _obs_events(caplog)
     assert "sensor_readings_save_failed" not in _obs_events(caplog)
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 수신 로그의 매장·존 — 알림이 허브 MAC 대신 매장·존으로 거르는 칸
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def test_receive_log_carries_the_hub_store_and_the_zone_as_strings(caplog):
+    """수신 로그는 자동등록·존 풀이 뒤에 찍혀 허브의 매장과 노드의 존을 문자열로 싣는다."""
+    store_id, zone_id = uuid4(), uuid4()
+    aircon = _aircon(store_id=store_id, zone_id=zone_id)
+    service, _, _ = _zone_service(hub_store_id=store_id, aircon=aircon, node_aircon_id=aircon.id)
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report())
+
+    payload = _payload(caplog)
+    assert payload["store_id"] == str(store_id)
+    assert payload["zone_id"] == str(zone_id)
+
+
+def test_receive_log_leaves_the_zone_null_for_an_unpaired_node(caplog):
+    """매장은 알아도 존을 모르면 존만 null 이다 — 칸은 빠지지 않는다."""
+    store_id = uuid4()
+    service, _, _ = _zone_service(hub_store_id=store_id)
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report())
+
+    payload = _payload(caplog)
+    assert payload["store_id"] == str(store_id)
+    assert payload["zone_id"] is None
+
+
+def test_receive_log_leaves_both_null_for_a_hub_without_a_store(caplog):
+    aircon = _aircon(store_id=uuid4(), zone_id=uuid4())
+    service, _, _ = _zone_service(hub_store_id=None, aircon=aircon, node_aircon_id=aircon.id)
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report())
+
+    payload = _payload(caplog)
+    assert payload["store_id"] is None
+    assert payload["zone_id"] is None
+
+
+def test_ir_node_status_log_carries_the_store_and_zone_of_its_aircon(caplog):
+    """IR 생존신호는 리딩으로 저장되지 않아도 수신 로그에는 매장·존이 실린다."""
+    store_id, zone_id = uuid4(), uuid4()
+    aircon = _aircon(store_id=store_id, zone_id=zone_id)
+    service, repo, _ = _zone_service(hub_store_id=store_id, aircon=aircon, node_aircon_id=aircon.id)
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report(node_type="IR_NODE", temperature=None, humidity=None, lux=None))
+
+    payload = _obs_payload(caplog, "node_status")
+    assert payload["store_id"] == str(store_id)
+    assert payload["zone_id"] == str(zone_id)
+    assert repo.readings == []
+
+
+def test_hub_rejected_by_the_registry_still_logs_one_line_with_both_null(caplog):
+    """허브가 대장 게이트에 걸려도 수신 로그는 정확히 한 줄이고 매장·존은 null 이다."""
+    service = ReportService(
+        telemetry_repository=FakeRepo(),
+        device_assignment=FakeRegistration(_node(uuid4()), fail=True, hub=_hub(store_id=uuid4())),
+        aircon_repository=FakeAirconRepo(),
+    )
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report())
+
+    payload = _payload(caplog)  # 한 줄이 아니면 여기서 실패한다
+    assert payload["hub_id"] == "AA:BB:CC:DD:EE:01"
+    assert payload["store_id"] is None
+    assert payload["zone_id"] is None
+
+
+def test_node_rejected_after_the_hub_passed_still_logs_one_line_with_both_null(caplog):
+    """허브는 지났는데 노드가 거부되면 받아들인 보고가 아니다 — 허브 매장도 싣지 않는다."""
+
+    class _NodeRejectingRegistration:
+        def upsert_hub(self, mac, *, now):
+            return _hub(store_id=uuid4())
+
+        def upsert_node(self, hub_mac, node_mac, node_type, *, now):
+            raise AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED)
+
+    service = ReportService(
+        telemetry_repository=FakeRepo(),
+        device_assignment=_NodeRejectingRegistration(),
+        aircon_repository=FakeAirconRepo(),
+    )
+
+    for report in (_report(), _report(node_type="IR_NODE", temperature=None, humidity=None, lux=None)):
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            service.process_report(report)
+
+        payload = _payload(caplog)
+        assert payload["store_id"] is None
+        assert payload["zone_id"] is None
