@@ -9,12 +9,13 @@ from sqlalchemy import Text, cast, exists, func, insert, literal, select, true, 
 from sqlalchemy.engine import Engine
 
 from app.common.error import AppException, StoreErrorCode
-from app.core.adapters.outbound.persistence.orm.device import HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.device import NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import (
     CommandLogRow,
     SensorReadingRow,
 )
+from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
 from app.core.adapters.outbound.persistence.support.row_converters import (
     _float,
     _float_or_none,
@@ -207,7 +208,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
         stores = StoreRow.__table__
         sensor_readings = SensorReadingRow.__table__
         nodes = NodeRow.__table__
-        hubs = HubRow.__table__
+        zones = ZoneRow.__table__
         with self.engine.connect() as conn:
             store_exists = conn.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
 
@@ -229,21 +230,22 @@ class PostgresTelemetryRepository(TelemetryRepository):
                     )
                     .select_from(
                         sensor_readings.join(nodes, nodes.c.id == sensor_readings.c.node_id).join(
-                            # B-a: 매장 귀속은 허브 소속 기준 — aircon 페어링 경로면
-                            # 언페어된(aircon_id null) 노드의 로그가 사라진다 (제품 결정: 유지)
+                            # 매장 귀속은 리딩이 저장 순간 적은 존의 매장이다 — 노드를 옮겨도
+                            # 옛 리딩은 옛 매장에 남는다. 노드가 지금 붙은 허브로 풀면 옮긴
+                            # 노드의 과거가 새 매장으로 따라간다. 존 없이 저장된 리딩(에어컨에
+                            # 안 물린 노드의 것)은 매장을 알 길이 없어 inner join 에서 빠진다.
                             #
-                            # 이 join 조건(hub_id 경유 매장 귀속) + 아래 node_type 필터를
-                            # 빼고 도메인에서 매장 것만 고르려면 sensor_readings 전체(시계열
-                            # 대량 축적, orm/telemetry.py 의 PK가 (measured_at, id) 복합)를
-                            # 끌어와 매장별로 앱에서 걸러야 한다 — 행 폭증. 그래서 술어를
-                            # SQL 에 둔다.
+                            # 이 join 조건 + 아래 node_type 필터를 빼고 도메인에서 매장 것만
+                            # 고르려면 sensor_readings 전체(시계열 대량 축적, orm/telemetry.py
+                            # 의 PK가 (measured_at, id) 복합)를 끌어와 매장별로 앱에서 걸러야
+                            # 한다 — 행 폭증. 그래서 술어를 SQL 에 둔다.
                             # NOTE 이 테이블은 hypertable 이 **아니다** —
                             # `migrations/versions/20260606_0001_mvp_schema.py:281` 이
                             # TimescaleDB hypertable 제거를 명시하고(Supabase PG17 미지원),
                             # 실측으로도 `timescaledb` 확장이 안 깔려 있다. 재는 명령:
                             # `psql -c "select count(*) from pg_extension where extname='timescaledb'"`
-                            hubs,
-                            (hubs.c.id == nodes.c.hub_id) & (hubs.c.store_id == store_id),
+                            zones,
+                            (zones.c.id == sensor_readings.c.zone_id) & (zones.c.store_id == store_id),
                         )
                     )
                     .where(nodes.c.node_type == "SENSOR_NODE")
