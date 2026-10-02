@@ -483,7 +483,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # `register`(대장) / `assign`(배치) 를 가르면서 위 줄이 전 이름을 내줬다.
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(
-        telemetry_repository=telemetry_repository, device_assignment=device_assignment
+        telemetry_repository=telemetry_repository,
+        device_assignment=device_assignment,
+        aircon_repository=aircon_repo,
     )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
     # 존(매장 안의 한 공간) 갈래. 정본과 조회가 파일 단위로 갈려 있다 — 같은 어댑터가 둘 다
