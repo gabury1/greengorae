@@ -73,6 +73,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
                         # 식별자는 엔티티가 들고 온다(`SensorReading.record` 의 uuid7).
                         id=reading.id,
                         node_id=reading.node_id,
+                        zone_id=reading.zone_id,
                         temperature=reading.temperature,
                         humidity=reading.humidity,
                         # extra는 JSONB 컬럼(orm/telemetry.py) — dict를 그대로 넘기면 드라이버가

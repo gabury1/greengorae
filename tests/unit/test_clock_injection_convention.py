@@ -264,6 +264,19 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "::PostgresTelemetryRepository.create": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
         "scripts/seed-live.sh": "비-Python",
+        # NOTE **타임스탬프를 안 쓴다.** 검출기가 `update sensor_readings` 를 보고 잡은
+        # 자리다. 없던 `zone_id` 칸이 생겨 오늘의 매핑으로 채워진 것이지 그 리딩이 바뀐 것이
+        # 아니라 `created_at` 을 일부러 안 건드린다 — `aircons` 줄의 `20260814_0001` 과 같은
+        # 선택이다.
+        "migrations/versions/20261002_0001_sensor_reading_zone.py": "비-Python",
+        # NOTE **타임스탬프를 안 쓴다.** 검출기가 `update(sensor_readings)` 를 보고 잡은
+        # 자리다 — 존 삭제가 리딩의 귀속을 풀면서 `zone_id` 만 쓰고 `created_at` 은 일부러 안
+        # 건드린다. 이 경로에는 앱 시계를 내려보낼 인자가 없어 `func.now()` 밖에 못 쓰는데,
+        # 같은 컬럼을 `PostgresTelemetryRepository.create` 가 엔티티 값(앱 시계)으로 쓰므로
+        # 찍는 순간 한 컬럼이 두 시계로 갈린다(`aircons` 줄의 같은 슬롯과 같은 근거).
+        # 범주가 `dead` 가 아닌 이유도 같다 — 창구가 그 슬롯을 직접 부른다(`DeleteZoneUsecase`).
+        "app/core/adapters/outbound/persistence/repositories/postgres_zone_repository.py"
+        "::PostgresZoneRepository.delete": "운영",
     },
     # 2026-08-02 StoreInvitation 정본화가 들여왔다. 구 `revoke` 와 구 `issue` 안의
     # `_revoke_open_for_reissue` 는 각각 `.values(revoked_at=func.now())` 를 발행했고,

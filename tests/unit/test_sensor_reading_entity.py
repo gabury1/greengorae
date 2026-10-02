@@ -69,6 +69,14 @@ class TestRecord:
         extra = {"illuminance_lux": 310.0, "seq": 42}
         assert _reading(extra=extra).extra == extra
 
+    def test_존을_모르면_None이다(self):
+        # 에어컨에 안 물린 노드의 리딩도 저장한다 — 존을 모른다고 버리지 않는다.
+        assert _reading().zone_id is None
+
+    def test_저장_순간의_존을_그대로_담는다(self):
+        zone_id = uuid4()
+        assert _reading(zone_id=zone_id).zone_id == zone_id
+
     def test_측정시각이_naive면_거부한다(self):
         # naive datetime을 흘리면 서버·클라이언트 시각 가정이 흔들린다
         # (ControlOverride 가 같은 문제를 같은 방식으로 막는다).

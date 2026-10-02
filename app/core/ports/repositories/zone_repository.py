@@ -115,17 +115,19 @@ class ZoneRepository(Protocol):
     def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
         """존을 지운다 — 존을 가리키던 참조를 먼저 풀고, 행 삭제까지 **한 트랜잭션**으로.
 
-        푸는 것은 넷이다. 셋은 **행을 지우지 않고 귀속만 되돌린다**(`zone_id` → NULL) —
+        푸는 것은 다섯이다. 넷은 **행을 지우지 않고 귀속만 되돌린다**(`zone_id` → NULL) —
         배정된 에어컨(`aircons.zone_id`) · 그 존에 매달린 피드백
-        (`comfort_feedback.zone_id`) · 시간표 변경 이력(`zone_schedule_changes.zone_id`).
-        뒤 둘은 존이 사라져도 원장에 남아야 하고, 매장 귀속은 각자의 `store_id` 가 계속
-        진다. 넷째(`zone_operation_modes.zone_id`)만 **행째 지운다** — 그 표에는 `store_id`
+        (`comfort_feedback.zone_id`) · 그 존에서 잰 센서 기록(`sensor_readings.zone_id`) ·
+        시간표 변경 이력(`zone_schedule_changes.zone_id`). 피드백과 변경 이력은 존이
+        사라져도 원장에 남아야 하고 매장 귀속은 각자의 `store_id` 가 계속 진다. 센서 기록은
+        `store_id` 가 없어 매장 조회에서는 빠지지만 `node_id` 로 노드 축에 남고, 측정 원본이라
+        지우면 되찾을 수 없다. 다섯째(`zone_operation_modes.zone_id`)만 **행째 지운다** — 그 표에는 `store_id`
         가 없어 귀속을 비우면 아무 축으로도 안 읽히는 행이 남고, 그 행은 이력이 아니라
         *지금 이 존이 무엇으로 도나* 를 정하는 판정 입력이다(근거의 정본은 어댑터의 그 슬롯
-        docstring). 다섯째 참조 `zone_schedules.zone_id` 는 **CASCADE 라 이 슬롯에 문장이
+        docstring). 여섯째 참조 `zone_schedules.zone_id` 는 **CASCADE 라 이 슬롯에 문장이
         없다** — 시간표는 존이 없으면 무의미해 DB 가 함께 지운다.
 
-        한 슬롯인 이유는 그 FK 넷이 `ondelete` 없이(= NO ACTION) 걸려 있기 때문이다.
+        한 슬롯인 이유는 그 FK 다섯이 `ondelete` 없이(= NO ACTION) 걸려 있기 때문이다.
         해제와 행 삭제를 두 트랜잭션으로 가르면 그 사이가 양방향으로 깨진다 — 해제 커밋 후
         DELETE 전에 배정이 끼면 DELETE 가 FK 로 막혀 **번역 없는 500**, DELETE 가 먼저
         들어가면 배정 쪽이 사라진 부모를 가리킨다
@@ -151,11 +153,11 @@ class ZoneRepository(Protocol):
 
                     psql "$TEMPIO_TEST_DATABASE_URL" -c "\\d zones"    # 'Referenced by' 절
 
-                오늘 그 절에 있는 것은 다섯이다 — `aircons.zone_id` ·
-                `comfort_feedback.zone_id` · `zone_operation_modes.zone_id` ·
-                `zone_schedule_changes.zone_id` (넷 다 NO ACTION) 과
-                `zone_schedules.zone_id`(CASCADE). 앞 넷은 이 슬롯이 전부 풀고, 마지막
-                하나는 DB 가 진다. **여기 여섯째가 붙는 날 이 슬롯이 함께 안 바뀌면 그
+                오늘 그 절에 있는 것은 여섯이다 — `aircons.zone_id` ·
+                `comfort_feedback.zone_id` · `sensor_readings.zone_id` ·
+                `zone_operation_modes.zone_id` · `zone_schedule_changes.zone_id`
+                (다섯 다 NO ACTION) 과 `zone_schedules.zone_id`(CASCADE). 앞 다섯은 이 슬롯이
+                전부 풀고, 마지막 하나는 DB 가 진다. **여기 일곱째가 붙는 날 이 슬롯이 함께 안 바뀌면 그
                 매장의 존 삭제가 500 이 된다** — 그 짝을 산문 밖에서 붙잡는 래칫은
                 `tests/unit/test_zone_repository_contract.py` 의
                 `TestEveryZoneReferenceIsReleased` 다.
