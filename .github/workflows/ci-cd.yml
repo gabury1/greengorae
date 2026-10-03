@@ -48,3 +48,7 @@ jobs:
       services: server
       rollback: true
       smoke_urls: https://api.greengorae.com/openapi.json
+      # 운영 브로커 입구 — 업그레이드 요청만 보내 101 을 본다(MQTT CONNECT 없음). 깨진
+      # mosquitto.conf·Caddyfile 이 DEPLOY_OK 로 끝나지 않게. curl 이 쓰는 https:// 표기다
+      # (wss://mqtt.greengorae.com/mqtt 와 같은 입구). 재시도 8회 ≈ 최대 64초.
+      smoke_ws_urls: https://mqtt.greengorae.com/mqtt

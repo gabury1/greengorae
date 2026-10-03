@@ -204,10 +204,41 @@ jobs:
           # ── 설정 파일: 바뀐 것만 교체(.bak 남김) → 그 서비스만 재시작 ──────────
           # 같으면 아무것도 안 한다(mtime 도 그대로). 덮어쓸 땐 cat > 로 같은 inode·권한을
           # 유지한다 — 떠 있는 컨테이너의 파일 바인드 마운트가 새 내용을 본다.
+          #
+          # 되돌리기: rollback 입력이 true 면, 교체를 시작한 뒤 **어떤 실패든**(fail() 의 헬스·스모크
+          # 실패뿐 아니라 restart·prepare·pull 실패로 set -e 가 죽어도) EXIT 트랩이 교체한 설정을
+          # .bak 으로 되돌리고 그 서비스를 restart 한다. server 이미지 롤백은 예전처럼 fail() 만 한다.
+          # CONFIG_ARMED 가 복원을 한 번만 돌게 한다(fail() 이 먼저 복원하면 트랩은 건너뛴다).
           STAMP=$(date +%Y%m%d-%H%M%S)
-          REPLACED=()   # 교체한 원격경로(.bak-$STAMP 가 있다)
+          REPLACED=()   # 교체한(또는 교체하다 만) 원격경로 — 모두 .bak-$STAMP 가 있다
           RESTART=()    # 다시 띄울 서비스
-          trap 'rm -rf .incoming' EXIT
+          CONFIG_ARMED=0
+          restart_changed() {
+            for svc in ${RESTART[@]+"${RESTART[@]}"}; do
+              # -a: 새 설정으로 죽어 재시작 루프에 빠진 컨테이너도 잡는다.
+              if [ -n "$(TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" ps -a -q "$svc" 2>/dev/null)" ]; then
+                echo "CONFIG_RESTART $svc"
+                TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" restart "$svc"
+              fi
+            done
+          }
+          # 교체한 설정을 .bak 으로 되돌리고 그 서비스를 다시 띄운다. 한 번만 돈다.
+          restore_configs() {
+            [ "$CONFIG_ARMED" = 1 ] || return 0
+            CONFIG_ARMED=0
+            for dst in ${REPLACED[@]+"${REPLACED[@]}"}; do
+              if cat "$dst.bak-$STAMP" > "$dst"; then echo "CONFIG_RESTORED $dst"; else echo "CONFIG_RESTORE_FAILED $dst"; fi
+            done
+            if [ "${#REPLACED[@]}" -gt 0 ]; then restart_changed || echo "CONFIG_RESTORE_RESTART_FAILED"; fi
+          }
+          on_exit() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then restore_configs; fi
+            rm -rf .incoming
+            exit "$rc"
+          }
+          trap on_exit EXIT
+          [ "$ROLLBACK" = "true" ] && CONFIG_ARMED=1
           i=0
           while IFS= read -r line; do
             [ -z "${line//[[:space:]]/}" ] && continue
@@ -219,8 +250,8 @@ jobs:
             fi
             if [ -f "$dst" ]; then
               cp -p "$dst" "$dst.bak-$STAMP"
+              REPLACED+=("$dst")   # 덮어쓰기 전에 넣는다 — cat 이 도중에 실패해도(0바이트) 복원된다
               cat "$new" > "$dst"
-              REPLACED+=("$dst")
               echo "CONFIG_REPLACED $dst (이전 → $dst.bak-$STAMP)"
             else
               mkdir -p "$(dirname "$dst")"
@@ -229,21 +260,6 @@ jobs:
             fi
             if [ -n "$svc" ] && [[ " ${RESTART[*]-} " != *" $svc "* ]]; then RESTART+=("$svc"); fi
           done <<< "$CONFIG_FILES"
-          restart_changed() {
-            for svc in ${RESTART[@]+"${RESTART[@]}"}; do
-              if [ -n "$(TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null)" ]; then
-                echo "CONFIG_RESTART $svc"
-                TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" restart "$svc"
-              fi
-            done
-          }
-          # 롤백 때 교체한 설정을 .bak 으로 되돌리고 그 서비스를 다시 띄운다.
-          restore_configs() {
-            for dst in ${REPLACED[@]+"${REPLACED[@]}"}; do
-              cat "$dst.bak-$STAMP" > "$dst"; echo "CONFIG_RESTORED $dst"
-            done
-            if [ "${#REPLACED[@]}" -gt 0 ]; then restart_changed; fi
-          }
           restart_changed
 
           if [ -n "$PREPARE" ]; then
@@ -303,5 +319,6 @@ jobs:
           # (compose에서 서비스 정의 삭제 → 이름으로 강제 제거. 없으면 무해.)
           docker rm -f tempio-simple-control 2>/dev/null || true
           printf '%s\n' "$TAG" > .deployed_tag   # 배포된 sha 기록(다른 워크플로가 참조)
+          CONFIG_ARMED=0   # 성공 — 교체한 설정을 그대로 둔다
           echo "DEPLOY_OK tag=$TAG"
           REMOTE
