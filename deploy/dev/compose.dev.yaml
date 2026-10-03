@@ -1,0 +1,110 @@
+name: tempio
+
+# 개발 스택 (EC2 tempio-dev, t4g.micro arm64 · 메모리 1GB + 스왑 1GB).
+# 운영 deploy/prod/compose.prod.yaml 을 기준으로 하되 다음이 다르다(deploy/dev/README.md):
+#   - 이미지 태그 기본값이 없다. TEMPIO_IMAGE_TAG(dev-<sha>) 가 없으면 compose 가 멈춘다.
+#     운영 기본값 latest 를 개발이 받아 가거나, 개발이 latest 에 기대는 일을 막는다.
+#   - /srv/ota · .secrets(Apple 키·origin 인증서) 마운트가 없다. 개발 서버엔 둘 다 없다.
+#   - Caddyfile·mosquitto.conf 위치가 배포 디렉터리 바로 아래다(운영 mosquitto 는 infra/… 아래).
+#   - 메모리 상한을 건다. 운영 실측(2026-10-03) server ~120MB · postgres ~110MB.
+# 이 파일은 deploy-dev 워크플로가 EC2 ~/tempio/compose.dev.yaml 로 덮어쓴다.
+# server.dev.env · .env 는 첫 배포 때 서버에서 난수로 만들어지고 이후 건드리지 않는다.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: tempio-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tempio}
+      POSTGRES_USER: ${POSTGRES_USER:-tempio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 는 ~/tempio/.env 에 있어야 한다(prepare.sh 가 만든다)}
+    # 운영(effective_cache_size=1GB)보다 작게 — 이 기계는 전체가 1GB 다.
+    command: >
+      -c shared_buffers=64MB
+      -c effective_cache_size=256MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=32MB
+      -c max_connections=30
+      -c random_page_cost=1.2
+    mem_limit: 256m
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: tempio-mosquitto
+    restart: unless-stopped
+    mem_limit: 64m
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+
+  server:
+    # 태그는 deploy-dev 가 TEMPIO_IMAGE_TAG=dev-<sha> 로 주입한다. 기본값 없음(위 설명).
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(dev-<sha>) 가 필요하다 — 손으로 다룰 땐 TEMPIO_IMAGE_TAG=$(cat .deployed_tag)}
+    container_name: tempio-server
+    restart: unless-stopped
+    env_file:
+      - ./server.dev.env
+    environment:
+      TEMPIO_MQTT_BROKER_HOST: mosquitto
+      TEMPIO_MQTT_BROKER_PORT: 1883
+      TZ: Asia/Seoul
+    mem_limit: 512m
+    # 배포 성공 판정의 근거 — 운영과 같다.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=3).status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    depends_on:
+      mosquitto:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+  # 상시 모커 하나 — 서버와 같은 이미지(`COPY . .` 라 scripts/mock_hub.py 가 들어 있다).
+  # 내부 1883 평문으로 붙는다. 기본 MAC(허브 AA:BB:CC:DD:EE:01 · 노드 …:11/…:12)이라
+  # 대장에 없으면 서버가 보고를 버린다 — 등록은 deploy/dev/README.md 「모커」.
+  # 바깥 모커는 각자 wss://mqtt-dev.greengorae.com/mqtt 로 붙는다.
+  mock-hub:
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(dev-<sha>) 가 필요하다}
+    container_name: tempio-mock-hub
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--broker-port", "1883"]
+    environment:
+      TZ: Asia/Seoul
+    mem_limit: 128m
+    depends_on:
+      mosquitto:
+        condition: service_started
+      server:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: tempio-caddy
+    restart: unless-stopped
+    ports:
+      - "443:443"
+      - "80:80"
+    mem_limit: 128m
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - server
+      - mosquitto
+
+volumes:
+  postgres-data:
+  mosquitto-data:
+  caddy-data:
+  caddy-config:

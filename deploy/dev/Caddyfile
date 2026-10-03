@@ -1,0 +1,23 @@
+# 개발 서버 Caddy — 운영 EC2 ~/tempio/Caddyfile(2026-10-03 실물)과 같은 모양, 이름만 -dev.
+#
+# api-dev  : Cloudflare 프록시 뒤(주황 구름). 운영 api 와 같다 — 인증서는 Caddy 가 ACME
+#            HTTP-01 로 받는다(프록시가 80 을 원본으로 넘긴다). 클라이언트 IP 는 Cloudflare 의
+#            것으로 보인다(운영과 같음, trusted_proxies 미설정).
+# mqtt-dev : 직결(회색 구름). 운영 mqtt 와 같다 — 허브·모커가 wss://mqtt-dev.greengorae.com/mqtt
+#            로 붙는다. 경로는 가리지 않고 전부 mosquitto 웹소켓(9001)으로 넘긴다.
+#
+# 운영 파일에 있는 ACME 연락 이메일은 레포에 싣지 않았다(없어도 발급된다).
+{
+	auto_https ignore_loaded_certs
+}
+
+api-dev.greengorae.com {
+	reverse_proxy server:8000 {
+		lb_try_duration 3s
+		lb_try_interval 250ms
+	}
+}
+
+mqtt-dev.greengorae.com {
+	reverse_proxy mosquitto:9001
+}

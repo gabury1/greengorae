@@ -1,0 +1,324 @@
+name: _deploy (공용)
+
+# 공용 배포 — arm64 빌드 → ECR push → EC2 SSH 배포(healthcheck 게이트) → 스모크.
+# ci-cd.yml(운영, main)과 deploy-dev.yml(개발, develop)이 workflow_call 로 부른다.
+#
+# ⚠️ 여기서는 「운영이냐 개발이냐」를 스스로 판단하지 않는다. 태그·latest 여부·롤백·
+#    올릴 파일·스모크 대상·environment 전부 호출하는 쪽이 넘긴 입력대로만 한다.
+#
+# ⚠️ OIDC sub — build 잡의 environment 는 build_environment 입력이 정한다.
+#    빈 문자열이면 environment 가 없는 잡이 되어 sub 가 `…:ref:refs/heads/<가지>` 로 나간다
+#    (운영: IAM 신뢰 정책이 `…:ref:refs/heads/main` 하나만 받는다 — 운영은 반드시 빈 값).
+#    값을 주면 sub 가 `…:environment:<이름>` 이 된다(개발: development).
+#
+# 시크릿: AWS_GHA_ROLE_ARN 은 레포 시크릿이라 호출 쪽이 `secrets: inherit` 로 넘긴다.
+#         TEMPIO_EC2_* 는 environment 시크릿이라 deploy 잡의 `environment:` 로 읽힌다
+#         (workflow_call 은 environment 시크릿을 넘겨받지 못한다 — 불린 잡이 직접 읽어야 한다).
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: deploy 잡의 GitHub environment — TEMPIO_EC2_* 시크릿을 여기서 읽는다
+        type: string
+        required: true
+      build_environment:
+        description: build 잡의 GitHub environment — OIDC sub 를 정한다. 빈 값이면 environment 없음
+        type: string
+        default: ""
+      tag_prefix:
+        description: 이미지 태그 = <tag_prefix><짧은 sha>
+        type: string
+        default: ""
+      push_latest:
+        description: latest 태그도 함께 push 하나
+        type: boolean
+        default: false
+      config_files:
+        description: >-
+          바뀌었을 때만 교체할 설정 파일. 한 줄에 하나, "레포경로=원격경로[=서비스]"(원격경로는
+          배포 디렉터리 기준). 서버 파일과 바이트가 같으면 손대지 않는다. 다르면 원래 파일을
+          <원격경로>.bak-<시각> 으로 남기고 같은 inode 에 덮어쓴 뒤, 서비스가 적혀 있고 떠 있으면
+          그 서비스만 restart 한다
+        type: string
+        default: ""
+      upload:
+        description: 'EC2 배포 디렉터리로 매번 그대로 scp 할 파일. 한 줄에 하나, "레포경로=원격파일명"'
+        type: string
+        default: ""
+      compose_file:
+        description: EC2 배포 디렉터리 안의 compose 파일 이름
+        type: string
+        required: true
+      prepare_script:
+        description: pull 전에 EC2 에서 bash 로 돌릴 스크립트(배포 디렉터리 기준). 빈 값이면 없음
+        type: string
+        default: ""
+      reset_db:
+        description: prepare_script 에 RESET_DB=true 를 넘긴다(prepare_script 필수)
+        type: boolean
+        default: false
+      services:
+        description: pull·up 할 compose 서비스(공백 구분). 빈 값이면 전부
+        type: string
+        default: ""
+      rollback:
+        description: 헬스·스모크 실패 시 이전 server 이미지로 되돌리나
+        type: boolean
+        default: false
+      smoke_urls:
+        description: 2xx 여야 하는 URL(공백·줄 구분)
+        type: string
+        required: true
+      smoke_ws_urls:
+        description: 웹소켓 업그레이드(101, 서브프로토콜 mqtt)를 받아야 하는 https URL(공백·줄 구분)
+        type: string
+        default: ""
+    outputs:
+      tag:
+        description: 배포한 이미지 태그
+        value: ${{ jobs.build.outputs.tag }}
+
+env:
+  ECR: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server
+  AWS_REGION: ap-northeast-2
+
+jobs:
+  # ── 빌드: QEMU arm64 크로스빌드 → ECR push ─────────────────────────────
+  build:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.build_environment }}
+    permissions:
+      id-token: write   # AWS OIDC assume-role
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        env:
+          TAG_PREFIX: ${{ inputs.tag_prefix }}
+          PUSH_LATEST: ${{ inputs.push_latest }}
+        run: |
+          set -euo pipefail
+          tag="${TAG_PREFIX}$(git rev-parse --short HEAD)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "$ECR:$tag"
+            if [ "$PUSH_LATEST" = "true" ]; then echo "$ECR:latest"; fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GHA_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: build & push (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+  # ── 배포: EC2 SSH → (prepare) → compose pull → up --wait(healthcheck) → 스모크 ──
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: EC2 배포
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
+          EC2_DIR: ${{ secrets.TEMPIO_EC2_REMOTE_DIR }}
+          EC2_KEY: ${{ secrets.TEMPIO_EC2_SSH_KEY }}
+          CONFIG_FILES: ${{ inputs.config_files }}
+          UPLOAD: ${{ inputs.upload }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
+          PREPARE: ${{ inputs.prepare_script }}
+          RESET_DB: ${{ inputs.reset_db }}
+          SERVICES: ${{ inputs.services }}
+          ROLLBACK: ${{ inputs.rollback }}
+          SMOKE_URLS: ${{ inputs.smoke_urls }}
+          SMOKE_WS_URLS: ${{ inputs.smoke_ws_urls }}
+        run: |
+          set -euo pipefail
+          : "${EC2_USER:=ubuntu}"
+          : "${EC2_DIR:=/home/ubuntu/tempio}"
+          if [ "$RESET_DB" = "true" ] && [ -z "$PREPARE" ]; then
+            echo "reset_db 는 prepare_script 가 있어야 한다"; exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_KEY" > ~/.ssh/ec2.pem
+          chmod 600 ~/.ssh/ec2.pem
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          # config_files 는 서버의 임시 디렉터리(.incoming/<순번>)로만 올린다. 실제 교체는 원격에서
+          # 바이트 비교 뒤 바뀐 것만 한다(아래 REMOTE). 적히지 않은 것(server.env/.secrets 등)은 무접촉.
+          if [ -n "${CONFIG_FILES//[[:space:]]/}" ]; then
+            ssh -i ~/.ssh/ec2.pem "$EC2_USER@$EC2_HOST" "rm -rf '$EC2_DIR/.incoming' && mkdir -p '$EC2_DIR/.incoming'"
+            i=0
+            while IFS= read -r line; do
+              [ -z "${line//[[:space:]]/}" ] && continue
+              scp -i ~/.ssh/ec2.pem "${line%%=*}" "$EC2_USER@$EC2_HOST:$EC2_DIR/.incoming/$i"
+              i=$((i + 1))
+            done <<< "$CONFIG_FILES"
+          fi
+
+          # upload 는 비교 없이 매번 덮어쓴다(개발의 prepare.sh 처럼 상태가 없는 도구용).
+          while IFS= read -r line; do
+            [ -z "${line//[[:space:]]/}" ] && continue
+            src="${line%%=*}"; dst="${line#*=}"
+            scp -i ~/.ssh/ec2.pem "$src" "$EC2_USER@$EC2_HOST:$EC2_DIR/$dst"
+          done <<< "$UPLOAD"
+
+          # 원격으로 넘길 값 — printf %q 로 따옴표 처리(URL·목록에 공백이 있어도 안전).
+          remote_env=""
+          for v in TAG ECR AWS_REGION EC2_DIR CONFIG_FILES COMPOSE_FILE PREPARE RESET_DB SERVICES ROLLBACK SMOKE_URLS SMOKE_WS_URLS; do
+            remote_env+="$(printf '%s=%q ' "$v" "${!v}")"
+          done
+
+          ssh -i ~/.ssh/ec2.pem "$EC2_USER@$EC2_HOST" "${remote_env}bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$EC2_DIR"
+          REGISTRY="${ECR%%/*}"
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+
+          # ── 설정 파일: 바뀐 것만 교체(.bak 남김) → 그 서비스만 재시작 ──────────
+          # 같으면 아무것도 안 한다(mtime 도 그대로). 덮어쓸 땐 cat > 로 같은 inode·권한을
+          # 유지한다 — 떠 있는 컨테이너의 파일 바인드 마운트가 새 내용을 본다.
+          #
+          # 되돌리기: rollback 입력이 true 면, 교체를 시작한 뒤 **어떤 실패든**(fail() 의 헬스·스모크
+          # 실패뿐 아니라 restart·prepare·pull 실패로 set -e 가 죽어도) EXIT 트랩이 교체한 설정을
+          # .bak 으로 되돌리고 그 서비스를 restart 한다. server 이미지 롤백은 예전처럼 fail() 만 한다.
+          # CONFIG_ARMED 가 복원을 한 번만 돌게 한다(fail() 이 먼저 복원하면 트랩은 건너뛴다).
+          STAMP=$(date +%Y%m%d-%H%M%S)
+          REPLACED=()   # 교체한(또는 교체하다 만) 원격경로 — 모두 .bak-$STAMP 가 있다
+          RESTART=()    # 다시 띄울 서비스
+          CONFIG_ARMED=0
+          restart_changed() {
+            for svc in ${RESTART[@]+"${RESTART[@]}"}; do
+              # -a: 새 설정으로 죽어 재시작 루프에 빠진 컨테이너도 잡는다.
+              if [ -n "$(TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" ps -a -q "$svc" 2>/dev/null)" ]; then
+                echo "CONFIG_RESTART $svc"
+                TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" restart "$svc"
+              fi
+            done
+          }
+          # 교체한 설정을 .bak 으로 되돌리고 그 서비스를 다시 띄운다. 한 번만 돈다.
+          restore_configs() {
+            [ "$CONFIG_ARMED" = 1 ] || return 0
+            CONFIG_ARMED=0
+            for dst in ${REPLACED[@]+"${REPLACED[@]}"}; do
+              if cat "$dst.bak-$STAMP" > "$dst"; then echo "CONFIG_RESTORED $dst"; else echo "CONFIG_RESTORE_FAILED $dst"; fi
+            done
+            if [ "${#REPLACED[@]}" -gt 0 ]; then restart_changed || echo "CONFIG_RESTORE_RESTART_FAILED"; fi
+          }
+          on_exit() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then restore_configs; fi
+            rm -rf .incoming
+            exit "$rc"
+          }
+          trap on_exit EXIT
+          [ "$ROLLBACK" = "true" ] && CONFIG_ARMED=1
+          i=0
+          while IFS= read -r line; do
+            [ -z "${line//[[:space:]]/}" ] && continue
+            rest="${line#*=}"; dst="${rest%%=*}"; svc=""
+            [ "$rest" != "$dst" ] && svc="${rest#*=}"
+            new=".incoming/$i"; i=$((i + 1))
+            if [ -f "$dst" ] && cmp -s "$new" "$dst"; then
+              echo "CONFIG_SAME $dst"; continue
+            fi
+            if [ -f "$dst" ]; then
+              cp -p "$dst" "$dst.bak-$STAMP"
+              REPLACED+=("$dst")   # 덮어쓰기 전에 넣는다 — cat 이 도중에 실패해도(0바이트) 복원된다
+              cat "$new" > "$dst"
+              echo "CONFIG_REPLACED $dst (이전 → $dst.bak-$STAMP)"
+            else
+              mkdir -p "$(dirname "$dst")"
+              cp "$new" "$dst"
+              echo "CONFIG_CREATED $dst"
+            fi
+            if [ -n "$svc" ] && [[ " ${RESTART[*]-} " != *" $svc "* ]]; then RESTART+=("$svc"); fi
+          done <<< "$CONFIG_FILES"
+          restart_changed
+
+          if [ -n "$PREPARE" ]; then
+            TEMPIO_IMAGE_TAG="$TAG" COMPOSE_FILE="$COMPOSE_FILE" RESET_DB="$RESET_DB" bash "$PREPARE"
+          fi
+
+          # 롤백 대비: 현재 떠있는 server 이미지 id 확보
+          PREV=$(docker inspect tempio-server --format '{{.Image}}' 2>/dev/null || echo "")
+
+          # 배포 실패 시: 이전 이미지가 있으면 그걸로 복구, 없으면 불량 컨테이너를 정지해
+          # 트래픽을 끊는다(불량 컨테이너가 뜬 채 5xx 서빙하는 걸 막음).
+          # ⚠️ DB는 롤백 안 함 — 마이그레이션은 forward-only(하위호환) 전제. 스키마 파괴형
+          #    마이그레이션이 낀 배포는 이 자동롤백으로 못 되돌린다(수동 게이트 필요).
+          rollback() {
+            if [ -n "$PREV" ]; then
+              docker tag "$PREV" "$ECR:rollback"
+              TEMPIO_IMAGE_TAG=rollback docker compose -f "$COMPOSE_FILE" up -d --wait --wait-timeout 120 server \
+                || docker compose -f "$COMPOSE_FILE" stop server
+            else
+              docker compose -f "$COMPOSE_FILE" stop server
+            fi
+          }
+          # rollback 입력이 false 면 되돌리지 않고 실패만 알린다(개발은 신뢰하지 않는 서버).
+          fail() {
+            if [ "$ROLLBACK" = "true" ]; then echo "$1 — rolling back"; restore_configs; rollback; else echo "$1 — no rollback"; fi
+            exit 1
+          }
+
+          export TEMPIO_IMAGE_TAG="$TAG"
+          # shellcheck disable=SC2086  # SERVICES 는 공백 구분 목록 — 일부러 쪼갠다
+          docker compose -f "$COMPOSE_FILE" pull $SERVICES
+          # shellcheck disable=SC2086
+          if ! docker compose -f "$COMPOSE_FILE" up -d --wait --wait-timeout 180 $SERVICES; then
+            fail "DEPLOY_FAILED tag=$TAG (health)"
+          fi
+          # 로컬 헬스 통과 후 공개 인그레스 스모크. 실패 시 같은 경로.
+          for url in $SMOKE_URLS; do
+            if ! curl --retry 8 --retry-delay 3 --retry-all-errors -fsS "$url" >/dev/null; then
+              fail "SMOKE_FAILED tag=$TAG url=$url"
+            fi
+          done
+          # 웹소켓 입구 스모크 — TLS(인증서 검증)·프록시·mosquitto 웹소켓까지 한 번에 본다.
+          # 업그레이드가 되면 curl 은 101 을 받은 뒤 프레임을 기다리다 시간 초과로 끝난다 — 코드만 본다.
+          for url in $SMOKE_WS_URLS; do
+            ok=""
+            for _ in 1 2 3 4 5 6 7 8; do
+              code=$(curl -sS -o /dev/null -m 5 -w '%{http_code}' --http1.1 \
+                -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+                -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Protocol: mqtt' \
+                "$url" 2>/dev/null || true)
+              if [ "$code" = "101" ]; then ok=1; break; fi
+              sleep 3
+            done
+            [ -n "$ok" ] || fail "SMOKE_FAILED tag=$TAG ws=$url code=${code:-none}"
+          done
+          # rule 엔진 컷오버: 구 simple-control 독립 컨테이너(A) 제거 — 이제 서버가 rule로 제어.
+          # (compose에서 서비스 정의 삭제 → 이름으로 강제 제거. 없으면 무해.)
+          docker rm -f tempio-simple-control 2>/dev/null || true
+          printf '%s\n' "$TAG" > .deployed_tag   # 배포된 sha 기록(다른 워크플로가 참조)
+          CONFIG_ARMED=0   # 성공 — 교체한 설정을 그대로 둔다
+          echo "DEPLOY_OK tag=$TAG"
+          REMOTE
