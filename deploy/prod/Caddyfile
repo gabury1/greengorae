@@ -1,0 +1,15 @@
+{
+	email gabury1@gmail.com
+	auto_https ignore_loaded_certs
+}
+
+api.greengorae.com {
+	reverse_proxy server:8000 {
+		lb_try_duration 3s
+		lb_try_interval 250ms
+	}
+}
+
+mqtt.greengorae.com {
+	reverse_proxy mosquitto:9001
+}

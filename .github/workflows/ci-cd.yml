@@ -36,9 +36,9 @@ jobs:
       build_environment: ""
       tag_prefix: ""          # 태그 = <짧은 sha>
       push_latest: true       # 운영 compose 기본 태그가 latest 다
-      # compose.prod.yaml만 갱신 (server.env/.secrets/Caddyfile/mosquitto는 무접촉)
+      # compose.prod.yaml만 갱신(레포 위치만 deploy/prod, 서버 자리는 그대로) (server.env/.secrets/Caddyfile/mosquitto는 무접촉)
       upload: |
-        compose.prod.yaml=compose.prod.yaml
+        deploy/prod/compose.prod.yaml=compose.prod.yaml
       compose_file: compose.prod.yaml
       services: server
       rollback: true

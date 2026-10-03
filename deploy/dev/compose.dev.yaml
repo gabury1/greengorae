@@ -1,11 +1,11 @@
 name: tempio
 
 # 개발 스택 (EC2 tempio-dev, t4g.micro arm64 · 메모리 1GB + 스왑 1GB).
-# 운영 compose.prod.yaml 을 기준으로 하되 다음이 다르다(deploy/dev/README.md):
+# 운영 deploy/prod/compose.prod.yaml 을 기준으로 하되 다음이 다르다(deploy/dev/README.md):
 #   - 이미지 태그 기본값이 없다. TEMPIO_IMAGE_TAG(dev-<sha>) 가 없으면 compose 가 멈춘다.
 #     운영 기본값 latest 를 개발이 받아 가거나, 개발이 latest 에 기대는 일을 막는다.
 #   - /srv/ota · .secrets(Apple 키·origin 인증서) 마운트가 없다. 개발 서버엔 둘 다 없다.
-#   - Caddyfile·mosquitto.conf 도 이 디렉터리에서 배포가 올린다(운영은 손으로 관리).
+#   - Caddyfile·mosquitto.conf 위치가 배포 디렉터리 바로 아래다(운영 mosquitto 는 infra/… 아래).
 #   - 메모리 상한을 건다. 운영 실측(2026-10-03) server ~120MB · postgres ~110MB.
 # 이 파일은 deploy-dev 워크플로가 EC2 ~/tempio/compose.dev.yaml 로 덮어쓴다.
 # server.dev.env · .env 는 첫 배포 때 서버에서 난수로 만들어지고 이후 건드리지 않는다.
