@@ -117,6 +117,12 @@
   ... --hub-mac 02:00:00:00:00:99          # 미등록 → DEVICE_NOT_REGISTERED
   ... --register --type-mismatch           # 센서로 등록한 MAC에 ir 리포트 → DEVICE_TYPE_MISMATCH
   (폐기 거부는 --register 뒤 POST /dashboard/devices/{mac}/retire 하고 다시 띄우면 본다)
+
+  # 바깥 브로커에 실허브처럼 wss 로 붙는다 (개발 서버 — deploy/dev/README.md)
+  ... --broker-url wss://mqtt-dev.greengorae.com/mqtt --hub-mac 02:00:00:00:01:01 \\
+      --node-mac-prefix 02:00:00:00:01:
+  (모커를 여럿 띄울 때는 --hub-mac 과 --node-mac-prefix 를 함께 바꾼다 — 앞자리를 안 바꾸면
+   허브만 다르고 노드 MAC 은 전부 aa:bb:cc:dd:ee:11/12 로 겹친다)
 """
 
 from __future__ import annotations
@@ -127,7 +133,10 @@ import json  # MQTT payload는 전부 JSON 문자열로 주고받음
 import logging
 import math  # 부수 필드(humidity/lux)를 사인파로 만들 때 사용
 import random  # 센서 온도를 랜덤(20~30℃)으로 생성 — 인과 없음(모커라서, §5)
+import re
+import ssl  # wss 접속 때 인증서 검증용 기본 컨텍스트
 import time  # uptime/주기 계산용 wall-clock
+from urllib.parse import urlsplit
 
 import aiomqtt  # 비동기 MQTT 클라이언트 (paho 기반)
 import httpx  # --register 가 대장 등록 API를 부를 때만 쓴다 (MQTT 경로와 무관)
@@ -159,7 +168,7 @@ def _firmware_hub_id(mac: str) -> str:
     return mac.replace(":", "").lower()
 
 
-def _node_macs(start: int, count: int) -> list[str]:
+def _node_macs(start: int, count: int, prefix: str = NODE_MAC_BASE) -> list[str]:
     """노드 MAC 리스트 생성 — start부터 2씩 증가(센서=홀수, IR=짝수로 비충돌).
 
     예: start=0x11(센서) → 11, 13, 15…  /  start=0x12(IR) → 12, 14, 16…
@@ -169,7 +178,63 @@ def _node_macs(start: int, count: int) -> list[str]:
     두 부류의 MAC이 절대 겹치지 않는다(같은 노드로 오인 방지).
     """
     # f"...{값:02x}" = 정수를 2자리 16진 문자열로 (예: 0x11 → "11", 0x1a → "1a")
-    return [f"{NODE_MAC_BASE}{start + 2 * i:02x}" for i in range(count)]
+    return [f"{prefix}{start + 2 * i:02x}" for i in range(count)]
+
+
+_MAC_PREFIX_RE = re.compile(r"^(?:[0-9a-f]{2}:){4}[0-9a-f]{2}:?$")
+
+
+def _node_mac_prefix(value: str) -> str:
+    """`--node-mac-prefix` 검증 — 다섯 옥텟(`aa:bb:cc:dd:ee:`)만 받고 소문자·끝콜론으로 맞춘다.
+
+    노드 MAC 은 이 앞자리 뒤에 오프셋 한 옥텟을 붙여 만든다(`_node_macs`). 다섯 옥텟이
+    아니면 MAC 이 여섯 옥텟이 안 되어 서버가 거부하므로 시작부터 막는다.
+    """
+    lowered = value.strip().lower()
+    if not _MAC_PREFIX_RE.match(lowered):
+        raise argparse.ArgumentTypeError(
+            f"노드 MAC 앞자리는 다섯 옥텟이어야 한다 (예 aa:bb:cc:dd:ee:) — {value!r}"
+        )
+    return lowered if lowered.endswith(":") else f"{lowered}:"
+
+
+# 스킴 → (전송, TLS, 기본 포트). 펌웨어는 wss://mqtt.greengorae.com/mqtt 로 붙는다.
+_BROKER_SCHEMES: dict[str, tuple[str, bool, int]] = {
+    "mqtt": ("tcp", False, 1883),
+    "tcp": ("tcp", False, 1883),
+    "ws": ("websockets", False, 80),
+    "wss": ("websockets", True, 443),
+}
+DEFAULT_WEBSOCKET_PATH = "/mqtt"  # 펌웨어 MQTT_BROKER_URI 의 경로와 같다
+
+
+def _broker_url(value: str) -> str:
+    """`--broker-url` 검증 — 아는 스킴과 호스트가 있어야 한다."""
+    parts = urlsplit(value)
+    if parts.scheme not in _BROKER_SCHEMES or not parts.hostname:
+        raise argparse.ArgumentTypeError(
+            f"브로커 URL 은 mqtt:// · ws:// · wss:// 중 하나에 호스트가 있어야 한다 — {value!r}"
+        )
+    return value
+
+
+def _broker_client_kwargs(args: argparse.Namespace) -> dict:
+    """인자 → `aiomqtt.Client(**kwargs)`.
+
+    `--broker-url` 이 있으면 그것이 이긴다. 없으면 예전처럼 `--broker-host`·`--broker-port`
+    로 평문 TCP 에 붙는다(기존 사용법 그대로). wss 는 기본 TLS 컨텍스트로 인증서를 검증한다.
+    """
+    if not args.broker_url:
+        return {"hostname": args.broker_host, "port": args.broker_port}
+    parts = urlsplit(args.broker_url)
+    transport, tls, default_port = _BROKER_SCHEMES[parts.scheme]
+    kwargs: dict = {"hostname": parts.hostname, "port": parts.port or default_port}
+    if transport == "websockets":
+        kwargs["transport"] = "websockets"
+        kwargs["websocket_path"] = parts.path or DEFAULT_WEBSOCKET_PATH
+    if tls:
+        kwargs["tls_context"] = ssl.create_default_context()
+    return kwargs
 
 
 def _sensor_report(node_id: str, started_at: float) -> dict:
@@ -360,12 +425,25 @@ async def _register_devices(
                 raise RuntimeError(f"대장 등록 실패 {mac} — HTTP {res.status_code} {res.text}")
 
 
-async def main() -> None:
-    """진입점 — 인자 파싱 → (대장 등록) → 토픽 구성 → 브로커 접속 → 두 루프 동시 실행."""
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="tempio 펌웨어 모커")
     parser.add_argument("--hub-mac", default=DEFAULT_HUB_MAC)
-    parser.add_argument("--broker-host", default="localhost")
-    parser.add_argument("--broker-port", type=int, default=1883)
+    parser.add_argument("--broker-host", default="localhost", help="평문 TCP 브로커 호스트")
+    parser.add_argument("--broker-port", type=int, default=1883, help="평문 TCP 브로커 포트")
+    parser.add_argument(
+        "--broker-url",
+        type=_broker_url,
+        default=None,
+        help="mqtt://host[:port] · ws://host[:port]/path · wss://host[:port]/path. "
+        "주면 --broker-host/--broker-port 보다 우선한다. 경로를 빼면 /mqtt. "
+        "예 wss://mqtt-dev.greengorae.com/mqtt",
+    )
+    parser.add_argument(
+        "--node-mac-prefix",
+        type=_node_mac_prefix,
+        default=NODE_MAC_BASE,
+        help=f"노드 MAC 앞 다섯 옥텟 (기본 {NODE_MAC_BASE}). 모커를 여럿 띄울 때 겹치지 않게 바꾼다",
+    )
     parser.add_argument("--interval", type=float, default=30.0, help="리포트 주기(초)")
     parser.add_argument("--sensors", type=int, default=1, help="센서 노드 개수")
     parser.add_argument("--ir-nodes", type=int, default=1, help="IR 노드 개수")
@@ -383,7 +461,12 @@ async def main() -> None:
         action="store_true",
         help="센서로 등록된 MAC으로 ir 리포트를 쏜다 — 게이트의 DEVICE_TYPE_MISMATCH 확인용",
     )
-    args = parser.parse_args()
+    return parser
+
+
+async def main() -> None:
+    """진입점 — 인자 파싱 → (대장 등록) → 토픽 구성 → 브로커 접속 → 두 루프 동시 실행."""
+    args = _build_parser().parse_args()
 
     # 실펌웨어 토픽 형식으로 hub_id 변환(콜론 제거+소문자). 이걸로 두 토픽을 만든다.
     hub_id = _firmware_hub_id(args.hub_mac)
@@ -393,8 +476,8 @@ async def main() -> None:
 
     # 인자 개수만큼 노드 MAC 목록 생성. 첫 쌍(11/12)은 seed와 매칭되어 기존 E2E가
     # 안 깨진다. 추가분은 13/14, 15/16…으로 비충돌 증설(서버가 자동등록할 새 노드).
-    sensor_macs = _node_macs(SENSOR_MAC_START, args.sensors)
-    ir_macs = _node_macs(IR_MAC_START, args.ir_nodes)
+    sensor_macs = _node_macs(SENSOR_MAC_START, args.sensors, args.node_mac_prefix)
+    ir_macs = _node_macs(IR_MAC_START, args.ir_nodes, args.node_mac_prefix)
 
     # 등록은 **참 종류로** 한다. --type-mismatch 와 함께 써야 "대장엔 센서, 보고는 ir" 이라는
     # 어긋남이 만들어진다 — 등록까지 어긋나게 하면 게이트가 아니라 대장이 틀린 것이 된다.
@@ -417,15 +500,18 @@ async def main() -> None:
         sensor_macs = []
 
     # IR이 0개여도 ACK fallback MAC은 있어야 하므로 안전망(첫 IR MAC으로).
-    default_ir_mac = ir_macs[0] if ir_macs else f"{NODE_MAC_BASE}{IR_MAC_START:02x}"
+    default_ir_mac = ir_macs[0] if ir_macs else f"{args.node_mac_prefix}{IR_MAC_START:02x}"
+
+    broker_kwargs = _broker_client_kwargs(args)
 
     while True:  # 연결이 끊겨도(브로커 다운 등) 재접속하며 영구 동작
         try:
             # async with: 이 블록을 벗어나면 클라이언트를 자동 정리(연결 종료)
-            async with aiomqtt.Client(args.broker_host, args.broker_port) as client:
+            async with aiomqtt.Client(**broker_kwargs) as client:
                 await client.subscribe(command_topic)  # 명령 토픽 구독 시작
                 logger.info(
-                    "기동 — hub_mac=%s hub_id(fw)=%s report→%s commands←%s interval=%ss sensors=%s ir=%s",
+                    "기동 — broker=%s hub_mac=%s hub_id(fw)=%s report→%s commands←%s interval=%ss sensors=%s ir=%s",
+                    args.broker_url or f"mqtt://{args.broker_host}:{args.broker_port}",
                     args.hub_mac,
                     hub_id,
                     report_topic,
