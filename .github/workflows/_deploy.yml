@@ -33,10 +33,18 @@ on:
         description: latest 태그도 함께 push 하나
         type: boolean
         default: false
-      upload:
-        description: 'EC2 배포 디렉터리로 scp 할 파일. 한 줄에 하나, "레포경로=원격파일명"'
+      config_files:
+        description: >-
+          바뀌었을 때만 교체할 설정 파일. 한 줄에 하나, "레포경로=원격경로[=서비스]"(원격경로는
+          배포 디렉터리 기준). 서버 파일과 바이트가 같으면 손대지 않는다. 다르면 원래 파일을
+          <원격경로>.bak-<시각> 으로 남기고 같은 inode 에 덮어쓴 뒤, 서비스가 적혀 있고 떠 있으면
+          그 서비스만 restart 한다
         type: string
-        required: true
+        default: ""
+      upload:
+        description: 'EC2 배포 디렉터리로 매번 그대로 scp 할 파일. 한 줄에 하나, "레포경로=원격파일명"'
+        type: string
+        default: ""
       compose_file:
         description: EC2 배포 디렉터리 안의 compose 파일 이름
         type: string
@@ -141,6 +149,7 @@ jobs:
           EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
           EC2_DIR: ${{ secrets.TEMPIO_EC2_REMOTE_DIR }}
           EC2_KEY: ${{ secrets.TEMPIO_EC2_SSH_KEY }}
+          CONFIG_FILES: ${{ inputs.config_files }}
           UPLOAD: ${{ inputs.upload }}
           COMPOSE_FILE: ${{ inputs.compose_file }}
           PREPARE: ${{ inputs.prepare_script }}
@@ -161,8 +170,19 @@ jobs:
           chmod 600 ~/.ssh/ec2.pem
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-          # upload 에 적힌 파일만 갱신한다. 적히지 않은 것(server.env/.secrets/Caddyfile/
-          # mosquitto 등)은 무접촉 — 운영은 compose.prod.yaml 하나만 적는다.
+          # config_files 는 서버의 임시 디렉터리(.incoming/<순번>)로만 올린다. 실제 교체는 원격에서
+          # 바이트 비교 뒤 바뀐 것만 한다(아래 REMOTE). 적히지 않은 것(server.env/.secrets 등)은 무접촉.
+          if [ -n "${CONFIG_FILES//[[:space:]]/}" ]; then
+            ssh -i ~/.ssh/ec2.pem "$EC2_USER@$EC2_HOST" "rm -rf '$EC2_DIR/.incoming' && mkdir -p '$EC2_DIR/.incoming'"
+            i=0
+            while IFS= read -r line; do
+              [ -z "${line//[[:space:]]/}" ] && continue
+              scp -i ~/.ssh/ec2.pem "${line%%=*}" "$EC2_USER@$EC2_HOST:$EC2_DIR/.incoming/$i"
+              i=$((i + 1))
+            done <<< "$CONFIG_FILES"
+          fi
+
+          # upload 는 비교 없이 매번 덮어쓴다(개발의 prepare.sh 처럼 상태가 없는 도구용).
           while IFS= read -r line; do
             [ -z "${line//[[:space:]]/}" ] && continue
             src="${line%%=*}"; dst="${line#*=}"
@@ -171,7 +191,7 @@ jobs:
 
           # 원격으로 넘길 값 — printf %q 로 따옴표 처리(URL·목록에 공백이 있어도 안전).
           remote_env=""
-          for v in TAG ECR AWS_REGION EC2_DIR COMPOSE_FILE PREPARE RESET_DB SERVICES ROLLBACK SMOKE_URLS SMOKE_WS_URLS; do
+          for v in TAG ECR AWS_REGION EC2_DIR CONFIG_FILES COMPOSE_FILE PREPARE RESET_DB SERVICES ROLLBACK SMOKE_URLS SMOKE_WS_URLS; do
             remote_env+="$(printf '%s=%q ' "$v" "${!v}")"
           done
 
@@ -180,6 +200,51 @@ jobs:
           cd "$EC2_DIR"
           REGISTRY="${ECR%%/*}"
           aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+
+          # ── 설정 파일: 바뀐 것만 교체(.bak 남김) → 그 서비스만 재시작 ──────────
+          # 같으면 아무것도 안 한다(mtime 도 그대로). 덮어쓸 땐 cat > 로 같은 inode·권한을
+          # 유지한다 — 떠 있는 컨테이너의 파일 바인드 마운트가 새 내용을 본다.
+          STAMP=$(date +%Y%m%d-%H%M%S)
+          REPLACED=()   # 교체한 원격경로(.bak-$STAMP 가 있다)
+          RESTART=()    # 다시 띄울 서비스
+          trap 'rm -rf .incoming' EXIT
+          i=0
+          while IFS= read -r line; do
+            [ -z "${line//[[:space:]]/}" ] && continue
+            rest="${line#*=}"; dst="${rest%%=*}"; svc=""
+            [ "$rest" != "$dst" ] && svc="${rest#*=}"
+            new=".incoming/$i"; i=$((i + 1))
+            if [ -f "$dst" ] && cmp -s "$new" "$dst"; then
+              echo "CONFIG_SAME $dst"; continue
+            fi
+            if [ -f "$dst" ]; then
+              cp -p "$dst" "$dst.bak-$STAMP"
+              cat "$new" > "$dst"
+              REPLACED+=("$dst")
+              echo "CONFIG_REPLACED $dst (이전 → $dst.bak-$STAMP)"
+            else
+              mkdir -p "$(dirname "$dst")"
+              cp "$new" "$dst"
+              echo "CONFIG_CREATED $dst"
+            fi
+            if [ -n "$svc" ] && [[ " ${RESTART[*]-} " != *" $svc "* ]]; then RESTART+=("$svc"); fi
+          done <<< "$CONFIG_FILES"
+          restart_changed() {
+            for svc in ${RESTART[@]+"${RESTART[@]}"}; do
+              if [ -n "$(TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null)" ]; then
+                echo "CONFIG_RESTART $svc"
+                TEMPIO_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" restart "$svc"
+              fi
+            done
+          }
+          # 롤백 때 교체한 설정을 .bak 으로 되돌리고 그 서비스를 다시 띄운다.
+          restore_configs() {
+            for dst in ${REPLACED[@]+"${REPLACED[@]}"}; do
+              cat "$dst.bak-$STAMP" > "$dst"; echo "CONFIG_RESTORED $dst"
+            done
+            if [ "${#REPLACED[@]}" -gt 0 ]; then restart_changed; fi
+          }
+          restart_changed
 
           if [ -n "$PREPARE" ]; then
             TEMPIO_IMAGE_TAG="$TAG" COMPOSE_FILE="$COMPOSE_FILE" RESET_DB="$RESET_DB" bash "$PREPARE"
@@ -203,7 +268,7 @@ jobs:
           }
           # rollback 입력이 false 면 되돌리지 않고 실패만 알린다(개발은 신뢰하지 않는 서버).
           fail() {
-            if [ "$ROLLBACK" = "true" ]; then echo "$1 — rolling back"; rollback; else echo "$1 — no rollback"; fi
+            if [ "$ROLLBACK" = "true" ]; then echo "$1 — rolling back"; restore_configs; rollback; else echo "$1 — no rollback"; fi
             exit 1
           }
 

@@ -36,9 +36,14 @@ jobs:
       build_environment: ""
       tag_prefix: ""          # 태그 = <짧은 sha>
       push_latest: true       # 운영 compose 기본 태그가 latest 다
-      # compose.prod.yaml만 갱신(레포 위치만 deploy/prod, 서버 자리는 그대로) (server.env/.secrets/Caddyfile/mosquitto는 무접촉)
-      upload: |
+      # 운영 설정은 deploy/prod 가 정본이다. 서버에 놓이는 자리는 예전 그대로이고,
+      # 서버 파일과 바이트가 같으면 손대지 않는다 — 바뀐 것만 .bak 을 남기고 교체한 뒤
+      # 그 서비스만 restart(compose 는 서비스 없음 — 아래 up server 가 반영한다).
+      # server.env/.secrets 는 무접촉(sync-production-env.yml 몫).
+      config_files: |
         deploy/prod/compose.prod.yaml=compose.prod.yaml
+        deploy/prod/Caddyfile=Caddyfile=caddy
+        deploy/prod/mosquitto.conf=infra/mosquitto/config/mosquitto.conf=mosquitto
       compose_file: compose.prod.yaml
       services: server
       rollback: true

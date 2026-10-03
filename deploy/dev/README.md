@@ -14,14 +14,14 @@
 | ② cloud-init | `greengorae-infra` `modules/server/cloud-init.sh` | OS: 스왑 1GB · Docker · compose · awscli · 빈 `~/tempio` | 첫 부팅 한 번 |
 | ③ 이 워크플로 | `.github/workflows/deploy-dev.yml` → `_deploy.yml` | 앱: 이미지(`dev-<sha>`) · 이 디렉터리의 파일 · `server.dev.env` | develop push / 수동 실행 |
 
-이 디렉터리에서 서버 `~/tempio/` 로 가는 것 (배포마다 덮어쓴다):
+이 디렉터리에서 서버 `~/tempio/` 로 가는 것 — 운영(`deploy/prod/`)과 같은 방식이다. compose·Caddyfile·mosquitto.conf 는 서버 파일과 바이트가 다를 때만 `.bak-<시각>` 을 남기고 교체하고 caddy·mosquitto 는 그때만 restart 한다. `prepare.sh` 는 매번 덮어쓴다:
 
 | 레포 | 서버 | 무엇 |
 |---|---|---|
 | `compose.dev.yaml` | `compose.dev.yaml` | postgres · mosquitto · server · mock-hub · caddy. 메모리 상한 포함 |
 | `Caddyfile` | `Caddyfile` | `api-dev` → server:8000 · `mqtt-dev` → mosquitto:9001 |
 | `mosquitto.conf` | `mosquitto.conf` | 운영과 같다 — 1883 내부 · 9001 웹소켓 · 익명 허용 |
-| `prepare.sh` | `prepare.sh` | pull 전에 돈다: 시크릿 파일 생성 · DB 초기화 · 설정 변경 시 재시작 |
+| `prepare.sh` | `prepare.sh` | pull 전에 돈다: 시크릿 파일 생성 · DB 초기화 |
 
 서버에서 만들어지고 배포가 **덮어쓰지 않는** 것:
 

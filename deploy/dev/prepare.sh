@@ -5,8 +5,7 @@
 #      있으면 손대지 않는다 — 값을 바꾸려면 서버에서 지우고 다시 배포한다.
 #   2. RESET_DB=true 면 postgres 볼륨을 지운다(이어지는 up 이 빈 DB 로 다시 띄우고
 #      서버 CMD 의 alembic upgrade head 가 스키마를 새로 깐다).
-#   3. Caddyfile · mosquitto.conf 가 지난 배포와 달라졌으면 떠 있는 컨테이너를 재시작한다
-#      (바인드 마운트라 up -d 만으로는 다시 읽지 않는다).
+#   (Caddyfile · mosquitto.conf 의 교체·재시작은 공용 배포의 config_files 가 한다 — 운영과 같다.)
 #
 # 입력(환경변수): COMPOSE_FILE · RESET_DB(true/false) · TEMPIO_IMAGE_TAG(compose 보간용)
 # 작업 디렉터리: EC2 의 배포 디렉터리(~/tempio).
@@ -66,15 +65,3 @@ if [ "$RESET_DB" = "true" ]; then
   docker volume rm -f "$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["volumes"]["postgres-data"]["name"])')"
 fi
 
-# ── 3. 설정 파일이 바뀌었으면 재시작 ──────────────────────────────────────
-sum_now=$(sha256sum Caddyfile mosquitto.conf)
-sum_prev=$(cat .config.sha256 2>/dev/null || true)
-if [ "$sum_now" != "$sum_prev" ]; then
-  for svc in caddy mosquitto; do
-    if [ -n "$(compose ps -q "$svc" 2>/dev/null)" ]; then
-      echo "PREPARE 설정 변경 — $svc 재시작"
-      compose restart "$svc"
-    fi
-  done
-  printf '%s\n' "$sum_now" > .config.sha256
-fi

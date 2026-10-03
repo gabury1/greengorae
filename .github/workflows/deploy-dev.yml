@@ -44,10 +44,12 @@ jobs:
       build_environment: development
       tag_prefix: dev-
       push_latest: false
-      upload: |
+      # 운영과 같은 방식 — 바뀐 것만 .bak 을 남기고 교체, 그 서비스만 restart.
+      config_files: |
         deploy/dev/compose.dev.yaml=compose.dev.yaml
-        deploy/dev/Caddyfile=Caddyfile
-        deploy/dev/mosquitto.conf=mosquitto.conf
+        deploy/dev/Caddyfile=Caddyfile=caddy
+        deploy/dev/mosquitto.conf=mosquitto.conf=mosquitto
+      upload: |
         deploy/dev/prepare.sh=prepare.sh
       compose_file: compose.dev.yaml
       prepare_script: prepare.sh
