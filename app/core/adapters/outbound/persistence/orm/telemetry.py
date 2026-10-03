@@ -37,7 +37,8 @@ class SensorReadingRow(Base):
         PrimaryKeyConstraint("measured_at", "id", name="pk_sensor_readings"),
         Index("ix_sensor_readings_node_measured_at", "node_id", text("measured_at desc")),
         # 존 축 기간 조회(존의 기록을 시간 역순으로)를 위한 인덱스다(20261002_0001). 존을
-        # 지울 때 귀속을 푸는 UPDATE 도 앞머리 `zone_id` 로 이 인덱스를 탄다.
+        # 지울 때 귀속을 푸는 UPDATE 도 앞머리 `zone_id` 로 이 인덱스를 탈 수 있다 — 다만
+        # 그 존의 행이 테이블 대부분이면 순차 스캔이 더 싸서 플래너가 그쪽을 고를 수 있다.
         Index("ix_sensor_readings_zone_measured_at", "zone_id", text("measured_at desc")),
         CheckConstraint("humidity is null or humidity between 0 and 100", name="ck_sensor_readings_humidity"),
     )

@@ -205,7 +205,8 @@ class PostgresZoneRepository(ZoneRepository):
         없다.** 존 정리가 측정 이력을 지울 근거가 되지 않는다.
 
         **`zone_operation_modes` 만 행째 지운다 — 판단이다.** 근거 셋:
-          · 그 표에는 `store_id` 가 없다. 위 둘에서 해제가 성립하는 근거가 바로 그 칸인데,
+          · 그 표에는 `store_id` 가 없다. `comfort_feedback`·`zone_schedule_changes` 에서
+            해제가 성립하는 근거가 바로 그 칸인데,
             여기서 `zone_id` 를 비우면 **어느 매장 것인지도 말 못 하는 행**이 남는다.
           · 이 표를 읽는 술어가 전부 `zone_id` 로 시작한다. 오늘 실제로 도는 것은
             `PostgresZoneModeQueries.find_modes_by_store` 하나이고(`ListZonesUsecase` 가
