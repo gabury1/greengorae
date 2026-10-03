@@ -1,0 +1,199 @@
+name: _deploy (공용)
+
+# 공용 배포 — arm64 빌드 → ECR push → EC2 SSH 배포(healthcheck 게이트) → 스모크.
+# ci-cd.yml(운영, main)과 deploy-dev.yml(개발, develop)이 workflow_call 로 부른다.
+#
+# ⚠️ 여기서는 「운영이냐 개발이냐」를 스스로 판단하지 않는다. 태그·latest 여부·롤백·
+#    올릴 파일·스모크 대상·environment 전부 호출하는 쪽이 넘긴 입력대로만 한다.
+#
+# ⚠️ OIDC sub — build 잡에는 environment 가 없다. 그래서 sub 가 `…:ref:refs/heads/<가지>` 로
+#    나간다(운영 IAM 신뢰 정책은 `…:ref:refs/heads/main` 하나만 받는다).
+#
+# 시크릿: AWS_GHA_ROLE_ARN 은 레포 시크릿이라 호출 쪽이 `secrets: inherit` 로 넘긴다.
+#         TEMPIO_EC2_* 는 environment 시크릿이라 deploy 잡의 `environment:` 로 읽힌다
+#         (workflow_call 은 environment 시크릿을 넘겨받지 못한다 — 불린 잡이 직접 읽어야 한다).
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: deploy 잡의 GitHub environment — TEMPIO_EC2_* 시크릿을 여기서 읽는다
+        type: string
+        required: true
+      tag_prefix:
+        description: 이미지 태그 = <tag_prefix><짧은 sha>
+        type: string
+        default: ""
+      push_latest:
+        description: latest 태그도 함께 push 하나
+        type: boolean
+        default: false
+      upload:
+        description: 'EC2 배포 디렉터리로 scp 할 파일. 한 줄에 하나, "레포경로=원격파일명"'
+        type: string
+        required: true
+      compose_file:
+        description: EC2 배포 디렉터리 안의 compose 파일 이름
+        type: string
+        required: true
+      services:
+        description: pull·up 할 compose 서비스(공백 구분). 빈 값이면 전부
+        type: string
+        default: ""
+      rollback:
+        description: 헬스·스모크 실패 시 이전 server 이미지로 되돌리나
+        type: boolean
+        default: false
+      smoke_urls:
+        description: 2xx 여야 하는 URL(공백·줄 구분)
+        type: string
+        required: true
+    outputs:
+      tag:
+        description: 배포한 이미지 태그
+        value: ${{ jobs.build.outputs.tag }}
+
+env:
+  ECR: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server
+  AWS_REGION: ap-northeast-2
+
+jobs:
+  # ── 빌드: QEMU arm64 크로스빌드 → ECR push ─────────────────────────────
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # AWS OIDC assume-role
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        env:
+          TAG_PREFIX: ${{ inputs.tag_prefix }}
+          PUSH_LATEST: ${{ inputs.push_latest }}
+        run: |
+          set -euo pipefail
+          tag="${TAG_PREFIX}$(git rev-parse --short HEAD)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "$ECR:$tag"
+            if [ "$PUSH_LATEST" = "true" ]; then echo "$ECR:latest"; fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GHA_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: build & push (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+  # ── 배포: EC2 SSH → compose pull → up --wait(healthcheck) → 스모크 ──
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: EC2 배포
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
+          EC2_DIR: ${{ secrets.TEMPIO_EC2_REMOTE_DIR }}
+          EC2_KEY: ${{ secrets.TEMPIO_EC2_SSH_KEY }}
+          UPLOAD: ${{ inputs.upload }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
+          SERVICES: ${{ inputs.services }}
+          ROLLBACK: ${{ inputs.rollback }}
+          SMOKE_URLS: ${{ inputs.smoke_urls }}
+        run: |
+          set -euo pipefail
+          : "${EC2_USER:=ubuntu}"
+          : "${EC2_DIR:=/home/ubuntu/tempio}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_KEY" > ~/.ssh/ec2.pem
+          chmod 600 ~/.ssh/ec2.pem
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          # upload 에 적힌 파일만 갱신한다. 적히지 않은 것(server.env/.secrets/Caddyfile/
+          # mosquitto 등)은 무접촉 — 운영은 compose.prod.yaml 하나만 적는다.
+          while IFS= read -r line; do
+            [ -z "${line//[[:space:]]/}" ] && continue
+            src="${line%%=*}"; dst="${line#*=}"
+            scp -i ~/.ssh/ec2.pem "$src" "$EC2_USER@$EC2_HOST:$EC2_DIR/$dst"
+          done <<< "$UPLOAD"
+
+          # 원격으로 넘길 값 — printf %q 로 따옴표 처리(URL·목록에 공백이 있어도 안전).
+          remote_env=""
+          for v in TAG ECR AWS_REGION EC2_DIR COMPOSE_FILE SERVICES ROLLBACK SMOKE_URLS; do
+            remote_env+="$(printf '%s=%q ' "$v" "${!v}")"
+          done
+
+          ssh -i ~/.ssh/ec2.pem "$EC2_USER@$EC2_HOST" "${remote_env}bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$EC2_DIR"
+          REGISTRY="${ECR%%/*}"
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+
+          # 롤백 대비: 현재 떠있는 server 이미지 id 확보
+          PREV=$(docker inspect tempio-server --format '{{.Image}}' 2>/dev/null || echo "")
+
+          # 배포 실패 시: 이전 이미지가 있으면 그걸로 복구, 없으면 불량 컨테이너를 정지해
+          # 트래픽을 끊는다(불량 컨테이너가 뜬 채 5xx 서빙하는 걸 막음).
+          # ⚠️ DB는 롤백 안 함 — 마이그레이션은 forward-only(하위호환) 전제. 스키마 파괴형
+          #    마이그레이션이 낀 배포는 이 자동롤백으로 못 되돌린다(수동 게이트 필요).
+          rollback() {
+            if [ -n "$PREV" ]; then
+              docker tag "$PREV" "$ECR:rollback"
+              TEMPIO_IMAGE_TAG=rollback docker compose -f "$COMPOSE_FILE" up -d --wait --wait-timeout 120 server \
+                || docker compose -f "$COMPOSE_FILE" stop server
+            else
+              docker compose -f "$COMPOSE_FILE" stop server
+            fi
+          }
+          # rollback 입력이 false 면 되돌리지 않고 실패만 알린다(개발은 신뢰하지 않는 서버).
+          fail() {
+            if [ "$ROLLBACK" = "true" ]; then echo "$1 — rolling back"; rollback; else echo "$1 — no rollback"; fi
+            exit 1
+          }
+
+          export TEMPIO_IMAGE_TAG="$TAG"
+          # shellcheck disable=SC2086  # SERVICES 는 공백 구분 목록 — 일부러 쪼갠다
+          docker compose -f "$COMPOSE_FILE" pull $SERVICES
+          # shellcheck disable=SC2086
+          if ! docker compose -f "$COMPOSE_FILE" up -d --wait --wait-timeout 180 $SERVICES; then
+            fail "DEPLOY_FAILED tag=$TAG (health)"
+          fi
+          # 로컬 헬스 통과 후 공개 인그레스 스모크. 실패 시 같은 경로.
+          for url in $SMOKE_URLS; do
+            if ! curl --retry 8 --retry-delay 3 --retry-all-errors -fsS "$url" >/dev/null; then
+              fail "SMOKE_FAILED tag=$TAG url=$url"
+            fi
+          done
+          # rule 엔진 컷오버: 구 simple-control 독립 컨테이너(A) 제거 — 이제 서버가 rule로 제어.
+          # (compose에서 서비스 정의 삭제 → 이름으로 강제 제거. 없으면 무해.)
+          docker rm -f tempio-simple-control 2>/dev/null || true
+          printf '%s\n' "$TAG" > .deployed_tag   # 배포된 sha 기록(다른 워크플로가 참조)
+          echo "DEPLOY_OK tag=$TAG"
+          REMOTE
