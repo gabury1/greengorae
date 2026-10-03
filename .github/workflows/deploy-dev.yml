@@ -1,0 +1,58 @@
+name: Deploy dev
+
+# 개발 서버(tempio-dev, api-dev · mqtt-dev) 배포 — TG-284 S2 · D10.
+#   develop push        → 자동 배포
+#   workflow_dispatch   → 다른 가지를 골라 수동 배포(실행 화면의 「Use workflow from」이 가지다)
+# 흐름은 운영과 같다: test → arm64 빌드 → ECR → SSH 배포. 차이는 넘기는 값뿐이다.
+#
+# ⚠️ 개발 경로는 어디서도 latest 를 push 하지 않는다. 운영 compose 기본 태그가 latest 라
+#    덮으면 운영이 개발 이미지를 받는다. 태그는 dev-<sha> 하나뿐이다.
+# 개발은 신뢰하지 않는 서버라 롤백하지 않는다 — 실패하면 빨갛게 끝나고 그대로 둔다.
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      reset_db:
+        description: DB 초기화 — postgres 볼륨을 지우고 빈 DB 로 다시 띄운다(가지를 바꿔 마이그레이션 리비전이 어긋날 때)
+        type: boolean
+        default: false
+
+# 서버가 하나라 배포는 한 줄로 선다(가지가 달라도). 도중 취소 금지.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/_test.yml
+
+  deploy:
+    needs: test
+    permissions:
+      id-token: write   # 불린 build 잡의 AWS OIDC assume-role
+      contents: read
+    uses: ./.github/workflows/_deploy.yml
+    secrets: inherit    # AWS_GHA_ROLE_ARN(레포 시크릿). TEMPIO_EC2_* 는 development 환경에서 읽힌다
+    with:
+      environment: development
+      # build 잡도 development 환경에서 돈다 → OIDC sub 가 `…:environment:development`.
+      # 가지 이름과 무관하므로 dispatch 로 어떤 가지를 올려도 같은 sub 로 IAM 을 넘는다.
+      build_environment: development
+      tag_prefix: dev-
+      push_latest: false
+      upload: |
+        deploy/dev/compose.dev.yaml=compose.dev.yaml
+        deploy/dev/Caddyfile=Caddyfile
+        deploy/dev/mosquitto.conf=mosquitto.conf
+        deploy/dev/prepare.sh=prepare.sh
+      compose_file: compose.dev.yaml
+      prepare_script: prepare.sh
+      reset_db: ${{ github.event_name == 'workflow_dispatch' && inputs.reset_db }}
+      services: ""            # 전부 — 첫 배포에 postgres·mosquitto·caddy·mock-hub 까지 올린다
+      rollback: false
+      smoke_urls: https://api-dev.greengorae.com/openapi.json
+      smoke_ws_urls: https://mqtt-dev.greengorae.com/mqtt

@@ -31,6 +31,9 @@ jobs:
     secrets: inherit    # AWS_GHA_ROLE_ARN(레포 시크릿). TEMPIO_EC2_* 는 production 환경에서 읽힌다
     with:
       environment: production
+      # ⚠️ 비워 둔다 — build 잡에 environment 가 붙으면 OIDC sub 가
+      #    `environment:production` 으로 바뀌어 IAM 신뢰 정책(`ref:refs/heads/main`)을 못 넘는다.
+      build_environment: ""
       tag_prefix: ""          # 태그 = <짧은 sha>
       push_latest: true       # 운영 compose 기본 태그가 latest 다
       # compose.prod.yaml만 갱신 (server.env/.secrets/Caddyfile/mosquitto는 무접촉)
