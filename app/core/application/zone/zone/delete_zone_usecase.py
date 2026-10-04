@@ -15,10 +15,14 @@ class DeleteZoneUsecase:
         self.zone_repository = zone_repository
 
     def execute(self, *, admin: DashboardSession, store_id: UUID, zone_id: UUID) -> None:
-        """존을 가리키던 참조(배정 에어컨 · 피드백 귀속)를 전부 풀면서 존을 지운다.
+        """존을 가리키던 참조를 전부 풀면서 존을 지운다.
 
-        1. `ZoneRepository.delete` 한 번 — 매장 경계 확인·배정 해제·피드백 귀속 해제·행
-           삭제가 저장소 D 슬롯의 한 트랜잭션 안에서 일어난다.
+        푸는 참조는 `ZoneRepository.delete` 가 정한다 — 배정 에어컨 · 피드백 귀속 · 센서
+        기록 귀속 · 시간표 변경 이력 귀속은 `zone_id` 만 비우고, 모드 지시는 행째 지우고,
+        시간표는 DB 가 CASCADE 로 함께 지운다.
+
+        1. `ZoneRepository.delete` 한 번 — 매장 경계 확인·참조 해제·행 삭제가 저장소 D
+           슬롯의 한 트랜잭션 안에서 일어난다.
         2. 0행이면(대상이 없거나 남의 매장 것) 404 로 접는다.
         3. 누가 지웠는지 감사로 남긴다 — **삭제 성공 뒤**여야 거짓이 안 된다.
 
@@ -35,8 +39,7 @@ class DeleteZoneUsecase:
             AppException(ZoneErrorCode.ZONE_NOT_FOUND): 대상이 없거나 남의 매장 소유일 때.
         """
 
-        # 1 매장 경계 확인 · 배정 해제 · 피드백 귀속 해제 · 삭제가 저장소 D 슬롯의 한
-        #   트랜잭션이다.
+        # 1 매장 경계 확인 · 참조 해제 · 삭제가 저장소 D 슬롯의 한 트랜잭션이다.
         deleted = self.zone_repository.delete(store_id=store_id, zone_id=zone_id)
 
         # 2 부재를 어휘로 옮긴다.

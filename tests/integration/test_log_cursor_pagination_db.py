@@ -24,6 +24,7 @@ from tests.integration.conftest import DB_URL, make_integration_engine, purge_de
 
 STORE_ID = UUID("019700fc-0000-7000-8000-0000000000a1")
 HUB_ID = UUID("019700fc-0000-7000-8000-0000000000b1")
+ZONE_ID = UUID("019700fc-0000-7000-8000-0000000000d1")
 NODE_ID = UUID("019700fc-0000-7000-8000-0000000000c1")
 BASE = datetime(2026, 8, 5, 12, 0, tzinfo=timezone.utc)
 
@@ -46,6 +47,11 @@ def _seed(engine) -> None:
                 " values (:id, '커서 매장', '주소', '지역', 'CAFE', 'ACTIVE')"
             ),
             {"id": str(STORE_ID)},
+        )
+        # 매장 로그는 리딩이 저장 순간 적은 존의 매장으로 거른다 — 존 없는 리딩은 안 나온다.
+        conn.execute(
+            text("insert into zones (id, store_id, name) values (:id, :store_id, '커서 홀')"),
+            {"id": str(ZONE_ID), "store_id": str(STORE_ID)},
         )
         # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
         seed_devices(
@@ -72,12 +78,13 @@ def _seed(engine) -> None:
         for i in range(5):
             conn.execute(
                 text(
-                    "insert into sensor_readings (id, node_id, temperature, humidity, measured_at)"
-                    " values (:id, :node_id, :temp, 50, :measured_at)"
+                    "insert into sensor_readings (id, node_id, zone_id, temperature, humidity, measured_at)"
+                    " values (:id, :node_id, :zone_id, :temp, 50, :measured_at)"
                 ),
                 {
                     "id": str(uuid4()),
                     "node_id": str(NODE_ID),
+                    "zone_id": str(ZONE_ID),
                     "temp": 20 + i,
                     "measured_at": BASE - timedelta(minutes=i),
                 },
@@ -91,6 +98,7 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
         # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
         purge_devices(conn, f"FC:{str(HUB_ID)[-8:]}", f"FC:{str(NODE_ID)[-8:]}")
+        conn.execute(text("delete from zones where id = :id"), {"id": str(ZONE_ID)})
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 

@@ -18,11 +18,15 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
+    PostgresAirconRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
     PostgresDeviceRepository,
 )
@@ -53,6 +57,10 @@ SENSOR_MAC = "9E:1F:00:00:01:02"
 # `runtime.command_logs.hub_id` 는 FK 가 없는 Text 라 위 허브와 별개로 둔다 —
 # 명령 로그 그물이 센서 픽스처의 생사에 묶이지 않게 한다.
 CMD_HUB_MAC = "IT:PIPE:HUB:CMD"
+# 존 귀속 케이스 전용 매장·존·에어컨. 위 허브·노드를 이 매장에 붙여 쓴다.
+STORE_ID = UUID("019701ce-0000-7000-8000-000002981a01")
+ZONE_ID = UUID("019701ce-0000-7000-8000-000002981b01")
+AIRCON_ID = UUID("019701ce-0000-7000-8000-000002981c01")
 
 
 @pytest.fixture()
@@ -85,6 +93,10 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from runtime.command_logs where hub_id = :mac"), {"mac": CMD_HUB_MAC})
         conn.execute(text("delete from nodes where mac_address = :mac"), {"mac": SENSOR_MAC})
         conn.execute(text("delete from hubs where mac_address = :mac"), {"mac": HUB_MAC})
+        # 노드·허브가 가리키던 것들 — 에어컨이 존을, 존·에어컨이 매장을 가리킨다.
+        conn.execute(text("delete from aircons where id = :id"), {"id": str(AIRCON_ID)})
+        conn.execute(text("delete from zones where id = :id"), {"id": str(ZONE_ID)})
+        conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
         # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
         purge_devices(conn, HUB_MAC, SENSOR_MAC)
 
@@ -97,7 +109,11 @@ def test_report_flows_into_registration_and_public(engine):
         PostgresNodeRepository(session_factory),
         RegistryGateService(PostgresDeviceRepository(session_factory)),
     )
-    service = ReportService(telemetry_repository=repo, device_assignment=registration)
+    service = ReportService(
+        telemetry_repository=repo,
+        device_assignment=registration,
+        aircon_repository=PostgresAirconRepository(session_factory),
+    )
 
     report = SensorReport(
         hub_id=HUB_MAC,
@@ -143,6 +159,79 @@ def test_report_flows_into_registration_and_public(engine):
         assert reading["extra"] == {"illuminance_lux": 287.0}
 
 
+def test_report_from_a_paired_node_records_the_zone_of_its_aircon(engine):
+    """매장에 붙은 허브 밑, 존에 배정된 에어컨에 물린 노드의 리딩은 그 존을 적는다.
+
+    존은 저장 순간의 매핑이다 — 리딩 행에 박혀 나중에 노드를 옮겨도 따라가지 않는다.
+    """
+    session_factory = sessionmaker(engine)
+    # 리포트 한 건으로 허브·노드 배치 줄을 먼저 세운 뒤, 사람이 하는 배정을 SQL 로 흉내 낸다.
+    node_id = _register_sensor_node(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into stores (id, name, address, region, store_type, status)
+                values (:id, '파이프라인 IT 매장', '주소', '지역', 'CAFE', 'ACTIVE')
+                """
+            ),
+            {"id": str(STORE_ID)},
+        )
+        conn.execute(
+            text("insert into zones (id, store_id, name) values (:id, :store_id, '라운지')"),
+            {"id": str(ZONE_ID), "store_id": str(STORE_ID)},
+        )
+        conn.execute(
+            text(
+                """
+                insert into aircons (id, store_id, zone_id, name, brand, protocol, rated_kw, status)
+                values (:id, :store_id, :zone_id, 'I1 라운지', 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
+                """
+            ),
+            {"id": str(AIRCON_ID), "store_id": str(STORE_ID), "zone_id": str(ZONE_ID)},
+        )
+        conn.execute(
+            text("update hubs set store_id = :store_id where mac_address = :mac"),
+            {"store_id": str(STORE_ID), "mac": HUB_MAC},
+        )
+        conn.execute(
+            text("update nodes set aircon_id = :aircon_id where id = :node_id"),
+            {"aircon_id": str(AIRCON_ID), "node_id": str(node_id)},
+        )
+        conn.execute(text("delete from sensor_readings where node_id = :node_id"), {"node_id": str(node_id)})
+
+    service = ReportService(
+        telemetry_repository=PostgresTelemetryRepository(engine),
+        device_assignment=DeviceAssignmentService(
+            PostgresHubRepository(session_factory),
+            PostgresNodeRepository(session_factory),
+            RegistryGateService(PostgresDeviceRepository(session_factory)),
+        ),
+        aircon_repository=PostgresAirconRepository(session_factory),
+    )
+    service.process_report(
+        SensorReport(
+            hub_id=HUB_MAC,
+            node_id=SENSOR_MAC,
+            node_type="SENSOR_NODE",
+            temperature=23.1,
+            humidity=45.0,
+            timestamp=datetime.now(timezone.utc),
+        )
+    )
+
+    with engine.connect() as conn:
+        zone_ids = (
+            conn.execute(
+                text("select zone_id from sensor_readings where node_id = :node_id"),
+                {"node_id": str(node_id)},
+            )
+            .scalars()
+            .all()
+        )
+    assert zone_ids == [ZONE_ID]
+
+
 # ────────────────────────────────────────────────────────────────────────────
 # C 슬롯 `create` (배치표 §8 · 구 `save_sensor_reading`)
 # ────────────────────────────────────────────────────────────────────────────
@@ -158,6 +247,7 @@ def _register_sensor_node(engine):
             PostgresNodeRepository(session_factory),
             RegistryGateService(PostgresDeviceRepository(session_factory)),
         ),
+        aircon_repository=PostgresAirconRepository(session_factory),
     ).process_report(
         SensorReport(
             hub_id=HUB_MAC,

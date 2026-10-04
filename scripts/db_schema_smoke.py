@@ -46,6 +46,9 @@ EXPECTED_INDEXES = {
     # 여기서 재는 것은 인덱스가 실제로 붙었느냐다 — 서는 날 정렬 방향이 같아야 별도 정렬
     # 없이 앞머리만 읽고 끝난다.
     "comfort_feedback": {"ix_comfort_feedback_zone_created"},
+    # 존의 센서 기록을 최근 것부터 읽는 `(zone_id, measured_at DESC)`. 없으면 존 축 기간
+    # 조회와 존 삭제의 귀속 해제가 센서 기록 전체를 훑는다.
+    "sensor_readings": {"ix_sensor_readings_zone_measured_at"},
     "devices": {
         # 지금 값이 없는 칸이지만 UNIQUE 는 건다 — 대장의 시리얼은 물건마다 하나다.
         "uq_devices_serial_no",
@@ -116,6 +119,9 @@ EXPECTED_NULLABILITY = {
     # 같은 이유의 피드백 쪽 얼굴이다. 옛 25건에 존이 없고(백필할 재료가 없다), NOT NULL 이
     # 되면 존을 안 만든 매장에서는 피드백 접수 자체가 막힌다.
     ("comfort_feedback", "zone_id"): True,
+    # 에어컨에 안 물린 노드의 리딩도 저장한다 — NOT NULL 이 되면 페어링 전·언페어 노드와
+    # 존 없는 에어컨의 노드가 보낸 측정값이 저장 단계에서 버려진다.
+    ("sensor_readings", "zone_id"): True,
     ("nodes", "name"): True,
     ("store_invitations", "created_by_member_id"): True,
     ("members", "withdrawn_at"): True,

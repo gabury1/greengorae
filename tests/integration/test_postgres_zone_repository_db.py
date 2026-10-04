@@ -17,10 +17,10 @@
   SELECT 술어에 안 걸려 **UPDATE 가 발행되기 전에** 부재로 끝난다 — 여기서 재는 것은 그
   거절 뒤 `aircons.zone_id` 가 안 바뀌었다는 사실이다.
 - **매장 경계가 락 술어 안에 있다.** 타 매장 존을 대상으로 한 U/D 가 0행으로 끝난다.
-- **삭제가 존을 가리키는 참조 다섯을 전부 상대한다.** 셋은 귀속만 풀고(`aircons` ·
-  `comfort_feedback` · `zone_schedule_changes`), `zone_operation_modes` 는 행째 지우고,
-  `zone_schedules` 는 CASCADE 라 DB 가 지운다. **어느 것이 남고 어느 것이 사라지는지는
-  실 DB 에서만 보인다** — 단위 래칫은 발행된 문장 목록까지만 재고, `ondelete` 가 실제로
+- **삭제가 존을 가리키는 참조 여섯을 전부 상대한다.** 넷은 귀속만 풀고(`aircons` ·
+  `comfort_feedback` · `zone_schedule_changes` · `sensor_readings`), `zone_operation_modes` 는
+  행째 지우고, `zone_schedules` 는 CASCADE 라 DB 가 지운다. **어느 것이 남고 어느 것이
+  사라지는지는 실 DB 에서만 보인다** — 단위 래칫은 발행된 문장 목록까지만 재고, `ondelete` 가 실제로
   걸렸는지는 스키마가 안다.
 
 NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 붙은 DB 에서 이 파일이
@@ -50,7 +50,7 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.zone import Zone
 
-from tests.integration.conftest import DB_URL, make_integration_engine
+from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
 
 
 # 이 파일 전용 id 블록. `_cleanup` 을 이 값들로 좁혀 형제 파일의 행을 안 건드린다
@@ -63,6 +63,12 @@ AIRCON_OTHER = UUID("019701ce-0000-7000-8000-000000000b03")
 # 피드백은 로그인한 매장 회원이 낸다(`comfort_feedback.member_id` NOT NULL) — 존 삭제가
 # 그 귀속을 어떻게 다루는지 재려면 회원 한 명이 실재해야 한다.
 MEMBER_ID = UUID("019701ce-0000-7000-8000-000000000c01")
+# 센서 리딩은 노드를 가리킨다(`sensor_readings.node_id` NOT NULL) — 존 삭제가 리딩의 귀속을
+# 어떻게 다루는지 재려면 허브·노드 한 벌이 실재해야 한다.
+HUB_ID = UUID("019701ce-0000-7000-8000-000000000d01")
+NODE_ID = UUID("019701ce-0000-7000-8000-000000000d02")
+HUB_MAC = "CE:01:00:00:0D:01"
+NODE_MAC = "CE:01:00:00:0D:02"
 
 # 앱 시계가 실제로 저장되는지 보려면 **DB 시계와 확실히 다른 값**이어야 한다.
 # `server_default now()` 가 메운 값과 우연히 같아 보이는 일이 없게 과거로 못박는다.
@@ -93,6 +99,10 @@ def _cleanup(engine) -> None:
     with engine.begin() as conn:
         # 자식 → 부모 순서다(FK 방향이 그렇다). 앞선 실패가 남긴 잔재 위에서도 픽스처가
         # 서야 하므로 존재 여부를 안 묻고 지운다.
+        conn.execute(text("delete from sensor_readings where node_id = :id"), {"id": str(NODE_ID)})
+        conn.execute(text("delete from nodes where id = :id"), {"id": str(NODE_ID)})
+        conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
+        purge_devices(conn, HUB_MAC, NODE_MAC)
         conn.execute(
             text("delete from comfort_feedback where store_id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
@@ -486,6 +496,74 @@ def test_delete_releases_the_feedback_attribution_and_keeps_the_row(engine):
     assert surviving == 2  # 행은 둘 다 남는다 — 지우지 않는다
 
 
+def _seed_sensor_node(engine) -> None:
+    """이 매장 허브에 붙은 센서 노드 한 벌을 심는다 — 리딩이 가리킬 노드다."""
+    with engine.begin() as conn:
+        seed_devices(conn, (HUB_MAC, "HUB"), (NODE_MAC, "SENSOR_NODE"))
+        conn.execute(
+            text(
+                """
+                insert into hubs (id, store_id, name, mac_address, firmware_version, status)
+                values (:id, :store_id, '존 IT 허브', :mac, '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(HUB_ID), "store_id": str(STORE_ID), "mac": HUB_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(NODE_ID), "hub_id": str(HUB_ID), "mac": NODE_MAC},
+        )
+
+
+def _record_reading(engine, zone_id: UUID | None) -> UUID:
+    """그 존에 매달린 센서 리딩 한 줄을 심고 id 를 돌려준다(어댑터를 안 거친다)."""
+    reading_id = uuid7()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into sensor_readings (id, node_id, zone_id, temperature, measured_at)
+                values (:id, :node_id, :zone_id, 24.5, now())
+                """
+            ),
+            {"id": str(reading_id), "node_id": str(NODE_ID), "zone_id": str(zone_id) if zone_id else None},
+        )
+    return reading_id
+
+
+def _reading_zone_of(engine, reading_id: UUID):
+    with engine.connect() as conn:
+        return conn.execute(
+            text("select zone_id from sensor_readings where id = :id"), {"id": str(reading_id)}
+        ).scalar()
+
+
+def test_delete_releases_the_sensor_reading_attribution_and_keeps_the_row(engine):
+    """`fk_sensor_readings_zone_id_zones` 도 NO ACTION 이다 — 안 풀면 여기가 IntegrityError 다.
+
+    그리고 푸는 방식이 **삭제가 아니라 해제**여야 한다. 리딩은 측정 원본이라 지우면 되찾을
+    수 없고, 존이 풀려도 `node_id` 가 남아 노드 축으로 계속 읽힌다. 형제 존의 리딩은
+    그대로 남아야 한다 — 술어가 잠근 존 하나로 좁혀져 있다는 뜻이다.
+    """
+    repo = _repo(engine)
+    doomed = repo.create(_zone(name="라운지"))
+    sibling = repo.create(_zone(name="홀"))
+    _seed_sensor_node(engine)
+    attached = _record_reading(engine, doomed.id)
+    elsewhere = _record_reading(engine, sibling.id)
+
+    assert repo.delete(store_id=STORE_ID, zone_id=doomed.id) is True
+
+    assert _reading_zone_of(engine, attached) is None  # 귀속만 풀렸다
+    assert _reading_zone_of(engine, elsewhere) == sibling.id  # 형제 존 것은 그대로
+    assert _count(engine, "sensor_readings", "node_id = :id", {"id": str(NODE_ID)}) == 2
+
+
 def _seed_schedule(engine, zone_id: UUID) -> None:
     """전환점 두 개를 심는다 — 존 삭제가 CASCADE 로 함께 지워야 하는 행들."""
     with engine.begin() as conn:
@@ -620,6 +698,8 @@ def test_a_foreign_delete_touches_none_of_the_zone_axis_tables(engine):
     _seed_schedule(engine, zone.id)
     _seed_operation_mode(engine, zone.id)
     change_id = _seed_schedule_change(engine, zone.id)
+    _seed_sensor_node(engine)
+    reading_id = _record_reading(engine, zone.id)
 
     assert repo.delete(store_id=OTHER_STORE_ID, zone_id=zone.id) is False
 
@@ -634,6 +714,8 @@ def test_a_foreign_delete_touches_none_of_the_zone_axis_tables(engine):
         )
         == 1
     )
+    # 리딩 해제에도 매장 술어가 없다(그 표에 `store_id` 가 없다) — 락 뒤에 있어야 남는다.
+    assert _reading_zone_of(engine, reading_id) == zone.id
 
 
 def test_delete_does_not_cross_the_store_boundary(engine):

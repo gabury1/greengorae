@@ -29,6 +29,11 @@ class SensorReading(BaseModel):
 
     id: UUID
     node_id: UUID
+    # 저장되는 순간 이 노드가 속한 존. **없을 수 있다** — 에어컨에 안 물린 노드, 존에 배정
+    # 안 된 에어컨의 노드도 리딩은 저장한다(`sensor_readings.zone_id` nullable). 조회 순간의
+    # 매핑을 따라가지 않으므로 노드를 다른 존·매장으로 옮겨도 이 값은 그대로다. 매장은
+    # 그 존의 `store_id` 로 따라온다.
+    zone_id: Optional[UUID] = None
     temperature: Decimal
     humidity: Optional[Decimal] = None
     extra: Optional[dict] = None
@@ -57,6 +62,7 @@ class SensorReading(BaseModel):
         # 노드가 실어 보낸 부속 계측. **도메인이 안을 안 깐다**(키를 읽는 코드가 0) 이라
         # Vo 로 세우지 않는다 — Entity.md §2 의 예외.
         extra: dict | None = None,
+        zone_id: UUID | None = None,
     ) -> SensorReading:
         """센서 리딩 한 건을 기록한다.
 
@@ -70,6 +76,9 @@ class SensorReading(BaseModel):
             now: 기록 시각.
             humidity: 측정 습도. 모르면 생략한다.
             extra: 부가 측정치(조도·순번 등). 빈 dict 는 "부가필드 없음"으로 `None` 이 된다.
+            zone_id: 저장 순간 이 노드가 속한 존. 모르면 생략한다. 그 존이 실재하는지는
+                여기서 안 본다(엔티티가 다른 행을 조회할 수 없다) — 마지막 그물은 FK
+                `fk_sensor_readings_zone_id_zones` 다.
         Returns:
             새 센서 리딩.
         Raises:
@@ -79,6 +88,7 @@ class SensorReading(BaseModel):
         return cls(
             id=uuid7(),
             node_id=node_id,
+            zone_id=zone_id,
             temperature=Decimal(str(temperature)),
             humidity=cls.ensure_humidity(humidity),
             extra=extra or None,
