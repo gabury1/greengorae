@@ -4,6 +4,9 @@
 **개발 서버는 언제든 날아갈 수 있고 절대 신뢰하지 않는다**(팀 합의 2026-10-02) — 데이터는 언제든
 지우고, 백업·알림·리포트에 쓰지 않는다. 운영 자격(DB·시크릿)을 여기 두지 않는다.
 
+**개발은 자기 ECR·역할·키를 쓴다(판 문서 C5)** — 저장소 `tempio-server-dev` · GHA 역할 `tempio-gha-ecr-push-dev` ·
+EC2 프로파일 `tempio-dev-ec2-profile` · SSH 키 `tempio-dev-deploy`. 운영 저장소·역할·키에는 닿지 않는다.
+
 판 문서: 팀 레포 `memory/desk/euns/greengorae/개발 서버와 기기 차고지 (TG-284·TG-307).md`
 
 ## 무엇이 어디서 정해지나
@@ -12,7 +15,7 @@
 |---|---|---|---|
 | ① 테라폼 | `greengorae-infra` 레포 `envs/dev` | 기계: EC2(t4g.micro arm64) · 보안그룹(22·80·443) · EIP · DNS(`api-dev` 프록시, `mqtt-dev` 직결) | `terraform apply` 할 때 |
 | ② cloud-init | `greengorae-infra` `modules/server/cloud-init.sh` | OS: 스왑 1GB · Docker · compose · awscli · 빈 `~/tempio` | 첫 부팅 한 번 |
-| ③ 이 워크플로 | `.github/workflows/deploy-dev.yml` → `_deploy.yml` | 앱: 이미지(`dev-<sha>`) · 이 디렉터리의 파일 · `server.dev.env` | develop push / 수동 실행 |
+| ③ 이 워크플로 | `.github/workflows/deploy-dev.yml` → `_deploy.yml` | 앱: 이미지(`tempio-server-dev:dev-<sha>`) · 이 디렉터리의 파일 · `server.dev.env` | develop push / 수동 실행 |
 
 이 디렉터리에서 서버 `~/tempio/` 로 가는 것 — 운영(`deploy/prod/`)과 같은 방식이다. compose·Caddyfile·mosquitto.conf 는 서버 파일과 바이트가 다를 때만 `.bak-<시각>` 을 남기고 교체하고 caddy·mosquitto 는 그때만 restart 한다. `prepare.sh` 는 매번 덮어쓴다:
 
@@ -38,7 +41,7 @@
 
 | 언제 | 어떻게 |
 |---|---|
-| `develop` 에 들어가면 | 자동. test → arm64 빌드 → ECR(`dev-<sha>`) → SSH 배포 → 스모크 |
+| `develop` 에 들어가면 | 자동. test → arm64 빌드 → ECR(`tempio-server-dev:dev-<sha>`) → SSH 배포 → 스모크 |
 | 다른 가지를 올려 보고 싶으면 | Actions → **Deploy dev** → Run workflow → 「Use workflow from」에서 가지 선택 |
 
 - 태그는 `dev-<sha>` 하나뿐이다. **`latest` 는 절대 올리지 않는다** — 운영 compose 기본 태그가 `latest` 다.
@@ -57,7 +60,7 @@
 ## 서버에서 손으로 볼 때
 
 ```bash
-ssh -i ~/.ssh/tempio-deploy.pem ubuntu@3.35.189.106
+ssh -i ~/.ssh/tempio-dev-deploy ubuntu@3.35.189.106
 cd ~/tempio
 export TEMPIO_IMAGE_TAG=$(cat .deployed_tag)   # compose 파일에 태그 기본값이 없다 — 없으면 compose 가 멈춘다
 docker compose -f compose.dev.yaml ps
@@ -74,7 +77,7 @@ docker compose -f compose.dev.yaml logs -f server mock-hub
 
 ```bash
 # 내 컴퓨터에서
-scp -i ~/.ssh/tempio-deploy.pem scripts/seed-live.sh ubuntu@3.35.189.106:~/tempio/
+scp -i ~/.ssh/tempio-dev-deploy scripts/seed-live.sh ubuntu@3.35.189.106:~/tempio/
 # 개발 서버에서
 cd ~/tempio && bash seed-live.sh        # 매장 1 · 관리자 1 · 위 MAC 셋 대장 등록
 ```
