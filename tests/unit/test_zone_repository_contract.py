@@ -341,7 +341,8 @@ class TestEmittedStatementsMatchTheContract:
         assert "zones.store_id = " in locking, "경계 판정이 락 밖에 있으면 그 사이가 TOCTOU 창이다"
 
     def test_delete_is_one_session(self):
-        """배정 해제·피드백 귀속 해제·행 삭제가 **한 세션**이다 — 갈리면 그 사이가 FK 로 깨진다."""
+        """참조 해제(배정 · 피드백 · 센서 기록 · 변경 이력 귀속, 모드 지시)와 행 삭제가 **한 세션**이다
+        — 갈리면 그 사이가 FK 로 깨진다."""
         repo, factory = _repo()
         repo.delete(store_id=STORE_ID, zone_id=ZONE_ID)
         assert len(factory.opened) == 1, "존 삭제가 세션을 둘 이상 열었다 — 원자성이 깨진다"

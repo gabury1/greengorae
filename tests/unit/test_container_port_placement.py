@@ -146,6 +146,14 @@ def test_domain_services_receive_the_right_device_ports(container):
         (node_service.node_repository, NodeRepository, "NodeService.node_repository"),
         (node_service.aircon_repository, AirconRepository, "NodeService.aircon_repository"),
         (node_service.hub_repository, HubRepository, "NodeService.hub_repository"),
+        # ReportService 는 리딩에 적을 존을 노드가 물린 에어컨에서 읽는다. 엉뚱한 저장소가
+        # 꽂혀도 존 조회 실패를 삼키고 존을 비워 저장하므로, 리딩마다 존이 조용히 빠질 뿐
+        # 다른 테스트는 안 빨개진다 — 이 줄이 그 배선을 잰다.
+        (
+            container.report_service.aircon_repository,
+            AirconRepository,
+            "ReportService.aircon_repository",
+        ),
     ]
     for obj, port, where in checks:
         _assert_exactly(obj, port, where=where)

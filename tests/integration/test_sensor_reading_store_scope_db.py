@@ -1,9 +1,16 @@
-"""B-a — 센서 리딩의 매장 귀속을 aircon 페어링이 아닌 허브 소속으로 판단.
+"""센서 리딩의 매장 귀속 — 대시보드 센서 로그는 리딩이 저장 순간 적은 존의 매장으로 거른다.
 
-제품 결정: 노드가 에어컨에서 언페어돼도(aircon_id null) 그 노드의 리딩은
-매장 로그에 계속 보여야 한다. nodes.aircon_id는 nullable(페어링 전에도
-리포트)이라 aircon 조인 경로면 리딩이 누락된다 — 허브 경로(h.store_id)로
-귀속을 판단한다. 타 매장 허브의 노드 리딩은 섞이면 안 된다.
+노드를 옮겨도 데이터는 옮겨지지 않는다. 리딩은 저장 순간 노드가 속한 존(`zone_id`)을
+들고 있고, 매장은 그 존의 `store_id` 로 따라온다 — 지금 노드가 어느 허브·에어컨에 붙어
+있는지로 다시 풀지 않는다. 그래서
+
+- 페어링 중에 저장된 리딩은 노드가 언페어(`aircon_id` null)된 뒤에도 매장 로그에 남는다.
+- 노드를 다른 매장으로 옮겨도 옛 리딩은 옛 매장 로그에 남고 새 매장 로그에는 안 나온다.
+- 존 없이 저장된 리딩(에어컨에 안 물린 노드의 것)은 매장을 알 길이 없어 매장 로그에
+  안 나온다. 노드 기준으로는 그대로 남는다.
+- 타 매장 존의 리딩은 섞이면 안 된다.
+
+모바일 홈 스냅샷의 최신 리딩은 최근값 조회라 지금도 허브 소속으로 매장을 판단한다.
 
 로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
@@ -37,6 +44,8 @@ from tests.integration.conftest import DB_URL
 STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a7")
 OTHER_STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a8")
 HUB_ID = UUID("019700ff-0000-7000-8000-0000000000b7")
+ZONE_ID = UUID("019700ff-0000-7000-8000-0000000000d7")
+OTHER_ZONE_ID = UUID("019700ff-0000-7000-8000-0000000000d8")
 OTHER_HUB_ID = UUID("019700ff-0000-7000-8000-0000000000b8")
 SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c7")
 OTHER_SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c8")
@@ -70,6 +79,11 @@ def _seed_base(engine) -> None:
                     """
                 ),
                 {"id": str(store_id), "name": name},
+            )
+        for zone_id, store_id in ((ZONE_ID, STORE_ID), (OTHER_ZONE_ID, OTHER_STORE_ID)):
+            conn.execute(
+                text("insert into zones (id, store_id, name) values (:id, :store_id, 'Ba 홀')"),
+                {"id": str(zone_id), "store_id": str(store_id)},
             )
         for hub_id, store_id in ((HUB_ID, STORE_ID), (OTHER_HUB_ID, OTHER_STORE_ID)):
             # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
@@ -113,60 +127,82 @@ def _cleanup(engine) -> None:
         )
         for store_id in (STORE_ID, OTHER_STORE_ID):
             conn.execute(text("delete from aircons where store_id = :id"), {"id": str(store_id)})
+            # 존은 에어컨이 참조하므로 그 뒤다(`aircons.zone_id` FK).
+            conn.execute(text("delete from zones where store_id = :id"), {"id": str(store_id)})
             conn.execute(text("delete from stores where id = :id"), {"id": str(store_id)})
 
 
 def _insert_reading(
     engine,
     node_id: UUID,
+    zone_id: UUID | None,
     temperature: float,
     minutes_ago: int = 1,
 ) -> None:
+    """`zone_id` 는 저장 순간 그 노드가 속했던 존이다 — 저장 경로가 적는 값을 손으로 적는다."""
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
-                insert into sensor_readings (id, node_id, temperature, humidity, measured_at)
-                values (:id, :node_id, :temperature, 50.0, now() - make_interval(mins => :minutes_ago))
+                insert into sensor_readings (id, node_id, zone_id, temperature, humidity, measured_at)
+                values (:id, :node_id, :zone_id, :temperature, 50.0,
+                        now() - make_interval(mins => :minutes_ago))
                 """
             ),
             {
                 "id": str(uuid4()),
                 "node_id": str(node_id),
+                "zone_id": str(zone_id) if zone_id else None,
                 "temperature": temperature,
                 "minutes_ago": minutes_ago,
             },
         )
 
 
-def _pair_then_unpair(engine) -> None:
-    """에어컨에 페어링했다가 언페어(aircon_id null) — 리딩은 유지돼야 한다."""
+def _pair(engine, node_id: UUID, *, store_id: UUID, zone_id: UUID) -> None:
+    """그 매장·존의 에어컨을 하나 세워 노드를 붙인다."""
     aircon_id = uuid4()
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
-                insert into aircons (id, store_id, name, brand, protocol, rated_kw, status)
-                values (:id, :store_id, :name, 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
+                insert into aircons (id, store_id, zone_id, name, brand, protocol, rated_kw, status)
+                values (:id, :store_id, :zone_id, :name, 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
                 """
             ),
-            {"id": str(aircon_id), "store_id": str(STORE_ID), "name": f"Ba 에어컨 {uuid4().hex[:6]}"},
+            {
+                "id": str(aircon_id),
+                "store_id": str(store_id),
+                "zone_id": str(zone_id),
+                "name": f"Ba 에어컨 {uuid4().hex[:6]}",
+            },
         )
         conn.execute(
             text("update nodes set aircon_id = :aircon_id where id = :id"),
-            {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
+            {"aircon_id": str(aircon_id), "id": str(node_id)},
         )
+
+
+def _unpair(engine, node_id: UUID) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("update nodes set aircon_id = null where id = :id"), {"id": str(node_id)})
+
+
+def _move_to_hub(engine, node_id: UUID, hub_id: UUID) -> None:
+    """노드를 다른 허브로 옮긴다 — 이미 저장된 리딩은 손대지 않는다."""
+    with engine.begin() as conn:
         conn.execute(
-            text("update nodes set aircon_id = null where id = :id"),
-            {"id": str(SENSOR_NODE_ID)},
+            text("update nodes set aircon_id = null, hub_id = :hub_id where id = :id"),
+            {"hub_id": str(hub_id), "id": str(node_id)},
         )
 
 
 def test_readings_survive_node_unpair(engine):
-    """노드 언페어(aircon_id null) 후에도 매장 readings 조회에 리딩 잔존."""
+    """페어링 중에 저장된 리딩은 노드를 언페어(aircon_id null)한 뒤에도 매장 로그에 남는다."""
     repo = PostgresTelemetryRepository(engine)
-    _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
-    _pair_then_unpair(engine)
+    _pair(engine, SENSOR_NODE_ID, store_id=STORE_ID, zone_id=ZONE_ID)
+    _insert_reading(engine, SENSOR_NODE_ID, ZONE_ID, temperature=24.5)
+    _unpair(engine, SENSOR_NODE_ID)
 
     logs = repo.find_sensor_readings(str(STORE_ID))
 
@@ -175,11 +211,47 @@ def test_readings_survive_node_unpair(engine):
     assert logs[0].temperature_c == 24.5
 
 
-def test_readings_exclude_other_store_hub_nodes(engine):
-    """타 매장 허브 소속 노드의 리딩은 혼입되지 않는다."""
+def test_moved_node_readings_stay_in_the_old_store(engine):
+    """노드를 다른 매장으로 옮겨도 옛 리딩은 옛 매장 로그에 남고, 새 매장 로그에는 안 나온다.
+
+    옮긴 뒤의 리딩은 새 매장 로그에만 나온다 — 노드가 지금 붙은 허브로 매장을 다시 풀지 않는다.
+    """
     repo = PostgresTelemetryRepository(engine)
-    _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
-    _insert_reading(engine, OTHER_SENSOR_NODE_ID, temperature=99.9)
+    _pair(engine, SENSOR_NODE_ID, store_id=STORE_ID, zone_id=ZONE_ID)
+    _insert_reading(engine, SENSOR_NODE_ID, ZONE_ID, temperature=24.5, minutes_ago=2)
+    _move_to_hub(engine, SENSOR_NODE_ID, OTHER_HUB_ID)
+    _pair(engine, SENSOR_NODE_ID, store_id=OTHER_STORE_ID, zone_id=OTHER_ZONE_ID)
+    _insert_reading(engine, SENSOR_NODE_ID, OTHER_ZONE_ID, temperature=31.0, minutes_ago=1)
+
+    old_store = repo.find_sensor_readings(str(STORE_ID))
+    new_store = repo.find_sensor_readings(str(OTHER_STORE_ID))
+
+    assert [log.temperature_c for log in old_store] == [24.5]
+    assert [log.temperature_c for log in new_store] == [31.0]
+
+
+def test_readings_without_zone_are_not_in_the_store_log(engine):
+    """존 없이 저장된 리딩(에어컨에 안 물린 노드의 것)은 매장 로그에 안 나온다.
+
+    리딩이 들고 있는 것은 노드와 존뿐이라, 존이 없으면 저장 순간의 매장을 알 길이 없다.
+    노드가 지금 붙은 허브로 매장을 풀면 노드를 옮길 때 그 리딩도 따라가므로 그 길로 가지
+    않는다. 같은 매장 허브 노드의 것이어도 마찬가지다.
+    """
+    repo = PostgresTelemetryRepository(engine)
+    _insert_reading(engine, SENSOR_NODE_ID, None, temperature=24.5, minutes_ago=2)
+    _pair(engine, SENSOR_NODE_ID, store_id=STORE_ID, zone_id=ZONE_ID)
+    _insert_reading(engine, SENSOR_NODE_ID, ZONE_ID, temperature=26.0, minutes_ago=1)
+
+    logs = repo.find_sensor_readings(str(STORE_ID))
+
+    assert [log.temperature_c for log in logs] == [26.0]
+
+
+def test_readings_exclude_other_store_zones(engine):
+    """타 매장 존의 리딩은 혼입되지 않는다."""
+    repo = PostgresTelemetryRepository(engine)
+    _insert_reading(engine, SENSOR_NODE_ID, ZONE_ID, temperature=24.5)
+    _insert_reading(engine, OTHER_SENSOR_NODE_ID, OTHER_ZONE_ID, temperature=99.9)
 
     logs = repo.find_sensor_readings(str(STORE_ID))
 
@@ -188,10 +260,11 @@ def test_readings_exclude_other_store_hub_nodes(engine):
 
 
 def test_mobile_home_snapshot_latest_sensor_survives_unpair(engine):
-    """모바일 홈 스냅샷의 최신 리딩도 허브 귀속 기준 — 언페어 노드 리딩 유지."""
+    """모바일 홈 스냅샷의 최신 리딩은 허브 귀속 기준 — 페어링 전 리딩도 언페어 뒤에 유지."""
     queries = PostgresStoreQueries(sessionmaker(_make_engine()))
-    _insert_reading(engine, SENSOR_NODE_ID, temperature=26.0)
-    _pair_then_unpair(engine)
+    _insert_reading(engine, SENSOR_NODE_ID, None, temperature=26.0)
+    _pair(engine, SENSOR_NODE_ID, store_id=STORE_ID, zone_id=ZONE_ID)
+    _unpair(engine, SENSOR_NODE_ID)
 
     snapshot = queries.get_store_status_snapshot(str(STORE_ID))
 

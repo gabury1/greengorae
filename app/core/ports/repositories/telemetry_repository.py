@@ -27,6 +27,8 @@ class TelemetryRepository(Protocol):
         **입력은 엔티티다.** 호출부(`ReportService.process_report`)가 `SensorReading.record`
         를 불러 값 규칙(습도 0~100 · `extra` 빈 dict→None)을 태우고, 그 엔티티가 들고 온
         `id`(uuid7)와 `created_at` 이 그대로 저장된다 — 식별자를 만드는 자리가 하나다.
+        `zone_id` 도 엔티티가 들고 온 값(호출부가 저장 순간 푼 존)을 검증 없이 그대로 적는다 —
+        존의 실재·매장 일치를 이 슬롯이 다시 묻지 않는다.
 
         NOTE **`created_at` 도 엔티티 값을 쓴다 — 이 컬럼은 DB 시계가 아니다.**
         `comfort_feedback.created_at`·`work_orders.created_at` 과 **반대**이니 그쪽을
@@ -71,7 +73,9 @@ class TelemetryRepository(Protocol):
 
         Raises:
             그대로 올린다 — 호출부가 삼킨다(모듈 docstring 참조). 위 PK 위반
-            (`IntegrityError`)도 그 삼킴에 걸린다.
+            (`IntegrityError`)도 그 삼킴에 걸린다. 호출부가 존을 읽은 뒤 저장 전에 그 존이
+            지워지면 FK `fk_sensor_readings_zone_id_zones` 위반(`IntegrityError`)이 나고,
+            역시 호출부가 삼켜 그 1건이 유실된다.
         """
         ...
 
@@ -177,6 +181,11 @@ class TelemetryRepository(Protocol):
         after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[SensorReadingLogView]:
         """매장의 센서 측정값을 최신순으로 준다.
+
+        매장은 리딩이 저장 순간 적은 존으로 정한다(`sensor_readings.zone_id → zones.store_id`).
+        존 없이 저장된 리딩은 나오지 않고, 노드를 다른 매장으로 옮겨도 옛 리딩은 옛 매장에
+        남는다. 매장 최근값 조회(store queries)는 아직 허브의 지금 소속으로 매장을 판정하므로
+        같은 매장을 물어도 이 슬롯과 대상 리딩이 다를 수 있다.
 
         NOTE **`after` 는 정렬 키 한 지점이다**(`(measured_at, id)`). 그 지점보다 **과거**인
         행만 준다 — 정렬이 `measured_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.

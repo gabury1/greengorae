@@ -9,8 +9,9 @@ from sqlalchemy import func, literal, select
 from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.device import NodeRow
 from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
+from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
 from app.core.adapters.outbound.persistence.support.row_converters import _float_or_none
 from app.core.ports.contracts.telemetry import ZoneReadingBucketView
 from app.core.ports.queries.reading_series_queries import ReadingSeriesQueries
@@ -46,11 +47,12 @@ class PostgresReadingSeriesQueries(ReadingSeriesQueries):
     ) -> list[ZoneReadingBucketView]:
         readings = SensorReadingRow.__table__
         nodes = NodeRow.__table__
-        aircons = AirconRow.__table__
+        zones = ZoneRow.__table__
 
-        # 구역으로 가는 두 홉. 리딩 → 노드 → 에어컨이고, 구역은 에어컨의 칼럼이다.
+        # 구역은 리딩이 저장 순간 적은 존이다 — 노드를 옮겨도 옛 리딩은 옛 구역에 남는다.
+        # 노드는 센서 노드만 고르려고 걸고, 매장 경계는 `zones` 조인을 지나서만 걸린다.
         scoped = readings.join(nodes, nodes.c.id == readings.c.node_id).join(
-            aircons, aircons.c.id == nodes.c.aircon_id
+            zones, zones.c.id == readings.c.zone_id
         )
         # 눈금. `INTERVAL` 로 타입을 못박는 것은 psycopg 가 `timedelta` 를 그냥 보내면
         # 드라이버 추론에 맡기게 되기 때문이다 — 셋 중 첫 인자가 `interval` 이라야
@@ -68,8 +70,8 @@ class PostgresReadingSeriesQueries(ReadingSeriesQueries):
             )
             .select_from(scoped)
             .where(
-                aircons.c.store_id == store_id,
-                aircons.c.zone_id == zone_id,
+                zones.c.store_id == store_id,
+                readings.c.zone_id == zone_id,
                 nodes.c.node_type == _SENSOR_NODE,
                 # 창은 **원본 컬럼**에 건다 — 눈금 쪽에 걸면 인덱스를 못 탄다(모듈 docstring).
                 readings.c.measured_at >= start,

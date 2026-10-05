@@ -5,8 +5,13 @@ name: Deploy dev
 #   workflow_dispatch   → 다른 가지를 골라 수동 배포(실행 화면의 「Use workflow from」이 가지다)
 # 흐름은 운영과 같다: test → arm64 빌드 → ECR → SSH 배포. 차이는 넘기는 값뿐이다.
 #
-# ⚠️ 개발 경로는 어디서도 latest 를 push 하지 않는다. 운영 compose 기본 태그가 latest 라
-#    덮으면 운영이 개발 이미지를 받는다. 태그는 dev-<sha> 하나뿐이다.
+# 개발은 운영 자격을 하나도 쓰지 않는다(판 문서 C5 · S4) — 자기 ECR(tempio-server-dev)·
+# GHA 역할(tempio-gha-ecr-push-dev)·SSH 키(tempio-dev-deploy)·EC2 프로파일. 역할 ARN 과 키는
+# development 환경 시크릿(AWS_GHA_ROLE_ARN · TEMPIO_EC2_SSH_KEY)에 있고, 같은 이름의 레포 시크릿
+# (운영 역할)을 이긴다. 환경 시크릿이 빠지면 운영 역할로 떨어지지만 그 역할은 개발 저장소에
+# push 권한이 없어 build 가 빨갛게 멈춘다.
+#
+# 태그는 dev-<sha> 하나뿐이고 latest 는 올리지 않는다(저장소가 갈라진 지금도 습관으로 지킨다).
 # 개발은 신뢰하지 않는 서버라 롤백하지 않는다 — 실패하면 빨갛게 끝나고 그대로 둔다.
 on:
   push:
@@ -36,8 +41,10 @@ jobs:
       id-token: write   # 불린 build 잡의 AWS OIDC assume-role
       contents: read
     uses: ./.github/workflows/_deploy.yml
-    secrets: inherit    # AWS_GHA_ROLE_ARN(레포 시크릿). TEMPIO_EC2_* 는 development 환경에서 읽힌다
+    # AWS_GHA_ROLE_ARN·TEMPIO_EC2_* 는 development 환경 시크릿이 이긴다(build·deploy 잡 둘 다 그 환경에서 돈다)
+    secrets: inherit
     with:
+      ecr_repository: tempio-server-dev   # 개발 전용 저장소. 운영 tempio-server 에 닿지 않는다
       environment: development
       # build 잡도 development 환경에서 돈다 → OIDC sub 가 `…:environment:development`.
       # 가지 이름과 무관하므로 dispatch 로 어떤 가지를 올려도 같은 sub 로 IAM 을 넘는다.
