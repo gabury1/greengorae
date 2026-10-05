@@ -22,3 +22,21 @@
   따로 둔다. 로컬에서 고친 것이 다음 main 배포에 운영으로 흘러가지 않게 하기 위해서다.
 - Caddyfile 을 고칠 땐 올리기 전에 문법을 확인한다:
   `docker run --rm -v "$PWD/deploy/prod/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile`
+
+## DB 백업과 복원
+
+`.github/workflows/db-backup.yml` 이 매일 03:30 KST 에 운영 postgres 를 `pg_dump -Fc` 로 떠서
+S3 `greengorae-db-backups` 에 올린다(판 문서 D1 · C4). 버킷·역할은 greengorae-infra `envs/prod/backup.tf`.
+덤프는 30일 보관하고, 덮어쓰거나 지운 이전 버전은 7일 남는다.
+GHA 역할은 **올리기만** 한다 — 받기·목록은 사람(파이 `pi-aws-cli`)이 한다.
+
+| | 어떻게 |
+|---|---|
+| 어디서 받나 | `aws s3 ls s3://greengorae-db-backups/tempio/YYYY/MM/DD/` → `aws s3 cp s3://greengorae-db-backups/tempio/…/tempio-<UTC시각>-<sha>.dump .` |
+| 받은 게 맞나 | `aws s3api head-object --bucket greengorae-db-backups --key <키>` 의 `Metadata.sha256` 과 `sha256sum <파일>` 대조 |
+| 어디에 복원해 시험하나 | **파이 로컬 일회용 postgres 17 컨테이너.** 개발 서버에 운영 데이터를 넣지 않는다(개인정보 · 개발은 신뢰하지 않는 서버). 포트는 호스트에 열지 않는다 |
+| 시험 복원 | `docker run -d --name tempio-restore-test -e POSTGRES_PASSWORD=x -e POSTGRES_DB=tempio_restore -v "$PWD:/w:ro" postgres:17` → `docker exec tempio-restore-test pg_restore -U postgres -d tempio_restore --no-owner --no-privileges --exit-on-error /w/<파일>.dump` → 행 수 확인 → `docker rm -f tempio-restore-test` 와 덤프 파일 삭제 |
+| 운영에 되살리기 | 사고 때만. 서버(`server`)를 멈춰 쓰기를 끊고, 지금 DB 를 먼저 한 번 더 덤프해 둔 뒤 `docker exec -i tempio-postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error' < <파일>.dump` → `server` 를 다시 띄운다 |
+
+- 2026-10-05 시험: 덤프 7.2MB(DB 73MB) · 테이블 21개 · 21개 전부 행 수가 운영과 같았다(`sensor_readings` 150,745 등).
+- 덤프에는 개인정보(회원·토큰)가 들어 있다. 받은 파일은 시험이 끝나면 지운다.
