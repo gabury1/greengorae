@@ -1,0 +1,145 @@
+name: DB backup (운영)
+
+# 운영 DB 일일 백업 — 판 문서 「운영 자원 테라폼 이관」 D1 · C4.
+# 러너가 SSH 로 tempio-core 에 붙어 `pg_dump -Fc` 를 스트림으로 받고(서버 디스크에 남기지 않는다),
+# 러너에서 형식을 확인한 뒤 S3 greengorae-db-backups 에 올린다.
+#
+# ⚠️ 운영 서버에 쓰는 명령이 하나도 없어야 한다. 서버에서 도는 건 pg_dump(읽기) 하나뿐이다.
+#    운영 서버의 EC2 역할(tempio-ec2-role)도 쓰지 않는다 — 올리기는 아래 GHA 전용 역할로 한다.
+#
+# ⚠️ 예약 실행(schedule)은 기본 가지(main)에 있는 이 파일만 돈다. develop 에만 있으면 돌지 않는다.
+#
+# 자원은 greengorae-infra `envs/prod/backup.tf` 가 쥔다:
+#   - 버킷: 버전 관리 · 현재 30일 · 이전 버전 7일 · 공개 차단 · SSE-S3
+#   - 역할: production 환경 OIDC sub 하나만 받고, 그 버킷에 PutObject 만 할 수 있다(목록·읽기·삭제 없음)
+#   그래서 job 에 `environment: production` 이 꼭 있어야 한다(sub 가 `…:environment:production`).
+#   같은 환경에서 SSH 시크릿 TEMPIO_EC2_* 도 읽는다.
+#
+# 복원 절차: deploy/prod/README.md 「DB 백업과 복원」.
+on:
+  schedule:
+    - cron: "30 18 * * *"   # 매일 03:30 KST (UTC 18:30). GitHub 사정으로 몇 분~수십 분 늦을 수 있다
+  workflow_dispatch:
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false   # 올리던 중에 끊지 않는다 — 다음 것이 기다린다
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ap-northeast-2
+  # 비밀이 아니다(계정 번호·이름뿐). 레포 시크릿을 늘리지 않으려고 상수로 둔다.
+  # infra `terraform output db_backup` 과 같아야 한다
+  BACKUP_ROLE_ARN: arn:aws:iam::615894662111:role/tempio-gha-db-backup
+  BACKUP_BUCKET: greengorae-db-backups
+  # 이보다 작으면 실패로 본다. 2026-10-05 실측 덤프는 7.2MB(DB 73MB)
+  MIN_DUMP_BYTES: "1048576"
+  # 운영과 같은 메이저(17). 러너에 pg_restore 17 이 없어서 컨테이너로 검증한다
+  PG_IMAGE: postgres:17
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    permissions:
+      id-token: write   # AWS OIDC assume-role (sub = …:environment:production)
+      contents: read
+    steps:
+      - name: SSH 준비
+        env:
+          EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          EC2_KEY: ${{ secrets.TEMPIO_EC2_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_KEY" > ~/.ssh/ec2.pem
+          chmod 600 ~/.ssh/ec2.pem
+          # _deploy.yml 과 같은 방식(접속 때마다 호스트 키를 받아 둔다)
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: pg_dump (운영 → 러너, 스트림)
+        id: dump
+        env:
+          EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
+        run: |
+          set -euo pipefail
+          : "${EC2_USER:=ubuntu}"
+          out="$RUNNER_TEMP/tempio.dump"
+          # 사용자·DB 이름은 컨테이너 환경변수를 컨테이너 안에서 읽는다(바깥 셸이 펼치지 않게 \$).
+          # -t 를 주지 않는다 — TTY 가 끼면 바이너리 덤프가 깨진다.
+          # ssh 의 종료 코드 = 원격 pg_dump 의 종료 코드.
+          ssh -i ~/.ssh/ec2.pem -o BatchMode=yes "$EC2_USER@$EC2_HOST" \
+            "docker exec tempio-postgres sh -c 'pg_dump -Fc -U \"\$POSTGRES_USER\" \"\$POSTGRES_DB\"'" \
+            > "$out"
+          size=$(stat -c %s "$out")
+          if [ "$size" -lt "$MIN_DUMP_BYTES" ]; then
+            echo "::error::덤프가 너무 작다: ${size} bytes (< ${MIN_DUMP_BYTES})"
+            exit 1
+          fi
+          sha=$(sha256sum "$out" | cut -d' ' -f1)
+          {
+            echo "path=$out"
+            echo "size=$size"
+            echo "sha256=$sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "dump ${size} bytes sha256=${sha}"
+
+      - name: 형식 검증 (pg_restore --list)
+        env:
+          DUMP: ${{ steps.dump.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$DUMP:/dump:ro" "$PG_IMAGE" pg_restore --list /dump > "$RUNNER_TEMP/toc.txt"
+          grep -E '^; +(Dumped from|Format|TOC Entries)' "$RUNNER_TEMP/toc.txt"
+          # 테이블 데이터가 하나도 없으면 빈 DB 나 엉뚱한 DB 를 뜬 것이다
+          tables=$(grep -c ' TABLE DATA ' "$RUNNER_TEMP/toc.txt" || true)
+          echo "TABLE DATA entries: $tables"
+          if [ "$tables" -lt 1 ]; then
+            echo "::error::덤프에 TABLE DATA 가 없다"
+            exit 1
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.BACKUP_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: S3 에 올리기
+        env:
+          DUMP: ${{ steps.dump.outputs.path }}
+          SIZE: ${{ steps.dump.outputs.size }}
+          SHA256: ${{ steps.dump.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          now=$(date -u +%Y%m%dT%H%M%SZ)
+          key="tempio/$(date -u +%Y/%m/%d)/tempio-${now}-${GITHUB_SHA::7}.dump"
+          # put-object 는 한 번에 올린다(멀티파트 없음 — 5GB 까지). 역할에 PutObject 만 있어도 된다.
+          # --checksum-sha256: S3 가 받은 바이트를 이 값과 대조하고, 다르면 거절한다.
+          # --if-none-match '*': 같은 키가 이미 있으면 덮어쓰지 않는다.
+          aws s3api put-object \
+            --bucket "$BACKUP_BUCKET" \
+            --key "$key" \
+            --body "$DUMP" \
+            --content-type application/octet-stream \
+            --checksum-sha256 "$(openssl dgst -sha256 -binary "$DUMP" | base64)" \
+            --if-none-match '*' \
+            --metadata "size=${SIZE},sha256=${SHA256},source=tempio-core,run=${GITHUB_RUN_ID}" \
+            > /dev/null
+          echo "uploaded s3://${BACKUP_BUCKET}/${key} (${SIZE} bytes)"
+          {
+            echo "### DB 백업"
+            echo "- s3://${BACKUP_BUCKET}/${key}"
+            echo "- ${SIZE} bytes · sha256 \`${SHA256}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 실패 알림: 지금은 슬랙 경로가 없어 GitHub 의 실패 메일(워크플로를 마지막으로 바꾼 사람·
+      # 예약 실행이면 cron 을 마지막으로 고친 사람에게 간다)에 맡긴다.
+      # TODO(판 문서 S2 · 알림 경로): S2 가 들어오면 여기에 `if: failure()` 단계를 붙여 슬랙으로 보낸다.
+
+      - name: 정리
+        if: always()
+        run: rm -f "$RUNNER_TEMP/tempio.dump" "$RUNNER_TEMP/toc.txt" ~/.ssh/ec2.pem
