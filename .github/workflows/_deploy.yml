@@ -11,12 +11,23 @@ name: _deploy (공용)
 #    (운영: IAM 신뢰 정책이 `…:ref:refs/heads/main` 하나만 받는다 — 운영은 반드시 빈 값).
 #    값을 주면 sub 가 `…:environment:<이름>` 이 된다(개발: development).
 #
-# 시크릿: AWS_GHA_ROLE_ARN 은 레포 시크릿이라 호출 쪽이 `secrets: inherit` 로 넘긴다.
+# 시크릿: AWS_GHA_ROLE_ARN 은 레포 시크릿(운영 역할)이라 호출 쪽이 `secrets: inherit` 로 넘긴다.
 #         TEMPIO_EC2_* 는 environment 시크릿이라 deploy 잡의 `environment:` 로 읽힌다
 #         (workflow_call 은 environment 시크릿을 넘겨받지 못한다 — 불린 잡이 직접 읽어야 한다).
+#         ⚠️ 잡에 environment 가 붙으면 같은 이름의 environment 시크릿이 넘겨받은 값을 이긴다
+#         (GitHub 문서 「Reusing workflows」). 개발은 이걸로 AWS_GHA_ROLE_ARN 을 개발 역할로 덮는다 —
+#         build 잡이 build_environment=development 로 돌기 때문이다. 운영 build 잡은 environment 가
+#         없으니 레포 시크릿(운영 역할) 그대로다.
+#
+# ECR 저장소: ecr_repository 입력이 정한다(기본 tempio-server = 운영). 메타 태그·원격 로그인·
+#         롤백 태그가 전부 이 값을 따른다. 개발은 tempio-server-dev 를 넘긴다(자기 저장소 — 판 문서 C5).
 on:
   workflow_call:
     inputs:
+      ecr_repository:
+        description: 이미지를 올리고 받을 ECR 저장소 이름(레지스트리 주소는 공통). 운영은 넘기지 않는다
+        type: string
+        default: tempio-server
       environment:
         description: deploy 잡의 GitHub environment — TEMPIO_EC2_* 시크릿을 여기서 읽는다
         type: string
@@ -79,7 +90,7 @@ on:
         value: ${{ jobs.build.outputs.tag }}
 
 env:
-  ECR: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server
+  ECR: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/${{ inputs.ecr_repository }}
   AWS_REGION: ap-northeast-2
 
 jobs:
