@@ -72,7 +72,14 @@ class FakeZoneScheduleRepository:
 
     def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
         self.reads.append((store_id, zone_id))
-        return sorted(self.schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
+        return sorted(
+            (schedule for schedule in self.schedules if schedule.zone_id == zone_id),
+            key=lambda schedule: (schedule.iso_weekday, schedule.at),
+        )
+
+    def find_on_weekday_for_stores(self, *, store_ids: list[UUID], iso_weekday: int) -> list[ZoneSchedule]:
+        self.reads.append((tuple(store_ids), iso_weekday))
+        return [schedule for schedule in self.schedules if schedule.iso_weekday == iso_weekday]
 
 
 def _service(schedules: list[ZoneSchedule]) -> ZoneScheduleService:
@@ -191,6 +198,46 @@ class TestRunOf:
     def test_마지막이_켜기면_자정까지_켜져_있다(self):
         schedules = [_switch(time(10, 0), 23), _switch(time(18, 0), 26)]
         assert _run_of(schedules, MONDAY, time(23, 59)).setpoint_c == 26
+
+
+class TestRunsOf:
+    """여러 존을 한 번에 — 존마다 `run_of` 와 같은 답을 한 번 읽어 낸다."""
+
+    OTHER_ZONE_ID = uuid4()
+    EMPTY_ZONE_ID = uuid4()
+
+    def _schedules(self) -> list[ZoneSchedule]:
+        other = [
+            ZoneSchedule.of_value(
+                zone_id=self.OTHER_ZONE_ID, iso_weekday=MONDAY, at=time(9, 0), setpoint_c=25
+            ),
+            ZoneSchedule.of_value(
+                zone_id=self.OTHER_ZONE_ID, iso_weekday=TUESDAY, at=time(6, 0), setpoint_c=24
+            ),
+        ]
+        # 다른 요일에만 전환점이 있는 존 — 그 요일에는 지금 구간이 없다.
+        empty = [ZoneSchedule.of_value(zone_id=self.EMPTY_ZONE_ID, iso_weekday=TUESDAY, at=time(1, 0))]
+        return [*_weekday_schedule(), *other, *empty]
+
+    @pytest.mark.parametrize("at", [time(0, 0), time(6, 59), time(7, 0), time(12, 0), time(23, 59)])
+    def test_존마다_run_of_와_같다(self, at):
+        service = _service(self._schedules())
+
+        runs = service.runs_of(store_ids=[STORE_ID], iso_weekday=MONDAY, at=at)
+
+        for zone_id in (ZONE_ID, self.OTHER_ZONE_ID, self.EMPTY_ZONE_ID):
+            assert runs.get(zone_id) == service.run_of(
+                store_id=STORE_ID, zone_id=zone_id, iso_weekday=MONDAY, at=at
+            )
+
+    def test_지금_구간이_없는_존은_키가_없다(self):
+        runs = _service(self._schedules()).runs_of(store_ids=[STORE_ID], iso_weekday=MONDAY, at=time(8, 0))
+        assert set(runs) == {ZONE_ID}
+
+    def test_한_번만_읽는다(self):
+        repository = FakeZoneScheduleRepository(self._schedules())
+        ZoneScheduleService(repository).runs_of(store_ids=[STORE_ID], iso_weekday=MONDAY, at=time(12, 0))
+        assert repository.reads == [((STORE_ID,), MONDAY)]
 
 
 class TestReadsItself:

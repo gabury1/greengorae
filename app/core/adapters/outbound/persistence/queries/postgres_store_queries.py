@@ -766,7 +766,26 @@ class PostgresStoreQueries(StoreQueries):
         """
         # 분류(M-2): aircons·sensor_readings·nodes 조회 — 에어컨별 최신 센서
         # 스냅샷을 만드는 읽기 투영이다(쓰기 0). LATERAL은 작업 C-1이 `.lateral()`로
-        # 재작성했다(아래 latest 서브쿼리).
+        # 재작성했다(`_aircon_snapshot_rows` 의 latest 서브쿼리).
+        aircons = AirconRow.__table__
+        rows = self._aircon_snapshot_rows(aircons.c.store_id == store_id)
+        return [self._aircon_snapshot(row) for row in rows]
+
+    def list_store_aircon_snapshots_for_stores(
+        self, store_ids: list[str]
+    ) -> dict[str, list[StoreAirconSnapshotView]]:
+        """단건판과 같은 문장을 매장 조건만 `IN` 으로 바꿔 낸다. 매장 안 차례도 같다."""
+        if not store_ids:
+            return {}
+        aircons = AirconRow.__table__
+        rows = self._aircon_snapshot_rows(aircons.c.store_id.in_(store_ids))
+        by_store: dict[str, list[StoreAirconSnapshotView]] = {}
+        for row in rows:
+            by_store.setdefault(row["store_id"], []).append(self._aircon_snapshot(row))
+        return by_store
+
+    def _aircon_snapshot_rows(self, store_condition) -> list:
+        """에어컨별 최신 센서 스냅숏 행 — 매장 조건만 부르는 쪽이 정한다."""
         aircons = AirconRow.__table__
         nodes = NodeRow.__table__
 
@@ -783,6 +802,7 @@ class PostgresStoreQueries(StoreQueries):
 
         stmt = (
             select(
+                aircons.c.store_id.cast(Text).label("store_id"),
                 aircons.c.id.cast(Text).label("aircon_id"),
                 aircons.c.name.label("aircon_name"),
                 # 구역은 **같은 문장에 칼럼 하나로** 실린다 — 구역 대표 온도가 이 결과를
@@ -794,21 +814,20 @@ class PostgresStoreQueries(StoreQueries):
                 latest.c.measured_at.label("latest_sensor_seen_at"),
             )
             .select_from(aircons.outerjoin(latest, true()))
-            .where(aircons.c.store_id == store_id, aircons.c.status == "ACTIVE")
+            .where(store_condition, aircons.c.status == "ACTIVE")
             .order_by(aircons.c.name.asc(), aircons.c.created_at.asc(), aircons.c.id.asc())
         )
 
         with self.session_factory() as session:
-            rows = session.execute(stmt).mappings().all()
+            return list(session.execute(stmt).mappings().all())
 
-        return [
-            StoreAirconSnapshotView(
-                aircon_id=row["aircon_id"],
-                aircon_name=row["aircon_name"],
-                zone_id=row["zone_id"],
-                latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
-                latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
-                latest_sensor_seen_at=row["latest_sensor_seen_at"],
-            )
-            for row in rows
-        ]
+    @staticmethod
+    def _aircon_snapshot(row) -> StoreAirconSnapshotView:
+        return StoreAirconSnapshotView(
+            aircon_id=row["aircon_id"],
+            aircon_name=row["aircon_name"],
+            zone_id=row["zone_id"],
+            latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
+            latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
+            latest_sensor_seen_at=row["latest_sensor_seen_at"],
+        )

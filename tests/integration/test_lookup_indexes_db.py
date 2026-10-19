@@ -143,6 +143,21 @@ def test_manual_control_target_finds_nodes_by_aircon_index(engine, plan_mode):
 
 
 @pytest.mark.parametrize("plan_mode", _PLAN_MODES)
+def test_manual_control_targets_find_nodes_by_aircon_index(engine, plan_mode):
+    """틱의 묶음판도 에어컨 → IR 노드 조인이 `ix_nodes_aircon_id` 를 탄다."""
+    statement, parameters = _emitted_select(
+        engine,
+        lambda factory: PostgresDeviceCommandQueries(factory).get_manual_control_targets(
+            [str(STORE_ID)], [str(AIRCON_ID)]
+        ),
+    )
+
+    indexes = _plan_indexes(engine, statement, parameters, plan_mode)
+
+    assert "aircon_id" in indexes.get("ix_nodes_aircon_id", ""), indexes
+
+
+@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
 def test_find_latest_matches_ack_by_hub_and_mqtt_cmd_id_index(engine, plan_mode):
     """ACK 매칭이 `(hub_id, payload ->> 'mqtt_cmd_id')` 표현식 인덱스를 두 칸 다 탄다 — 제네릭 플랜에서도.
 

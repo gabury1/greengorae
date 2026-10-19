@@ -52,6 +52,21 @@ class ZoneScheduleRepository(Protocol):
         """
         ...
 
+    def find_on_weekday_for_stores(self, *, store_ids: list[UUID], iso_weekday: int) -> list[ZoneSchedule]:
+        """여러 매장의 존 전부가 그 요일에 가진 전환점. 없으면 빈 목록.
+
+        5분 틱이 매장 묶음마다 한 번 부른다 — 존마다 `find_all` 을 부르면 왕복이 존 수만큼
+        는다. 요일로만 좁힌다: *"앞선 마지막 전환점"* 판정은 그대로 도메인
+        (`ZoneScheduleService.runs_of`)이 진다.
+
+        경계는 `find_all` 과 같이 `zones` 조인으로 걸린다 — `store_ids` 밖 매장의 존은 안
+        나온다. 주변 `UnitOfWork` 에 합류하지 않는다(틱은 경계 밖에서 읽는다).
+
+        Returns:
+            전환점 목록. 차례는 `(zone_id, at)` 오름차순이다.
+        """
+        ...
+
     def create(
         self,
         *,

@@ -269,6 +269,9 @@ def _call_delete(repo: PostgresZoneScheduleRepository):
 
 _ALL_SLOTS = ["find_all", "create", "update", "delete"]
 
+# 매장 묶음 읽기. 경계가 매장 하나(`store_id`)가 아니라 여럿(`store_ids`)이라 위 넷과 따로 잰다.
+_BATCH_SLOTS = ["find_on_weekday_for_stores"]
+
 # 쓰기 셋. 셋이 같은 첫 단계(존 락)을 공유한다는 것이 이 목록의 뜻이다.
 _WRITE_SLOTS = [("create", _call_create), ("update", _call_update), ("delete", _call_delete)]
 
@@ -282,7 +285,7 @@ class TestSlotSetIsExactlyTheContract:
 
     def test_port_declares_exactly_the_slots_we_opened(self):
         slots = frozenset(getattr(ZoneScheduleRepository, "__protocol_attrs__"))
-        assert slots == frozenset(_ALL_SLOTS)
+        assert slots == frozenset(_ALL_SLOTS + _BATCH_SLOTS)
 
     def test_adapter_public_methods_equal_the_port_slots(self):
         public = frozenset(
@@ -290,12 +293,13 @@ class TestSlotSetIsExactlyTheContract:
             for name in dir(PostgresZoneScheduleRepository)
             if not name.startswith("_") and callable(getattr(PostgresZoneScheduleRepository, name, None))
         )
-        assert public == frozenset(_ALL_SLOTS), (
-            f"어댑터 공개 메서드가 포트 슬롯과 다르다 — 남는 것 {sorted(public - set(_ALL_SLOTS))}, "
-            f"빠진 것 {sorted(set(_ALL_SLOTS) - public)}. 내부용은 `_` 접두로 둔다"
+        slots = set(_ALL_SLOTS + _BATCH_SLOTS)
+        assert public == frozenset(slots), (
+            f"어댑터 공개 메서드가 포트 슬롯과 다르다 — 남는 것 {sorted(public - slots)}, "
+            f"빠진 것 {sorted(slots - public)}. 내부용은 `_` 접두로 둔다"
         )
 
-    @pytest.mark.parametrize("slot", _ALL_SLOTS)
+    @pytest.mark.parametrize("slot", _ALL_SLOTS + _BATCH_SLOTS)
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         """Protocol 명시 상속의 함정 — 포트에서 이름을 바꾸고 어댑터에서 안 바꾸면
         **상속된 `...` 본문이 None 을 조용히 반환**하며 isinstance 검사도 통과한다."""
@@ -387,6 +391,14 @@ class TestTheStoreBoundaryIsMandatoryAndComesFirst:
             inspect.signature(getattr(ZoneScheduleRepository, slot)).parameters["store_id"].annotation
         )
         assert "AnyStore" not in annotation, f"{slot}: 경계에 전역 arm 이 생겼다 — 호출자를 먼저 대라"
+
+    @pytest.mark.parametrize("owner", [ZoneScheduleRepository, PostgresZoneScheduleRepository])
+    @pytest.mark.parametrize("slot", _BATCH_SLOTS)
+    def test_batch_boundary_is_keyword_only_first_and_has_no_default(self, owner, slot):
+        parameters = [p for n, p in inspect.signature(getattr(owner, slot)).parameters.items() if n != "self"]
+        assert parameters[0].name == "store_ids", f"{slot}: 경계가 맨 앞이 아니다"
+        assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters), f"{slot}: 위치인자가 있다"
+        assert parameters[0].default is inspect.Parameter.empty, f"{slot}: 경계에 기본값이 있다 — fail-open"
 
     def test_calling_find_all_without_the_boundary_is_a_runtime_error(self):
         """정적 타입체커가 없으므로 실제 강제력은 런타임 TypeError 다."""

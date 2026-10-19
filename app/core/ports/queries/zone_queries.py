@@ -24,6 +24,16 @@ class ZoneQueries(Protocol):
         """
         ...
 
+    def find_zones_with_aircons_for_stores(
+        self, store_ids: list[UUID]
+    ) -> dict[UUID, list[ZoneWithAirconsView]]:
+        """여러 매장의 `find_zones_with_aircons` 를 한 번에 — 매장 → 그 매장의 존 목록.
+
+        매장마다 단건판과 같은 목록(같은 차례)이다. 존이 없는 매장은 키가 없다 — 부르는
+        쪽은 `get(store_id, [])` 로 읽는다. 5분 틱이 매장 묶음마다 한 번 부른다.
+        """
+        ...
+
     def find_zone_with_aircons(self, store_id: UUID, zone_id: UUID) -> Optional[ZoneWithAirconsView]:
         """존 하나 + 배정 에어컨. 없거나 타 매장 소유면 `None`.
 

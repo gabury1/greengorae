@@ -82,6 +82,28 @@ class PostgresZoneOperationModeRepository(ZoneOperationModeRepository):
         # 행이 없으면 `None` 이다 — 여기서 `AUTO` 행을 지어 돌려주지 않는다(포트 docstring).
         return None if row is None else self._mode(row)
 
+    def find_effective_for_zones(
+        self, *, zone_ids: list[UUID], now: datetime
+    ) -> dict[UUID, ZoneOperationMode]:
+        if not zone_ids:
+            return {}
+        modes = ZoneOperationModeRow.__table__
+        # 술어 셋은 `find_effective` 와 같고, 존마다 가장 늦은 한 행을 `DISTINCT ON` 으로 고른다.
+        statement = (
+            select(modes)
+            .where(
+                modes.c.zone_id.in_(zone_ids),
+                modes.c.cancelled_at.is_(None),
+                modes.c.effective_at <= now,
+            )
+            .order_by(modes.c.zone_id, modes.c.effective_at.desc())
+            .distinct(modes.c.zone_id)
+        )
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        # 지시가 없는 존은 키가 없다 — `AUTO` 행을 지어 넣지 않는다.
+        return {row["zone_id"]: self._mode(row) for row in rows}
+
     # ------------------------------------------------------------------ #
     # 예약 — 미래 행 취소 + 삽입을 한 트랜잭션으로                          #
     # ------------------------------------------------------------------ #

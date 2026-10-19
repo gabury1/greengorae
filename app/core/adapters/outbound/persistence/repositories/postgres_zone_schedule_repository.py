@@ -112,6 +112,24 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
             rows = session.execute(statement).mappings().all()
         return [self._schedule(row) for row in rows]
 
+    def find_on_weekday_for_stores(self, *, store_ids: list[UUID], iso_weekday: int) -> list[ZoneSchedule]:
+        if not store_ids:
+            return []
+        schedules = ZoneScheduleRow.__table__
+        zones = ZoneRow.__table__
+        # 경계는 `find_all` 과 같이 `zones` 조인으로 건다. 요일로만 좁히고 "앞선 마지막
+        # 전환점" 은 도메인이 고른다(포트 docstring).
+        statement = (
+            select(schedules)
+            .join(zones, zones.c.id == schedules.c.zone_id)
+            .where(zones.c.store_id.in_(store_ids), schedules.c.iso_weekday == iso_weekday)
+            .order_by(schedules.c.zone_id, schedules.c.at)
+        )
+        # 틱은 경계 밖에서 부른다 — 읽기 규율대로 자기 세션을 연다.
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._schedule(row) for row in rows]
+
     # ------------------------------------------------------------------ #
     # 행 단위 쓰기 — 셋 다 존 락을 먼저 잡는다                              #
     # ------------------------------------------------------------------ #

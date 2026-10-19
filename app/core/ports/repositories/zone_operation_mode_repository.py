@@ -31,14 +31,24 @@ class ZoneOperationModeRepository(Protocol):
         Args:
             now: 판정 시각. tz-aware 여야 한다 — 저장 컬럼이 `timestamptz` 라 naive 를
                 넘기면 서버 로컬시간 가정으로 해석돼 경계가 흔들린다.
-        NOTE **부르는 것은 5분 틱 하나다**(`DispatchZoneScheduleUsecase`). 화면은 이 슬롯이
-        아니라 조회 갈래(`ZoneModeQueries`)로 읽는다 — 존마다 부르면 N+1 이라서다(그 포트
-        docstring). 틱은 그 N+1 을 감수한다: 창 안에 전환점이 **있던 존만** 여기까지 오므로
-        대개 한 틱에 0~1 회이고, 매장 단위로 미리 긁으면 아무것도 안 쏘는 틱에서도 매장 수만큼
-        조회가 나간다.
+        NOTE 화면은 이 슬롯이 아니라 조회 갈래(`ZoneModeQueries`)로 읽는다 — 존마다 부르면
+        N+1 이라서다(그 포트 docstring). 5분 틱도 존마다 부르지 않고 매장 묶음마다
+        `find_effective_for_zones` 로 한 번에 읽는다. 이 슬롯은 존 하나의 답을 내는 기준이고,
+        묶음판의 술어가 이것과 같다.
 
         Returns:
             앞선 마지막 살아 있는 지시. 없으면 `None`(그 존은 `AUTO` 다).
+        """
+        ...
+
+    def find_effective_for_zones(
+        self, *, zone_ids: list[UUID], now: datetime
+    ) -> dict[UUID, ZoneOperationMode]:
+        """여러 존의 `find_effective` 를 한 번에 — 존 → 그 존에 `now` 시점 효력이 있는 지시.
+
+        술어와 정렬이 `find_effective` 와 같다. 지시가 없는 존은 키가 없다 — `None` 과 같은
+        뜻이라(그 존은 `AUTO` 다) 부르는 쪽은 `get(zone_id)` 로 읽는다. 5분 틱이 매장
+        묶음마다 한 번 부른다.
         """
         ...
 

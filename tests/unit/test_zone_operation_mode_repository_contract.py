@@ -194,7 +194,7 @@ def _live_row(effective_at: datetime) -> dict:
     }
 
 
-_ALL_SLOTS = ["find_effective", "schedule"]
+_ALL_SLOTS = ["find_effective", "find_effective_for_zones", "schedule"]
 
 
 class TestSlotSetIsExactlyTheContract:
@@ -250,7 +250,11 @@ class TestTheArgumentsAreKeywordOnlyAndTheBoundaryLivesUpstream:
     @pytest.mark.parametrize("owner", [ZoneOperationModeRepository, PostgresZoneOperationModeRepository])
     @pytest.mark.parametrize(
         "slot,names",
-        [("find_effective", ["zone_id", "now"]), ("schedule", ["zone_id", "rows"])],
+        [
+            ("find_effective", ["zone_id", "now"]),
+            ("find_effective_for_zones", ["zone_ids", "now"]),
+            ("schedule", ["zone_id", "rows"]),
+        ],
     )
     def test_every_argument_is_keyword_only_without_a_default(self, owner, slot, names):
         parameters = inspect.signature(getattr(owner, slot)).parameters

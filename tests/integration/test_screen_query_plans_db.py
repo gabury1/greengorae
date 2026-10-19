@@ -134,6 +134,9 @@ _SENSOR_QUERIES: dict[str, Callable[[sessionmaker], Any]] = {
     "list_store_aircon_snapshots": lambda factory: PostgresStoreQueries(factory).list_store_aircon_snapshots(
         str(STORE_ID)
     ),
+    "list_store_aircon_snapshots_for_stores": lambda factory: PostgresStoreQueries(
+        factory
+    ).list_store_aircon_snapshots_for_stores([str(STORE_ID)]),
     "get_store_aircon_temperatures": lambda factory: PostgresControlAirconQueries(
         factory
     ).get_store_aircon_temperatures(str(STORE_ID)),

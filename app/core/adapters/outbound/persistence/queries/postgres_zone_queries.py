@@ -80,6 +80,50 @@ class PostgresZoneQueries(ZoneQueries):
             ZoneWithAirconsView(zone=to_zone(row), aircons=by_zone.get(row["id"], [])) for row in zone_rows
         ]
 
+    def find_zones_with_aircons_for_stores(
+        self, store_ids: list[UUID]
+    ) -> dict[UUID, list[ZoneWithAirconsView]]:
+        # 단건판과 같은 두 문장을 매장 조건만 `IN` 으로 바꿔 낸다. 차례도 같다 — 매장 안에서는
+        # 생성순이고, 아래에서 매장으로 나눌 때 그 차례를 그대로 둔다.
+        if not store_ids:
+            return {}
+        zones = ZoneRow.__table__
+        aircons = AirconRow.__table__
+        with self.session_factory() as session:
+            zone_rows = (
+                session.execute(
+                    select(zones).where(zones.c.store_id.in_(store_ids)).order_by(zones.c.created_at)
+                )
+                .mappings()
+                .all()
+            )
+
+            if not zone_rows:
+                return {}
+
+            zone_ids = [row["id"] for row in zone_rows]
+            aircon_rows = (
+                session.execute(
+                    select(aircons)
+                    .where(aircons.c.store_id.in_(store_ids), aircons.c.zone_id.in_(zone_ids))
+                    .order_by(aircons.c.created_at)
+                )
+                .mappings()
+                .all()
+            )
+
+        # 에어컨은 (매장, 존) 둘 다 맞아야 붙는다 — 단건판이 매장 술어를 에어컨에도 거는 것과 같다.
+        by_zone: dict[tuple[UUID, UUID], list[Aircon]] = {}
+        for row in aircon_rows:
+            by_zone.setdefault((row["store_id"], row["zone_id"]), []).append(to_aircon(row))
+
+        by_store: dict[UUID, list[ZoneWithAirconsView]] = {}
+        for row in zone_rows:
+            by_store.setdefault(row["store_id"], []).append(
+                ZoneWithAirconsView(zone=to_zone(row), aircons=by_zone.get((row["store_id"], row["id"]), []))
+            )
+        return by_store
+
     def find_zone_with_aircons(self, store_id: UUID, zone_id: UUID) -> Optional[ZoneWithAirconsView]:
         zones = ZoneRow.__table__
         aircons = AirconRow.__table__
