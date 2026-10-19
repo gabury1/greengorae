@@ -170,6 +170,9 @@ class NodeRow(Base):
             unique=True,
             postgresql_where=text("aircon_id is not null and status in ('ONLINE', 'PROVISIONING')"),
         ),
+        # 에어컨에서 노드를 찾는 조인용(20261019_0001) — 위 부분 유니크는 status 조건이 붙어
+        # status 를 거르지 않는 대상 조회(`get_manual_control_target`)가 못 탄다.
+        Index("ix_nodes_aircon_id", "aircon_id"),
         CheckConstraint("node_type IN ('SENSOR_NODE', 'IR_NODE')", name="ck_nodes_node_type"),
         CheckConstraint("status IN ('ONLINE', 'OFFLINE', 'PROVISIONING')", name="ck_nodes_status"),
         # 배치가 없는(hub_id IS NULL) 노드는 페어링도 없어야 한다 — 명령이 허브를

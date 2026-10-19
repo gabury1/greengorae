@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Optional
 
-from sqlalchemy import literal, true, tuple_, exists, func, insert, or_, select, update
+from sqlalchemy import Text, literal, literal_column, true, tuple_, exists, func, insert, or_, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -52,7 +52,12 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             .where(
                 device_commands.c.hub_id
                 == select(hubs.c.id).where(hubs.c.mac_address == hub_mac).scalar_subquery(),
-                device_commands.c.payload["mqtt_cmd_id"].astext == str(mqtt_cmd_id),
+                # 키를 바인드 파라미터가 아니라 SQL 리터럴로 내보낸다 — 인덱스
+                # `ix_device_commands_hub_mqtt_cmd_id` 의 식이 `payload ->> 'mqtt_cmd_id'` 다.
+                # 준비 문장의 제네릭 플랜에서 `payload ->> $2` 는 그 식과 달라 키 비교가
+                # 인덱스 조건이 못 되고, 그 허브의 명령을 전부 읽어 필터로 거른다.
+                device_commands.c.payload.op("->>", return_type=Text)(literal_column("'mqtt_cmd_id'"))
+                == str(mqtt_cmd_id),
             )
             .order_by(device_commands.c.created_at.desc())
             .limit(1)
