@@ -6,6 +6,11 @@
 매장의 센서 노드를 먼저 고르고 노드마다 `ix_sensor_readings_node_measured_at` 으로 최신
 한 건을 찾으면 읽는 양이 노드 수에 묶인다.
 
+최근 명령을 찾는 조회는 `device_commands` 에 `store_id` 가 없어 매장 조건이 서로 다른 조인
+테이블에 걸친 OR(에어컨 경로 / 노드 → 에어컨 경로 / 허브 경로)였다. 플래너가 매장에서
+출발하지 못해 명령 이력을 전부 읽는다. 「매장 → 에어컨 → 명령」으로 쓰면
+`ix_device_commands_aircon_created_at` 으로 그 매장 에어컨들의 명령만 읽는다.
+
 **「Seq Scan 이 없다」만으로는 모자란다.** 순차 스캔을 끄면 플래너는 PK 인덱스를 조건 없이
 처음부터 끝까지 읽는 길을 고른다 — 이름은 인덱스 스캔이지만 테이블 전수와 같다. 그래서
 그 테이블을 읽는 모든 자리가 정해진 인덱스를 **인덱스 조건(`Index Cond`)으로** 타는지 본다.
@@ -38,7 +43,11 @@ from sqlalchemy.orm import sessionmaker
 from app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries import (
     PostgresControlAirconQueries,
 )
+from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import PostgresFeedbackQueries
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
 from tests.integration.conftest import DB_URL, make_integration_engine
 
 # 매장 한 줄만 심는다 — 매장이 없으면 상세 조회가 첫 문장에서 돌아가 센서값 문장을 안 낸다.
@@ -46,11 +55,14 @@ STORE_ID = UUID("019701ce-0000-7000-8000-0000033a0a01")
 
 _PLAN_MODES = ("force_custom_plan", "force_generic_plan")
 
-# 다른 매장 20곳 — 매장마다 허브 · 에어컨 · 센서 노드 하나. 센서값 · 명령은 그 20곳에
-# 고르게 퍼진다(노드당 2천 건). 재는 매장(STORE_ID)도 허브 · 에어컨 · 센서 노드를 갖지만
-# 이력은 없다.
+# 운영 규모의 모양을 작게 흉내 낸다. 다른 매장 500곳이 에어컨을 하나씩 갖고 명령은 그 500대에
+# 얕게 퍼진다(에어컨당 80건). 센서는 그중 20곳에만 허브 · 센서 노드를 두고 깊게 심는다(노드당
+# 2천 건). 두 테이블에서 예전 모양이 끝까지 읽는 조건이 반대라서다 — 센서값은 노드당 이력이
+# 노드 수보다 깊을 때 PK 역방향을 고르고, 명령은 매장 몫이 테이블의 작은 조각일 때라야 인덱스가
+# 순차 스캔보다 싸다. 재는 매장(STORE_ID)도 허브 · 에어컨 · 센서 노드를 갖지만 이력은 없다.
 # MAC 은 다른 테스트의 잔재와 안 겹치게 접두사를 따로 쓴다.
-_OTHER_STORES = 20
+_OTHER_STORES = 500
+_SENSOR_STORES = 20
 _HISTORY_ROWS = 40_000
 _SEED_VOLUME = (
     """
@@ -58,20 +70,6 @@ _SEED_VOLUME = (
     select ('019701ce-0000-7000-8a00-' || lpad(to_hex(g), 12, '0'))::uuid, '플랜 이웃 ' || g,
            '주소', '지역', 'CAFE', 'ACTIVE'
     from generate_series(1, :others) g
-    """,
-    """
-    insert into devices (mac_address, device_type)
-    select 'PLAN:H:' || g, 'HUB' from generate_series(0, :others) g
-    union all
-    select 'PLAN:N:' || g, 'SENSOR_NODE' from generate_series(0, :others) g
-    """,
-    """
-    insert into hubs (id, store_id, name, mac_address, firmware_version, status)
-    select ('019701ce-0000-7000-8a01-' || lpad(to_hex(g), 12, '0'))::uuid,
-           case when g = 0 then cast(:store_id as uuid)
-                else ('019701ce-0000-7000-8a00-' || lpad(to_hex(g), 12, '0'))::uuid end,
-           '허브', 'PLAN:H:' || g, '1.0.0', 'ONLINE'
-    from generate_series(0, :others) g
     """,
     """
     insert into aircons (id, store_id, name, brand, protocol, status)
@@ -82,27 +80,40 @@ _SEED_VOLUME = (
     from generate_series(0, :others) g
     """,
     """
+    insert into devices (mac_address, device_type)
+    select 'PLAN:H:' || g, 'HUB' from generate_series(0, :sensor_stores) g
+    union all
+    select 'PLAN:N:' || g, 'SENSOR_NODE' from generate_series(0, :sensor_stores) g
+    """,
+    """
+    insert into hubs (id, store_id, name, mac_address, firmware_version, status)
+    select ('019701ce-0000-7000-8a01-' || lpad(to_hex(g), 12, '0'))::uuid,
+           case when g = 0 then cast(:store_id as uuid)
+                else ('019701ce-0000-7000-8a00-' || lpad(to_hex(g), 12, '0'))::uuid end,
+           '허브', 'PLAN:H:' || g, '1.0.0', 'ONLINE'
+    from generate_series(0, :sensor_stores) g
+    """,
+    """
     insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
     select ('019701ce-0000-7000-8a03-' || lpad(to_hex(g), 12, '0'))::uuid,
            ('019701ce-0000-7000-8a02-' || lpad(to_hex(g), 12, '0'))::uuid,
            ('019701ce-0000-7000-8a01-' || lpad(to_hex(g), 12, '0'))::uuid,
            'PLAN:N:' || g, 'SENSOR_NODE', '1.0.0', 'ONLINE'
-    from generate_series(0, :others) g
+    from generate_series(0, :sensor_stores) g
     """,
     """
     insert into sensor_readings (id, node_id, temperature, measured_at)
     select gen_random_uuid(),
-           ('019701ce-0000-7000-8a03-' || lpad(to_hex(1 + g % :others), 12, '0'))::uuid,
+           ('019701ce-0000-7000-8a03-' || lpad(to_hex(1 + g % :sensor_stores), 12, '0'))::uuid,
            25.0, now() - make_interval(secs => g)
     from generate_series(1, :history) g
     """,
     """
     insert into device_commands (
-        id, aircon_id, hub_id, command_type, payload, source, status, sent_at, acked_at, created_at
+        id, aircon_id, command_type, payload, source, status, sent_at, acked_at, created_at
     )
     select gen_random_uuid(),
            ('019701ce-0000-7000-8a02-' || lpad(to_hex(1 + g % :others), 12, '0'))::uuid,
-           ('019701ce-0000-7000-8a01-' || lpad(to_hex(1 + g % :others), 12, '0'))::uuid,
            'IR_SEND', '{}'::jsonb, 'AUTO', 'ACKED',
            now() - make_interval(secs => g), now() - make_interval(secs => g),
            now() - make_interval(secs => g)
@@ -126,6 +137,24 @@ _SENSOR_QUERIES: dict[str, Callable[[sessionmaker], Any]] = {
     "get_store_aircon_temperatures": lambda factory: PostgresControlAirconQueries(
         factory
     ).get_store_aircon_temperatures(str(STORE_ID)),
+}
+
+
+_DEVICE_COMMANDS = ("device_commands", "ix_device_commands_aircon_created_at", "aircon_id")
+
+_COMMAND_QUERIES: dict[str, Callable[[sessionmaker], Any]] = {
+    "get_store_status_snapshot": lambda factory: PostgresStoreQueries(factory).get_store_status_snapshot(
+        str(STORE_ID)
+    ),
+    "list_recent_event_sources": lambda factory: PostgresFeedbackQueries(factory).list_recent_event_sources(
+        store_id=str(STORE_ID),
+        command_statuses=("ACKED",),
+        command_types=("IR_SEND",),
+        feedback_types=("STEP_DOWN",),
+        limit=20,
+        after=None,
+    ),
+    "find_all": lambda factory: PostgresDeviceCommandRepository(factory).find_all(store_id=str(STORE_ID)),
 }
 
 
@@ -168,7 +197,12 @@ def seeded(engine: Engine) -> Iterator[Connection]:
         for seed in _SEED_VOLUME:
             conn.execute(
                 text(seed),
-                {"store_id": str(STORE_ID), "others": _OTHER_STORES, "history": _HISTORY_ROWS},
+                {
+                    "store_id": str(STORE_ID),
+                    "others": _OTHER_STORES,
+                    "sensor_stores": _SENSOR_STORES,
+                    "history": _HISTORY_ROWS,
+                },
             )
         yield conn
     finally:
@@ -193,7 +227,10 @@ def _emitted_selects(engine: Engine, call: Callable[[sessionmaker], Any]) -> lis
 
 
 def _sql_literal(value: Any) -> str:
-    if isinstance(value, bool) or value is None:
+    if value is None:
+        # 최근 이벤트의 UNION 이 피드백 쪽 빈 칸을 `CAST(NULL AS TEXT)` 바인드로 채운다.
+        return "NULL"
+    if isinstance(value, bool):
         raise AssertionError(f"이 테스트가 다룰 값이 아니다: {value!r}")
     if isinstance(value, int):
         return str(value)
@@ -292,3 +329,18 @@ def test_latest_sensor_reads_one_row_per_node_by_node_index(engine, seeded, quer
     assert not wide, f"{table} 를 {index}({column}) 조건 없이 읽는다: {wide}"
     uncapped = [_describe(scan) for scan, ancestors in scans if not _capped_by_limit(ancestors)]
     assert not uncapped, f"{table} 를 노드마다 끝까지 읽는다(바로 위에 Limit 이 없다): {uncapped}"
+
+
+@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
+@pytest.mark.parametrize("query", sorted(_COMMAND_QUERIES))
+def test_store_commands_read_by_aircon_index(engine, seeded, query, plan_mode):
+    """명령 조회 셋이 `device_commands` 를 매장 에어컨의 `aircon_id` 인덱스 조건으로만 읽는다.
+
+    정렬까지 인덱스로 하라는 것은 아니다 — 앱 홈 · 최근 이벤트는 `coalesce(acked_at, created_at)`
+    로 정렬해 인덱스 순서와 다르다. 읽는 양이 그 매장 에어컨들의 명령으로 묶이면 된다.
+    """
+    table, index, column = _DEVICE_COMMANDS
+    scans = _scans_in(engine, seeded, _COMMAND_QUERIES[query], plan_mode, table)
+
+    wide = [_describe(scan) for scan, _ in scans if not _narrowed_by(scan, index, column)]
+    assert not wide, f"{table} 를 {index}({column}) 조건 없이 읽는다: {wide}"

@@ -16,7 +16,6 @@ from sqlalchemy import (
     and_,
     func,
     literal,
-    or_,
     select,
     true,
 )
@@ -679,24 +678,18 @@ class PostgresStoreQueries(StoreQueries):
             .lateral("latest_sensor")
         )
 
-        direct_aircon = aircons.alias("direct_aircon")
-        target_node = nodes.alias("target_node")
-        node_aircon = aircons.alias("node_aircon")
+        # 「매장 → 에어컨 → 명령」 — 명령엔 `store_id` 가 없어 매장의 에어컨에서 출발해
+        # `ix_device_commands_aircon_created_at` 으로 그 에어컨들의 명령만 읽는다. 정렬 기준이
+        # `coalesce(acked_at, created_at)` 라 인덱스가 정렬까지 대신하지는 못한다.
+        command_aircon = aircons.alias("command_aircon")
         lc_dc = device_commands.alias("dc")
         last_applied_at_expr = func.coalesce(lc_dc.c.acked_at, lc_dc.c.created_at)
         latest_command = (
             select(last_applied_at_expr.label("last_applied_at"))
-            .select_from(
-                lc_dc.outerjoin(direct_aircon, direct_aircon.c.id == lc_dc.c.aircon_id)
-                .outerjoin(target_node, target_node.c.id == lc_dc.c.node_id)
-                .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
-            )
+            .select_from(command_aircon.join(lc_dc, lc_dc.c.aircon_id == command_aircon.c.id))
             .where(
+                command_aircon.c.store_id == stores.c.id,
                 lc_dc.c.status == "ACKED",
-                or_(
-                    direct_aircon.c.store_id == stores.c.id,
-                    node_aircon.c.store_id == stores.c.id,
-                ),
             )
             .order_by(last_applied_at_expr.desc(), lc_dc.c.id.desc())
             .limit(1)
