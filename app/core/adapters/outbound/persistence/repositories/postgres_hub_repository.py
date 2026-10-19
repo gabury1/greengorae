@@ -130,7 +130,6 @@ class PostgresHubRepository(HubRepository):
         # 'ONLINE' 리터럴을 SQL에 못박지 않으므로, 도메인이 DISABLED 등 비복구 전이를
         # 도입해도 저장소는 손대지 않는다.
         hubs = HubRow.__table__
-        nodes = NodeRow.__table__
         # `id` 는 엔티티 값(`uuid7()`)이다 — DB 기본값(`gen_random_uuid()`)에 맡기면 이
         # 테이블만 PK 생성 규칙이 갈린다.
         # 시각 셋은 엔티티 값이 아니라 `now()` 다 — 포트 docstring 의 NOTE 참조(§6 판정).
@@ -158,15 +157,11 @@ class PostgresHubRepository(HubRepository):
         ).returning(*hubs.c)
         with write_tx(self.session_factory) as session:
             row = session.execute(stmt).mappings().first()
-            # node_count 상관 서브쿼리는 RETURNING에서 대상 행에 correlate되지 않으므로
-            # (SQLAlchemy가 hubs를 서브쿼리 FROM에 끌어와 cartesian) 동일 트랜잭션에서
-            # 값 동일한 count를 별도 조회해 채운다.
-            node_count = session.execute(
-                select(func.count()).select_from(nodes).where(nodes.c.hub_id == row["id"])
-            ).scalar_one()
         # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
-        return self._hub({**row, "node_count": node_count})
+        # `node_count` 는 세지 않는다(엔티티 기본값 0) — 보고마다 도는 자리인데 그 수를
+        # 읽는 호출자가 없다. 수가 필요한 화면은 `find`·`find_all` 의 상관 서브쿼리가 채운다.
+        return self._hub(row)
 
     # ------------------------------------------------------------------ #
     # R                                                                    #

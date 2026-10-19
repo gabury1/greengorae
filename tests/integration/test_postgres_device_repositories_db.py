@@ -15,7 +15,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
@@ -1062,17 +1062,31 @@ def test_find_hub_counts_owned_nodes(engine):
     assert hub.node_count == 1  # seed: SENSOR_NODE 1개 소유
 
 
-def test_announce_returns_node_count(engine):
-    """B-c: 리포트 경유 upsert 응답에도 소속 노드 수가 채워진다."""
+def test_announce_is_one_statement_and_does_not_count_nodes(engine):
+    """보고마다 도는 `announce` 는 upsert 한 문장뿐이다 — 소속 노드 수를 세지 않는다.
+
+    그 수를 읽는 호출자가 없다. 노드가 하나 붙은 허브여도 반환의 `node_count` 는
+    채우지 않은 기본값이다.
+    """
     repo = PostgresHubRepository(sessionmaker(engine))
     hub_mac = f"IT:{str(HUB_ID)[-8:]}"
+    statements: list[str] = []
 
-    hub = repo.announce(Hub.provision(mac_address=hub_mac, now=datetime.now(timezone.utc)))
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        hub = repo.announce(Hub.provision(mac_address=hub_mac, now=datetime.now(timezone.utc)))
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
 
     # 엔티티가 새 `uuid7()` 을 들고 왔지만 ON CONFLICT 라 **기존 행의 id 가 살아남는다** —
     # 하트비트가 허브를 새 행으로 만들지 않는다는 뜻이다.
     assert hub.id == HUB_ID
-    assert hub.node_count == 1
+    assert len(statements) == 1, statements
+    assert "count(" not in statements[0].lower()
+    assert hub.node_count == 0
 
 
 def test_heartbeat_does_not_detach_a_registered_hub(engine):
