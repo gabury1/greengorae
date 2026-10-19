@@ -654,7 +654,7 @@ def build_app_container(settings: Settings) -> AppContainer:
 
     # 존 시간표 발사 — 5분 틱. 주기를 아는 것은 어댑터(언제 깨나)뿐이다: 유즈케이스는 매 틱
     # 지금 값을 다시 쏘므로 주기를 안 본다(그 파일 모듈 docstring). 여기가
-    # `ZoneOperationModeRepository.find_effective` 의 첫 프로덕션 호출자다.
+    # `ZoneOperationModeRepository.find_effective_for_zones` 의 프로덕션 호출자다.
     zone_schedule_tick = ZoneScheduleTick(
         DispatchZoneScheduleUsecase(
             store_repo,

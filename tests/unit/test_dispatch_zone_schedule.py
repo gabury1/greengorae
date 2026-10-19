@@ -105,43 +105,61 @@ class FakeStoreRepository:
 
 
 class FakeZoneQueries:
+    """`asked` 는 물어본 매장을 차례대로, `calls` 는 포트를 부른 횟수를 든다."""
+
     def __init__(self, views_by_store: dict[UUID, list[ZoneWithAirconsView]]):
         self.views_by_store = views_by_store
         self.asked: list[UUID] = []
+        self.calls = 0
 
-    def find_zones_with_aircons(self, store_id: UUID) -> list[ZoneWithAirconsView]:
-        self.asked.append(store_id)
-        return list(self.views_by_store.get(store_id, []))
+    def find_zones_with_aircons_for_stores(
+        self, store_ids: list[UUID]
+    ) -> dict[UUID, list[ZoneWithAirconsView]]:
+        self.calls += 1
+        self.asked.extend(store_ids)
+        return {store_id: list(self.views_by_store.get(store_id, [])) for store_id in store_ids}
 
 
 class FakeZoneScheduleRepository:
+    """매장 경계는 흉내내지 않는다 — 존 id 가 이 파일 안에서 겹치지 않는다."""
+
     def __init__(self, schedules: list[ZoneSchedule]):
         self.schedules = list(schedules)
+        self.calls = 0
 
-    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
-        return [s for s in self.schedules if s.zone_id == zone_id]
+    def find_on_weekday_for_stores(self, *, store_ids: list[UUID], iso_weekday: int) -> list[ZoneSchedule]:
+        self.calls += 1
+        return [s for s in self.schedules if s.iso_weekday == iso_weekday]
 
 
 class FakeZoneOperationModeRepository:
-    """`find_effective` 하나만 든다. 틱이 쓰기를 안 하므로 `schedule` 은 흉내내지 않는다."""
+    """읽기만 든다. 틱이 쓰기를 안 하므로 `schedule` 은 흉내내지 않는다."""
 
     def __init__(self, rows: dict[UUID, ZoneOperationMode] | None = None):
         self.rows = rows or {}
         self.asked: list[tuple[UUID, datetime]] = []
+        self.calls = 0
 
-    def find_effective(self, *, zone_id: UUID, now: datetime):
-        self.asked.append((zone_id, now))
-        return self.rows.get(zone_id)
+    def find_effective_for_zones(
+        self, *, zone_ids: list[UUID], now: datetime
+    ) -> dict[UUID, ZoneOperationMode]:
+        self.calls += 1
+        self.asked.extend((zone_id, now) for zone_id in zone_ids)
+        return {zone_id: self.rows[zone_id] for zone_id in zone_ids if zone_id in self.rows}
 
 
 class FakeDeviceCommandQueries:
     def __init__(self, targets: dict[str, ManualControlTargetView] | None = None):
         self.targets = targets or {}
-        self.asked: list[tuple[str, str]] = []
+        self.asked: list[str] = []
+        self.calls = 0
 
-    def get_manual_control_target(self, store_id: str, aircon_id: str):
-        self.asked.append((store_id, aircon_id))
-        return self.targets.get(aircon_id)
+    def get_manual_control_targets(
+        self, store_ids: list[str], aircon_ids: list[str]
+    ) -> dict[str, ManualControlTargetView]:
+        self.calls += 1
+        self.asked.extend(aircon_ids)
+        return {aircon_id: self.targets[aircon_id] for aircon_id in aircon_ids if aircon_id in self.targets}
 
 
 class FakeDeviceCommandRepository:
@@ -163,7 +181,7 @@ class FakeDeviceCommandRepository:
 
 
 class FakeStoreQueries:
-    """`StoreQueries` 대역 — 발사기가 부르는 슬롯(`list_store_aircon_snapshots`) 하나만 든다.
+    """`StoreQueries` 대역 — 발사기가 부르는 슬롯(`list_store_aircon_snapshots_for_stores`) 하나만 든다.
 
     존 목록(`ListZonesUsecase`)과 **같은 포트**를 나눠 쓴다는 것이 2번 검수 수선의 요점이다
     — 한때 이 자리에 전용 `ZoneReadingQueries` 대역이 있었는데, 그 포트 자체가 기존
@@ -173,14 +191,18 @@ class FakeStoreQueries:
 
     def __init__(self, readings_by_store: dict[UUID, list[StoreAirconSnapshotView]] | None = None):
         self.readings_by_store = readings_by_store or {}
-        # 실물 포트 계약(`StoreQueries.list_store_aircon_snapshots`)은 `str` 을 받는다 —
+        # 실물 포트 계약(`StoreQueries.list_store_aircon_snapshots_for_stores`)은 `str` 을 받는다 —
         # 발사기가 `str(store.id)` 로 부른다. 대역은 그 문자열을 그대로 기록하되 되읽는
         # 테스트가 UUID 로 비교하던 관례를 지키려고 `UUID` 로 되돌려 든다.
         self.asked: list[UUID] = []
+        self.calls = 0
 
-    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
-        self.asked.append(UUID(store_id))
-        return list(self.readings_by_store.get(UUID(store_id), []))
+    def list_store_aircon_snapshots_for_stores(
+        self, store_ids: list[str]
+    ) -> dict[str, list[StoreAirconSnapshotView]]:
+        self.calls += 1
+        self.asked.extend(UUID(store_id) for store_id in store_ids)
+        return {store_id: list(self.readings_by_store.get(UUID(store_id), [])) for store_id in store_ids}
 
 
 class RecordingCommandService:
@@ -768,14 +790,16 @@ class TestIsolation:
             )
         ]
         bench.command_queries.targets[str(other_aircon.id)] = _target(other_aircon.id)
-        boom = bench.mode_repository.find_effective
+        # 읽기는 매장 묶음으로 한 번이라 존 하나만 터뜨릴 수 없다 — 그 존의 원장 기록에서 터뜨린다.
+        exploding_aircon_id = bench.zone_queries.views_by_store[STORE_ID][0].aircons[0].id
+        record = bench.command_repository.create
 
-        def _explode(*, zone_id, now):
-            if zone_id == ZONE_ID:
-                raise RuntimeError("모드를 못 읽었다")
-            return boom(zone_id=zone_id, now=now)
+        def _explode(command):
+            if command.aircon_id == exploding_aircon_id:
+                raise RuntimeError("원장에 못 남겼다")
+            return record(command)
 
-        bench.mode_repository.find_effective = _explode
+        bench.command_repository.create = _explode
         result = await bench.usecase.execute()
         assert result.commands_published == 1
         assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}
@@ -1100,3 +1124,176 @@ class TestStoreClosed:
         assert bench.zone_queries.asked == [open_store_id]
         assert result.commands_published == 1
         assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}
+
+
+def _many_stores_bench(count: int) -> _Bench:
+    """매장 `count` 곳 — 곳마다 규칙 구간 존 하나 · 에어컨 하나 · 리딩 하나.
+
+    읽기 다섯 갈래(존 · 시간표 · 모드 · 리딩 · 발사 대상)를 전부 지나는 모양이다.
+    """
+    stores = [_store(store_id=uuid4()) for _ in range(count)]
+    bench = _Bench(stores=stores, zones=[], aircons=[], schedules=[], targets={})
+    for store in stores:
+        zone_id = uuid4()
+        aircon = make_aircon(store.id, zone_id=zone_id)
+        zone = Zone(id=zone_id, store_id=store.id, name="홀", created_at=NOW, updated_at=NOW)
+        bench.zone_queries.views_by_store[store.id] = [ZoneWithAirconsView(zone=zone, aircons=[aircon])]
+        bench.schedule_repository.schedules.append(_rule_switch(RULE_TIME, RULE_HIGH_LOW, zone_id=zone_id))
+        bench.reading_queries.readings_by_store[store.id] = [_reading(zone_id, 25.0)]
+        bench.command_queries.targets[str(aircon.id)] = _target(aircon.id)
+    return bench
+
+
+def _read_calls(bench: _Bench) -> dict[str, int]:
+    """읽기 포트마다 부른 횟수."""
+    return {
+        "zones": bench.zone_queries.calls,
+        "schedules": bench.schedule_repository.calls,
+        "modes": bench.mode_repository.calls,
+        "readings": bench.reading_queries.calls,
+        "targets": bench.command_queries.calls,
+    }
+
+
+def _events(caplog) -> list[tuple[str, dict]]:
+    return [
+        (record._obs["event"], record._obs["payload"]) for record in caplog.records if hasattr(record, "_obs")
+    ]
+
+
+class TestBatchReads:
+    """틱은 매장을 200곳씩 묶어 읽는다 — 매장이 늘어도 읽기 왕복이 따라 늘지 않는다.
+
+    판정은 읽은 값으로 메모리에서 한다. 판정 순서 · 관측 이벤트 · 결과 카운트는 묶기 전과 같다.
+    묶음 하나의 읽기가 터지면 그 묶음의 매장(또는 존)마다 따로 읽다 터졌을 때와 같은 이벤트를 남긴다.
+    """
+
+    @pytest.mark.asyncio
+    async def test_매장이_늘어도_읽기_포트_호출_수가_그대로다(self):
+        one = _many_stores_bench(1)
+        many = _many_stores_bench(30)
+
+        await one.usecase.execute()
+        result = await many.usecase.execute()
+
+        assert result.commands_published == 30
+        assert _read_calls(many) == _read_calls(one)
+
+    @pytest.mark.asyncio
+    async def test_매장_200곳이_한_묶음이다(self):
+        bench = _many_stores_bench(201)
+
+        result = await bench.usecase.execute()
+
+        assert result.zones_examined == 201
+        assert result.commands_published == 201
+        assert _read_calls(bench) == {"zones": 2, "schedules": 2, "modes": 2, "readings": 2, "targets": 2}
+
+    @pytest.mark.asyncio
+    async def test_존_묶음_읽기가_터지면_매장마다_list_zones_실패를_남긴다(self, caplog):
+        bench = _many_stores_bench(3)
+
+        def _explode(store_ids):
+            raise RuntimeError("존을 못 읽었다")
+
+        bench.zone_queries.find_zones_with_aircons_for_stores = _explode
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
+        assert [(p["phase"], p["store_id"]) for p in failures] == [
+            ("list_zones", str(store.id)) for store in bench.store_repository.stores
+        ]
+        assert result.zones_examined == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_발사_대상_묶음_읽기가_터지면_존마다_zone_cycle_실패를_남긴다(self, caplog):
+        bench = _many_stores_bench(3)
+
+        def _explode(*args, **kwargs):
+            raise RuntimeError("대상을 못 읽었다")
+
+        bench.command_queries.get_manual_control_targets = _explode
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
+        assert [(p["phase"], p["store_id"]) for p in failures] == [
+            ("zone_cycle", str(store.id)) for store in bench.store_repository.stores
+        ]
+        # 대상을 읽기 전까지의 판정은 그대로 남는다 — 규칙이 걸린 뒤 발사에서 끊긴다.
+        assert [e for e, _ in _events(caplog)].count("zone_rule_fired") == 3
+        assert result.zones_examined == 3
+        assert result.zones_dispatched == 3
+        assert result.commands_published == 0
+        assert bench.command_repository.created == []
+
+    @pytest.mark.asyncio
+    async def test_리딩_묶음_읽기가_터지면_규칙_존마다_zone_cycle_실패를_남긴다(self, caplog):
+        bench = _many_stores_bench(2)
+
+        def _explode(*args, **kwargs):
+            raise RuntimeError("리딩을 못 읽었다")
+
+        bench.reading_queries.list_store_aircon_snapshots_for_stores = _explode
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
+        assert [p["phase"] for p in failures] == ["zone_cycle", "zone_cycle"]
+        assert result.zones_examined == 2
+        assert result.zones_dispatched == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_이벤트_차례가_매장_존_차례_그대로다(self, caplog):
+        """쉬는 매장 · 수동 존 · 규칙 존 · 시간표 존이 섞여도 이벤트가 매장 → 존 차례로 나간다."""
+        closed_store = _store(store_id=uuid4(), business_hours=_business_hours(closed_days=("tue",)))
+        open_store = _store(store_id=uuid4())
+        manual_zone, rule_zone, plain_zone = (
+            Zone(id=uuid4(), store_id=open_store.id, name=name, created_at=NOW, updated_at=NOW)
+            for name in ("수동", "규칙", "평소")
+        )
+        rule_aircon = make_aircon(open_store.id, zone_id=rule_zone.id)
+        plain_aircon = make_aircon(open_store.id, zone_id=plain_zone.id)
+        bench = _Bench(
+            stores=[closed_store, open_store],
+            zones=[],
+            aircons=[],
+            schedules=[
+                _switch(RULE_TIME, 23, zone_id=manual_zone.id),
+                _rule_switch(RULE_TIME, RULE_HIGH_LOW, zone_id=rule_zone.id),
+            ],
+            mode_rows={manual_zone.id: _mode_row(OperationMode.MANUAL, zone_id=manual_zone.id)},
+            readings={open_store.id: [_reading(rule_zone.id, 25.0)]},
+            targets={
+                str(rule_aircon.id): _target(rule_aircon.id),
+                str(plain_aircon.id): _target(plain_aircon.id),
+            },
+        )
+        bench.zone_queries.views_by_store[open_store.id] = [
+            ZoneWithAirconsView(zone=manual_zone, aircons=[]),
+            ZoneWithAirconsView(zone=rule_zone, aircons=[rule_aircon]),
+            ZoneWithAirconsView(zone=plain_zone, aircons=[plain_aircon]),
+        ]
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        assert [(e, p.get("store_id"), p.get("zone_id")) for e, p in _events(caplog)] == [
+            ("zone_schedule_dispatch_store_closed", str(closed_store.id), None),
+            ("zone_schedule_dispatch_skipped", str(open_store.id), str(manual_zone.id)),
+            ("zone_rule_fired", str(open_store.id), str(rule_zone.id)),
+            ("zone_schedule_dispatch", str(open_store.id), str(rule_zone.id)),
+            ("zone_schedule_dispatch_run_missing", str(open_store.id), str(plain_zone.id)),
+            ("zone_schedule_dispatch", str(open_store.id), str(plain_zone.id)),
+        ]
+        assert result.stores_skipped_closed == 1
+        assert result.zones_examined == 3
+        assert result.zones_skipped_manual == 1
+        assert result.zones_dispatched == 2
+        assert result.commands_published == 2
