@@ -18,6 +18,12 @@ dependencies = [
     "uuid6>=2024.7.10",
     "holidays>=0.99",
     "python-logging-loki>=0.3.1",
+    "opentelemetry-sdk>=1.45.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.1",
+    "opentelemetry-instrumentation-fastapi>=0.66b1",
+    "opentelemetry-instrumentation-sqlalchemy>=0.66b1",
+    "opentelemetry-instrumentation-httpx>=0.66b1",
+    "opentelemetry-instrumentation-asyncio>=0.66b1",
 ]
 
 [dependency-groups]
