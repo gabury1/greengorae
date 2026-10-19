@@ -68,38 +68,56 @@ class ZoneScheduleDispatchResult(BaseModel):
     aircons_unreachable: int  # 쏠 대상이 아니라 건너뛴 에어컨(허브 오프라인·IR 노드 없음 등)
 
 
-class _BatchReadFailed(RuntimeError):
-    """묶음 읽기가 터졌다 — 그 값을 쓰려는 자리마다 이 예외로 다시 터진다."""
+class _ReadFailed(RuntimeError):
+    """그 키를 읽다 터졌다 — 그 값을 쓰려는 자리마다 이 예외로 다시 터진다."""
 
 
 class _Read:
-    """묶음 읽기 하나의 결과. 읽다 터졌으면 값을 꺼내는 자리에서 그 실패가 다시 난다.
+    """묶음 읽기 하나의 결과 — 키마다 값, 또는 그 키를 읽다 난 실패.
 
-    따로 읽던 때는 실패가 그 값을 읽는 자리(매장 · 존)마다 났다. 묶음으로 읽어도 실패를
-    꺼내는 자리가 같아야 관측 이벤트(`phase` · 매장 · 존)와 건너뛰는 범위가 같다.
+    묶음 읽기는 행 하나만 나빠도 통째로 터진다. 그때는 그 묶음만 키마다 따로 다시 읽어
+    실패를 그 키에만 매단다 — 따로 읽던 때처럼 실패가 그 값을 쓰는 매장 · 존 하나에서 그친다.
+    실패는 값을 꺼내는 자리에서 다시 나서, 관측 이벤트(`phase` · 매장 · 존)와 건너뛰는 범위가
+    따로 읽던 때와 같다.
     """
 
-    def __init__(self, values: dict, error: Exception | None):
+    def __init__(self, values: dict, errors: dict):
         self.values = values
-        self.error = error
+        self.errors = errors
 
-    @property
-    def ok(self) -> bool:
-        return self.error is None
+    def failed(self, key) -> bool:
+        return key in self.errors
 
     @classmethod
-    def of(cls, read: Callable[[], dict], keys: list) -> "_Read":
-        """`keys` 가 비면 읽지 않는다 — 쓸 데가 없는 왕복이다."""
+    def of(cls, batch: Callable[[], dict], keys: list, single: Callable[[object], object]) -> "_Read":
+        """`keys` 를 묶음으로 읽는다. 비면 읽지 않는다 — 쓸 데가 없는 왕복이다.
+
+        묶음이 터지면 `single` 로 키마다 다시 읽는다. `single` 이 `None` 을 내면 그 키는
+        없다 — 묶음 읽기가 그 키를 안 싣는 것과 같다.
+        """
         if not keys:
-            return cls({}, None)
+            return cls({}, {})
         try:
-            return cls(read(), None)
-        except Exception as error:
-            return cls({}, error)
+            return cls(batch(), {})
+        except Exception:
+            # 키마다 다시 읽어 다 성공하면 존 단위 실패가 안 남는다 — 묶음이 터진 것은 여기서 남긴다.
+            logger.warning("묶음 읽기가 터져 키마다 따로 다시 읽는다: keys=%d", len(keys), exc_info=True)
+        values: dict = {}
+        errors: dict = {}
+        for key in dict.fromkeys(keys):
+            try:
+                value = single(key)
+            except Exception as error:
+                errors[key] = error
+                continue
+            if value is not None:
+                values[key] = value
+        return cls(values, errors)
 
     def get(self, key, default=None):
-        if self.error is not None:
-            raise _BatchReadFailed("묶음 읽기가 실패했다") from self.error
+        error = self.errors.get(key)
+        if error is not None:
+            raise _ReadFailed("그 키를 읽다 터졌다") from error
         return self.values.get(key, default)
 
 
@@ -196,8 +214,8 @@ class DispatchZoneScheduleUsecase:
         판정은 위 차례대로 메모리에서 한다 — 매장이 늘어도 읽기 왕복이 따라 늘지 않는다.
 
         한 존이 터져도 나머지는 계속 돈다 — 틱이 멈추면 그날 나머지 매장의 시간표가 사라진다.
-        묶음 읽기 하나가 터지면 그 값을 쓰는 매장(또는 존)마다 따로 읽다 터졌을 때와 같은
-        실패를 남긴다.
+        묶음 읽기가 터지면 그 묶음만 매장(또는 존 · 에어컨)마다 따로 다시 읽는다 — 행 하나가
+        나빠도 실패는 그 행을 쓰는 매장(또는 존) 하나에서 그친다(`_Read`).
 
         Returns:
             이 틱이 한 일. 아무것도 안 쏜 틱도 정상이다.
@@ -367,38 +385,52 @@ class DispatchZoneScheduleUsecase:
         에어컨만 읽는다.
         """
         store_ids = [store.id for store in stores]
-        zones = _Read.of(lambda: self.zone_queries.find_zones_with_aircons_for_stores(store_ids), store_ids)
+        zones = _Read.of(
+            lambda: self.zone_queries.find_zones_with_aircons_for_stores(store_ids),
+            store_ids,
+            self.zone_queries.find_zones_with_aircons,
+        )
 
-        # 제어 대상 존. 존 읽기가 터졌으면 비어 있다 — 아래 읽기도 다 건너뛴다.
+        # 제어 대상 존. 존 읽기가 터진 매장은 비어 있다 — 아래 읽기도 그 매장은 건너뛴다.
         zone_views = [
             (store_id, view)
             for store_id in store_ids
             for view in zones.values.get(store_id, [])
             if view.zone.is_controllable()
         ]
-        zone_store_ids = list(dict.fromkeys(store_id for store_id, _ in zone_views))
+        store_of_zone = {view.zone.id: store_id for store_id, view in zone_views}
+        zone_store_ids = list(dict.fromkeys(store_of_zone.values()))
         runs = _Read.of(
             lambda: self.zone_schedule_service.runs_of(
                 store_ids=zone_store_ids, iso_weekday=tick_at.isoweekday(), at=tick_at.time()
             ),
-            zone_store_ids,
+            list(store_of_zone),
+            lambda zone_id: self.zone_schedule_service.run_of(
+                store_id=store_of_zone[zone_id],
+                zone_id=zone_id,
+                iso_weekday=tick_at.isoweekday(),
+                at=tick_at.time(),
+            ),
         )
-        zone_ids = [view.zone.id for _, view in zone_views] if runs.ok else []
+        # 전환점을 못 읽은 존은 그 자리에서 끊긴다 — 모드도 안 읽는다.
+        zone_ids = [zone_id for zone_id in store_of_zone if not runs.failed(zone_id)]
         modes = _Read.of(
             lambda: self.zone_operation_mode_repository.find_effective_for_zones(zone_ids=zone_ids, now=now),
             zone_ids,
+            lambda zone_id: self.zone_operation_mode_repository.find_effective(zone_id=zone_id, now=now),
         )
 
         # 자동으로 돌고 `MANUAL` 구간이 아닌 존 — 쏠 값을 정할 존이다.
         firing: list[tuple[UUID, ZoneWithAirconsView, ZoneSchedule | None]] = []
-        if runs.ok and modes.ok:
-            for store_id, view in zone_views:
-                run = runs.values.get(view.zone.id)
-                if self._mode_of(modes.values.get(view.zone.id), now) is not OperationMode.AUTO:
-                    continue
-                if run is not None and run.kind is ScheduleKind.MANUAL:
-                    continue
-                firing.append((store_id, view, run))
+        for store_id, view in zone_views:
+            if runs.failed(view.zone.id) or modes.failed(view.zone.id):
+                continue
+            run = runs.values.get(view.zone.id)
+            if self._mode_of(modes.values.get(view.zone.id), now) is not OperationMode.AUTO:
+                continue
+            if run is not None and run.kind is ScheduleKind.MANUAL:
+                continue
+            firing.append((store_id, view, run))
         rule_store_ids = list(
             dict.fromkeys(
                 str(store_id)
@@ -407,13 +439,21 @@ class DispatchZoneScheduleUsecase:
             )
         )
         snapshots = _Read.of(
-            lambda: self.store_queries.list_store_aircon_snapshots_for_stores(rule_store_ids), rule_store_ids
+            lambda: self.store_queries.list_store_aircon_snapshots_for_stores(rule_store_ids),
+            rule_store_ids,
+            self.store_queries.list_store_aircon_snapshots,
         )
-        target_store_ids = list(dict.fromkeys(str(store_id) for store_id, _, _ in firing))
-        aircon_ids = [str(aircon.id) for _, view, _ in firing for aircon in view.aircons]
+        store_of_aircon = {
+            str(aircon.id): str(store_id) for store_id, view, _ in firing for aircon in view.aircons
+        }
+        target_store_ids = list(dict.fromkeys(store_of_aircon.values()))
+        aircon_ids = list(store_of_aircon)
         targets = _Read.of(
             lambda: self.device_command_queries.get_manual_control_targets(target_store_ids, aircon_ids),
             aircon_ids,
+            lambda aircon_id: self.device_command_queries.get_manual_control_target(
+                store_of_aircon[aircon_id], aircon_id
+            ),
         )
         return _BatchReads(zones=zones, runs=runs, modes=modes, snapshots=snapshots, targets=targets)
 

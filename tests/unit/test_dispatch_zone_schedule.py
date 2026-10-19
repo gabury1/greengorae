@@ -119,6 +119,9 @@ class FakeZoneQueries:
         self.asked.extend(store_ids)
         return {store_id: list(self.views_by_store.get(store_id, [])) for store_id in store_ids}
 
+    def find_zones_with_aircons(self, store_id: UUID) -> list[ZoneWithAirconsView]:
+        return list(self.views_by_store.get(store_id, []))
+
 
 class FakeZoneScheduleRepository:
     """매장 경계는 흉내내지 않는다 — 존 id 가 이 파일 안에서 겹치지 않는다."""
@@ -130,6 +133,9 @@ class FakeZoneScheduleRepository:
     def find_on_weekday_for_stores(self, *, store_ids: list[UUID], iso_weekday: int) -> list[ZoneSchedule]:
         self.calls += 1
         return [s for s in self.schedules if s.iso_weekday == iso_weekday]
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        return [s for s in self.schedules if s.zone_id == zone_id]
 
 
 class FakeZoneOperationModeRepository:
@@ -147,6 +153,9 @@ class FakeZoneOperationModeRepository:
         self.asked.extend((zone_id, now) for zone_id in zone_ids)
         return {zone_id: self.rows[zone_id] for zone_id in zone_ids if zone_id in self.rows}
 
+    def find_effective(self, *, zone_id: UUID, now: datetime) -> ZoneOperationMode | None:
+        return self.rows.get(zone_id)
+
 
 class FakeDeviceCommandQueries:
     def __init__(self, targets: dict[str, ManualControlTargetView] | None = None):
@@ -160,6 +169,9 @@ class FakeDeviceCommandQueries:
         self.calls += 1
         self.asked.extend(aircon_ids)
         return {aircon_id: self.targets[aircon_id] for aircon_id in aircon_ids if aircon_id in self.targets}
+
+    def get_manual_control_target(self, store_id: str, aircon_id: str) -> ManualControlTargetView | None:
+        return self.targets.get(aircon_id)
 
 
 class FakeDeviceCommandRepository:
@@ -203,6 +215,9 @@ class FakeStoreQueries:
         self.calls += 1
         self.asked.extend(UUID(store_id) for store_id in store_ids)
         return {store_id: list(self.readings_by_store.get(UUID(store_id), [])) for store_id in store_ids}
+
+    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
+        return list(self.readings_by_store.get(UUID(store_id), []))
 
 
 class RecordingCommandService:
@@ -1144,6 +1159,66 @@ def _many_stores_bench(count: int) -> _Bench:
     return bench
 
 
+def _poison(bench: _Bench, read: str, *, store_id: UUID, zone_id: UUID, aircon_id: str) -> None:
+    """한 매장의 행 하나가 나쁘다 — 그 행을 싣는 묶음 읽기와 그 키의 단건 읽기만 터진다."""
+    # 단건 읽기의 키워드 인자 이름이 `zone_id` 라 나쁜 존은 다른 이름으로 든다.
+    bad_zone = zone_id
+
+    def _bad():
+        raise ValueError("행을 도메인으로 못 세웠다")
+
+    if read == "zones":
+        batch, single = (
+            bench.zone_queries.find_zones_with_aircons_for_stores,
+            bench.zone_queries.find_zones_with_aircons,
+        )
+        bench.zone_queries.find_zones_with_aircons_for_stores = lambda store_ids: (
+            _bad() if store_id in store_ids else batch(store_ids)
+        )
+        bench.zone_queries.find_zones_with_aircons = lambda key: _bad() if key == store_id else single(key)
+    elif read == "schedules":
+        batch, single = (
+            bench.schedule_repository.find_on_weekday_for_stores,
+            bench.schedule_repository.find_all,
+        )
+        bench.schedule_repository.find_on_weekday_for_stores = lambda *, store_ids, iso_weekday: (
+            _bad() if store_id in store_ids else batch(store_ids=store_ids, iso_weekday=iso_weekday)
+        )
+        bench.schedule_repository.find_all = lambda *, store_id, zone_id: (
+            _bad() if zone_id == bad_zone else single(store_id=store_id, zone_id=zone_id)
+        )
+    elif read == "modes":
+        batch, single = bench.mode_repository.find_effective_for_zones, bench.mode_repository.find_effective
+        bench.mode_repository.find_effective_for_zones = lambda *, zone_ids, now: (
+            _bad() if zone_id in zone_ids else batch(zone_ids=zone_ids, now=now)
+        )
+        bench.mode_repository.find_effective = lambda *, zone_id, now: (
+            _bad() if zone_id == bad_zone else single(zone_id=zone_id, now=now)
+        )
+    elif read == "readings":
+        batch, single = (
+            bench.reading_queries.list_store_aircon_snapshots_for_stores,
+            bench.reading_queries.list_store_aircon_snapshots,
+        )
+        bench.reading_queries.list_store_aircon_snapshots_for_stores = lambda store_ids: (
+            _bad() if str(store_id) in store_ids else batch(store_ids)
+        )
+        bench.reading_queries.list_store_aircon_snapshots = lambda key: (
+            _bad() if key == str(store_id) else single(key)
+        )
+    elif read == "targets":
+        batch, single = (
+            bench.command_queries.get_manual_control_targets,
+            bench.command_queries.get_manual_control_target,
+        )
+        bench.command_queries.get_manual_control_targets = lambda store_ids, aircon_ids: (
+            _bad() if aircon_id in aircon_ids else batch(store_ids, aircon_ids)
+        )
+        bench.command_queries.get_manual_control_target = lambda key_store, key_aircon: (
+            _bad() if key_aircon == aircon_id else single(key_store, key_aircon)
+        )
+
+
 def _read_calls(bench: _Bench) -> dict[str, int]:
     """읽기 포트마다 부른 횟수."""
     return {
@@ -1165,7 +1240,8 @@ class TestBatchReads:
     """틱은 매장을 200곳씩 묶어 읽는다 — 매장이 늘어도 읽기 왕복이 따라 늘지 않는다.
 
     판정은 읽은 값으로 메모리에서 한다. 판정 순서 · 관측 이벤트 · 결과 카운트는 묶기 전과 같다.
-    묶음 하나의 읽기가 터지면 그 묶음의 매장(또는 존)마다 따로 읽다 터졌을 때와 같은 이벤트를 남긴다.
+    묶음 읽기가 터지면 그 묶음만 매장(또는 존 · 에어컨)마다 따로 다시 읽는다 — 실패는 따로
+    읽다 터진 자리에만 남고, 나머지는 평소대로 돈다.
     """
 
     @pytest.mark.asyncio
@@ -1190,13 +1266,14 @@ class TestBatchReads:
         assert _read_calls(bench) == {"zones": 2, "schedules": 2, "modes": 2, "readings": 2, "targets": 2}
 
     @pytest.mark.asyncio
-    async def test_존_묶음_읽기가_터지면_매장마다_list_zones_실패를_남긴다(self, caplog):
+    async def test_존_읽기가_다_터지면_매장마다_list_zones_실패를_남긴다(self, caplog):
         bench = _many_stores_bench(3)
 
-        def _explode(store_ids):
+        def _explode(*args, **kwargs):
             raise RuntimeError("존을 못 읽었다")
 
         bench.zone_queries.find_zones_with_aircons_for_stores = _explode
+        bench.zone_queries.find_zones_with_aircons = _explode
 
         with caplog.at_level("INFO"):
             result = await bench.usecase.execute()
@@ -1209,13 +1286,14 @@ class TestBatchReads:
         assert bench.command_service.sent == []
 
     @pytest.mark.asyncio
-    async def test_발사_대상_묶음_읽기가_터지면_존마다_zone_cycle_실패를_남긴다(self, caplog):
+    async def test_발사_대상_읽기가_다_터지면_존마다_zone_cycle_실패를_남긴다(self, caplog):
         bench = _many_stores_bench(3)
 
         def _explode(*args, **kwargs):
             raise RuntimeError("대상을 못 읽었다")
 
         bench.command_queries.get_manual_control_targets = _explode
+        bench.command_queries.get_manual_control_target = _explode
 
         with caplog.at_level("INFO"):
             result = await bench.usecase.execute()
@@ -1232,13 +1310,14 @@ class TestBatchReads:
         assert bench.command_repository.created == []
 
     @pytest.mark.asyncio
-    async def test_리딩_묶음_읽기가_터지면_규칙_존마다_zone_cycle_실패를_남긴다(self, caplog):
+    async def test_리딩_읽기가_다_터지면_규칙_존마다_zone_cycle_실패를_남긴다(self, caplog):
         bench = _many_stores_bench(2)
 
         def _explode(*args, **kwargs):
             raise RuntimeError("리딩을 못 읽었다")
 
         bench.reading_queries.list_store_aircon_snapshots_for_stores = _explode
+        bench.reading_queries.list_store_aircon_snapshots = _explode
 
         with caplog.at_level("INFO"):
             result = await bench.usecase.execute()
@@ -1248,6 +1327,52 @@ class TestBatchReads:
         assert result.zones_examined == 2
         assert result.zones_dispatched == 0
         assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("read", ["zones", "schedules", "modes", "readings", "targets"])
+    async def test_한_매장의_나쁜_행은_그_매장만_막는다(self, caplog, read):
+        """묶음 읽기는 한 행만 나빠도 통째로 터진다 — 그 묶음을 따로 다시 읽어 그 자리만 실패로 남긴다."""
+        bench = _many_stores_bench(3)
+        good_a, bad, good_c = bench.store_repository.stores
+        bad_view = bench.zone_queries.views_by_store[bad.id][0]
+        bad_zone_id = bad_view.zone.id
+        bad_aircon_id = str(bad_view.aircons[0].id)
+        _poison(bench, read, store_id=bad.id, zone_id=bad_zone_id, aircon_id=bad_aircon_id)
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        events = _events(caplog)
+        failures = [
+            (p["phase"], p["store_id"], p.get("zone_id"))
+            for e, p in events
+            if e == "zone_schedule_dispatch_failed"
+        ]
+        expected_phase = "list_zones" if read == "zones" else "zone_cycle"
+        expected_zone = None if read == "zones" else str(bad_zone_id)
+        assert failures == [(expected_phase, str(bad.id), expected_zone)]
+        assert [p["store_id"] for e, p in events if e == "zone_schedule_dispatch"] == [
+            str(good_a.id),
+            str(good_c.id),
+        ]
+        assert result.commands_published == 2
+
+    @pytest.mark.asyncio
+    async def test_묶음_읽기가_멀쩡하면_따로_읽지_않는다(self):
+        bench = _many_stores_bench(3)
+
+        def _forbidden(*args, **kwargs):
+            raise AssertionError("묶음이 멀쩡한데 따로 읽었다")
+
+        bench.zone_queries.find_zones_with_aircons = _forbidden
+        bench.schedule_repository.find_all = _forbidden
+        bench.mode_repository.find_effective = _forbidden
+        bench.reading_queries.list_store_aircon_snapshots = _forbidden
+        bench.command_queries.get_manual_control_target = _forbidden
+
+        result = await bench.usecase.execute()
+
+        assert result.commands_published == 3
 
     @pytest.mark.asyncio
     async def test_이벤트_차례가_매장_존_차례_그대로다(self, caplog):
