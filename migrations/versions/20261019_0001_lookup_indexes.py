@@ -23,9 +23,15 @@ Create Date: 2026-10-19
 운영 테이블은 작지만 매장이 늘어도 같은 마이그레이션을 쓴다. `CONCURRENTLY` 는 트랜잭션
 안에서 못 돌아서 `autocommit_block` 안에 둔다(그 블록 앞의 트랜잭션은 거기서 커밋된다).
 
-NOTE **빌드가 중간에 실패하면 `INVALID` 인덱스가 남는다.** 그 상태로 다시 upgrade 하면
-「이미 있다」로 멈춘다. 남은 것을 지우고 다시 돈다:
-    drop index concurrently if exists ix_device_commands_hub_mqtt_cmd_id;
+**다시 돌 수 있게 `IF NOT EXISTS` 로 건다.** 블록 안에서 인덱스가 하나씩 커밋돼, 두 번째가
+실패하면 첫 인덱스는 서 있는데 리비전은 안 올라간다. 다시 upgrade 하면 서 있는 것은 건너뛰고
+나머지를 건다.
+
+NOTE **빌드가 중간에 실패한 인덱스는 `INVALID` 로 남는다.** `IF NOT EXISTS` 는 그것도 「있다」로
+보고 건너뛰어, 그대로 다시 돌면 쓸모없는 인덱스를 둔 채 리비전만 오른다. 다시 돌기 전에
+`INVALID` 인 것만 지운다:
+    select c.relname from pg_index i join pg_class c on c.oid = i.indexrelid where not i.indisvalid;
+    drop index concurrently if exists <그 이름>;
 """
 
 from typing import Sequence, Union
@@ -46,12 +52,15 @@ _COMMANDS_ACK_INDEX = "ix_device_commands_hub_mqtt_cmd_id"
 
 def upgrade() -> None:
     with op.get_context().autocommit_block():
-        op.create_index(_NODES_AIRCON_INDEX, "nodes", ["aircon_id"], postgresql_concurrently=True)
+        op.create_index(
+            _NODES_AIRCON_INDEX, "nodes", ["aircon_id"], postgresql_concurrently=True, if_not_exists=True
+        )
         op.create_index(
             _COMMANDS_ACK_INDEX,
             "device_commands",
             ["hub_id", sa.text("(payload ->> 'mqtt_cmd_id')")],
             postgresql_concurrently=True,
+            if_not_exists=True,
         )
 
 
