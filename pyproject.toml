@@ -23,7 +23,6 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi>=0.66b1",
     "opentelemetry-instrumentation-sqlalchemy>=0.66b1",
     "opentelemetry-instrumentation-httpx>=0.66b1",
-    "opentelemetry-instrumentation-asyncio>=0.66b1",
 ]
 
 [dependency-groups]

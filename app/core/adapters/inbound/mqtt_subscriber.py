@@ -10,6 +10,7 @@ import aiomqtt
 
 from app.common.constants import MQTT_TOPIC_REPORT_PATTERN
 from app.common.mac import canonical_mac
+from app.common.tracing import SpanLike, span
 from app.core.ports.contracts.sensor_report import SensorReport
 
 logger = logging.getLogger(__name__)
@@ -86,7 +87,18 @@ class MqttSubscriber:
 
         run()의 async for에서 분리한 이유: MQTT 연결 없이 라우팅·위임 로직을
         단위 테스트하기 위해서다 (message는 .topic/.payload만 쓴다).
+
+        한 건을 스팬 하나로 감싼다. 콜백은 `asyncio.to_thread` 로 워커 스레드에서 돌지만
+        contextvars 가 복사돼, 콜백 안의 SQL 스팬이 이 스팬의 자식으로 붙는다.
         """
+        with span(
+            "mqtt.receive",
+            {"messaging.system": "mqtt", "messaging.destination.name": str(message.topic)},
+        ) as current:
+            await self._route_message(message, current)
+
+    async def _route_message(self, message, current: SpanLike) -> None:
+        """`_handle_message` 의 본문 — 갈래가 정해지는 자리에서 스팬에 메시지 종류를 싣는다."""
         hub_id = None
         # 예외 로그의 실패 지점 라벨. 기본값 on_report = 분기 진입 전
         # (토픽/JSON 파싱) 실패는 최종적으로 report 경로로 간주 — 기존
@@ -117,6 +129,7 @@ class MqttSubscriber:
             # 노드가 하나도 안 붙은 허브도 heartbeat만으로 ONLINE 유지.
             if data.get("type") == "hub_status":
                 _callback_label = "on_hub_status"
+                current.set_attribute("tempio.mqtt.message_type", "hub_status")
                 # 구조화 로그(_obs.payload)에 실을 필드만 선별.
                 # wifi_rssi는 heartbeat 펌웨어 작업(병렬 진행)에서 추가되는
                 # 신규 필드 — 없으면 자연히 빠진다 (None 가드).
@@ -157,6 +170,7 @@ class MqttSubscriber:
                 # 생존 갱신은 이미 끝나 있어야 한다.
                 whitelist_report = data.get("whitelist")
                 if whitelist_report is not None:
+                    current.set_attribute("tempio.mqtt.whitelist", True)
                     if isinstance(whitelist_report, dict):
                         if self._hub_whitelist_report_callback:
                             try:
@@ -208,6 +222,7 @@ class MqttSubscriber:
             # 이벤트 루프를 막지 않도록 to_thread로 감싼다.
             if data.get("type") == "cmd_ack":
                 _callback_label = "on_ack"
+                current.set_attribute("tempio.mqtt.message_type", "cmd_ack")
                 _cmd_id = data.get("cmd_id", 0)
                 _success = bool(data.get("success", False))
                 logger.info(
@@ -240,6 +255,7 @@ class MqttSubscriber:
             #
             # 펌웨어는 payload의 node_id를 소문자+콜론으로 전송 (ble_data.cpp)
             # → canonical MAC으로 정규화 후 from_mqtt_payload 호출
+            current.set_attribute("tempio.mqtt.message_type", "report")
             if "node_id" in data:
                 data = {**data, "node_id": canonical_mac(data["node_id"])}
             report = SensorReport.from_mqtt_payload(hub_id, data)
@@ -251,6 +267,8 @@ class MqttSubscriber:
         # from_mqtt_payload 예외로 흘러들어와 ERROR 로그로 남는다.
         # (silent drop 아님 — Loki event=mqtt_message_error로 조회 가능)
         except Exception as e:
+            # 여기서 흡수하므로 스팬은 예외를 못 본다 — 실패 종류를 직접 싣는다.
+            current.set_attribute("error.type", type(e).__name__)
             logger.error(
                 "mqtt parse error: %s",
                 e,

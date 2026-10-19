@@ -4,6 +4,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 
+from app.common.tracing import span
 from app.core.application.control.dispatch_zone_schedule_usecase import (
     DispatchZoneScheduleUsecase,
 )
@@ -46,27 +47,28 @@ class ZoneScheduleTick:
         `run` 의 루프에서 갈라 둔 이유는 `MqttSubscriber._handle_message` 와 같다:
         타이머 없이 위임만 단위 테스트하기 위해서다.
         """
-        result = await self.usecase.execute()
-        logger.info(
-            "존 시간표 틱 완료",
-            extra={
-                "_obs": {
-                    "event": "zone_schedule_tick_complete",
-                    "log_group": "control",
-                    "payload": {
-                        "tick_at": result.tick_at.isoformat(),
-                        "zones_examined": result.zones_examined,
-                        "zones_dispatched": result.zones_dispatched,
-                        "zones_skipped_manual": result.zones_skipped_manual,
-                        "stores_skipped_closed": result.stores_skipped_closed,
-                        "rule_no_reading": result.rule_no_reading,
-                        "commands_published": result.commands_published,
-                        "commands_failed": result.commands_failed,
-                        "aircons_unreachable": result.aircons_unreachable,
-                    },
-                }
-            },
-        )
+        with span("zone_schedule_tick"):
+            result = await self.usecase.execute()
+            logger.info(
+                "존 시간표 틱 완료",
+                extra={
+                    "_obs": {
+                        "event": "zone_schedule_tick_complete",
+                        "log_group": "control",
+                        "payload": {
+                            "tick_at": result.tick_at.isoformat(),
+                            "zones_examined": result.zones_examined,
+                            "zones_dispatched": result.zones_dispatched,
+                            "zones_skipped_manual": result.zones_skipped_manual,
+                            "stores_skipped_closed": result.stores_skipped_closed,
+                            "rule_no_reading": result.rule_no_reading,
+                            "commands_published": result.commands_published,
+                            "commands_failed": result.commands_failed,
+                            "aircons_unreachable": result.aircons_unreachable,
+                        },
+                    }
+                },
+            )
 
     def _seconds_until_next_boundary(self, now: datetime) -> float:
         """다음 경계까지 남은 초 — **경계 정각이면 0 이 아니라 한 주기**다.
