@@ -19,6 +19,7 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
 from tests.conftest import FakeDeviceRepository, make_aircon
@@ -283,3 +284,20 @@ class TestFakeUpdateRollsBackOnCallbackFailure:
             repo.update(store_id=store_id, aircon_id=aircon.id, mutate=_boom)
 
         assert repo.aircons[aircon.id].name == "홀"
+
+
+class TestFindJoinsTheAmbientTransaction:
+    """`find` 는 열린 쓰기 경계가 있으면 그 세션으로 읽는다 — 자기 세션을 따로 열지 않는다."""
+
+    def test_find_reuses_the_open_write_session(self):
+        opened: list = []
+
+        def factory():
+            session = _RecordingSession([[]])
+            opened.append(session)
+            return session
+
+        repo = PostgresAirconRepository(factory)
+        with write_tx(factory) as session:
+            repo.find(store_id=uuid4(), aircon_id=uuid4())
+            assert opened == [session], "find 가 주변 트랜잭션 밖에서 자기 세션을 열었다"

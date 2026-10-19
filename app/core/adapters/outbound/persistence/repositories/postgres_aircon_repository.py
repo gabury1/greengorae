@@ -17,7 +17,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
     ControlPolicyRow,
     DeviceCommandRow,
 )
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
 from app.core.domain.models.device.aircon import Aircon
@@ -34,8 +34,9 @@ class PostgresAirconRepository(AirconRepository):
     노드 해제 → 제어 흔적 정리 → 행 삭제(FK 의존 순서)를 한 트랜잭션에서 낸다.
 
     NOTE 그 읽기/쓰기 구분 규율의 대가: **읽기 슬롯은 주변 `UnitOfWork` 세션에 합류하지
-    않는다**(`read_tx()` 를 쓰는 저장소들과 갈리는 자리다). `find(for_update=True)` 의
-    락이 슬롯 밖으로 안 이어지는 이유가 이것이다 — 포트 docstring 의 NOTE.
+    않는다**(`read_tx()` 를 쓰는 저장소들과 갈리는 자리다). 예외는 `find` 하나다 — 보고
+    경로가 트랜잭션 하나 안에서 부르므로 `read_tx()` 로 그 세션에 합류한다. 그래서
+    `find(for_update=True)` 의 락은 경계 안에서 커밋까지 간다 — 포트 docstring 의 NOTE.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -288,10 +289,10 @@ class PostgresAirconRepository(AirconRepository):
         statement = select(aircons).where(*criteria)
         if for_update:
             # 고칠 셈으로 읽는 자리 — 계약은 포트 docstring 이 진다. 매치하는 행이 없으면
-            # 잠기는 것도 없고, 이 어댑터는 주변 세션에 합류하지 않아 아래 `with` 가 닫히며
-            # 락이 풀린다(클래스 docstring 의 NOTE).
+            # 잠기는 것도 없다.
             statement = statement.with_for_update()
-        with self.session_factory() as session:
+        # 주변 `UnitOfWork` 가 있으면 그 세션으로 읽는다(클래스 docstring 의 NOTE).
+        with read_tx(self.session_factory) as session:
             # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
             # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
             # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다. PK 조회라 실제로는

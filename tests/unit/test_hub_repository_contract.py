@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
 from tests.conftest import FakeDeviceRepository, FakeHubRepository, make_hub
@@ -299,3 +300,24 @@ class TestForUpdateIsAnArgumentAndReachesTheSql:
         """
         assert "for_update" not in inspect.signature(HubRepository.find_all).parameters
         assert "for_update" not in inspect.signature(PostgresHubRepository.find_all).parameters
+
+
+class TestFindByJoinsTheAmbientTransaction:
+    """`find_by` 는 열린 쓰기 경계가 있으면 그 세션으로 읽는다 — 자기 세션을 따로 열지 않는다."""
+
+    def test_find_by_reuses_the_open_write_session(self):
+        opened: list = []
+
+        class _Session(_RecordingSession):
+            def commit(self) -> None:
+                return None
+
+        def factory():
+            session = _Session([])
+            opened.append(session)
+            return session
+
+        repo = PostgresHubRepository(factory)
+        with write_tx(factory) as session:
+            repo.find_by(mac_address="AA:BB:CC:DD:EE:01")
+            assert opened == [session], "find_by 가 주변 트랜잭션 밖에서 자기 세션을 열었다"

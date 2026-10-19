@@ -7,6 +7,7 @@ from uuid import UUID
 
 from sqlalchemy import Text, cast, exists, func, insert, literal, select, true, tuple_, update
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.device import NodeRow
@@ -22,6 +23,7 @@ from app.core.adapters.outbound.persistence.support.row_converters import (
     _iso_or_none,
     _to_utc,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models import CommandLog, SensorReading
 from app.core.ports.contracts.telemetry import SensorReadingLogView
 from app.core.ports.repositories.store_scope import UNSET, Unset
@@ -34,6 +36,9 @@ from app.core.ports.repositories.telemetry_repository import (
 class PostgresTelemetryRepository(TelemetryRepository):
     def __init__(self, engine: Engine):
         self.engine = engine
+        # `create` 만 세션으로 쓴다 — 주변 `UnitOfWork` 에 합류하려면 `write_tx` 가 필요하다.
+        # 합류는 열린 세션(ContextVar)을 빌리는 것이라 팩토리가 컨테이너의 것과 달라도 된다.
+        self.session_factory = sessionmaker(engine)
 
     def create(self, reading: SensorReading) -> SensorReading:
         """C 슬롯 — 엔티티를 받아 저장하고 RETURNING 행으로 다시 세워 돌려준다.
@@ -59,16 +64,19 @@ class PostgresTelemetryRepository(TelemetryRepository):
         하나다 ② `created_at` 이 앱 시계로 선다(포트 docstring 의 (a)(b)(c) 판정)
         ③ 반환이 **저장된 값**이라 정본이 하나다.
 
-        **엔티티 재구성은 트랜잭션 밖**이다(피드백 저장소와 같은 모양) — 안에서 하면
-        pydantic 검증 실패가 커밋을 되돌려, 실제로는 잘 들어간 행을 유실로 만든다.
-        지금은 반대로 **행은 남고 예외만 호출부로 올라간다**. 호출부는 그 예외를
-        삼키므로(`ReportService.process_report`) 그 경우 로그의 "write failed" 가
-        사실과 어긋날 수 있다 — 좁혔지만 안 닫혔다. 남은 창은 이 한 줄이다.
+        **주변 `UnitOfWork` 가 있으면 합류한다**(`write_tx`) — 보고 한 건의 허브 · 노드
+        갱신과 이 INSERT 가 한 트랜잭션이라, 여기가 실패하면 그 갱신도 함께 되감긴다.
+        없으면 이 슬롯 하나가 트랜잭션이다.
+
+        **엔티티 재구성은 이 슬롯의 쓰기 블록 밖**이다(피드백 저장소와 같은 모양). 경계 없이
+        부르면 검증이 실패해도 **행은 남고 예외만 호출부로 올라간다**. 보고 경로는 경계
+        안에서 부르므로 그 예외가 경계까지 올라가 행도 함께 되감기고, 로그의
+        "write failed" 가 사실과 맞는다.
         """
         sensor_readings = SensorReadingRow.__table__
-        with self.engine.begin() as conn:
+        with write_tx(self.session_factory) as session:
             row = (
-                conn.execute(
+                session.execute(
                     insert(sensor_readings)
                     .values(
                         # 식별자는 엔티티가 들고 온다(`SensorReading.record` 의 uuid7).

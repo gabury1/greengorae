@@ -22,7 +22,7 @@ from app.core.adapters.outbound.persistence.orm.device import (
     HubRow,
     NodeRow,
 )
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.ports.contracts.hub_whitelist import UINT32_MAX
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
@@ -51,7 +51,8 @@ class PostgresHubRepository(HubRepository):
     `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기 메서드는
     `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시 Session.close()의 암묵적
     rollback으로 닫힌다 — 메서드가 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기
-    구분이다.
+    구분이다. `find_by` 만은 `read_tx()` 로 읽어 주변 `UnitOfWork` 에 합류한다(커밋은
+    역시 없다).
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
     `pg_insert().on_conflict_do_update()` 표현식으로 수행한다 — raw `text()`는 없다.
@@ -99,9 +100,9 @@ class PostgresHubRepository(HubRepository):
         assign` 이 이 엔티티의 사본을 그대로 싣는다). 여기서 표시 판정을 걷으면 화면의
         오프라인 표시가 사라진다 — 표시 갈래를 조회 포트로 옮기는 것은 별건이다.
         쓰기로 되돌아가는 경로(U 의 복원)와 판정 입력이 되는 `find` 는 `_hub` 를 쓴다.
-        `find_by` 는 소비자가 둘이라 갈래가 섞인다 — `assign`(표시, 위)과
-        `DeviceAssignmentService.upsert_node`(판정: 허브 존재 확인 후 `hub.id` 만 쓴다).
-        후자는 `status` 를 안 보므로 오늘은 표시 갈래를 유지해도 판정이 오염되지 않는다.
+        `find_by` 는 소비자가 여럿이라 갈래가 섞인다 — `assign`(표시, 위)과 MAC 으로
+        허브를 찾아 `id` 만 쓰는 자리들(노드 서비스 · 화이트리스트 보고). 후자는 `status`
+        를 안 보므로 표시 갈래를 유지해도 판정이 오염되지 않는다.
         """
         return to_displayed_hub(row, self.hub_offline_threshold_seconds)
 
@@ -203,10 +204,11 @@ class PostgresHubRepository(HubRepository):
         statement = select(hubs).where(hubs.c.mac_address == mac_address)
         if for_update:
             # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다는 것이 포트 계약이다.
-            # NOTE 행이 없으면 잠기는 것도 없다(0행 락 반증, 포트 docstring). 그리고
-            #      아래 세션은 주변 `UnitOfWork` 밖이라 오늘은 켜도 무효다.
+            # NOTE 행이 없으면 잠기는 것도 없다(0행 락 반증, 포트 docstring).
             statement = statement.with_for_update()
-        with self.session_factory() as session:
+        # 주변 `UnitOfWork` 가 있으면 그 세션으로 읽는다 — 같은 트랜잭션에서 방금 쓴 것을
+        # 보고, `for_update` 의 락도 그 경계의 커밋까지 간다.
+        with read_tx(self.session_factory) as session:
             # `.one_or_none()` — `uq_hubs_mac_address`(조건 없는 전면 유니크, NOT NULL
             # 컬럼)가 단건을 보장한다. 그 보장이 무너지는 날 `.first()` 는 두 행 중
             # 아무거나 조용히 돌려주고, 반환형의 `| None` 이 거짓말이 된다.
