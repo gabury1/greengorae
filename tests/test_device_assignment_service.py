@@ -20,6 +20,7 @@ import pytest
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
+from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from tests.conftest import make_device, make_hub
 
 from datetime import datetime, timezone
@@ -77,19 +78,20 @@ class TestDeviceAssignmentService:
         assert result.last_seen_at is not None
         assert result.last_seen_at >= original_last_seen
 
-    def test_upsert_node_new(
+    def test_upsert_hub_and_node_new_node(
         self,
         device_assignment_service: DeviceAssignmentService,
         fake_repo,
         fake_device_ledger,
     ):
         """새 노드 MAC이면 생성되며 hub_id가 매칭되고 aircon_id=None, firmware='unknown'."""
+        _register(fake_device_ledger, HUB_MAC, "HUB")
         _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
         hub = make_hub(mac_address=HUB_MAC)
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
-        result = device_assignment_service.upsert_node(
+        _, result = device_assignment_service.upsert_hub_and_node(
             HUB_MAC,
             NODE_MAC,
             "SENSOR_NODE",
@@ -103,13 +105,14 @@ class TestDeviceAssignmentService:
         assert result.firmware_version == "unknown"
         assert len(fake_repo.nodes) == 1
 
-    def test_upsert_node_existing(
+    def test_upsert_hub_and_node_existing_node(
         self,
         device_assignment_service: DeviceAssignmentService,
         fake_repo,
         fake_device_ledger,
     ):
         """이미 존재하는 노드 MAC이면 aircon_id가 유지되고 last_seen_at만 갱신된다."""
+        _register(fake_device_ledger, HUB_MAC, "HUB")
         _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
         hub = make_hub(mac_address=HUB_MAC)
         fake_repo.hubs[hub.id] = hub
@@ -128,7 +131,7 @@ class TestDeviceAssignmentService:
         fake_repo.nodes[node.id] = node
         original_last_seen = node.last_seen_at
 
-        result = device_assignment_service.upsert_node(
+        _, result = device_assignment_service.upsert_hub_and_node(
             HUB_MAC,
             NODE_MAC,
             "SENSOR_NODE",
@@ -158,23 +161,24 @@ class TestAnnounceGate:
         assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_REGISTERED
         assert fake_repo.hubs == {}
 
-    def test_unregistered_node_is_rejected_before_the_hub_lookup(
+    def test_unregistered_node_is_rejected_but_the_hub_is_still_announced(
         self,
         device_assignment_service: DeviceAssignmentService,
         fake_repo,
         fake_device_ledger,
     ):
-        """상위 허브가 멀쩡해도 노드가 대장에 없으면 거부다."""
+        """상위 허브가 멀쩡해도 노드가 대장에 없으면 거부다. 대장을 지난 허브의 갱신은 남는다."""
         _register(fake_device_ledger, HUB_MAC, "HUB")
-        hub = make_hub(mac_address=HUB_MAC)
+        hub = make_hub(mac_address=HUB_MAC, last_seen_at=_NOW)
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
         with pytest.raises(AppException) as exc:
-            device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+            device_assignment_service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_REGISTERED
         assert fake_repo.nodes == {}
+        assert fake_repo.hubs[hub.id].last_seen_at > hub.last_seen_at
 
     def test_retired_device_does_not_quietly_come_back(
         self,
@@ -207,7 +211,7 @@ class TestAnnounceGate:
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
         with pytest.raises(AppException) as exc:
-            device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+            device_assignment_service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.DEVICE_RETIRED
         assert fake_repo.nodes == {}
@@ -274,6 +278,7 @@ class TestUpsertNodeHubMismatch:
         fake_repo,
         fake_device_ledger,
     ):
+        _register(fake_device_ledger, HUB_MAC, "HUB")
         _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
         other_hub = make_hub(mac_address="AA:BB:CC:DD:EE:99")
         reporting_hub = make_hub(mac_address=HUB_MAC)
@@ -286,7 +291,7 @@ class TestUpsertNodeHubMismatch:
         fake_repo.nodes[existing.id] = existing
 
         with pytest.raises(AppException) as exc:
-            device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+            device_assignment_service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.NODE_HUB_MISMATCH
         # 소속이 안 바뀐다 — 원래 허브 그대로다.
@@ -299,6 +304,7 @@ class TestUpsertNodeHubMismatch:
         fake_device_ledger,
         caplog,
     ):
+        _register(fake_device_ledger, HUB_MAC, "HUB")
         _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
         other_hub = make_hub(mac_address="AA:BB:CC:DD:EE:99")
         reporting_hub = make_hub(mac_address=HUB_MAC)
@@ -312,7 +318,7 @@ class TestUpsertNodeHubMismatch:
 
         with caplog.at_level("INFO"):
             with pytest.raises(AppException):
-                device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+                device_assignment_service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
 
         obs = [getattr(r, "_obs", None) for r in caplog.records]
         mismatched = [o for o in obs if o and o.get("event") == "node_report_hub_mismatch"]
@@ -328,6 +334,7 @@ class TestUpsertNodeHubMismatch:
         caplog,
     ):
         """사람이 뗀 노드(`hub_id is None`)는 보고로 소속이 안 채워진다."""
+        _register(fake_device_ledger, HUB_MAC, "HUB")
         _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
         reporting_hub = make_hub(mac_address=HUB_MAC)
         fake_repo.hubs[reporting_hub.id] = reporting_hub
@@ -339,7 +346,7 @@ class TestUpsertNodeHubMismatch:
 
         with caplog.at_level("INFO"):
             with pytest.raises(AppException) as exc:
-                device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+                device_assignment_service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
 
         assert exc.value.error_code is DeviceErrorCode.NODE_HUB_MISMATCH
         assert fake_repo.nodes[existing.id].hub_id is None  # 여전히 무소속이다
@@ -356,6 +363,7 @@ class TestUpsertNodeHubMismatch:
         fake_device_ledger,
     ):
         """같은 허브의 재보고는 정상 갱신이다 — 회귀 방지(멱등 경로가 안 깨졌는지)."""
+        _register(fake_device_ledger, HUB_MAC, "HUB")
         _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
         hub = make_hub(mac_address=HUB_MAC)
         fake_repo.hubs[hub.id] = hub
@@ -365,6 +373,92 @@ class TestUpsertNodeHubMismatch:
         existing = make_node(hub_id=hub.id, mac_address=NODE_MAC, node_type="SENSOR_NODE")
         fake_repo.nodes[existing.id] = existing
 
-        result = device_assignment_service.upsert_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+        _, result = device_assignment_service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
 
         assert result.hub_id == hub.id
+
+
+class _Recording:
+    """감싼 저장소의 메서드 호출을 `(이름, 메서드)` 로 한 줄에 모은다 — 순서를 재려고."""
+
+    def __init__(self, inner, name: str, calls: list):
+        self._inner = inner
+        self._name = name
+        self._calls = calls
+
+    def __getattr__(self, attr):
+        target = getattr(self._inner, attr)
+        if not callable(target):
+            return target
+
+        def _call(*args, **kwargs):
+            self._calls.append((self._name, attr))
+            return target(*args, **kwargs)
+
+        return _call
+
+
+class TestUpsertHubAndNode:
+    """보고 한 건의 허브 · 노드. 대장 확인 둘을 먼저 끝내고 쓰기 둘을 뒤에 몬다.
+
+    부르는 쪽(`ReportService`)이 보고 한 건을 트랜잭션 하나로 묶으므로, 허브 행 잠금은
+    허브 쓰기부터 커밋까지다. 읽기가 그 사이에 끼면 그만큼 잠금이 길어진다.
+    """
+
+    @pytest.fixture
+    def recorded(self, fake_hub_repo, fake_node_repo, fake_device_ledger):
+        calls: list = []
+        service = DeviceAssignmentService(
+            hub_repository=_Recording(fake_hub_repo, "hub", calls),
+            node_repository=_Recording(fake_node_repo, "node", calls),
+            registry_gate=RegistryGateService(_Recording(fake_device_ledger, "ledger", calls)),
+        )
+        return service, calls
+
+    def test_both_ledger_checks_run_before_any_write_and_the_hub_is_not_read_again(
+        self, recorded, fake_device_ledger
+    ):
+        service, calls = recorded
+        _register(fake_device_ledger, HUB_MAC, "HUB")
+        _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
+
+        hub, node = service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        assert calls == [("ledger", "find"), ("ledger", "find"), ("hub", "announce"), ("node", "announce")]
+        assert node.hub_id == hub.id
+
+    def test_a_rejected_hub_writes_nothing(self, recorded, fake_repo, fake_device_ledger):
+        service, calls = recorded
+        _register(fake_device_ledger, NODE_MAC, "SENSOR_NODE")
+
+        with pytest.raises(AppException) as exc:
+            service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_REGISTERED
+        assert calls == [("ledger", "find")]
+        assert fake_repo.hubs == {}
+        assert fake_repo.nodes == {}
+
+    def test_a_rejected_node_still_writes_a_first_seen_hub(self, recorded, fake_repo, fake_device_ledger):
+        """노드가 거부돼도 대장을 지난 허브는 처음 보는 것이어도 줄이 선다 — 노드 줄만 없다."""
+        service, calls = recorded
+        _register(fake_device_ledger, HUB_MAC, "HUB")
+
+        with pytest.raises(AppException) as exc:
+            service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "SENSOR_NODE", now=_NOW)
+
+        assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_REGISTERED
+        assert calls == [("ledger", "find"), ("ledger", "find"), ("hub", "announce")]
+        assert [h.mac_address for h in fake_repo.hubs.values()] == [HUB_MAC]
+        assert fake_repo.nodes == {}
+
+    def test_an_unknown_node_type_still_writes_the_hub(self, recorded, fake_repo, fake_device_ledger):
+        """어휘 밖 종류는 대장 확인 전에 `ValueError` 다 — 그래도 허브 갱신은 남는다."""
+        service, calls = recorded
+        _register(fake_device_ledger, HUB_MAC, "HUB")
+
+        with pytest.raises(ValueError):
+            service.upsert_hub_and_node(HUB_MAC, NODE_MAC, "TOASTER", now=_NOW)
+
+        assert calls == [("ledger", "find"), ("hub", "announce")]
+        assert fake_repo.nodes == {}

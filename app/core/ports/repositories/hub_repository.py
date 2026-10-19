@@ -86,7 +86,7 @@ class HubRepository(Protocol):
             남는다 — 읽고 끝낼 자리에는 켜지 마라.
 
         NOTE **오늘 이 인자를 켜는 호출부는 하나도 없고, 켜도 아무것도 안 잠긴다.**
-        이 포트의 구현이 R 슬롯에서 `read_tx()` 로 주변 `UnitOfWork` 에 합류하지 않고
+        이 슬롯의 구현이 `read_tx()` 로 주변 `UnitOfWork` 에 합류하지 않고
         자기 읽기 세션(`session_factory()`)을 열기 때문이다 — 그 세션이 닫히는 순간 락이
         풀린다. 인자를 미리 판 것은 "R 정본이 락 여부를 인자로 받는다"는 레포 전체 결정
         때문이고, 실제로 잠그려면 어댑터의 세션 배선을 먼저 바꿔야 한다(어댑터 docstring).
@@ -102,13 +102,15 @@ class HubRepository(Protocol):
         `.first()` 가 아니라 `.one_or_none()` 을 쓴다: 두 행이 나오면 그 주장이 무너진
         날이므로 조용히 첫 행을 돌려주면 안 된다.
 
-        소비자는 둘이고 성격이 다르다:
-          · `DeviceAssignmentService.upsert_node` — 상위 허브 존재 확인. `hub.id` 만 쓴다.
+        소비자는 성격이 두 갈래다:
+          · MAC 으로 허브를 찾아 `hub.id` 만 쓰는 자리 — 노드 서비스의 허브 식별자 풀이 ·
+            화이트리스트 보고 저장.
           · `HubService.assign` — **여기서 읽은 엔티티의 사본이 그대로 등록 응답 본문**이
             된다(DTO 없음). 그래서 어댑터가 이 슬롯에만 표시 판정을 태운다(`find` 는 안
             태운다). 그 갈래를 조회 포트로 옮기는 것은 별건이다.
 
-        `for_update` — 세 축과 오늘의 한계는 `find` 와 같다(그 docstring).
+        `for_update` — 세 축은 `find` 와 같다(그 docstring). 다만 이 슬롯의 구현은
+        주변 `UnitOfWork` 에 합류하므로(`read_tx()`) 경계 안에서 켜면 실제로 커밋까지 잠근다.
 
         NOTE **행이 아직 없는 갈래는 이 락으로 안 닫힌다.** 0행을 매치한
         `SELECT … FOR UPDATE` 는 아무것도 잠그지 않는다 — 없는 키를 잠근 뒤 다른 세션이

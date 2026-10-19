@@ -383,22 +383,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         )
         raise
     # telemetry(public.sensor_readings·runtime.command_logs) 전용 저장소 —
-    # 같은 프로세스 단일 엔진을 재사용한다(위 schema_readiness와 별개 자원 아님). ABBA
-    # 교차 측정(engine/session 순서를 번갈아 arm당 12표본, 순서 편향 상쇄)한 결과
-    # engine.begin 1.913ms/op(min 1.767/max 2.024) vs session+commit 2.110ms/op
-    # (min 1.949/max 3.986) — 세션 경유가 +10.3%(+197µs/op) 느리다. 원래 벤치(engine이
-    # 항상 먼저, session이 항상 나중, 총 500회×2회 반복)는 A/B를 교차하지 않아 그 사이
-    # sensor_readings가 늘며 커진 인덱스 유지비가 전부 session 쪽에 귀속됐다 — 같은
-    # 데이터를 원 방식으로 잘라도 -0.7%~+15.3%가 나와 "10%냐 33%냐"를 구별할 능력이
-    # 없는 방법론이었다. 이 MQTT 리포트는 이미 upsert_hub·upsert_node(device/report_service.py의
-    # process_report → PostgresHubRepository.announce/PostgresNodeRepository.announce)에서 write_tx를
-    # 2회 태운다 — 리포트 1건당 쓰기 4개 중 2개가 이미 세션 비용을 내고 있어 "빈도가
-    # 가장 높아서"는 이 저장소만의 근거가 아니다. 실제 부하 비중: 리포트 주기 30초
-    # (device_offline_threshold_seconds=90=30×3, Settings 참조) 기준 노드당 0.0333건/s
-    # → 197µs 델타는 노드당 6.6µs/s(≈0.0007% CPU, 100노드에서도 0.07%)에 불과해 트래픽
-    # 규모에서는 무시할 수준이다. 그럼에도 엔진을 유지하는 건 속도 우위 때문이 아니라,
-    # 이 저장소가 배치나 요청 스코프 없이 메시지마다 단건 INSERT를 실행하는 유일한
-    # 경로라 세션 도입의 실익이 없기 때문이다.
+    # 같은 프로세스 단일 엔진을 재사용한다(위 schema_readiness와 별개 자원 아님).
+    # 리딩 저장(`create`)은 보고 한 건의 트랜잭션(`ReportService` 의 UnitOfWork)에 합류하고,
+    # 명령 로그 슬롯은 엔진으로 단문을 그대로 낸다.
     telemetry_repository = PostgresTelemetryRepository(engine)
     # ORM(Session) 기반 저장소는 sessionmaker 를 주입받는다. 별도 엔진을 또 만들지
     # 않고 위에서 만든 프로세스 단일 엔진을 재사용해 sessionmaker 하나를 만든다 —
@@ -486,6 +473,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         telemetry_repository=telemetry_repository,
         device_assignment=device_assignment,
         aircon_repository=aircon_repo,
+        unit_of_work=unit_of_work,
     )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
     # 존(매장 안의 한 공간) 갈래. 정본과 조회가 파일 단위로 갈려 있다 — 같은 어댑터가 둘 다

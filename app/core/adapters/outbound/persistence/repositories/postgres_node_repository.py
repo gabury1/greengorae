@@ -148,7 +148,7 @@ class PostgresNodeRepository(NodeRepository):
         if row is None:
             # 다른 허브가 이미 이 MAC 의 주인이다 — 무소속(hub_id IS NULL, 관리자가
             # 뗀 노드)이어도 지금 보고한 hub_id 와 다르므로 여기 온다. 소속을 안
-            # 바꿨다. 번역은 호출부(`DeviceAssignmentService.upsert_node`)의 몫이다.
+            # 바꿨다. 번역은 호출부(`DeviceAssignmentService.upsert_hub_and_node`)의 몫이다.
             return None
         # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.

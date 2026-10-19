@@ -47,6 +47,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repo
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_repository import (
     PostgresZoneRepository,
 )
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.application.device.node.pair_nodes_with_aircon_usecase import PairNodesWithAirconUsecase
 from app.core.application.zone.zone.assign_aircon_to_zone_usecase import AssignAirconToZoneUsecase
 from app.core.domain.models.auth.values.session import DashboardSession
@@ -179,6 +180,7 @@ class _Flow:
             telemetry_repository=self.telemetry,
             device_assignment=DeviceAssignmentService(hub_repo, node_repo, registry_gate),
             aircon_repository=aircon_repo,
+            unit_of_work=SqlAlchemyUnitOfWork(session_factory),
         )
         # 한도 판정(`addresses_of`)만 쓰고 발행은 안 한다 — 발행은 유즈케이스의 몫이다.
         self.placement = NodePlacementService(node_repo, registry_gate, HubWhitelistService(None, None, None))

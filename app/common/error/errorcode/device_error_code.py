@@ -98,7 +98,7 @@ class DeviceErrorCode(BaseErrorCode):
     HUB_NODE_LIMIT_EXCEEDED = (HTTPStatus.CONFLICT, "허브에 배치할 수 있는 노드 수를 초과했습니다")
     # 409: 노드가 보고해 온 MAC 이 대장·게이트는 통과했지만, 배치 줄(`nodes`)의 주인이
     # **이미 다른 허브**다. `NodeRepository.announce` 가 이 경우 소속을 안 바꾸고 `None`을
-    # 돌려주고, `DeviceAssignmentService.upsert_node` 가 그 `None` 을 이 코드로 번역한다.
+    # 돌려주고, `DeviceAssignmentService.upsert_hub_and_node` 가 그 `None` 을 이 코드로 번역한다.
     # `NODE_PLACED_ON_OTHER_HUB`(관리자가 배치를 시도할 때)와 다른 코드인 이유는 창구가
     # 다르기 때문이다 — 저쪽은 사람이 누른 배치 요청의 거부, 이쪽은 기기가 스스로 보낸
     # 보고가 조용히 버려진 것의 사후 신호다.

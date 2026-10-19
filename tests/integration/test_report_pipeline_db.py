@@ -20,8 +20,11 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
+import logging
+from contextlib import contextmanager
+
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
@@ -37,6 +40,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_node_repositor
 from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.domain.models import CommandLog, SensorReading
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 from app.core.domain.services.device.registry_gate_service import RegistryGateService
@@ -101,19 +105,119 @@ def _cleanup(engine) -> None:
         purge_devices(conn, HUB_MAC, SENSOR_MAC)
 
 
-def test_report_flows_into_registration_and_public(engine):
-    repo = PostgresTelemetryRepository(engine)
+def _report_service(engine) -> ReportService:
+    """운영 조립과 같은 모양 — 저장소 넷과 경계 하나가 sessionmaker 하나를 나눠 쓴다."""
     session_factory = sessionmaker(engine)
-    registration = DeviceAssignmentService(
-        PostgresHubRepository(session_factory),
-        PostgresNodeRepository(session_factory),
-        RegistryGateService(PostgresDeviceRepository(session_factory)),
-    )
-    service = ReportService(
-        telemetry_repository=repo,
-        device_assignment=registration,
+    return ReportService(
+        telemetry_repository=PostgresTelemetryRepository(engine),
+        device_assignment=DeviceAssignmentService(
+            PostgresHubRepository(session_factory),
+            PostgresNodeRepository(session_factory),
+            RegistryGateService(PostgresDeviceRepository(session_factory)),
+        ),
         aircon_repository=PostgresAirconRepository(session_factory),
+        unit_of_work=SqlAlchemyUnitOfWork(session_factory),
     )
+
+
+def _sensor_report(*, temperature: float = 22.0) -> SensorReport:
+    return SensorReport(
+        hub_id=HUB_MAC,
+        node_id=SENSOR_MAC,
+        node_type="SENSOR_NODE",
+        temperature=temperature,
+        humidity=44.0,
+        timestamp=datetime.now(timezone.utc),
+    )
+
+
+@contextmanager
+def _transactions(engine):
+    """블록 안에서 DB 트랜잭션이 몇 번 열리고 몇 번 커밋됐는지 센다.
+
+    세션이든 `engine.begin()` 이든 커넥션에 트랜잭션을 열면 `begin` 이 한 번 울린다 —
+    세션을 몇 개 열었는지가 곧 이 수다.
+    """
+    counts = {"begin": 0, "commit": 0}
+
+    def _on_begin(conn):
+        counts["begin"] += 1
+
+    def _on_commit(conn):
+        counts["commit"] += 1
+
+    event.listen(engine, "begin", _on_begin)
+    event.listen(engine, "commit", _on_commit)
+    try:
+        yield counts
+    finally:
+        event.remove(engine, "begin", _on_begin)
+        event.remove(engine, "commit", _on_commit)
+
+
+def _pair_to_zone(engine, node_id) -> None:
+    """사람이 하는 배정(매장 · 존 · 에어컨 · 허브 매장 · 노드 페어링)을 SQL 로 흉내 낸다."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into stores (id, name, address, region, store_type, status)
+                values (:id, '파이프라인 IT 매장', '주소', '지역', 'CAFE', 'ACTIVE')
+                """
+            ),
+            {"id": str(STORE_ID)},
+        )
+        conn.execute(
+            text("insert into zones (id, store_id, name) values (:id, :store_id, '라운지')"),
+            {"id": str(ZONE_ID), "store_id": str(STORE_ID)},
+        )
+        conn.execute(
+            text(
+                """
+                insert into aircons (id, store_id, zone_id, name, brand, protocol, rated_kw, status)
+                values (:id, :store_id, :zone_id, 'I1 라운지', 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
+                """
+            ),
+            {"id": str(AIRCON_ID), "store_id": str(STORE_ID), "zone_id": str(ZONE_ID)},
+        )
+        conn.execute(
+            text("update hubs set store_id = :store_id where mac_address = :mac"),
+            {"store_id": str(STORE_ID), "mac": HUB_MAC},
+        )
+        conn.execute(
+            text("update nodes set aircon_id = :aircon_id where id = :node_id"),
+            {"aircon_id": str(AIRCON_ID), "node_id": str(node_id)},
+        )
+
+
+def _device_rows(engine) -> dict:
+    with engine.connect() as conn:
+        hub = (
+            conn.execute(text("select id, last_seen_at from hubs where mac_address = :mac"), {"mac": HUB_MAC})
+            .mappings()
+            .first()
+        )
+        node = (
+            conn.execute(
+                text("select id, last_seen_at from nodes where mac_address = :mac"), {"mac": SENSOR_MAC}
+            )
+            .mappings()
+            .first()
+        )
+        readings = conn.execute(
+            text(
+                """
+                select count(*) from sensor_readings
+                where node_id in (select id from nodes where mac_address = :mac)
+                """
+            ),
+            {"mac": SENSOR_MAC},
+        ).scalar_one()
+    return {"hub": hub, "node": node, "readings": readings}
+
+
+def test_report_flows_into_registration_and_public(engine):
+    service = _report_service(engine)
 
     report = SensorReport(
         hub_id=HUB_MAC,
@@ -164,51 +268,13 @@ def test_report_from_a_paired_node_records_the_zone_of_its_aircon(engine):
 
     존은 저장 순간의 매핑이다 — 리딩 행에 박혀 나중에 노드를 옮겨도 따라가지 않는다.
     """
-    session_factory = sessionmaker(engine)
     # 리포트 한 건으로 허브·노드 배치 줄을 먼저 세운 뒤, 사람이 하는 배정을 SQL 로 흉내 낸다.
     node_id = _register_sensor_node(engine)
+    _pair_to_zone(engine, node_id)
     with engine.begin() as conn:
-        conn.execute(
-            text(
-                """
-                insert into stores (id, name, address, region, store_type, status)
-                values (:id, '파이프라인 IT 매장', '주소', '지역', 'CAFE', 'ACTIVE')
-                """
-            ),
-            {"id": str(STORE_ID)},
-        )
-        conn.execute(
-            text("insert into zones (id, store_id, name) values (:id, :store_id, '라운지')"),
-            {"id": str(ZONE_ID), "store_id": str(STORE_ID)},
-        )
-        conn.execute(
-            text(
-                """
-                insert into aircons (id, store_id, zone_id, name, brand, protocol, rated_kw, status)
-                values (:id, :store_id, :zone_id, 'I1 라운지', 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
-                """
-            ),
-            {"id": str(AIRCON_ID), "store_id": str(STORE_ID), "zone_id": str(ZONE_ID)},
-        )
-        conn.execute(
-            text("update hubs set store_id = :store_id where mac_address = :mac"),
-            {"store_id": str(STORE_ID), "mac": HUB_MAC},
-        )
-        conn.execute(
-            text("update nodes set aircon_id = :aircon_id where id = :node_id"),
-            {"aircon_id": str(AIRCON_ID), "node_id": str(node_id)},
-        )
         conn.execute(text("delete from sensor_readings where node_id = :node_id"), {"node_id": str(node_id)})
 
-    service = ReportService(
-        telemetry_repository=PostgresTelemetryRepository(engine),
-        device_assignment=DeviceAssignmentService(
-            PostgresHubRepository(session_factory),
-            PostgresNodeRepository(session_factory),
-            RegistryGateService(PostgresDeviceRepository(session_factory)),
-        ),
-        aircon_repository=PostgresAirconRepository(session_factory),
-    )
+    service = _report_service(engine)
     service.process_report(
         SensorReport(
             hub_id=HUB_MAC,
@@ -233,22 +299,98 @@ def test_report_from_a_paired_node_records_the_zone_of_its_aircon(engine):
 
 
 # ────────────────────────────────────────────────────────────────────────────
+# 보고 1건 = 트랜잭션 1개
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_report_from_a_first_seen_hub_and_node_is_one_transaction(engine):
+    """처음 보는 허브 · 처음 보는 노드의 보고도 트랜잭션 하나 · 커밋 한 번으로 끝난다."""
+    service = _report_service(engine)
+
+    with _transactions(engine) as counts:
+        service.process_report(_sensor_report())
+
+    assert counts == {"begin": 1, "commit": 1}
+    rows = _device_rows(engine)
+    assert rows["hub"] is not None
+    assert rows["node"] is not None
+    assert rows["readings"] == 1
+
+
+def test_a_report_from_a_known_unpaired_node_is_one_transaction(engine):
+    service = _report_service(engine)
+    service.process_report(_sensor_report())
+
+    with _transactions(engine) as counts:
+        service.process_report(_sensor_report())
+
+    assert counts == {"begin": 1, "commit": 1}
+    assert _device_rows(engine)["readings"] == 2
+
+
+def test_a_report_from_a_paired_node_is_one_transaction_and_keeps_its_zone(engine):
+    """에어컨 조회까지 도는 보고도 같은 트랜잭션 안에서 읽는다."""
+    service = _report_service(engine)
+    service.process_report(_sensor_report())
+    _pair_to_zone(engine, _device_rows(engine)["node"]["id"])
+
+    with _transactions(engine) as counts:
+        service.process_report(_sensor_report())
+
+    assert counts == {"begin": 1, "commit": 1}
+    with engine.connect() as conn:
+        zone_ids = (
+            conn.execute(
+                text(
+                    """
+                select zone_id from sensor_readings
+                where node_id in (select id from nodes where mac_address = :mac)
+                order by created_at
+                """
+                ),
+                {"mac": SENSOR_MAC},
+            )
+            .scalars()
+            .all()
+        )
+    assert zone_ids == [None, ZONE_ID]
+
+
+def test_a_failed_reading_write_rolls_back_the_hub_and_node_writes(engine, caplog):
+    """센서값 저장이 DB 에서 실패하면 같은 보고의 허브 · 노드 갱신도 남지 않는다.
+
+    `numeric(5,2)` 를 넘는 온도로 INSERT 를 실제로 실패시킨다. 처음 보는 기기면 줄이 안
+    생기고, 아는 기기면 `last_seen_at` 이 그대로다. 실패는 지금처럼 삼키고 로그로 남긴다.
+    """
+    service = _report_service(engine)
+
+    with caplog.at_level(logging.WARNING):
+        service.process_report(_sensor_report(temperature=12345.0))
+
+    rows = _device_rows(engine)
+    assert rows["hub"] is None
+    assert rows["node"] is None
+    assert any(getattr(r, "_obs", {}).get("event") == "sensor_readings_save_failed" for r in caplog.records)
+
+    service.process_report(_sensor_report())
+    before = _device_rows(engine)
+
+    service.process_report(_sensor_report(temperature=12345.0))
+
+    after = _device_rows(engine)
+    assert after["hub"]["last_seen_at"] == before["hub"]["last_seen_at"]
+    assert after["node"]["last_seen_at"] == before["node"]["last_seen_at"]
+    assert after["readings"] == before["readings"] == 1
+
+
+# ────────────────────────────────────────────────────────────────────────────
 # C 슬롯 `create` (배치표 §8 · 구 `save_sensor_reading`)
 # ────────────────────────────────────────────────────────────────────────────
 
 
 def _register_sensor_node(engine):
     """리포트 한 건을 흘려 hub/node 를 만들고 노드 id 를 돌려준다(FK 충족용)."""
-    session_factory = sessionmaker(engine)
-    ReportService(
-        telemetry_repository=PostgresTelemetryRepository(engine),
-        device_assignment=DeviceAssignmentService(
-            PostgresHubRepository(session_factory),
-            PostgresNodeRepository(session_factory),
-            RegistryGateService(PostgresDeviceRepository(session_factory)),
-        ),
-        aircon_repository=PostgresAirconRepository(session_factory),
-    ).process_report(
+    _report_service(engine).process_report(
         SensorReport(
             hub_id=HUB_MAC,
             node_id=SENSOR_MAC,

@@ -103,8 +103,7 @@ def test_registered_mac_still_gets_its_rows(service):
     """등록된 MAC 은 지금과 똑같이 돈다 — **회귀 0** 이 이 판의 수용 기준이다."""
     assignment, engine = service
 
-    hub = assignment.upsert_hub(HUB_OK, now=NOW)
-    node = assignment.upsert_node(HUB_OK, NODE_OK, "SENSOR_NODE", now=NOW)
+    hub, node = assignment.upsert_hub_and_node(HUB_OK, NODE_OK, "SENSOR_NODE", now=NOW)
 
     assert hub.mac_address == HUB_OK
     assert node.hub_id == hub.id
@@ -125,10 +124,8 @@ def test_unregistered_hub_leaves_no_row(service):
 def test_unregistered_node_leaves_no_row(service):
     """상위 허브가 멀쩡히 서 있어도 노드가 대장에 없으면 줄이 안 생긴다."""
     assignment, engine = service
-    assignment.upsert_hub(HUB_OK, now=NOW)
-
     with pytest.raises(AppException) as exc:
-        assignment.upsert_node(HUB_OK, NODE_UNKNOWN, "SENSOR_NODE", now=NOW)
+        assignment.upsert_hub_and_node(HUB_OK, NODE_UNKNOWN, "SENSOR_NODE", now=NOW)
 
     assert exc.value.error_code is DeviceErrorCode.DEVICE_NOT_REGISTERED
     assert _count(engine, "nodes", NODE_UNKNOWN) == 0
@@ -166,7 +163,7 @@ def test_ledger_type_mismatch_is_rejected_as_a_domain_failure(service):
     assignment, engine = service
 
     with pytest.raises(AppException) as exc:
-        assignment.upsert_node(HUB_OK, SENSOR_IN_LEDGER, "IR_NODE", now=NOW)
+        assignment.upsert_hub_and_node(HUB_OK, SENSOR_IN_LEDGER, "IR_NODE", now=NOW)
 
     assert exc.value.error_code is DeviceErrorCode.DEVICE_TYPE_MISMATCH
     assert _count(engine, "nodes", SENSOR_IN_LEDGER) == 0
@@ -186,9 +183,7 @@ def test_a_node_mac_reporting_as_a_hub_is_rejected(service):
 def test_matching_type_still_passes(service):
     """종류가 맞으면 지금과 똑같이 돈다 — 새 판정이 정상 경로를 안 막는다."""
     assignment, engine = service
-    assignment.upsert_hub(HUB_OK, now=NOW)
-
-    node = assignment.upsert_node(HUB_OK, SENSOR_IN_LEDGER, "SENSOR_NODE", now=NOW)
+    _, node = assignment.upsert_hub_and_node(HUB_OK, SENSOR_IN_LEDGER, "SENSOR_NODE", now=NOW)
 
     assert node.mac_address == SENSOR_IN_LEDGER
     assert _count(engine, "nodes", SENSOR_IN_LEDGER) == 1
