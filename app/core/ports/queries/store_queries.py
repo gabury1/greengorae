@@ -97,3 +97,13 @@ class StoreQueries(Protocol):
         으로 실어라. 구역마다 따로 묻는 조회를 열면 그 수가 화면이 그리는 구역 수만큼 는다.
         """
         ...
+
+    def list_store_aircon_snapshots_for_stores(
+        self, store_ids: list[str]
+    ) -> dict[str, list[StoreAirconSnapshotView]]:
+        """여러 매장의 `list_store_aircon_snapshots` 를 한 번에 — 매장 → 그 매장의 스냅숏.
+
+        매장마다 단건판과 같은 목록(같은 차례)이다. ACTIVE 에어컨이 없는 매장은 키가 없다.
+        5분 틱이 규칙 구간 존이 있는 매장만 모아 묶음마다 한 번 부른다.
+        """
+        ...

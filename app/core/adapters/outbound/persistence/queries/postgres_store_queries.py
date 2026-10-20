@@ -16,7 +16,6 @@ from sqlalchemy import (
     and_,
     func,
     literal,
-    or_,
     select,
     true,
 )
@@ -31,7 +30,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
+from app.core.adapters.outbound.persistence.support.latest_reading import latest_reading_of_node
 from app.core.adapters.outbound.persistence.support.row_converters import (
     _float_or_none,
     _iso_or_none,
@@ -282,26 +281,23 @@ class PostgresStoreQueries(StoreQueries):
         hubs = HubRow.__table__
         aircons = AirconRow.__table__
         nodes = NodeRow.__table__
-        sensor_readings = SensorReadingRow.__table__
         sn = nodes.alias("sn")
         sh = hubs.alias("sh")
 
         # 최신 리딩은 '매장 소속 허브의 노드' 기준 — nodes.aircon_id는 nullable이라
         # (페어링 전에도 리포트) aircon 경로면 누락이 생긴다. LATERAL(작업 C-1) —
-        # 매장별 최신 센서 리딩 1건을 상관 서브쿼리로 뽑는다.
+        # 매장별 최신 센서 리딩 1건을 상관 서브쿼리로 뽑는다. 매장의 센서 노드를 먼저
+        # 고르고 노드마다 최신 1건을 붙인 뒤 그중 최신을 고른다(`latest_reading_of_node`).
+        node_reading = latest_reading_of_node(sn.c.id)
         latest_sensor = (
             select(
-                sensor_readings.c.temperature,
-                sensor_readings.c.humidity,
-                sensor_readings.c.measured_at,
+                node_reading.c.temperature,
+                node_reading.c.humidity,
+                node_reading.c.measured_at,
             )
-            .select_from(
-                sensor_readings.join(sn, sn.c.id == sensor_readings.c.node_id).join(
-                    sh, sh.c.id == sn.c.hub_id
-                )
-            )
+            .select_from(sn.join(sh, sh.c.id == sn.c.hub_id).join(node_reading, true()))
             .where(sh.c.store_id == stores.c.id, sn.c.node_type == "SENSOR_NODE")
-            .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
+            .order_by(node_reading.c.measured_at.desc(), node_reading.c.id.desc())
             .limit(1)
             .lateral("latest_sensor")
         )
@@ -403,7 +399,6 @@ class PostgresStoreQueries(StoreQueries):
         control_policies_t = ControlPolicyRow.__table__
         members_t = MemberRow.__table__
         memberships_t = MembershipRow.__table__
-        sensor_readings_t = SensorReadingRow.__table__
 
         with self.session_factory() as session:
             store = (
@@ -426,21 +421,22 @@ class PostgresStoreQueries(StoreQueries):
 
             # B-b: 목록(list_store_summaries)과 동일 기준의 최신 리딩 —
             # 매장 귀속은 허브 소속 경로 (언페어 노드 리딩도 유지)
+            node_reading = latest_reading_of_node(nodes_t.c.id)
             latest_sensor = (
                 session.execute(
                     select(
-                        sensor_readings_t.c.temperature,
-                        sensor_readings_t.c.humidity,
-                        sensor_readings_t.c.measured_at,
+                        node_reading.c.temperature,
+                        node_reading.c.humidity,
+                        node_reading.c.measured_at,
                     )
                     .select_from(
-                        sensor_readings_t.join(nodes_t, nodes_t.c.id == sensor_readings_t.c.node_id).join(
+                        nodes_t.join(
                             hubs_t,
                             and_(hubs_t.c.id == nodes_t.c.hub_id, hubs_t.c.store_id == store_id),
-                        )
+                        ).join(node_reading, true())
                     )
                     .where(nodes_t.c.node_type == "SENSOR_NODE")
-                    .order_by(sensor_readings_t.c.measured_at.desc(), sensor_readings_t.c.id.desc())
+                    .order_by(node_reading.c.measured_at.desc(), node_reading.c.id.desc())
                     .limit(1)
                 )
                 .mappings()
@@ -661,44 +657,39 @@ class PostgresStoreQueries(StoreQueries):
         # 절감 조각은 여기 없다 — insights_repository + savings_estimate_service 경로가 낸다.
         stores = StoreRow.__table__
         control_policies = ControlPolicyRow.__table__
-        sensor_readings = SensorReadingRow.__table__
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
         device_commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
 
-        # B-a: 매장 귀속은 허브 소속 기준 (언페어 노드 리딩 유지)
+        # B-a: 매장 귀속은 허브 소속 기준 (언페어 노드 리딩 유지). 센서 노드마다 최신 1건을
+        # 붙인 뒤 그중 최신 — 목록(list_store_summaries)과 같은 모양이다.
+        node_reading = latest_reading_of_node(nodes.c.id)
         latest_sensor = (
-            select(sensor_readings.c.temperature, sensor_readings.c.humidity, sensor_readings.c.measured_at)
+            select(node_reading.c.temperature, node_reading.c.humidity, node_reading.c.measured_at)
             .select_from(
-                sensor_readings.join(nodes, nodes.c.id == sensor_readings.c.node_id).join(
-                    hubs, and_(hubs.c.id == nodes.c.hub_id, hubs.c.store_id == stores.c.id)
+                nodes.join(hubs, and_(hubs.c.id == nodes.c.hub_id, hubs.c.store_id == stores.c.id)).join(
+                    node_reading, true()
                 )
             )
             .where(nodes.c.node_type == "SENSOR_NODE")
-            .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
+            .order_by(node_reading.c.measured_at.desc(), node_reading.c.id.desc())
             .limit(1)
             .lateral("latest_sensor")
         )
 
-        direct_aircon = aircons.alias("direct_aircon")
-        target_node = nodes.alias("target_node")
-        node_aircon = aircons.alias("node_aircon")
+        # 「매장 → 에어컨 → 명령」 — 명령엔 `store_id` 가 없어 매장의 에어컨에서 출발해
+        # `ix_device_commands_aircon_created_at` 으로 그 에어컨들의 명령만 읽는다. 정렬 기준이
+        # `coalesce(acked_at, created_at)` 라 인덱스가 정렬까지 대신하지는 못한다.
+        command_aircon = aircons.alias("command_aircon")
         lc_dc = device_commands.alias("dc")
         last_applied_at_expr = func.coalesce(lc_dc.c.acked_at, lc_dc.c.created_at)
         latest_command = (
             select(last_applied_at_expr.label("last_applied_at"))
-            .select_from(
-                lc_dc.outerjoin(direct_aircon, direct_aircon.c.id == lc_dc.c.aircon_id)
-                .outerjoin(target_node, target_node.c.id == lc_dc.c.node_id)
-                .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
-            )
+            .select_from(command_aircon.join(lc_dc, lc_dc.c.aircon_id == command_aircon.c.id))
             .where(
+                command_aircon.c.store_id == stores.c.id,
                 lc_dc.c.status == "ACKED",
-                or_(
-                    direct_aircon.c.store_id == stores.c.id,
-                    node_aircon.c.store_id == stores.c.id,
-                ),
             )
             .order_by(last_applied_at_expr.desc(), lc_dc.c.id.desc())
             .limit(1)
@@ -775,22 +766,43 @@ class PostgresStoreQueries(StoreQueries):
         """
         # 분류(M-2): aircons·sensor_readings·nodes 조회 — 에어컨별 최신 센서
         # 스냅샷을 만드는 읽기 투영이다(쓰기 0). LATERAL은 작업 C-1이 `.lateral()`로
-        # 재작성했다(아래 latest 서브쿼리).
+        # 재작성했다(`_aircon_snapshot_rows` 의 latest 서브쿼리).
         aircons = AirconRow.__table__
-        sensor_readings = SensorReadingRow.__table__
+        rows = self._aircon_snapshot_rows(aircons.c.store_id == store_id)
+        return [self._aircon_snapshot(row) for row in rows]
+
+    def list_store_aircon_snapshots_for_stores(
+        self, store_ids: list[str]
+    ) -> dict[str, list[StoreAirconSnapshotView]]:
+        """단건판과 같은 문장을 매장 조건만 `IN` 으로 바꿔 낸다. 매장 안 차례도 같다."""
+        if not store_ids:
+            return {}
+        aircons = AirconRow.__table__
+        rows = self._aircon_snapshot_rows(aircons.c.store_id.in_(store_ids))
+        by_store: dict[str, list[StoreAirconSnapshotView]] = {}
+        for row in rows:
+            by_store.setdefault(row["store_id"], []).append(self._aircon_snapshot(row))
+        return by_store
+
+    def _aircon_snapshot_rows(self, store_condition) -> list:
+        """에어컨별 최신 센서 스냅숏 행 — 매장 조건만 부르는 쪽이 정한다."""
+        aircons = AirconRow.__table__
         nodes = NodeRow.__table__
 
+        # 에어컨의 센서 노드마다 최신 1건을 붙인 뒤 그중 최신.
+        node_reading = latest_reading_of_node(nodes.c.id)
         latest = (
-            select(sensor_readings.c.temperature, sensor_readings.c.humidity, sensor_readings.c.measured_at)
-            .select_from(sensor_readings.join(nodes, nodes.c.id == sensor_readings.c.node_id))
+            select(node_reading.c.temperature, node_reading.c.humidity, node_reading.c.measured_at)
+            .select_from(nodes.join(node_reading, true()))
             .where(nodes.c.aircon_id == aircons.c.id, nodes.c.node_type == "SENSOR_NODE")
-            .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
+            .order_by(node_reading.c.measured_at.desc(), node_reading.c.id.desc())
             .limit(1)
             .lateral("latest")
         )
 
         stmt = (
             select(
+                aircons.c.store_id.cast(Text).label("store_id"),
                 aircons.c.id.cast(Text).label("aircon_id"),
                 aircons.c.name.label("aircon_name"),
                 # 구역은 **같은 문장에 칼럼 하나로** 실린다 — 구역 대표 온도가 이 결과를
@@ -802,21 +814,20 @@ class PostgresStoreQueries(StoreQueries):
                 latest.c.measured_at.label("latest_sensor_seen_at"),
             )
             .select_from(aircons.outerjoin(latest, true()))
-            .where(aircons.c.store_id == store_id, aircons.c.status == "ACTIVE")
+            .where(store_condition, aircons.c.status == "ACTIVE")
             .order_by(aircons.c.name.asc(), aircons.c.created_at.asc(), aircons.c.id.asc())
         )
 
         with self.session_factory() as session:
-            rows = session.execute(stmt).mappings().all()
+            return list(session.execute(stmt).mappings().all())
 
-        return [
-            StoreAirconSnapshotView(
-                aircon_id=row["aircon_id"],
-                aircon_name=row["aircon_name"],
-                zone_id=row["zone_id"],
-                latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
-                latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
-                latest_sensor_seen_at=row["latest_sensor_seen_at"],
-            )
-            for row in rows
-        ]
+    @staticmethod
+    def _aircon_snapshot(row) -> StoreAirconSnapshotView:
+        return StoreAirconSnapshotView(
+            aircon_id=row["aircon_id"],
+            aircon_name=row["aircon_name"],
+            zone_id=row["zone_id"],
+            latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
+            latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
+            latest_sensor_seen_at=row["latest_sensor_seen_at"],
+        )

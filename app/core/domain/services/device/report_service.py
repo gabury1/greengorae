@@ -13,6 +13,7 @@ from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.telemetry_repository import TelemetryRepository
+from app.core.ports.unit_of_work import UnitOfWork
 
 if TYPE_CHECKING:
     from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
@@ -28,10 +29,12 @@ class ReportService:
         telemetry_repository: TelemetryRepository,
         device_assignment: DeviceAssignmentService,
         aircon_repository: AirconRepository,
+        unit_of_work: UnitOfWork,
     ):
         self.telemetry_repository = telemetry_repository
         self.device_assignment = device_assignment
         self.aircon_repository = aircon_repository
+        self.unit_of_work = unit_of_work
 
     def process_report(self, report: SensorReport):
         """MQTT에서 수신한 센서 리포트를 DB에 저장한다.
@@ -46,6 +49,9 @@ class ReportService:
                — 측정값(temperature) 있는 리포트만. IR 헬스 리포트는 스킵.
                — 자동등록 실패로 node UUID를 모르면 스킵 (원본은 3의 로그에 남는다).
                — 2의 존을 함께 적는다. 모르면 비우고 저장은 한다.
+
+        1~4 는 트랜잭션 하나다. 4 가 DB 에서 실패하면 1 의 쓰기도 되감기고, 실패는
+        삼켜 로그로 남긴다 — 수신 루프는 안 죽는다.
         """
         _reading = {
             "hub_id": report.hub_id,
@@ -80,94 +86,130 @@ class ReportService:
             _reading["seq"] = report.seq
         if report.reset_anomaly is not None:
             _reading["reset_anomaly"] = report.reset_anomaly
-        # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
-        #    시각은 여기서 **한 번만** 읽어 아래까지 내린다(clock 규약 §2) — 자동등록과
-        #    센서리딩이 각자 벽시계를 읽으면 같은 리포트가 두 시각으로 갈린다.
+        # 시각은 여기서 **한 번만** 읽어 아래까지 내린다(clock 규약 §2) — 자동등록과
+        # 센서리딩이 각자 벽시계를 읽으면 같은 리포트가 두 시각으로 갈린다.
         now = datetime.now(timezone.utc)
-        hub = None
-        node = None
+        reading = None
+        # 보고 한 건 = 트랜잭션 하나. 읽기(대장 확인 둘 · 에어컨)와 쓰기(허브 · 노드 · 리딩)가
+        # 한 세션 위에서 돌고 커밋은 끝에 한 번이다. 리딩 저장이 DB 에서 실패하면 그 예외가
+        # 경계까지 올라가 허브 · 노드 갱신도 함께 되감긴다 — 반쯤 들어간 보고가 남지 않는다.
+        # 이 블록 안에서는 네트워크를 부르지 않는다(로그는 큐에 넣기만 한다).
         try:
-            hub = self.device_assignment.upsert_hub(report.hub_id, now=now)
-            node = self.device_assignment.upsert_node(
+            with self.unit_of_work:
+                # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
+                hub, node = self._register(report, now=now)
+                # 2. 존 풀이 — 실패를 따로 삼킨다. 리딩 저장과 묶으면 조회 실패가 저장까지 막는다.
+                #    매장도 노드까지 받아들인 보고에만 싣는다. 허브는 지났어도 노드가 거부된
+                #    보고는 그 매장의 기록이 아니다.
+                store_id = hub.store_id if hub is not None and node is not None else None
+                zone_id = self._zone_of(hub, node, report) if node is not None else None
+                _reading["store_id"] = str(store_id) if store_id is not None else None
+                _reading["zone_id"] = str(zone_id) if zone_id is not None else None
+                # 3. 수신 로그 — 자동등록과 존 풀이 뒤라 매장·존을 싣는다. 둘 다 예외를
+                #    삼키므로 이 줄은 등록이 실패하거나 거부돼도 보고마다 정확히 한 번 찍힌다.
+                # 온도 유무로 이벤트명 분기: IR 생존신호는 센서리딩이 아니라 노드 상태라 의미 분리.
+                _event = "sensor_reading" if report.temperature is not None else "node_status"
+                logger.info(
+                    "센서 수신",
+                    extra={
+                        "_obs": {
+                            "event": _event,
+                            "log_group": "telemetry",
+                            "payload": _reading,
+                        }
+                    },
+                )
+                # 4. 도메인 시계열 저장 (public)
+                #    node UUID를 알고(자동등록 성공) 온도가 있을 때만 — 대시보드/알고리즘이
+                #    읽는 정규 테이블.
+                if node is not None and report.temperature is not None:
+                    reading = self._reading_of(report, node_id=node.id, zone_id=zone_id, now=now)
+                if reading is not None:
+                    # 반환되는 "저장된 엔티티"를 쓰는 자리는 오늘 없다 — 이 경로는 적재만
+                    # 하고 끝난다. 계약이 반환하는 이유는 정본 C 슬롯이라서다(포트 참조).
+                    self.telemetry_repository.create(reading)
+        except Exception:
+            # public 쓰기 실패를 삼킨다: 시계열 유실이 리포트 수신 파이프라인 전체를
+            # 멈추게 하면 안 된다. 경계가 이미 되감았으므로 이 보고의 허브 · 노드 갱신도
+            # 남지 않았다.
+            # NOTE **삼킴의 대가를 재고 있어라.** 되찾을 원장은 **로키뿐**이고 보존이
+            # 30일이다(백로그 H). 즉 30일이 지나면 이 삼킴은 되찾을 수 없는 유실이다.
+            # 여기 새 실패 모드를 더할 때 그 값이 이 유실을 넘는지 다시 재라.
+            if reading is not None:
+                self._log_save_failed(report)
+            else:
+                # 리딩을 쓰려던 보고가 아니다 — 자동등록 쪽 DB 실패가 경계에서 되감긴 것이다.
+                # 사유는 `_register` 의 warning 이 이미 남겼다.
+                logger.warning("report transaction rolled back", exc_info=True)
+
+    def _register(self, report: SensorReport, *, now: datetime) -> tuple[Hub | None, Node | None]:
+        """보고한 허브 · 노드를 존재 보장한다. 실패하거나 거부되면 둘 다 `None` 이다."""
+        try:
+            return self.device_assignment.upsert_hub_and_node(
                 report.hub_id,
                 report.node_id,
                 report.node_type,
                 now=now,
             )
         except Exception as e:
-            # 자동등록 실패는 치명적이지 않음 — 원본은 아래 로그로 남고, node만 미상 처리.
+            # 자동등록 실패는 치명적이지 않음 — 원본은 수신 로그로 남고, node만 미상 처리.
             # NOTE **대장 게이트의 거부도 여기로 온다**(등록 안 된·폐기된 MAC). 그건 고장이
             # 아니라 정상 판정이라 이 warning 만으로는 사유를 못 가린다 — 사유와 MAC 은
             # 도메인 서비스가 `device_announce_rejected` 구조화 로그로 따로 남긴다.
+            # 거부는 쓰기 바깥의 판정이라 경계를 되감지 않는다 — 대장을 지난 허브의 갱신은
+            # 그대로 커밋된다.
             logger.warning("device auto-registration failed: %s", e)
-        # 2. 존 풀이 — 저장 try 밖이다. 그 안이면 조회 실패가 리딩 저장까지 막는다.
-        #    매장도 노드까지 받아들인 보고에만 싣는다. 허브는 지났어도 노드가 거부된 보고는
-        #    그 매장의 기록이 아니다.
-        store_id = hub.store_id if hub is not None and node is not None else None
-        zone_id = self._zone_of(hub, node, report) if node is not None else None
-        _reading["store_id"] = str(store_id) if store_id is not None else None
-        _reading["zone_id"] = str(zone_id) if zone_id is not None else None
-        # 3. 수신 로그 — 자동등록과 존 풀이 뒤라 매장·존을 싣는다. 둘 다 예외를 삼키므로
-        #    이 줄은 등록이 실패하거나 거부돼도 보고마다 정확히 한 번 찍힌다.
-        # 온도 유무로 이벤트명 분기: IR 생존신호는 센서리딩이 아니라 노드 상태라 의미 분리.
-        _event = "sensor_reading" if report.temperature is not None else "node_status"
-        logger.info(
-            "센서 수신",
+            return None, None
+
+    def _reading_of(
+        self, report: SensorReport, *, node_id: UUID, zone_id: UUID | None, now: datetime
+    ) -> SensorReading | None:
+        """저장할 리딩 엔티티. 값 규칙에 걸리면 `None` — 실패 로그를 남기고 저장만 건너뛴다.
+
+        값이 틀린 것은 DB 실패가 아니다. 그래서 경계를 되감지 않는다 — 허브 · 노드 갱신은
+        남는다.
+        """
+        extra = {}
+        if report.lux is not None:
+            extra["illuminance_lux"] = report.lux
+        if report.seq is not None:
+            extra["seq"] = report.seq
+        if report.reset_anomaly is not None:
+            extra["reset_anomaly"] = report.reset_anomaly
+        try:
+            # 값 규칙(습도 범위·extra 정규화)은 엔티티가 진다 — 여기서는 조립만 한다.
+            # 포트가 엔티티를 그대로 받으므로(C 슬롯 `create`) 원시값으로 되돌리는
+            # 변환은 없다. 스칼라로 풀어 넘기면 엔티티가 만든 `id`·`created_at` 이
+            # 버려진다.
+            return SensorReading.record(
+                node_id=node_id,
+                temperature=report.temperature,
+                humidity=report.humidity,
+                extra=extra,
+                measured_at=report.timestamp,
+                now=now,
+                zone_id=zone_id,
+            )
+        except Exception:
+            self._log_save_failed(report)
+            return None
+
+    @staticmethod
+    def _log_save_failed(report: SensorReport) -> None:
+        logger.exception(
+            "public sensor_readings write failed",
             extra={
                 "_obs": {
-                    "event": _event,
+                    "event": "sensor_readings_save_failed",
                     "log_group": "telemetry",
-                    "payload": _reading,
+                    "payload": {
+                        "node_id": report.node_id,
+                        "hub_id": report.hub_id,
+                        "temperature_c": report.temperature,
+                    },
                 }
             },
         )
-        # 4. 도메인 시계열 저장 (public)
-        #    node UUID를 알고(자동등록 성공) 온도가 있을 때만 — 대시보드/알고리즘이 읽는 정규 테이블.
-        if node is not None and report.temperature is not None:
-            extra = {}
-            if report.lux is not None:
-                extra["illuminance_lux"] = report.lux
-            if report.seq is not None:
-                extra["seq"] = report.seq
-            if report.reset_anomaly is not None:
-                extra["reset_anomaly"] = report.reset_anomaly
-            try:
-                # 값 규칙(습도 범위·extra 정규화)은 엔티티가 진다 — 여기서는 조립만 한다.
-                # 포트가 엔티티를 그대로 받으므로(C 슬롯 `create`) 원시값으로 되돌리는
-                # 변환은 없다. 스칼라로 풀어 넘기면 엔티티가 만든 `id`·`created_at` 이
-                # 버려진다.
-                reading = SensorReading.record(
-                    node_id=node.id,
-                    temperature=report.temperature,
-                    humidity=report.humidity,
-                    extra=extra,
-                    measured_at=report.timestamp,
-                    now=now,
-                    zone_id=zone_id,
-                )
-                # 반환되는 "저장된 엔티티"를 쓰는 자리는 오늘 없다 — 이 경로는 적재만
-                # 하고 끝난다. 계약이 반환하는 이유는 정본 C 슬롯이라서다(포트 참조).
-                self.telemetry_repository.create(reading)
-            except Exception:
-                # public 쓰기 실패를 삼킨다: 시계열 유실이 리포트 수신 파이프라인 전체를
-                # 멈추게 하면 안 된다.
-                # NOTE **삼킴의 대가를 재고 있어라.** 되찾을 원장은 **로키뿐**이고 보존이
-                # 30일이다(백로그 H). 즉 30일이 지나면 이 삼킴은 되찾을 수 없는 유실이다.
-                # 여기 새 실패 모드를 더할 때 그 값이 이 유실을 넘는지 다시 재라.
-                logger.exception(
-                    "public sensor_readings write failed",
-                    extra={
-                        "_obs": {
-                            "event": "sensor_readings_save_failed",
-                            "log_group": "telemetry",
-                            "payload": {
-                                "node_id": report.node_id,
-                                "hub_id": report.hub_id,
-                                "temperature_c": report.temperature,
-                            },
-                        }
-                    },
-                )
 
     def _zone_of(self, hub: Hub | None, node: Node, report: SensorReport) -> UUID | None:
         """지금 이 노드가 속한 존. 모르면 None — 그래도 리딩은 저장하고 수신 로그도 찍는다.
@@ -183,6 +225,10 @@ class ReportService:
 
         조회가 실패하면 존을 비우고 warning 을 남긴다 — 귀속을 못 적는 것이 리딩을 잃는
         것보다 싸다. 리딩 저장 실패는 로키 보존(30일)이 지나면 되찾을 수 없다.
+
+        NOTE 이 조회는 보고의 트랜잭션 안에서 돈다. 실패가 DB 쪽이면(커넥션 끊김 등) 그
+        트랜잭션이 이미 깨져 뒤의 리딩 저장도 실패하고 보고 전체가 되감긴다 — 존을 비우고
+        저장하는 갈래는 DB 밖의 실패에만 남는다.
 
         NOTE 존을 읽은 뒤 저장 전에 그 존이 지워지면 INSERT 가 FK 에 걸려 그 한 건은
         저장 실패로 삼켜진다. 관리자가 존을 지우는 순간만의 좁은 창이라 받아들였다 —

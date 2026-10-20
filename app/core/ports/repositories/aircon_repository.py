@@ -119,14 +119,12 @@ class AirconRepository(Protocol):
         `::test_delete_wins_the_race_against_a_concurrent_pairing` 은 락의 SQL 문자열이
         아니라 **결과**를 재므로, 순서를 뒤집는 구현에서 빨개진다.
 
-        접으려면 둘이 필요하고 오늘 어느 쪽도 없다:
+        접으려면 둘이 필요하고 오늘은 하나만 있다:
           · `NodeRepository.unpair_all` 의 `aircon_id` 축. 오늘 그 슬롯이 여는 축은
-            `hub_id`(허브 해제가 쓴다)다. 여기가 옮겨오면 그 슬롯이 두 축을 진다.
-          · **부모 행을 잠근 채로 슬롯 밖까지 쥐는 길.** `find` 이 `for_update` 를 받게
-            됐지만 그 락은 이 어댑터에서 슬롯 밖으로 안 이어진다 — 읽기 슬롯이 주변
-            `UnitOfWork` 세션에 합류하지 않고 `session_factory()` 를 직접 열어, `with` 가
-            닫히는 순간 락이 풀린다(그 슬롯 docstring 의 NOTE). 그래서 `with uow:` 안에서
-            켜도 다음 슬롯이 그 락을 물려받지 못한다.
+            `hub_id`(허브 해제가 쓴다)다. 여기가 옮겨오면 그 슬롯이 두 축을 진다. — 없다.
+          · **부모 행을 잠근 채로 슬롯 밖까지 쥐는 길.** `find` 가 `read_tx()` 로 주변
+            `UnitOfWork` 에 합류하므로 `with uow:` 안에서 `for_update=True` 로 읽으면 그
+            락이 커밋까지 간다. — 있다.
 
         **포트 배치 — 왜 nodes 를 쓰면서 Aircon 포트인가.**
         `nodes.aircon_id` 쓰기 소유권을 한 포트에 모으는 규칙과 여기서 어긋난다.
@@ -197,11 +195,9 @@ class AirconRepository(Protocol):
             읽고 끝낼 자리에는 켜지 마라.
           · **경계 인자와 직교한다.** `ANY_STORE` 와 함께 켜도 잠기는 것은 매치한 그 행이다.
 
-        NOTE **오늘 이 인자는 계약만 열어 둔 것이고, 켜는 호출부가 없다.** 켜도 이
-        어댑터에서는 락이 이 슬롯 밖으로 안 이어진다 — 읽기 슬롯이 주변 `UnitOfWork`
-        세션에 합류하지 않고 `session_factory()` 를 직접 열어(어느 헬퍼를 쓰는지가 곧
-        읽기/쓰기 구분이라는 그 파일의 규율), `with` 가 닫히는 순간 락이 풀린다.
-        **이걸로 창이 닫힌다고 쓰지 마라** — 켜서 뜻이 서려면 합류부터 필요하다.
+        NOTE **오늘 이 인자는 계약만 열어 둔 것이고, 켜는 호출부가 없다.** 이 슬롯은
+        `read_tx()` 로 주변 `UnitOfWork` 에 합류하므로 경계 안에서 켜면 락이 커밋까지
+        간다. 경계 밖에서 켜면 슬롯이 끝나며 풀린다 — 켜서 뜻이 서는 것은 경계 안뿐이다.
 
         NOTE **행이 아직 없는 자리는 이 인자로 안 닫힌다.** 0행을 매치한
         `SELECT … FOR UPDATE` 는 아무것도 잠그지 않아 같은 키의 동시 INSERT 가 그대로

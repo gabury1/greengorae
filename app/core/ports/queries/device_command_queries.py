@@ -25,3 +25,15 @@ class DeviceCommandQueries(Protocol):
             예외 없이 None.
         """
         ...
+
+    def get_manual_control_targets(
+        self,
+        store_ids: list[str],
+        aircon_ids: list[str],
+    ) -> dict[str, ManualControlTargetView]:
+        """여러 에어컨의 `get_manual_control_target` 을 한 번에 — 에어컨 id → 대상.
+
+        에어컨마다 단건판과 같은 대상(IR 노드가 여럿이면 같은 것을 고른다)이다. `store_ids`
+        밖 매장의 에어컨과 없는 에어컨은 키가 없다. 5분 틱이 매장 묶음마다 한 번 부른다.
+        """
+        ...

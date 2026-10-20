@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Optional
 
-from sqlalchemy import literal, true, tuple_, exists, func, insert, or_, select, update
+from sqlalchemy import Text, literal, literal_column, true, tuple_, exists, func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -16,7 +16,7 @@ from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.control import (
     DeviceCommandRow,
 )
-from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.device.device_command import DeviceCommand
@@ -52,7 +52,12 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             .where(
                 device_commands.c.hub_id
                 == select(hubs.c.id).where(hubs.c.mac_address == hub_mac).scalar_subquery(),
-                device_commands.c.payload["mqtt_cmd_id"].astext == str(mqtt_cmd_id),
+                # 키를 바인드 파라미터가 아니라 SQL 리터럴로 내보낸다 — 인덱스
+                # `ix_device_commands_hub_mqtt_cmd_id` 의 식이 `payload ->> 'mqtt_cmd_id'` 다.
+                # 준비 문장의 제네릭 플랜에서 `payload ->> $2` 는 그 식과 달라 키 비교가
+                # 인덱스 조건이 못 되고, 그 허브의 명령을 전부 읽어 필터로 거른다.
+                device_commands.c.payload.op("->>", return_type=Text)(literal_column("'mqtt_cmd_id'"))
+                == str(mqtt_cmd_id),
             )
             .order_by(device_commands.c.created_at.desc())
             .limit(1)
@@ -82,13 +87,6 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         stores = StoreRow.__table__
         device_commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
-        nodes = NodeRow.__table__
-        hubs = HubRow.__table__
-
-        direct_aircon = aircons.alias("direct_aircon")
-        target_node = nodes.alias("target_node")
-        node_aircon = aircons.alias("node_aircon")
-        target_hub = hubs.alias("target_hub")
 
         with self.session_factory() as session:
             store_exists = session.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
@@ -98,23 +96,13 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             rows = (
                 session.execute(
                     # 매장 경계는 조인으로 진다 — `device_commands` 에 `store_id` 가 없다.
-                    # 명령은 에어컨 직접 · 노드를 거쳐 에어컨 · 허브 셋 중 하나로 매장에 닿는다.
+                    # 「매장 → 에어컨 → 명령」으로 `ix_device_commands_aircon_created_at` 을 타
+                    # 그 매장 에어컨들의 명령만 읽는다. 명령을 만드는 곳(틱 · 수동 제어)은
+                    # 둘 다 IR_SEND 로 `aircon_id` 를 채운다 — 노드 · 허브를 거쳐 매장에 닿는
+                    # 경로는 그래서 따로 두지 않는다.
                     select(device_commands)
-                    .select_from(
-                        device_commands.outerjoin(
-                            direct_aircon, direct_aircon.c.id == device_commands.c.aircon_id
-                        )
-                        .outerjoin(target_node, target_node.c.id == device_commands.c.node_id)
-                        .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
-                        .outerjoin(target_hub, target_hub.c.id == device_commands.c.hub_id)
-                    )
-                    .where(
-                        or_(
-                            direct_aircon.c.store_id == store_id,
-                            node_aircon.c.store_id == store_id,
-                            target_hub.c.store_id == store_id,
-                        )
-                    )
+                    .select_from(aircons.join(device_commands, device_commands.c.aircon_id == aircons.c.id))
+                    .where(aircons.c.store_id == store_id)
                     # keyset — 지점보다 **과거**인 행만. 정렬이 둘 다 DESC 라 단일 튜플
                     # 비교로 성립한다(방향이 섞이면 OR 로 풀어야 한다).
                     .where(

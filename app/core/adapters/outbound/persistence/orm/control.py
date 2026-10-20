@@ -78,6 +78,9 @@ class DeviceCommandRow(Base):
     __tablename__ = "device_commands"
     __table_args__ = (
         Index("ix_device_commands_aircon_created_at", "aircon_id", text("created_at desc")),
+        # ACK 를 명령에 맞추는 `find_latest` 의 식 그대로다(20261019_0001) — 쿼리가 키를
+        # 바인드 파라미터로 내보내면 식이 달라져 못 탄다. 표현식엔 라벨이 없어 이름을 손으로 적는다.
+        Index("ix_device_commands_hub_mqtt_cmd_id", "hub_id", text("(payload ->> 'mqtt_cmd_id')")),
         CheckConstraint(
             "command_type IN ('IR_SEND', 'IR_TIMING', 'SET_INTERVAL', 'RESET_NODE', 'TEST', 'HUB_STATUS')",
             name="ck_device_commands_command_type",

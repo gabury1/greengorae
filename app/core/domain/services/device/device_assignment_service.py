@@ -40,37 +40,46 @@ class DeviceAssignmentService:
         self.registry_gate.require_in_registry(mac_address, expected=DeviceType.HUB, role="hub")
         return self.hub_repository.announce(Hub.provision(mac_address=mac_address, now=now))
 
-    def upsert_node(self, hub_mac: str, node_mac: str, node_type: str, *, now: datetime) -> Node:
-        """상위 허브 밑에 노드를 존재 보장한다. **대장에 있는 물건만이다.**
+    def upsert_hub_and_node(
+        self, hub_mac: str, node_mac: str, node_type: str, *, now: datetime
+    ) -> tuple[Hub, Node]:
+        """보고 한 건의 허브와 그 밑 노드를 존재 보장한다. **대장에 있는 물건만이다.**
 
-        게이트가 허브 조회보다 앞에 선다 — 모르는 물건은 어느 허브 밑인지 따지기 전에
-        돌려보낸다. 상위 허브 쪽 MAC 은 여기서 다시 안 잰다: `hubs` 에 줄이 있다는 것이
-        곧 그 MAC 이 게이트를 지났다는 뜻이고(배치 줄을 만드는 길이 `upsert_hub` 뿐이다),
-        한 번 더 조회하면 리포트 한 건에 대장 조회가 두 번 난다.
+        **대장 확인 둘을 먼저 끝내고 쓰기 둘을 뒤에 몬다.** 부르는 쪽
+        (`ReportService.process_report`)이 보고 한 건을 트랜잭션 하나로 묶으므로 허브 행
+        잠금은 허브 쓰기부터 커밋까지 간다 — 그 사이에 읽기가 끼면 그만큼 길어진다.
+
+        **허브를 다시 읽지 않는다.** 노드의 소속은 방금 쓴 허브(`announce` 의 RETURNING)
+        에서 바로 잡는다 — 허브 쓰기가 이 메서드 안에 있으니 상위 허브가 없는 갈래도 없다.
+
+        **노드가 거부돼도 허브 쓰기는 한다.** 허브는 대장을 지났고 보고를 보냈으니 살아
+        있다 — 노드 판정과 무관한 사실이다. 거부는 허브를 쓴 뒤 그대로 올린다.
 
         **`announce` 가 `None` 을 돌려주면 소속을 못 채운 것이다** — 이미 다른 허브가
         주인이거나, 사람이 떼어 무소속(`hub_id IS NULL`)이라 소속이 사람의 배치로만
         생겨야 하기 때문이다. 그 사실을 `NODE_HUB_MISMATCH` 로 올리고 원인을 갈라
-        로그에 남긴다. 이 예외는 `ReportService.process_report` 의 넓은
-        `except Exception` 이 삼키므로 MQTT 수신 루프는 안 죽는다 — 다만 그 리포트의
-        리딩은 저장되지 않는다(기존 게이트 거부와 같은 대가).
+        로그에 남긴다. 이 예외는 `ReportService.process_report` 가 삼키므로 MQTT 수신
+        루프는 안 죽는다 — 다만 그 리포트의 리딩은 저장되지 않는다(게이트 거부와 같은 대가).
 
         Raises:
-            AppException: 노드 MAC 이 대장에 없거나 폐기됐거나 **대장이 적은 종류와 다르면**
-                게이트 거부(`RegistryGateService.require_in_registry`). 상위 허브가 없으면
-                HUB_NOT_FOUND. 소속을 못 채우면(다른 허브 소유 또는 무소속) NODE_HUB_MISMATCH.
+            AppException: 허브나 노드 MAC 이 대장에 없거나 폐기됐거나 **대장이 적은 종류와
+                다르면** 게이트 거부(`RegistryGateService.require_in_registry`). 소속을 못
+                채우면(다른 허브 소유 또는 무소속) NODE_HUB_MISMATCH.
             ValueError: `node_type` 이 `NodeType` 밖의 어휘면. 게이트가 종류를 재려면 그
-                어휘를 먼저 접어야 해서 `Node.provision` 보다 앞에서 걸린다 — 던지는 예외는
-                같다.
+                어휘를 먼저 접어야 해서 노드 대장 확인보다 앞에서 걸린다.
         """
-        # 좁은 어휘로 접어 넓은 어휘로 올린다. 값이 같아 항등이고(`test_device_type.py` 가
-        # 값마다 잰다), 그 항등 덕에 매핑표 없이 게이트가 대장과 같은 축으로 비교할 수 있다.
-        announced = DeviceType(NodeType(node_type).value)
-        self.registry_gate.require_in_registry(node_mac, expected=announced, role="node")
-        hub = self.hub_repository.find_by(mac_address=hub_mac)
-        # WHY: 상위 허브가 없는 노드는 소속이 없는 고아가 되므로 등록 자체를 거부한다.
-        if hub is None:
-            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        self.registry_gate.require_in_registry(hub_mac, expected=DeviceType.HUB, role="hub")
+        node_rejection: AppException | ValueError | None = None
+        try:
+            # 좁은 어휘로 접어 넓은 어휘로 올린다. 값이 같아 항등이고(`test_device_type.py` 가
+            # 값마다 잰다), 그 항등 덕에 매핑표 없이 게이트가 대장과 같은 축으로 비교할 수 있다.
+            announced = DeviceType(NodeType(node_type).value)
+            self.registry_gate.require_in_registry(node_mac, expected=announced, role="node")
+        except (AppException, ValueError) as rejection:
+            node_rejection = rejection
+        hub = self.hub_repository.announce(Hub.provision(mac_address=hub_mac, now=now))
+        if node_rejection is not None:
+            raise node_rejection
         # `Node.provision` 이 `NodeType(node_type)` 으로 어휘를 거른다 — 여기서 안 거르면
         # 펌웨어가 보낸 원시 문자열이 그대로 SQL 까지 가 CHECK 위반으로 터진다
         # (포트 Raises 참조).
@@ -80,7 +89,7 @@ class DeviceAssignmentService:
         if node is None:
             self._log_hub_mismatch(node_mac=node_mac, hub_mac=hub_mac)
             raise AppException(DeviceErrorCode.NODE_HUB_MISMATCH)
-        return node
+        return hub, node
 
     def _log_hub_mismatch(self, *, node_mac: str, hub_mac: str) -> None:
         """보고가 소속을 못 바꿨다 — 원인을 갈라 관측 가능하게 남긴다.

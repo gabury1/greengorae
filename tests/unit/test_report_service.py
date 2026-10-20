@@ -103,17 +103,34 @@ class FakeRegistration:
         # 한 execute 안에서 시각을 몇 번 읽었는지 재기 위해 받은 값을 모은다(clock 규약 §2).
         self.seen_now: list = []
 
-    def upsert_hub(self, mac, *, now):
+    def upsert_hub_and_node(self, hub_mac, node_mac, node_type, *, now):
         if self.fail:
             raise RuntimeError("registration failed")
         self.seen_now.append(now)
-        return self.hub
+        return self.hub, self.node
 
-    def upsert_node(self, hub_mac, node_mac, node_type, *, now):
-        if self.fail:
-            raise RuntimeError("registration failed")
-        self.seen_now.append(now)
-        return self.node
+
+class RecordingUnitOfWork:
+    """`UnitOfWork` 대역 — 몇 번 열렸는지와 블록이 어떻게 끝났는지(예외 유무)를 남긴다.
+
+    fake 저장소는 되돌릴 트랜잭션이 없다. 여기서 재는 것은 "실패가 경계까지 올라가
+    롤백 신호가 됐나"까지고, 실제 롤백은 실 DB 통합 테스트가 잰다.
+    """
+
+    def __init__(self):
+        self.entered = 0
+        self.is_open = False
+        self.exits: list = []
+
+    def __enter__(self) -> "RecordingUnitOfWork":
+        assert not self.is_open, "UnitOfWork 가 이미 열려 있다"
+        self.is_open = True
+        self.entered += 1
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.is_open = False
+        self.exits.append(exc_type)
 
 
 def _payload(caplog):
@@ -150,6 +167,7 @@ def test_sensor_report_writes_public_reading(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(node_id)),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level("INFO"):
@@ -178,6 +196,7 @@ def test_public_reading_carries_the_entitys_own_identity_and_created_at():
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     service.process_report(_report())
@@ -196,6 +215,7 @@ def test_health_report_without_temperature_skips_public_reading():
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     service.process_report(
@@ -222,6 +242,7 @@ def test_humidity_out_of_range_skips_public_reading_but_keeps_the_log(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level("INFO"):
@@ -244,6 +265,7 @@ def test_valid_reading_round_trips_through_entity_without_precision_loss():
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     service.process_report(_report(temperature=25.3, humidity=47.0))
@@ -265,6 +287,7 @@ def test_registration_failure_still_logs_the_raw_report(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4()), fail=True),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level("INFO"):
@@ -275,20 +298,17 @@ def test_registration_failure_still_logs_the_raw_report(caplog):
 
 
 def test_node_hub_mismatch_does_not_kill_the_mqtt_receive_loop(caplog):
-    """`upsert_node` 가 `NODE_HUB_MISMATCH` 를 던져도 리포트 수신 파이프라인은 안 죽는다.
+    """`upsert_hub_and_node` 가 `NODE_HUB_MISMATCH` 를 던져도 리포트 수신 파이프라인은 안 죽는다.
 
     이 시나리오는 다른 허브가 이미 주인인 MAC 이 재보고했을 때다
-    (`DeviceAssignmentService.upsert_node`). 기존
+    (`DeviceAssignmentService.upsert_hub_and_node`). 기존
     게이트 거부와 같은 `except Exception` 이 삼키므로, 이 예외도 `RuntimeError` 와 똑같이
     파이프라인을 멈추지 않아야 한다 — node 만 `None` 이 되어 리딩이 스킵될 뿐, 수신 원본은
     로그로 남는다.
     """
 
     class _MismatchingRegistration:
-        def upsert_hub(self, mac, *, now):
-            return _hub()
-
-        def upsert_node(self, hub_mac, node_mac, node_type, *, now):
+        def upsert_hub_and_node(self, hub_mac, node_mac, node_type, *, now):
             raise AppException(DeviceErrorCode.NODE_HUB_MISMATCH)
 
     repo = FakeRepo()
@@ -296,6 +316,7 @@ def test_node_hub_mismatch_does_not_kill_the_mqtt_receive_loop(caplog):
         telemetry_repository=repo,
         device_assignment=_MismatchingRegistration(),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level("INFO"):
@@ -313,6 +334,7 @@ def test_seq_and_reset_anomaly_stored_in_extra():
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(node_id)),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     service.process_report(_report(seq=42, reset_anomaly=True))
@@ -330,6 +352,7 @@ def test_seq_anomaly_absent_when_not_reported():
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     service.process_report(_report())
@@ -359,6 +382,7 @@ def test_sensor_node_report_logs_sensor_reading_event(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level(logging.INFO):
@@ -378,6 +402,7 @@ def test_ir_node_health_report_logs_node_status_event(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level(logging.INFO):
@@ -408,6 +433,7 @@ def test_node_status_log_carries_seq_and_reset_anomaly(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level(logging.INFO):
@@ -440,6 +466,7 @@ def test_node_status_log_keeps_reset_anomaly_false(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level(logging.INFO):
@@ -463,6 +490,7 @@ def test_node_status_log_omits_meta_when_not_reported(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level(logging.INFO):
@@ -540,6 +568,7 @@ def test_every_measured_field_reaches_the_log_payload(caplog):
         telemetry_repository=repo,
         device_assignment=FakeRegistration(_node(uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level("INFO"):
@@ -573,6 +602,7 @@ def _zone_service(*, hub_store_id, aircon=None, node_aircon_id=None, aircon_repo
             _node(uuid4(), aircon_id=node_aircon_id), hub=_hub(store_id=hub_store_id)
         ),
         aircon_repository=aircons,
+        unit_of_work=RecordingUnitOfWork(),
     )
     return service, repo, aircons
 
@@ -706,6 +736,7 @@ def test_hub_rejected_by_the_registry_still_logs_one_line_with_both_null(caplog)
         telemetry_repository=FakeRepo(),
         device_assignment=FakeRegistration(_node(uuid4()), fail=True, hub=_hub(store_id=uuid4())),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     with caplog.at_level("INFO"):
@@ -721,16 +752,14 @@ def test_node_rejected_after_the_hub_passed_still_logs_one_line_with_both_null(c
     """허브는 지났는데 노드가 거부되면 받아들인 보고가 아니다 — 허브 매장도 싣지 않는다."""
 
     class _NodeRejectingRegistration:
-        def upsert_hub(self, mac, *, now):
-            return _hub(store_id=uuid4())
-
-        def upsert_node(self, hub_mac, node_mac, node_type, *, now):
+        def upsert_hub_and_node(self, hub_mac, node_mac, node_type, *, now):
             raise AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED)
 
     service = ReportService(
         telemetry_repository=FakeRepo(),
         device_assignment=_NodeRejectingRegistration(),
         aircon_repository=FakeAirconRepo(),
+        unit_of_work=RecordingUnitOfWork(),
     )
 
     for report in (_report(), _report(node_type="IR_NODE", temperature=None, humidity=None, lux=None)):
@@ -741,3 +770,111 @@ def test_node_rejected_after_the_hub_passed_still_logs_one_line_with_both_null(c
         payload = _payload(caplog)
         assert payload["store_id"] is None
         assert payload["zone_id"] is None
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 보고 1건 = 트랜잭션 1개
+# ────────────────────────────────────────────────────────────────────────────
+
+
+class _InsideCheck:
+    """감싼 대역의 메서드가 불릴 때 경계가 열려 있었는지 적는다."""
+
+    def __init__(self, inner, uow: RecordingUnitOfWork, seen: list):
+        self._inner = inner
+        self._uow = uow
+        self._seen = seen
+
+    def __getattr__(self, attr):
+        target = getattr(self._inner, attr)
+
+        def _call(*args, **kwargs):
+            self._seen.append((attr, self._uow.is_open))
+            return target(*args, **kwargs)
+
+        return _call
+
+
+def test_a_report_registers_looks_up_and_stores_inside_one_unit_of_work():
+    """자동등록 · 존 풀이 · 리딩 저장이 경계 하나 안에서 돈다 — 보고 1건에 트랜잭션 1개."""
+    store_id, zone_id = uuid4(), uuid4()
+    aircon = _aircon(store_id=store_id, zone_id=zone_id)
+    uow = RecordingUnitOfWork()
+    seen: list = []
+    repo = FakeRepo()
+    service = ReportService(
+        telemetry_repository=_InsideCheck(repo, uow, seen),
+        device_assignment=_InsideCheck(
+            FakeRegistration(_node(uuid4(), aircon_id=aircon.id), hub=_hub(store_id=store_id)), uow, seen
+        ),
+        aircon_repository=_InsideCheck(FakeAirconRepo(aircon), uow, seen),
+        unit_of_work=uow,
+    )
+
+    service.process_report(_report())
+
+    assert uow.entered == 1
+    assert uow.exits == [None]
+    assert seen == [("upsert_hub_and_node", True), ("find", True), ("create", True)]
+    assert repo.readings[0].zone_id == zone_id
+
+
+def test_a_failed_reading_write_reaches_the_boundary_and_is_still_swallowed(caplog):
+    """리딩 저장이 실패하면 그 예외가 경계까지 올라가 같은 보고의 허브 · 노드 갱신까지 되감긴다.
+
+    파이프라인은 지금처럼 안 죽고, 실패는 `sensor_readings_save_failed` 로 남는다.
+    """
+
+    class _FailingRepo:
+        def create(self, reading):
+            raise RuntimeError("insert failed")
+
+    uow = RecordingUnitOfWork()
+    service = ReportService(
+        telemetry_repository=_FailingRepo(),
+        device_assignment=FakeRegistration(_node(uuid4())),
+        aircon_repository=FakeAirconRepo(),
+        unit_of_work=uow,
+    )
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report())  # 죽지 않아야 한다
+
+    assert uow.exits == [RuntimeError]
+    assert "sensor_readings_save_failed" in _obs_events(caplog)
+    assert _payload(caplog)["node_id"] == "AA:BB:CC:DD:EE:11"
+
+
+def test_a_rejected_registration_does_not_roll_back_the_boundary(caplog):
+    """대장 거부 · 소속 충돌은 고장이 아니라 판정이다 — 경계는 정상으로 닫혀 허브 갱신이 남는다."""
+    uow = RecordingUnitOfWork()
+    service = ReportService(
+        telemetry_repository=FakeRepo(),
+        device_assignment=FakeRegistration(_node(uuid4()), fail=True),
+        aircon_repository=FakeAirconRepo(),
+        unit_of_work=uow,
+    )
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report())
+
+    assert uow.exits == [None]
+
+
+def test_an_invalid_reading_value_does_not_roll_back_the_boundary(caplog):
+    """범위 밖 습도처럼 엔티티가 거부한 값은 DB 실패가 아니다 — 리딩만 건너뛰고 허브 · 노드 갱신은 남는다."""
+    uow = RecordingUnitOfWork()
+    repo = FakeRepo()
+    service = ReportService(
+        telemetry_repository=repo,
+        device_assignment=FakeRegistration(_node(uuid4())),
+        aircon_repository=FakeAirconRepo(),
+        unit_of_work=uow,
+    )
+
+    with caplog.at_level("INFO"):
+        service.process_report(_report(humidity=150.0))
+
+    assert uow.exits == [None]
+    assert repo.readings == []
+    assert "sensor_readings_save_failed" in _obs_events(caplog)

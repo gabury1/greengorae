@@ -1,6 +1,7 @@
 """application · Usecase — 존 시간표가 지금 시각에 내린 설정값을 그 존의 에어컨에 IR 로 내보낸다."""
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
@@ -12,9 +13,12 @@ from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
+from app.core.domain.models.store.store import Store
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgementState
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
+from app.core.domain.models.zone.operation_mode import ZoneOperationMode
+from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.device.command_service import CommandService
 from app.core.domain.services.store_business_hours_service import StoreBusinessHoursService
 from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
@@ -24,6 +28,8 @@ from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.command import Command
+from app.core.ports.contracts.control import ManualControlTargetView
+from app.core.ports.contracts.zone import ZoneWithAirconsView
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
@@ -38,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 # 화면까지 나가는 값이라 raw 예외 대신 고정 사유만 남긴다.
 PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
+
+# 틱이 매장을 몇 곳씩 묶어 읽는가. 묶음 하나의 존 · 시간표 · 리딩 · 발사 대상을 메모리에 올려
+# 판정하고 버린다 — 전 매장을 한 번에 읽으면 `IN` 하나에 수만 개가 실린다.
+STORE_BATCH_SIZE = 200
 
 
 class ZoneScheduleDispatchResult(BaseModel):
@@ -56,6 +66,97 @@ class ZoneScheduleDispatchResult(BaseModel):
     commands_published: int  # 허브로 보낸 명령. 에어컨이 그렇게 됐다는 뜻은 아니다
     commands_failed: int  # 발행에 실패해 FAILED 로 확정한 명령
     aircons_unreachable: int  # 쏠 대상이 아니라 건너뛴 에어컨(허브 오프라인·IR 노드 없음 등)
+
+
+class _ReadFailed(RuntimeError):
+    """그 키를 읽다 터졌다 — 그 값을 쓰려는 자리마다 이 예외로 다시 터진다."""
+
+
+class _Read:
+    """묶음 읽기 하나의 결과 — 키마다 값, 또는 그 키를 읽다 난 실패.
+
+    묶음 읽기는 행 하나만 나빠도 통째로 터진다. 그때는 그 묶음만 키마다 따로 다시 읽어
+    실패를 그 키에만 매단다 — 따로 읽던 때처럼 실패가 그 값을 쓰는 매장 · 존 하나에서 그친다.
+    실패는 값을 꺼내는 자리에서 다시 나서, 관측 이벤트(`phase` · 매장 · 존)와 건너뛰는 범위가
+    따로 읽던 때와 같다.
+    """
+
+    def __init__(self, values: dict, errors: dict):
+        self.values = values
+        self.errors = errors
+
+    def failed(self, key) -> bool:
+        return key in self.errors
+
+    @classmethod
+    def of(cls, batch: Callable[[], dict], keys: list, single: Callable[[object], object]) -> "_Read":
+        """`keys` 를 묶음으로 읽는다. 비면 읽지 않는다 — 쓸 데가 없는 왕복이다.
+
+        묶음이 터지면 `single` 로 키마다 다시 읽는다. `single` 이 `None` 을 내면 그 키는
+        없다 — 묶음 읽기가 그 키를 안 싣는 것과 같다.
+        """
+        if not keys:
+            return cls({}, {})
+        try:
+            return cls(batch(), {})
+        except Exception:
+            # 키마다 다시 읽어 다 성공하면 존 단위 실패가 안 남는다 — 묶음이 터진 것은 여기서 남긴다.
+            logger.warning("묶음 읽기가 터져 키마다 따로 다시 읽는다: keys=%d", len(keys), exc_info=True)
+        values: dict = {}
+        errors: dict = {}
+        for key in dict.fromkeys(keys):
+            try:
+                value = single(key)
+            except Exception as error:
+                errors[key] = error
+                continue
+            if value is not None:
+                values[key] = value
+        return cls(values, errors)
+
+    def get(self, key, default=None):
+        error = self.errors.get(key)
+        if error is not None:
+            raise _ReadFailed("그 키를 읽다 터졌다") from error
+        return self.values.get(key, default)
+
+
+@dataclass(frozen=True)
+class _BatchReads:
+    """매장 한 묶음의 판정 재료."""
+
+    zones: _Read  # 매장 → 존 + 배정 에어컨
+    runs: _Read  # 존 → 지금 구간을 여는 전환점
+    modes: _Read  # 존 → 효력 있는 모드 지시
+    snapshots: _Read  # 매장(str) → 에어컨 스냅숏
+    targets: _Read  # 에어컨(str) → 발사 대상
+
+
+class _Tally:
+    """틱 한 번이 센 것. 묶음마다 이어서 센다."""
+
+    def __init__(self) -> None:
+        self.zones_examined = 0
+        self.zones_dispatched = 0
+        self.zones_skipped_manual = 0
+        self.stores_skipped_closed = 0
+        self.rule_no_reading = 0
+        self.commands_published = 0
+        self.commands_failed = 0
+        self.aircons_unreachable = 0
+
+    def result(self, tick_at: datetime) -> ZoneScheduleDispatchResult:
+        return ZoneScheduleDispatchResult(
+            tick_at=tick_at,
+            zones_examined=self.zones_examined,
+            zones_dispatched=self.zones_dispatched,
+            zones_skipped_manual=self.zones_skipped_manual,
+            stores_skipped_closed=self.stores_skipped_closed,
+            rule_no_reading=self.rule_no_reading,
+            commands_published=self.commands_published,
+            commands_failed=self.commands_failed,
+            aircons_unreachable=self.aircons_unreachable,
+        )
 
 
 class DispatchZoneScheduleUsecase:
@@ -99,7 +200,7 @@ class DispatchZoneScheduleUsecase:
         2. 제어 대상 매장만 남긴다.
         3. 오늘 쉬는 매장은 건너뛴다. 끄기도 안 쏜다 — 수동 모드와 같다. 영업시간이 없는
            매장은 쉬는 날로 보지 않는다.
-        4. 매장의 존과 배정 에어컨을 한 번에 읽고, 제어 대상 존만 남긴다.
+        4. 매장의 존과 배정 에어컨을 읽고, 제어 대상 존만 남긴다.
         5. 존마다 지금을 지배하는 전환점을 찾는다. 요일마다 `00:00` 전환점이 있어 늘
            나온다 — 안 나오면 관측 로그를 남긴다.
         6. 자동 모드가 아니면 건너뛴다. 자동 모드여도 지금이 자동제어를 멈춘 구간(`MANUAL`)
@@ -109,7 +210,12 @@ class DispatchZoneScheduleUsecase:
            `None` 이면 꺼짐이다.
         8. 그 존의 에어컨마다 내보낸다.
 
+        읽기는 매장을 `STORE_BATCH_SIZE` 곳씩 묶어 묶음마다 한 번씩 하고(`_BatchReads`),
+        판정은 위 차례대로 메모리에서 한다 — 매장이 늘어도 읽기 왕복이 따라 늘지 않는다.
+
         한 존이 터져도 나머지는 계속 돈다 — 틱이 멈추면 그날 나머지 매장의 시간표가 사라진다.
+        묶음 읽기가 터지면 그 묶음만 매장(또는 존 · 에어컨)마다 따로 다시 읽는다 — 행 하나가
+        나빠도 실패는 그 행을 쓰는 매장(또는 존) 하나에서 그친다(`_Read`).
 
         Returns:
             이 틱이 한 일. 아무것도 안 쏜 틱도 정상이다.
@@ -118,41 +224,37 @@ class DispatchZoneScheduleUsecase:
         # 1 시계는 한 번만 읽는다 — 매장마다 읽으면 한 틱이 두 시각을 본다.
         now = self.clock()
         tick_at = to_kst(now)
-
-        zones_examined = 0
-        zones_dispatched = 0
-        zones_skipped_manual = 0
-        stores_skipped_closed = 0
-        rule_no_reading = 0
-        published = 0
-        failed = 0
-        unreachable = 0
+        tally = _Tally()
 
         # 2 제어 대상 매장. 목록 조회가 터지면 이 틱은 없던 일이다.
         try:
             stores = self.store_repository.find_all()
         except Exception:
             self._observe_failure("list_stores", now)
-            return ZoneScheduleDispatchResult(
-                tick_at=tick_at,
-                zones_examined=0,
-                zones_dispatched=0,
-                zones_skipped_manual=0,
-                stores_skipped_closed=0,
-                rule_no_reading=0,
-                commands_published=0,
-                commands_failed=0,
-                aircons_unreachable=0,
-            )
+            return tally.result(tick_at)
 
-        for store in stores:
-            if not store.is_controllable():
-                continue
+        for start in range(0, len(stores), STORE_BATCH_SIZE):
+            await self._dispatch_batch(stores[start : start + STORE_BATCH_SIZE], now, tick_at, tally)
 
-            # 3 오늘 쉬는 매장인가.
-            on_date = tick_at.date()
-            if self.store_business_hours_service.is_closed_on(store.business_hours, on_date):
-                stores_skipped_closed += 1
+        return tally.result(tick_at)
+
+    async def _dispatch_batch(
+        self, stores: list[Store], now: datetime, tick_at: datetime, tally: _Tally
+    ) -> None:
+        """매장 한 묶음 — 읽기를 먼저 다 하고, 판정 · 발사는 매장 → 존 차례대로 한다."""
+        # 3 오늘 쉬는 매장인가. 판정은 매장당 한 번이고, 관측은 아래 차례에서 남긴다.
+        on_date = tick_at.date()
+        controllable = [store for store in stores if store.is_controllable()]
+        closed = {
+            store.id
+            for store in controllable
+            if self.store_business_hours_service.is_closed_on(store.business_hours, on_date)
+        }
+        reads = self._read_batch([store for store in controllable if store.id not in closed], now, tick_at)
+
+        for store in controllable:
+            if store.id in closed:
+                tally.stores_skipped_closed += 1
                 self._observe(
                     "zone_schedule_dispatch_store_closed",
                     "매장이 쉬는 날이라 그 매장의 존을 건너뛴다 — 아무것도 안 쏜다",
@@ -161,30 +263,25 @@ class DispatchZoneScheduleUsecase:
                 )
                 continue
 
-            # 4 존과 배정 에어컨을 매장당 한 번에 읽는다.
+            # 4 존과 배정 에어컨.
             try:
-                zone_views = self.zone_queries.find_zones_with_aircons(store.id)
+                zone_views = reads.zones.get(store.id, [])
             except Exception:
                 self._observe_failure("list_zones", now, store_id=str(store.id))
                 continue
 
-            # 존별 실온은 규칙 존을 처음 만날 때 매장당 한 번만 읽는다.
+            # 존별 실온은 규칙 존을 처음 만날 때 매장당 한 번만 접는다.
             temperatures: dict[UUID, float] | None = None
 
             for zone_view in zone_views:
                 zone = zone_view.zone
                 if not zone.is_controllable():
                     continue
-                zones_examined += 1
+                tally.zones_examined += 1
 
                 try:
                     # 5 지금을 지배하는 전환점.
-                    run = self.zone_schedule_service.run_of(
-                        store_id=store.id,
-                        zone_id=zone.id,
-                        iso_weekday=tick_at.isoweekday(),
-                        at=tick_at.time(),
-                    )
+                    run = reads.runs.get(zone.id)
                     if run is None:
                         self._observe(
                             "zone_schedule_dispatch_run_missing",
@@ -195,12 +292,9 @@ class DispatchZoneScheduleUsecase:
                         )
                     # 6 자동으로 도는 존인가. 지시가 없으면 AUTO 다. 설정값은 이 뒤에 정한다 —
                     #   수동 존까지 실온을 읽을 이유가 없다.
-                    effective = self.zone_operation_mode_repository.find_effective(zone_id=zone.id, now=now)
-                    mode = self.zone_mode_service.resolve_mode(
-                        [effective] if effective is not None else [], now
-                    )
+                    mode = self._mode_of(reads.modes.get(zone.id), now)
                     if mode is not OperationMode.AUTO:
-                        zones_skipped_manual += 1
+                        tally.zones_skipped_manual += 1
                         self._observe(
                             "zone_schedule_dispatch_skipped",
                             "자동 운영이 아니라 건너뛴다",
@@ -224,12 +318,12 @@ class DispatchZoneScheduleUsecase:
                     # 7 설정값. 규칙 구간이면 지금 실온으로 판정한다.
                     if run is not None and run.kind is ScheduleKind.RULE:
                         if temperatures is None:
-                            snapshots = self.store_queries.list_store_aircon_snapshots(str(store.id))
+                            snapshots = reads.snapshots.get(str(store.id), [])
                             temperatures = self.zone_temperature_service.temperatures_by_zone(snapshots, now)
                         temperature_c = temperatures.get(zone.id)
                         judgement = self.zone_schedule_rule_judgement_service.judge(run.rule, temperature_c)
                         if judgement.state is RuleJudgementState.NO_READING:
-                            rule_no_reading += 1
+                            tally.rule_no_reading += 1
                             # 카운트만으로는 어느 존의 센서가 비었는지 못 짚어 존 단위로 남긴다.
                             self._observe(
                                 "zone_rule_no_reading",
@@ -262,7 +356,7 @@ class DispatchZoneScheduleUsecase:
                     else:
                         setpoint_c = run.setpoint_c if run is not None else None
 
-                    zones_dispatched += 1
+                    tally.zones_dispatched += 1
 
                     # 8 그 존의 에어컨 전부에 같은 값을 내보낸다.
                     for aircon in zone_view.aircons:
@@ -270,29 +364,102 @@ class DispatchZoneScheduleUsecase:
                             store_id=store.id,
                             zone_id=zone.id,
                             aircon_id=aircon.id,
+                            target=reads.targets.get(str(aircon.id)),
                             setpoint_c=setpoint_c,
                             now=now,
                         )
                         if outcome is None:
-                            unreachable += 1
+                            tally.aircons_unreachable += 1
                         elif outcome:
-                            published += 1
+                            tally.commands_published += 1
                         else:
-                            failed += 1
+                            tally.commands_failed += 1
                 except Exception:
                     self._observe_failure("zone_cycle", now, store_id=str(store.id), zone_id=str(zone.id))
 
-        return ZoneScheduleDispatchResult(
-            tick_at=tick_at,
-            zones_examined=zones_examined,
-            zones_dispatched=zones_dispatched,
-            zones_skipped_manual=zones_skipped_manual,
-            stores_skipped_closed=stores_skipped_closed,
-            rule_no_reading=rule_no_reading,
-            commands_published=published,
-            commands_failed=failed,
-            aircons_unreachable=unreachable,
+    def _read_batch(self, stores: list[Store], now: datetime, tick_at: datetime) -> _BatchReads:
+        """묶음의 판정 재료를 읽기 포트마다 한 번씩 읽는다. 쓸 데가 없는 읽기는 안 한다.
+
+        뒤 읽기의 대상은 앞 읽기가 정한다 — 모드는 제어 대상 존만, 리딩은 자동으로 도는
+        규칙 구간 존이 있는 매장만, 발사 대상은 쏠 수 있는 존(자동 · `MANUAL` 구간 아님)의
+        에어컨만 읽는다.
+        """
+        store_ids = [store.id for store in stores]
+        zones = _Read.of(
+            lambda: self.zone_queries.find_zones_with_aircons_for_stores(store_ids),
+            store_ids,
+            self.zone_queries.find_zones_with_aircons,
         )
+
+        # 제어 대상 존. 존 읽기가 터진 매장은 비어 있다 — 아래 읽기도 그 매장은 건너뛴다.
+        zone_views = [
+            (store_id, view)
+            for store_id in store_ids
+            for view in zones.values.get(store_id, [])
+            if view.zone.is_controllable()
+        ]
+        store_of_zone = {view.zone.id: store_id for store_id, view in zone_views}
+        zone_store_ids = list(dict.fromkeys(store_of_zone.values()))
+        runs = _Read.of(
+            lambda: self.zone_schedule_service.runs_of(
+                store_ids=zone_store_ids, iso_weekday=tick_at.isoweekday(), at=tick_at.time()
+            ),
+            list(store_of_zone),
+            lambda zone_id: self.zone_schedule_service.run_of(
+                store_id=store_of_zone[zone_id],
+                zone_id=zone_id,
+                iso_weekday=tick_at.isoweekday(),
+                at=tick_at.time(),
+            ),
+        )
+        # 전환점을 못 읽은 존은 그 자리에서 끊긴다 — 모드도 안 읽는다.
+        zone_ids = [zone_id for zone_id in store_of_zone if not runs.failed(zone_id)]
+        modes = _Read.of(
+            lambda: self.zone_operation_mode_repository.find_effective_for_zones(zone_ids=zone_ids, now=now),
+            zone_ids,
+            lambda zone_id: self.zone_operation_mode_repository.find_effective(zone_id=zone_id, now=now),
+        )
+
+        # 자동으로 돌고 `MANUAL` 구간이 아닌 존 — 쏠 값을 정할 존이다.
+        firing: list[tuple[UUID, ZoneWithAirconsView, ZoneSchedule | None]] = []
+        for store_id, view in zone_views:
+            if runs.failed(view.zone.id) or modes.failed(view.zone.id):
+                continue
+            run = runs.values.get(view.zone.id)
+            if self._mode_of(modes.values.get(view.zone.id), now) is not OperationMode.AUTO:
+                continue
+            if run is not None and run.kind is ScheduleKind.MANUAL:
+                continue
+            firing.append((store_id, view, run))
+        rule_store_ids = list(
+            dict.fromkeys(
+                str(store_id)
+                for store_id, _, run in firing
+                if run is not None and run.kind is ScheduleKind.RULE
+            )
+        )
+        snapshots = _Read.of(
+            lambda: self.store_queries.list_store_aircon_snapshots_for_stores(rule_store_ids),
+            rule_store_ids,
+            self.store_queries.list_store_aircon_snapshots,
+        )
+        store_of_aircon = {
+            str(aircon.id): str(store_id) for store_id, view, _ in firing for aircon in view.aircons
+        }
+        target_store_ids = list(dict.fromkeys(store_of_aircon.values()))
+        aircon_ids = list(store_of_aircon)
+        targets = _Read.of(
+            lambda: self.device_command_queries.get_manual_control_targets(target_store_ids, aircon_ids),
+            aircon_ids,
+            lambda aircon_id: self.device_command_queries.get_manual_control_target(
+                store_of_aircon[aircon_id], aircon_id
+            ),
+        )
+        return _BatchReads(zones=zones, runs=runs, modes=modes, snapshots=snapshots, targets=targets)
+
+    def _mode_of(self, effective: ZoneOperationMode | None, now: datetime) -> OperationMode:
+        """그 존에 효력이 있는 지시에서 지금 모드를 읽는다. 지시가 없으면 AUTO 다."""
+        return self.zone_mode_service.resolve_mode([effective] if effective is not None else [], now)
 
     async def _fire(
         self,
@@ -300,6 +467,7 @@ class DispatchZoneScheduleUsecase:
         store_id: UUID,
         zone_id: UUID,
         aircon_id: UUID,
+        target: ManualControlTargetView | None,
         setpoint_c: int | None,
         now: datetime,
     ) -> Optional[bool]:
@@ -308,11 +476,13 @@ class DispatchZoneScheduleUsecase:
         발행 실패를 예외로 올리지 않는다 — 한 대가 못 나갔다고 같은 존의 다른 에어컨까지
         멈추면 존 절반만 바뀐 채 남는다.
 
+        Args:
+            target: 묶음 읽기가 미리 읽어 둔 발사 대상. 없으면 `None` 이다.
+
         Returns:
             `True` 발행됨 · `False` 발행 실패(원장에 FAILED) · `None` 쏠 대상이 아니라
             아무것도 안 보냄.
         """
-        target = self.device_command_queries.get_manual_control_target(str(store_id), str(aircon_id))
         why = DeviceCommand.why_unreachable(
             aircon_found=target is not None,
             aircon_status=target.aircon_status if target else None,

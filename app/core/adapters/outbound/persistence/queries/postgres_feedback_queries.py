@@ -51,11 +51,10 @@ class PostgresFeedbackQueries(FeedbackQueries):
         aircons = AirconRow.__table__
         nodes = NodeRow.__table__
 
-        # 노드는 에어컨에 직접 붙거나(direct_aircon) 노드 경유로 붙는다(target_node →
-        # node_aircon) — 두 경로 모두 왼쪽조인해 둘 중 있는 쪽의 위치 이름을 쓴다.
+        # 명령은 대상 에어컨(direct_aircon)으로 매장에 닿는다. 위치 이름은 그 에어컨 →
+        # 대상 노드(target_node) 순으로 있는 쪽을 쓴다 — 노드는 왼쪽조인이다.
         direct_aircon = aircons.alias("direct_aircon")
         target_node = nodes.alias("target_node")
-        node_aircon = aircons.alias("node_aircon")
 
         # comfort_feedback 쪽: 명령 계열 컬럼은 없으니 NULL을 원래 타입(text/jsonb)으로
         # 캐스팅해 채운다 — UNION ALL 양쪽의 컬럼 타입이 안 맞으면 postgres가 거부한다.
@@ -108,22 +107,21 @@ class PostgresFeedbackQueries(FeedbackQueries):
                     target_node.c.name,
                 ).label("location"),
             )
+            # 「매장 → 에어컨 → 명령」 — 매장의 에어컨에서 출발해
+            # `ix_device_commands_aircon_created_at` 으로 그 에어컨들의 명령만 읽는다.
             .select_from(
-                commands.outerjoin(direct_aircon, direct_aircon.c.id == commands.c.aircon_id)
-                .outerjoin(target_node, target_node.c.id == commands.c.node_id)
-                .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
+                direct_aircon.join(commands, commands.c.aircon_id == direct_aircon.c.id).outerjoin(
+                    target_node, target_node.c.id == commands.c.node_id
+                )
             )
             # D-feedback 판정(잔류·질의조건): device_commands는 매장 소속을 직접 갖지
-            # 않고 aircon/node 2경로 중 하나를 거쳐야 매장에 닿는다(위 outerjoin이 그 경로).
-            # 이 OR 필터를 빼고 도메인에서 매장 것만 고르려면 전체 매장의 device_commands를
-            # 다 끌어와야 한다(이 테이블은 매장 무관 전역 테이블) — 행 폭증.
-            # 판단(decision) 경유 경로는 자동제어 철거로 사라졌다 — 그 경로로만 매장에
-            # 닿는 명령은 source='AUTO'뿐인데, 그걸 만드는 코드가 이제 없다.
+            # 않고 대상 에어컨을 거쳐야 매장에 닿는다(위 join이 그 경로). 이 필터를 빼고
+            # 도메인에서 매장 것만 고르려면 전체 매장의 device_commands를 다 끌어와야
+            # 한다(이 테이블은 매장 무관 전역 테이블) — 행 폭증.
+            # 명령을 만드는 곳(틱 · 수동 제어)은 둘 다 IR_SEND 로 `aircon_id` 를 채운다 —
+            # 노드를 거쳐 매장에 닿는 경로는 그래서 따로 두지 않는다.
             .where(
-                or_(
-                    direct_aircon.c.store_id == store_id,
-                    node_aircon.c.store_id == store_id,
-                ),
+                direct_aircon.c.store_id == store_id,
                 # 위 feedback 쪽과 같은 이유 — 판정은 호출측, 여기는 술어 이전만.
                 commands.c.status.in_(list(command_statuses)),
                 commands.c.command_type.in_(list(command_types)),

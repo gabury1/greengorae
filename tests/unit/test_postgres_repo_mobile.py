@@ -124,7 +124,9 @@ def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
 
     joined_sql = "\n".join(sql.lower() for sql, _ in db.calls)
     assert "from comfort_feedback" in joined_sql
-    assert "from device_commands" in joined_sql
+    # 명령은 「매장 → 에어컨 → 명령」으로 읽는다 — 에어컨에서 출발해야 매장 조건이
+    # `ix_device_commands_aircon_created_at` 의 인덱스 조건이 된다.
+    assert "from aircons as direct_aircon join device_commands" in joined_sql
     assert "settings_update" not in joined_sql
     # 동점 처리까지 붙은 정렬이어야 커서 페이지가 성립한다 — `created_at` 만으로 자르면
     # 같은 시각 행의 순서가 질의마다 달라져 페이지 경계에서 겹치거나 빠진다.

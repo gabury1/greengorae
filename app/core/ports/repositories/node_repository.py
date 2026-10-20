@@ -27,7 +27,7 @@ class NodeRepository(Protocol):
         `hub_id` 와 다르므로 같은 이유로 `None` 이다 — 되돌린 노드는 재배치 없이
         하트비트만으로 조용히 되살아나지 않는다.
         이 사실은 어댑터 SQL 에 사는 규칙이다: 포트를 보는 사람이 SQL 을 안 열어 봐도
-        알아야 한다. 그 판정을 번역하는 것은 호출부(`DeviceAssignmentService.upsert_node`)
+        알아야 한다. 그 판정을 번역하는 것은 호출부(`DeviceAssignmentService.upsert_hub_and_node`)
         의 몫이다 — `NODE_HUB_MISMATCH` 로 옮기고 `node_report_hub_mismatch` 로그를
         남긴다. 다른 허브가 이미 주인이 아니면(처음 보는 MAC, 또는 같은 허브가 보낸
         재보고) 지금까지처럼 `Node` 를 돌려준다.

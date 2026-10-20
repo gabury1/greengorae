@@ -59,8 +59,45 @@ class ZoneScheduleService:
             지금 구간을 여는 전환점. 앞선 것이 아예 없으면 None.
         """
         schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        # 판정을 사이 슬롯으로 빼지 않는다 — 값만 내주던 형제(`resolve_setpoint`)가 걷히면서
-        # 이 판정을 나눠 쓰던 자리가 하나로 줄었다.
+        return self._governing(schedules, iso_weekday=iso_weekday, at=at)
+
+    def runs_of(
+        self,
+        *,
+        store_ids: list[UUID],
+        iso_weekday: int,
+        at: time,
+    ) -> dict[UUID, ZoneSchedule]:
+        """여러 매장의 존 전부에 `run_of` 를 한 번에 — 존 → 지금 구간을 여는 전환점.
+
+        5분 틱이 매장 묶음마다 한 번 부른다. 존마다 `run_of` 와 같은 답이고, 고르는 판정도
+        같은 것(`_governing`)을 쓴다. 앞선 전환점이 없는 존은 **키가 없다** — `run_of` 의
+        `None` 과 같은 뜻이라, 부르는 쪽은 `get(zone_id)` 로 읽는다.
+
+        Args:
+            store_ids: 경계(클래스 docstring). 이 매장들의 존만 답한다.
+            iso_weekday: 1=월 … 7=일.
+            at: 판정할 시각. 이 시각과 같은 전환점은 지금 구간이다.
+        """
+        schedules = self.zone_schedule_repository.find_on_weekday_for_stores(
+            store_ids=store_ids, iso_weekday=iso_weekday
+        )
+        by_zone: dict[UUID, list[ZoneSchedule]] = {}
+        for schedule in schedules:
+            by_zone.setdefault(schedule.zone_id, []).append(schedule)
+        runs: dict[UUID, ZoneSchedule] = {}
+        for zone_id, zone_schedules in by_zone.items():
+            run = self._governing(zone_schedules, iso_weekday=iso_weekday, at=at)
+            if run is not None:
+                runs[zone_id] = run
+        return runs
+
+    @staticmethod
+    def _governing(schedules: list[ZoneSchedule], *, iso_weekday: int, at: time) -> ZoneSchedule | None:
+        """한 존의 전환점 중 그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 것.
+
+        `run_of` 와 `runs_of` 가 같은 판정을 쓰도록 여기 하나만 둔다.
+        """
         earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
         return max(earlier, key=lambda s: s.at, default=None)
 
