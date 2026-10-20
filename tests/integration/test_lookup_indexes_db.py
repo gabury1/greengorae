@@ -7,6 +7,8 @@
   → `ix_nodes_aircon_id`.
 - `find_latest` 는 ACK 를 `(hub_id, payload ->> 'mqtt_cmd_id')` 로 찾는다
   → 표현식 인덱스 `ix_device_commands_hub_mqtt_cmd_id`.
+- 허브 밑 노드 조회(`list_member_macs` 등)는 `nodes.hub_id` 로, 매장의 허브 목록은
+  `hubs.store_id` 로 찾는다 → `ix_nodes_hub_id` · `ix_hubs_store_id`.
 
 **어댑터가 실제로 내보내는 SQL 을 가로채 그대로 EXPLAIN 한다.** 손으로 적은 SQL 을 재면
 어댑터가 다른 식을 내보내도 초록이 된다.
@@ -42,12 +44,17 @@ from app.core.adapters.outbound.persistence.queries.postgres_device_command_quer
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
+from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
 from tests.integration.conftest import DB_URL, make_integration_engine
 
 # 조회만 한다 — 행을 심지 않는다. 없는 id 로 불러도 SQL 은 똑같이 나간다.
 STORE_ID = UUID("019701ce-0000-7000-8000-000003190a01")
 AIRCON_ID = UUID("019701ce-0000-7000-8000-000003190c01")
 HUB_MAC = "31:90:00:00:0D:01"
+HUB_ID = UUID("019701ce-0000-7000-8000-000003190d01")
 
 _PLAN_MODES = ("force_custom_plan", "force_generic_plan")
 _PYFORMAT = re.compile(r"%\((\w+)\)s")
@@ -55,7 +62,7 @@ _PYFORMAT = re.compile(r"%\((\w+)\)s")
 
 @pytest.fixture()
 def engine() -> Iterator[Engine]:
-    engine = make_integration_engine(DB_URL, required_tables={"nodes": "", "device_commands": ""})
+    engine = make_integration_engine(DB_URL, required_tables={"nodes": "", "hubs": "", "device_commands": ""})
     yield engine
     engine.dispose()
 
@@ -173,3 +180,28 @@ def test_find_latest_matches_ack_by_hub_and_mqtt_cmd_id_index(engine, plan_mode)
 
     cond = indexes.get("ix_device_commands_hub_mqtt_cmd_id", "")
     assert "hub_id" in cond and "'mqtt_cmd_id'" in cond, indexes
+
+
+@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
+def test_member_macs_find_nodes_by_hub_index(engine, plan_mode):
+    """허브 밑 노드 조회가 `ix_nodes_hub_id` 를 탄다."""
+    statement, parameters = _emitted_select(
+        engine, lambda factory: PostgresNodeRepository(factory).list_member_macs(HUB_ID)
+    )
+
+    indexes = _plan_indexes(engine, statement, parameters, plan_mode)
+
+    assert "hub_id" in indexes.get("ix_nodes_hub_id", ""), indexes
+
+
+@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
+def test_store_hubs_find_by_store_index_and_count_nodes_by_hub_index(engine, plan_mode):
+    """매장의 허브 목록이 `ix_hubs_store_id` 로 허브를 찾고, 허브마다 노드 수를 `ix_nodes_hub_id` 로 센다."""
+    statement, parameters = _emitted_select(
+        engine, lambda factory: PostgresHubRepository(factory).find_all(store_id=STORE_ID)
+    )
+
+    indexes = _plan_indexes(engine, statement, parameters, plan_mode)
+
+    assert "store_id" in indexes.get("ix_hubs_store_id", ""), indexes
+    assert "hub_id" in indexes.get("ix_nodes_hub_id", ""), indexes
