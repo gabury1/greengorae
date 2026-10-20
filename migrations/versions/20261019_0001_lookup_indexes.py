@@ -1,4 +1,4 @@
-"""nodes.aircon_id · device_commands ACK 매칭에 인덱스를 건다
+"""nodes.aircon_id · device_commands ACK 매칭에 인덱스를 걸고, 센서 최신값 인덱스에 id 를 더한다
 
 Revision ID: 20261019_0001
 Revises: 20261002_0001
@@ -15,6 +15,17 @@ Create Date: 2026-10-19
 - 허브의 ACK 를 명령에 맞추는 `find_latest` 가 `(hub_id, payload ->> 'mqtt_cmd_id')` 로
   찾는다. 이 식 그대로의 표현식 인덱스라야 탄다 — 쿼리 쪽도 키를 리터럴로 내보낸다
   (`PostgresDeviceCommandRepository.find_latest`).
+
+**센서 최신값 인덱스에 `id desc` 를 더한다.**
+
+    ix_sensor_readings_node_measured_at   (node_id, measured_at desc)  →  (node_id, measured_at desc, id desc)
+
+노드마다 최신 한 건을 고르는 LATERAL(`latest_reading_of_node`)은 `measured_at desc, id desc`
+로 정렬한다. 인덱스가 `measured_at` 까지만 담으면 정렬을 끝까지 맞춰 주는 것은 PK
+`(measured_at, id)` 뿐이라, 플래너가 PK 를 역방향으로 훑으며 `node_id` 를 거르는 쪽을 고를 수
+있다 — 오래 보고가 없는 노드면 테이블 끝까지 간다(빈 DB 에서 `test_screen_query_plans_db`
+가 그 플랜을 잡았다). 같은 이름을 지키려고 새 정의를 임시 이름으로 세우고, 옛 것을 지운 뒤
+이름을 바꾼다. 그 사이에도 둘 중 하나는 늘 서 있다.
 
 **이름은 손으로 적는다.** 명명 규칙(`ix_%(table_name)s_%(column_0_label)s`)은 첫 컬럼만
 보고, 표현식에는 라벨이 없다.
@@ -48,6 +59,22 @@ depends_on: Union[str, Sequence[str], None] = None
 
 _NODES_AIRCON_INDEX = "ix_nodes_aircon_id"
 _COMMANDS_ACK_INDEX = "ix_device_commands_hub_mqtt_cmd_id"
+_SENSOR_LATEST_INDEX = "ix_sensor_readings_node_measured_at"
+_SENSOR_LATEST_BUILDING = "ix_sensor_readings_node_measured_at_rebuild"
+
+
+def _rebuild_sensor_latest_index(columns: list) -> None:
+    """`_SENSOR_LATEST_INDEX` 를 `columns` 로 다시 세운다. 임시 이름으로 세우고 옛 것을 지운 뒤 이름을 바꾼다.
+
+    autocommit_block 안에서 부른다. 중간에 끊겨도 다시 돌면 서 있는 임시 인덱스는 건너뛰고 이어 간다.
+    """
+    op.create_index(
+        _SENSOR_LATEST_BUILDING, "sensor_readings", columns, postgresql_concurrently=True, if_not_exists=True
+    )
+    op.drop_index(
+        _SENSOR_LATEST_INDEX, table_name="sensor_readings", postgresql_concurrently=True, if_exists=True
+    )
+    op.execute(f"ALTER INDEX IF EXISTS {_SENSOR_LATEST_BUILDING} RENAME TO {_SENSOR_LATEST_INDEX}")
 
 
 def upgrade() -> None:
@@ -62,9 +89,11 @@ def upgrade() -> None:
             postgresql_concurrently=True,
             if_not_exists=True,
         )
+        _rebuild_sensor_latest_index(["node_id", sa.text("measured_at desc"), sa.text("id desc")])
 
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
+        _rebuild_sensor_latest_index(["node_id", sa.text("measured_at desc")])
         op.drop_index(_COMMANDS_ACK_INDEX, table_name="device_commands", postgresql_concurrently=True)
         op.drop_index(_NODES_AIRCON_INDEX, table_name="nodes", postgresql_concurrently=True)

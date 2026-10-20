@@ -45,6 +45,15 @@ def scratch() -> Iterator[tuple[Engine, str]]:
         conn.execute(text(f"CREATE SCHEMA {schema}"))
         conn.execute(text(f"CREATE TABLE {schema}.nodes (aircon_id uuid)"))
         conn.execute(text(f"CREATE TABLE {schema}.device_commands (hub_id uuid, payload jsonb)"))
+        conn.execute(
+            text(f"CREATE TABLE {schema}.sensor_readings (id uuid, node_id uuid, measured_at timestamptz)")
+        )
+        conn.execute(
+            text(
+                f"CREATE INDEX ix_sensor_readings_node_measured_at"
+                f" ON {schema}.sensor_readings (node_id, measured_at desc)"
+            )
+        )
     try:
         yield engine, schema
     finally:
@@ -75,6 +84,23 @@ def _valid_indexes(conn: Connection, schema: str) -> set[str]:
     return {row.relname for row in rows}
 
 
+def _index_columns(conn: Connection, schema: str, index: str) -> str:
+    return conn.execute(
+        text(
+            """
+            select pg_get_indexdef(c.oid) from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = :schema and c.relname = :index
+            """
+        ),
+        {"schema": schema, "index": index},
+    ).scalar_one()
+
+
+def _all_built(module) -> set[str]:
+    return {module._NODES_AIRCON_INDEX, module._COMMANDS_ACK_INDEX, module._SENSOR_LATEST_INDEX}
+
+
 def test_upgrade_reruns_after_the_second_index_failed(scratch) -> None:
     """첫 인덱스만 선 채 끊긴 상태에서 다시 upgrade 하면 나머지를 마저 건다."""
     engine, schema = scratch
@@ -86,7 +112,7 @@ def test_upgrade_reruns_after_the_second_index_failed(scratch) -> None:
         _upgrade(conn, schema)
 
     with engine.connect() as conn:
-        assert _valid_indexes(conn, schema) == {module._NODES_AIRCON_INDEX, module._COMMANDS_ACK_INDEX}
+        assert _valid_indexes(conn, schema) == _all_built(module)
 
 
 def test_upgrade_builds_both_indexes_from_scratch(scratch) -> None:
@@ -97,4 +123,37 @@ def test_upgrade_builds_both_indexes_from_scratch(scratch) -> None:
         _upgrade(conn, schema)
 
     with engine.connect() as conn:
-        assert _valid_indexes(conn, schema) == {module._NODES_AIRCON_INDEX, module._COMMANDS_ACK_INDEX}
+        assert _valid_indexes(conn, schema) == _all_built(module)
+
+
+def test_upgrade_adds_id_to_the_sensor_latest_index_under_the_same_name(scratch) -> None:
+    engine, schema = scratch
+    module = _migration_module()
+
+    with engine.connect() as conn:
+        _upgrade(conn, schema)
+
+    with engine.connect() as conn:
+        assert "(node_id, measured_at DESC, id DESC)" in _index_columns(
+            conn, schema, module._SENSOR_LATEST_INDEX
+        )
+
+
+def test_upgrade_reruns_after_the_sensor_rebuild_stopped_midway(scratch) -> None:
+    """임시 인덱스만 선 채 끊긴 상태(옛 인덱스도 그대로)에서 다시 upgrade 하면 이름까지 바꿔 마친다."""
+    engine, schema = scratch
+    module = _migration_module()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                f"CREATE INDEX {module._SENSOR_LATEST_BUILDING}"
+                f" ON {schema}.sensor_readings (node_id, measured_at desc, id desc)"
+            )
+        )
+
+    with engine.connect() as conn:
+        _upgrade(conn, schema)
+
+    with engine.connect() as conn:
+        assert _valid_indexes(conn, schema) == _all_built(module)
+        assert "id DESC" in _index_columns(conn, schema, module._SENSOR_LATEST_INDEX)
