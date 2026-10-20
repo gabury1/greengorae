@@ -40,6 +40,9 @@ services:
     image: eclipse-mosquitto:2
     container_name: tempio-mosquitto
     restart: unless-stopped
+    # 운영과 같은 한도(compose.prod.yaml 참조).
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     mem_limit: 64m
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
@@ -50,6 +53,9 @@ services:
     image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server-dev:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(dev-<sha>) 가 필요하다 — 손으로 다룰 땐 TEMPIO_IMAGE_TAG=$(cat .deployed_tag)}
     container_name: tempio-server
     restart: unless-stopped
+    # 운영과 같은 한도(compose.prod.yaml 참조).
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     env_file:
       - ./server.dev.env
     environment:
