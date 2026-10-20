@@ -141,6 +141,8 @@ class HubRow(Base):
     __table_args__ = (
         UniqueConstraint("mac_address", name="uq_hubs_mac_address"),
         CheckConstraint("status IN ('ONLINE', 'OFFLINE', 'PROVISIONING')", name="ck_hubs_status"),
+        # 매장의 허브 목록 · 매장 화면 조인용(20261020_0001).
+        Index("ix_hubs_store_id", "store_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -173,6 +175,8 @@ class NodeRow(Base):
         # 에어컨에서 노드를 찾는 조인용(20261019_0001) — 위 부분 유니크는 status 조건이 붙어
         # status 를 거르지 않는 대상 조회(`get_manual_control_target`)가 못 탄다.
         Index("ix_nodes_aircon_id", "aircon_id"),
+        # 허브 밑 노드 조회(화이트리스트 발행 · 허브 해제)와 허브마다 노드 수 세기용(20261020_0001).
+        Index("ix_nodes_hub_id", "hub_id"),
         CheckConstraint("node_type IN ('SENSOR_NODE', 'IR_NODE')", name="ck_nodes_node_type"),
         CheckConstraint("status IN ('ONLINE', 'OFFLINE', 'PROVISIONING')", name="ck_nodes_status"),
         # 배치가 없는(hub_id IS NULL) 노드는 페어링도 없어야 한다 — 명령이 허브를
