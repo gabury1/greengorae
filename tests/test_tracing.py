@@ -16,8 +16,9 @@ from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
+from app.common import tracing
 from app.common.config import Settings
 from app.common.tracing import setup_tracing, span
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
@@ -28,13 +29,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
-def traced():
-    """켜진 계측을 세우고, 테스트가 끝나면 걷는다 — 계측은 프로세스 전역을 갈아 끼운다."""
+def traced(monkeypatch):
+    """켜진 계측을 세우고, 테스트가 끝나면 걷는다 — 계측은 프로세스 전역을 갈아 끼운다.
+
+    루트 비율을 1 로 둬 모든 스팬을 남긴다. 비율을 보는 테스트는 부르기 전에 덮어쓴다.
+    """
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "1")
     handles = []
 
-    def _setup(engine):
+    def _setup(engine, app=None):
         exporter = InMemorySpanExporter()
-        handle = setup_tracing(Settings(tracing_enabled=True), FastAPI(), engine, span_exporter=exporter)
+        handle = setup_tracing(
+            Settings(tracing_enabled=True), app or FastAPI(), engine, span_exporter=exporter
+        )
         handles.append(handle)
         return handle, exporter
 
@@ -53,6 +60,12 @@ def _finished(handle, exporter):
 def _select_one(engine) -> None:
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
+
+
+def _db_listeners_attached(engine) -> bool:
+    return event.contains(engine, "before_cursor_execute", tracing._before_cursor_execute) or event.contains(
+        engine, "after_cursor_execute", tracing._after_cursor_execute
+    )
 
 
 def _dispatch_result() -> ZoneScheduleDispatchResult:
@@ -90,11 +103,13 @@ def test_disabled_attaches_no_instrumentation_and_emits_no_span():
     assert not getattr(app, "_is_instrumented_by_opentelemetry", False)
     assert not HTTPXClientInstrumentor().is_instrumented_by_opentelemetry
     assert not SQLAlchemyInstrumentor().is_instrumented_by_opentelemetry
+    assert not _db_listeners_attached(engine)
     with TestClient(app) as client:
         assert client.get("/ping").status_code == 200
     _select_one(engine)
-    with span("anything", {"k": "v"}) as current:
+    with span("anything", {"k": "v"}, count_queries=True) as current:
         current.set_attribute("k2", "v2")
+        _select_one(engine)
     assert exporter.get_finished_spans() == ()
 
 
@@ -105,6 +120,8 @@ def test_disabled_app_and_hand_spans_do_not_load_opentelemetry():
         "import sys, app.main\n"
         "from app.common.tracing import span\n"
         "with span('mqtt.receive', {'k': 'v'}) as s:\n"
+        "    s.set_attribute('k2', 'v2')\n"
+        "with span('zone_schedule_tick', count_queries=True) as s:\n"
         "    s.set_attribute('k2', 'v2')\n"
         "loaded = sorted(m for m in sys.modules if m.startswith('opentelemetry'))\n"
         "print(loaded)\n"
@@ -120,8 +137,9 @@ def test_disabled_app_and_hand_spans_do_not_load_opentelemetry():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_enabled_http_request_makes_one_server_span():
+def test_enabled_http_request_makes_one_server_span(monkeypatch):
     # lifespan 안에서 켠다 — main 과 같은 자리다. 그때는 미들웨어 스택이 이미 만들어져 있다.
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "1")
     engine = create_engine("sqlite://")
     exporter = InMemorySpanExporter()
 
@@ -218,3 +236,136 @@ def test_mqtt_receive_span_records_absorbed_error_type(traced):
 
     (receive,) = [s for s in _finished(handle, exporter) if s.name == "mqtt.receive"]
     assert receive.attributes["error.type"] == "JSONDecodeError"
+
+
+def test_tick_span_sums_query_count_and_db_time_across_worker_threads(traced):
+    # 틱 안의 SQL 은 이벤트 루프와 to_thread 워커 양쪽에서 돈다 — 둘 다 같은 틱에 더해져야 한다.
+    # 틱 밖의 SQL(앞뒤·MQTT 수신)은 세지 않는다.
+    engine = create_engine("sqlite://")
+    handle, exporter = traced(engine)
+
+    class QueryingUsecase:
+        async def execute(self) -> ZoneScheduleDispatchResult:
+            _select_one(engine)
+            await asyncio.gather(
+                asyncio.to_thread(_select_one, engine), asyncio.to_thread(_select_one, engine)
+            )
+            return _dispatch_result()
+
+    _select_one(engine)
+    asyncio.run(ZoneScheduleTick(QueryingUsecase(), interval_seconds=300)._tick())
+    sub = MqttSubscriber()
+    sub.on_hub_status(lambda hub_id: _select_one(engine))
+    asyncio.run(sub._handle_message(_message({"type": "hub_status"})))
+
+    spans = _finished(handle, exporter)
+    (tick,) = [s for s in spans if s.name == "zone_schedule_tick"]
+    tick_sql = [
+        s for s in spans if s.name == "SELECT" and s.parent and s.parent.span_id == tick.context.span_id
+    ]
+    assert len(tick_sql) == 3
+    assert tick.attributes["tempio.db.query_count"] == 3
+    duration_ms = tick.attributes["tempio.db.duration_ms"]
+    assert 0 < duration_ms <= (tick.end_time - tick.start_time) / 1e6
+    (receive,) = [s for s in spans if s.name == "mqtt.receive"]
+    assert "tempio.db.query_count" not in receive.attributes
+
+
+def test_tick_span_without_sql_records_zero(traced):
+    handle, exporter = traced(create_engine("sqlite://"))
+
+    class QuietUsecase:
+        async def execute(self) -> ZoneScheduleDispatchResult:
+            return _dispatch_result()
+
+    asyncio.run(ZoneScheduleTick(QuietUsecase(), interval_seconds=300)._tick())
+
+    (tick,) = [s for s in _finished(handle, exporter) if s.name == "zone_schedule_tick"]
+    assert tick.attributes["tempio.db.query_count"] == 0
+    assert tick.attributes["tempio.db.duration_ms"] == 0.0
+
+
+def test_failed_tick_still_records_db_summary(traced):
+    # 실패한 틱이야말로 DB 에서 얼마를 썼는지 봐야 한다 — 예외로 빠져나가도 속성은 남는다.
+    engine = create_engine("sqlite://")
+    handle, exporter = traced(engine)
+
+    class FailingUsecase:
+        async def execute(self) -> ZoneScheduleDispatchResult:
+            await asyncio.to_thread(_select_one, engine)
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(ZoneScheduleTick(FailingUsecase(), interval_seconds=300)._tick())
+
+    (tick,) = [s for s in _finished(handle, exporter) if s.name == "zone_schedule_tick"]
+    assert tick.attributes["tempio.db.query_count"] == 1
+    assert tick.attributes["tempio.db.duration_ms"] > 0
+
+
+def test_shutdown_detaches_db_listeners(traced):
+    engine = create_engine("sqlite://")
+    handle, _ = traced(engine)
+    assert _db_listeners_attached(engine)
+
+    handle.shutdown()
+
+    assert not _db_listeners_attached(engine)
+
+
+def test_sampler_keeps_every_tick_and_samples_other_roots_by_ratio(traced, monkeypatch):
+    # 비율 0 이면 틱만 남는다. 자식은 부모를 따라 틱의 SQL 은 남고 수신·요청의 SQL 은 버려진다.
+    # 샘플러는 코드가 정한다 — SDK 의 OTEL_TRACES_SAMPLER 는 읽지 않는다.
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "0")
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER", "always_off")
+    engine = create_engine("sqlite://")
+    app = FastAPI()
+
+    @app.get("/ping")
+    def ping():
+        _select_one(engine)
+        return {"ok": True}
+
+    handle, exporter = traced(engine, app)
+
+    class QueryingUsecase:
+        async def execute(self) -> ZoneScheduleDispatchResult:
+            await asyncio.to_thread(_select_one, engine)
+            return _dispatch_result()
+
+    asyncio.run(ZoneScheduleTick(QueryingUsecase(), interval_seconds=300)._tick())
+    sub = MqttSubscriber()
+    sub.on_hub_status(lambda hub_id: _select_one(engine))
+    asyncio.run(sub._handle_message(_message({"type": "hub_status"})))
+    with TestClient(app) as client:
+        assert client.get("/ping").status_code == 200
+
+    # 첫 연결을 여는 `connect` 스팬도 틱 안에서 났으면 틱의 자식으로 남는다 — 트레이스로 본다.
+    spans = _finished(handle, exporter)
+    (tick,) = [s for s in spans if s.name == "zone_schedule_tick"]
+    assert {s.context.trace_id for s in spans} == {tick.context.trace_id}
+    assert [s.name for s in spans].count("SELECT") == 1
+
+
+@pytest.mark.parametrize(
+    "ratio_env", [None, "", "abc", "1.5", "-0.1"], ids=["unset", "empty", "text", "over", "under"]
+)
+def test_sampler_ratio_defaults_to_one_percent(traced, monkeypatch, ratio_env):
+    if ratio_env is None:
+        monkeypatch.delenv("OTEL_TRACES_SAMPLER_ARG", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", ratio_env)
+
+    handle, _ = traced(create_engine("sqlite://"))
+
+    assert "TraceIdRatioBased{0.01}" in handle.provider.sampler.get_description()
+
+
+def test_sampler_ratio_reads_env(traced, monkeypatch):
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "0.25")
+
+    handle, _ = traced(create_engine("sqlite://"))
+
+    description = handle.provider.sampler.get_description()
+    assert description.startswith("ParentBased{")
+    assert "TraceIdRatioBased{0.25}" in description

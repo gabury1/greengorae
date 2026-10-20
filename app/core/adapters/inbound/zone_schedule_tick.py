@@ -47,7 +47,7 @@ class ZoneScheduleTick:
         `run` 의 루프에서 갈라 둔 이유는 `MqttSubscriber._handle_message` 와 같다:
         타이머 없이 위임만 단위 테스트하기 위해서다.
         """
-        with span("zone_schedule_tick"):
+        with span("zone_schedule_tick", count_queries=True):
             result = await self.usecase.execute()
             logger.info(
                 "존 시간표 틱 완료",
