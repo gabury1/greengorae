@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     service_name: str = "tempio-server"  # TEMPIO_SERVICE_NAME
     # 추가 Loki 스트림 라벨. "k1=v1,k2=v2" 형식(저카디널리티 값만).
     loki_labels: str = ""  # TEMPIO_LOKI_LABELS
+    # OpenTelemetry 트레이스 계측 스위치. 거짓이면 계측 패키지를 import 하지도 않는다.
+    # 엔드포인트·샘플러는 여기 두지 않고 SDK 가 표준 환경변수
+    # (OTEL_EXPORTER_OTLP_ENDPOINT·OTEL_TRACES_SAMPLER·OTEL_TRACES_SAMPLER_ARG)에서 읽는다.
+    tracing_enabled: bool = False  # TEMPIO_TRACING_ENABLED
 
     @property
     def is_production(self) -> bool:

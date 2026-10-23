@@ -13,6 +13,7 @@ from app.common.container import (
 )  # 앱 객체그래프(repo·publisher·usecase) 조립
 from app.common.error.error_handler import register_error_handlers
 from app.common.logging import RequestIdMiddleware, setup_logging  # 관측 로깅 프로바이더
+from app.common.tracing import TracingHandle, setup_tracing  # 관측 트레이스(기본 꺼짐)
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 
 # 관측 로깅 셋업: 루트 로거에 stdout(envelope JSON) 항상 + 게이팅 통과 시 Loki 핸들러.
@@ -31,6 +32,8 @@ async def lifespan(app: FastAPI):
     # (또는 그 전에 logging_handle.start()가 raise하면) 바깥 finally가 아직 없는
     # container를 참조하지 않도록 None 체크의 근거가 된다.
     container: AppContainer | None = None
+    # 꺼져 있으면 setup_tracing 이 None 을 돌려준다 — 종료 정리도 같은 None 체크로 건너뛴다.
+    tracing: TracingHandle | None = None
     # start()까지 try 안으로 넣는다 — listener.start()가 raise해도(재호출 등)
     # finally가 반드시 listener/session을 정리해 누수·재기동 불능을 막는다.
     # start()는 멱등(LoggingHandle.start): 이미 기동됐으면 no-op이라 재호출도 안전.
@@ -38,6 +41,9 @@ async def lifespan(app: FastAPI):
         logging_handle.start()  # Loki push 백그라운드 스레드 기동(핸들러 없으면 no-op)
         container = build_app_container(settings)  # 객체그래프 조립 (module-level settings 재사용)
         app.state.container = container  # 라우터·task가 꺼내쓰게 보관
+        # 엔진이 컨테이너 안에서 만들어지므로 조립 직후에 붙인다. 아래 MQTT·틱 task 보다 먼저라
+        # 그 task 들의 asyncio 계측도 여기서부터 걸린다.
+        tracing = setup_tracing(settings, app, container.engine)
 
         # MQTT 브로커 연결 — 최대 10회 재시도(2초 간격). 다 실패하면 기동 자체 중단.
         # WHY 기동 중단: 브로커 없이 뜨면 센서 수신·IR 발행이 조용히 죽은 채 서비스가 정상인 척함 → fail-fast.
@@ -139,6 +145,10 @@ async def lifespan(app: FastAPI):
             # dispose()는 멱등이라, 기동 실패 abort 경로의 바깥 finally와 겹쳐도 안전하다.
             container.engine.dispose()
     finally:
+        # 트레이스는 조립 뒤에 켰으니 기동 역순으로 컨테이너·로깅보다 먼저 닫는다. 위 안쪽
+        # 종료 정리(task 취소·MQTT 해제) 중에 생긴 스팬까지 여기서 내보낸다.
+        if tracing is not None:
+            tracing.shutdown()
         # 바깥 try/finally: connect 재시도 실패로 raise돼도 로깅 자원은 항상 회수(멱등 stop).
         # container는 build_app_container() 성공 이후에만 채워진다 — 그 뒤 MQTT 연결
         # 재시도가 소진돼 raise되는 abort 경로(위 for-else)는 위 inner try/finally를
