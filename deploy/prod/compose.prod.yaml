@@ -28,6 +28,10 @@ services:
     image: eclipse-mosquitto:2
     container_name: tempio-mosquitto
     restart: unless-stopped
+    # 컨테이너 기본 soft 한도 1024 면 허브 약 1천 대에서 새 연결을 못 받는다(허브 하나가 소켓 하나).
+    # mosquitto 는 스스로 한도를 올리지 않는다.
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     volumes:
       - ./infra/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
@@ -37,6 +41,9 @@ services:
     image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server:${TEMPIO_IMAGE_TAG:-latest}
     container_name: tempio-server
     restart: unless-stopped
+    # 앱 연결 · DB 풀 대기 연결이 쌓이면 1024 에서 accept 가 실패한다. 파이썬은 한도를 스스로 올리지 않는다.
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     volumes:
       - ./.secrets:/app/.secrets:ro
       - /srv/ota:/srv/ota:ro
