@@ -133,6 +133,19 @@ source_modules = ["app.core.ports"]
 forbidden_modules = ["sqlalchemy", "fastapi", "paho"]
 
 [[tool.importlinter.contracts]]
+name = "수신 진입점은 DB·조립기를 모른다"
+type = "forbidden"
+# 수신은 브로커에서 받아 큐에 넣기만 한다. 저장소·엔진·조립기(container)가 import 되면
+# 수신 프로세스에 앱 전체 객체그래프가 올라오고, 저장 로직이 바뀔 때 수신도 배포하게 된다.
+source_modules = ["app.entrypoints.receiver"]
+forbidden_modules = [
+    "app.common.container",
+    "app.common.dependencies",
+    "app.core.adapters.outbound.persistence",
+    "sqlalchemy",
+]
+
+[[tool.importlinter.contracts]]
 name = "Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)"
 type = "independence"
 # outbound.persistence 패키지 하나로 묶으면 그 안 어댑터 파일들 사이 교차가
