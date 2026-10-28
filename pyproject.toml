@@ -156,6 +156,21 @@ source_modules = ["app.core.adapters.outbound.queue"]
 forbidden_modules = ["app.core.adapters.outbound.persistence", "sqlalchemy"]
 
 [[tool.importlinter.contracts]]
+name = "저장 워커 진입점은 조립기·MQTT 를 모른다"
+type = "forbidden"
+# 저장 워커는 큐에서 꺼내 DB 에 넣기만 한다. 조립기(container)가 import 되면 앱의 객체그래프와
+# 발행기·스케줄러가 딸려 오고, 브로커 라이브러리가 들어오면 앱 밖에서 두 번째 발행 경로가 생긴다.
+source_modules = ["app.entrypoints.store_worker"]
+forbidden_modules = [
+    "app.common.container",
+    "app.common.dependencies",
+    "app.main",
+    "app.core.adapters.outbound.messaging",
+    "paho",
+    "aiomqtt",
+]
+
+[[tool.importlinter.contracts]]
 name = "Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)"
 type = "independence"
 # outbound.persistence 패키지 하나로 묶으면 그 안 어댑터 파일들 사이 교차가
