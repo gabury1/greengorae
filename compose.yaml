@@ -30,6 +30,18 @@ services:
       - ./infra/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
 
+  # 수신 워커 큐 — 로컬에서 SQS 를 대신한다. 큐 URL 은 http://localhost:9324/000000000000/tempio-report
+  elasticmq:
+    # 워커 길(수신 → 큐 → 저장 워커)을 로컬에서 볼 때만. 기본 `make up` 은 옛 모양 그대로다.
+    profiles: ["workers"]
+    image: softwaremill/elasticmq-native:1.7.1
+    container_name: tempio-elasticmq
+    restart: unless-stopped
+    ports:
+      - "${ELASTICMQ_HOST_PORT:-9324}:9324"
+    volumes:
+      - ./infra/elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
+
   server:
     build:
       context: .

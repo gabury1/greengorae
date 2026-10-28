@@ -64,6 +64,14 @@ class Settings(BaseSettings):
     # (OTEL_EXPORTER_OTLP_ENDPOINT·OTEL_TRACES_SAMPLER·OTEL_TRACES_SAMPLER_ARG)에서 읽는다.
     tracing_enabled: bool = False  # TEMPIO_TRACING_ENABLED
 
+    # --- 수신 워커 큐(SQS) ---
+    # SQS 호환 endpoint. 빈 문자열이면 실제 SQS, 로컬은 ElasticMQ(예: http://localhost:9324).
+    sqs_endpoint_url: str = ""  # TEMPIO_SQS_ENDPOINT_URL
+    # 허브 보고가 실리는 큐의 URL. 수신이 넣고 저장 워커가 꺼낸다.
+    report_queue_url: str = ""  # TEMPIO_REPORT_QUEUE_URL
+    # SQS 클라이언트의 리전. ElasticMQ 는 값을 보지 않는다.
+    aws_region: str = "ap-northeast-2"  # TEMPIO_AWS_REGION
+
     @property
     def is_production(self) -> bool:
         # strip+lower 정규화로 "Prod"/" production " 등 환경변수 표기 흔들림을 흡수.

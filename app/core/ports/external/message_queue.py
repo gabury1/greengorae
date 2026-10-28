@@ -25,7 +25,8 @@ class MessageQueue(ABC):
 
     @abstractmethod
     def dequeue(self, max_messages: int, wait_seconds: int) -> list[QueueMessage]:
-        """메시지를 넣은 순서대로 최대 `max_messages` 건 꺼낸다.
+        """메시지를 최대 `max_messages` 건 꺼낸다. 순서는 약속하지 않는다(standard SQS 는 한 묶음 안에서도
+        순서가 바뀐다). 순서가 필요한 쪽은 본문 안의 시각으로 가른다 — 보고는 허브별 최신 승 · 멱등 키.
 
         꺼낸 메시지는 visibility 동안 다른 `dequeue` 에 보이지 않는다. 그 안에 `complete`
         로 지우지 않으면 다시 보이고, 그때 `received_count` 가 하나 오른다.

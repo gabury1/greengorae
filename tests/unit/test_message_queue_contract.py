@@ -22,12 +22,13 @@ class MessageQueueContract:
         """`visibility_seconds` 만큼 시간을 흘려보내는 함수. 인메모리는 가짜 시계, 실물은 sleep."""
         raise NotImplementedError
 
-    def test_sent_bodies_come_back_in_order_with_a_handle(self, queue: MessageQueue):
+    def test_sent_bodies_all_come_back_once_with_a_handle(self, queue: MessageQueue):
+        # NOTE: 순서는 재지 않는다 — standard SQS 는 한 묶음 안에서도 순서를 약속하지 않는다(ElasticMQ 실측 a·c·b).
         assert queue.enqueue(["a", "b", "c"]) == []
 
         messages = queue.dequeue(max_messages=10, wait_seconds=0)
 
-        assert [m.body for m in messages] == ["a", "b", "c"]
+        assert sorted(m.body for m in messages) == ["a", "b", "c"]
         assert all(m.handle for m in messages)
         assert len({m.handle for m in messages}) == 3
         assert [m.received_count for m in messages] == [1, 1, 1]

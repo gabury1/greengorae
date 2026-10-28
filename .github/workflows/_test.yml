@@ -24,12 +24,22 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U tempio -d tempio"
           --health-interval 5s --health-timeout 3s --health-retries 10
+      # SQS 계약 테스트용. 설정 파일 마운트는 service 에 없어 큐 없이 띄운다 —
+      # 통합테스트가 자기 큐를 create_queue 로 만들고 지운다.
+      elasticmq:
+        image: softwaremill/elasticmq-native:1.7.1
+        ports:
+          - 9324:9324
     env:
       # 통합테스트는 이 URL을 하드코딩으로 사용 → alembic도 같은 DB로 마이그레이션.
       TEMPIO_DATABASE_URL: postgresql+psycopg://tempio:tempio@localhost:5432/tempio
       # 위 postgres service가 있으므로 DB 미가용은 실패로 다룬다 — 통합테스트가
       # 전건 skip돼도 pytest는 exit 0이라 초록으로 보인다.
       TEMPIO_REQUIRE_DB: "1"
+      # 위 elasticmq service 를 상대로 SQS 계약 테스트를 돌린다. DB 와 같은 이유로
+      # 미가용은 실패로 다룬다.
+      TEMPIO_TEST_SQS_ENDPOINT_URL: http://localhost:9324
+      TEMPIO_REQUIRE_SQS: "1"
     steps:
       - uses: actions/checkout@v4
 

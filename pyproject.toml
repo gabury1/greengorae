@@ -23,6 +23,7 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi>=0.66b1",
     "opentelemetry-instrumentation-sqlalchemy>=0.66b1",
     "opentelemetry-instrumentation-httpx>=0.66b1",
+    "boto3>=1.35",
 ]
 
 [dependency-groups]
@@ -130,7 +131,7 @@ forbidden_modules = ["fastapi", "sqlalchemy", "psycopg", "app.core.adapters"]
 name = "포트는 구현 기술을 모른다"
 type = "forbidden"
 source_modules = ["app.core.ports"]
-forbidden_modules = ["sqlalchemy", "fastapi", "paho"]
+forbidden_modules = ["sqlalchemy", "fastapi", "paho", "boto3"]
 
 [[tool.importlinter.contracts]]
 name = "수신 진입점은 DB·조립기를 모른다"
@@ -144,6 +145,14 @@ forbidden_modules = [
     "app.core.adapters.outbound.persistence",
     "sqlalchemy",
 ]
+
+[[tool.importlinter.contracts]]
+name = "큐 어댑터는 저장소 어댑터를 모른다"
+type = "forbidden"
+# SQS 큐 어댑터는 수신 프로세스에도 올라간다. 저장소 쪽을 import 하면
+# 「수신 진입점은 DB·조립기를 모른다」가 어댑터를 거쳐 뚫린다.
+source_modules = ["app.core.adapters.outbound.queue"]
+forbidden_modules = ["app.core.adapters.outbound.persistence", "sqlalchemy"]
 
 [[tool.importlinter.contracts]]
 name = "Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)"
