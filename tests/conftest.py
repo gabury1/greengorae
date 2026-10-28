@@ -1,5 +1,8 @@
+import threading
+from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from decimal import Decimal
+from time import monotonic as time_monotonic
 from typing import Callable, Optional
 from uuid import UUID, uuid4
 
@@ -14,6 +17,8 @@ from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeAttachFacts, NodeMacView, NodeUnplacement
+from app.core.ports.contracts.queue_message import QueueMessage
+from app.core.ports.external.message_queue import MessageQueue
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -1350,3 +1355,55 @@ def test_usecase(fake_command_service):
     from app.core.application.device import TestUsecase
 
     return TestUsecase(fake_command_service)
+
+
+# ── MessageQueue 포트의 테스트 대역 ───────────────────────────────────────────
+# 리스트 하나로 SQS 의 약속(넣은 순서 · visibility · 지우기)을 흉내 낸다. 어댑터가 진짜 그 약속을
+# 지키는지는 tests/integration 이 ElasticMQ 로 같은 계약 테스트를 돌려 잰다.
+
+
+@dataclass
+class _QueueEntry:
+    body: str
+    handle: str
+    received_count: int = 0
+    invisible_until: float = 0.0  # 이 시각(단조 시계 기준)까지는 `dequeue` 에 보이지 않는다
+
+
+class FakeMessageQueue(MessageQueue):
+    def __init__(
+        self, visibility_seconds: float = 30.0, monotonic: Callable[[], float] = time_monotonic
+    ) -> None:
+        # 단조 시계를 주입받아 visibility 만료를 sleep 없이 잰다. 도메인 시각(now)이 아니다.
+        self.visibility_seconds = visibility_seconds
+        self.monotonic = monotonic
+        self.entries: list[_QueueEntry] = []
+        # 수신은 paho 콜백 스레드와 타이머 스레드가 같이 부른다 — 리스트 하나를 락 하나로 감싼다.
+        self.lock = threading.Lock()
+
+    def enqueue(self, bodies: list[str]) -> list[int]:
+        with self.lock:
+            self.entries.extend(_QueueEntry(body=body, handle=uuid4().hex) for body in bodies)
+        return []
+
+    def dequeue(self, max_messages: int, wait_seconds: int) -> list[QueueMessage]:
+        # NOTE: `wait_seconds` 는 쓰지 않는다 — 기다리지 않고 바로 돌려준다.
+        now = self.monotonic()
+        taken: list[QueueMessage] = []
+        with self.lock:
+            for entry in self.entries:
+                if len(taken) >= max_messages:
+                    break
+                if entry.invisible_until > now:
+                    continue
+                entry.received_count += 1
+                entry.invisible_until = now + self.visibility_seconds
+                taken.append(
+                    QueueMessage(body=entry.body, handle=entry.handle, received_count=entry.received_count)
+                )
+        return taken
+
+    def complete(self, handles: list[str]) -> None:
+        to_delete = set(handles)
+        with self.lock:
+            self.entries = [entry for entry in self.entries if entry.handle not in to_delete]
