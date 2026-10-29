@@ -179,6 +179,7 @@ source_modules = ["app.entrypoints.store_worker.store_report_batch_usecase"]
 forbidden_modules = [
     "app.core.adapters",
     "app.entrypoints.store_worker.consumer",
+    "app.entrypoints.store_worker.report_parser",
     "app.entrypoints.store_worker.build",
     "sqlalchemy",
     "boto3",
