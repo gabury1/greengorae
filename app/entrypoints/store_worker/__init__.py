@@ -1,6 +1,7 @@
 """저장 워커 — 보고 큐에서 꺼내 DB 에 넣고, 커밋한 뒤에만 큐에서 지우는 프로세스.
 
 워커는 HTTP 라우터와 같은 진입점이다. 큐를 다루는 일(꺼내기 · 가르기 · 지우기)과 조립이
-이 패키지에 있고, 차례는 `application/device/report/` 의 usecase 가, 규칙은 도메인 서비스가 진다.
+이 패키지에 있고, 차례는 같은 패키지의 usecase(`store_report_batch_usecase.py`)가, 규칙은 도메인
+서비스가 진다.
 조립기(container)와 브로커는 모른다(import-linter 「저장 워커 진입점은 조립기·MQTT 를 모른다」).
 """

@@ -12,6 +12,8 @@
 
 재는 것:
   1. `app/core/application/` 아래 `__init__` 의 `clock` 기본값 == `utc_now`.
+     별도 프로세스의 usecase(`app/entrypoints/<워커>/*_usecase.py`)도 1 · 4 · 5 에서
+     application 과 같이 잰다(`_iter_usecase_files`).
   2. `clock` 파라미터가 domain · ports · adapters 에 생기지 않는다
      (supabase verifier 1파일 제외 — JWT `exp` 용 unix epoch 초라 타입부터 다르다).
   3. `app/core/ports/` 아래 `clock` 이름을 단 포트 파일이 생기지 않는다.
@@ -62,6 +64,7 @@ APPLICATION_ROOT = APP_ROOT / "core" / "application"
 DOMAIN_ROOT = APP_ROOT / "core" / "domain"
 PORTS_ROOT = APP_ROOT / "core" / "ports"
 ADAPTERS_ROOT = APP_ROOT / "core" / "adapters"
+ENTRYPOINTS_ROOT = APP_ROOT / "entrypoints"
 
 # JWT `exp`(unix epoch 초) 검증용이라 앱 도메인 시각이 아니다 — 규약 §3 의 유일한
 # 생성자 주입 예외. 파일 단위로 뺀다.
@@ -340,6 +343,11 @@ _RAW_SQL_WRITE = re.compile(
 
 def _iter_py_files(root: Path) -> list[Path]:
     return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def _iter_usecase_files() -> list[Path]:
+    """application 전부 + 별도 프로세스 진입점 패키지에 사는 usecase(`entrypoints/<워커>/*_usecase.py`)."""
+    return _iter_py_files(APPLICATION_ROOT) + sorted(ENTRYPOINTS_ROOT.glob("*/*_usecase.py"))
 
 
 def _rel(path: Path) -> str:
@@ -629,7 +637,7 @@ def test_application_clock_params_default_to_utc_now() -> None:
     "시각을 어디서 읽나"를 grep 한 사람이 일부만 본다.
     """
     offenders: list[str] = []
-    for path in _iter_py_files(APPLICATION_ROOT):
+    for path in _iter_usecase_files():
         tree = ast.parse(path.read_text())
         for class_name, _arg, default in _clock_params(tree):
             where = f"{_rel(path)}: {class_name}.__init__"
@@ -680,7 +688,7 @@ def test_clock_attribute_spelling_does_not_spread() -> None:
     """
     spread: list[str] = []
     mixed: list[str] = []
-    for path in _iter_py_files(APPLICATION_ROOT):
+    for path in _iter_usecase_files():
         spellings = _self_clock_spellings(ast.parse(path.read_text()))
         if len(spellings) > 1:
             mixed.append(f"{_rel(path)}: `self.clock` 과 `self._clock` 이 한 파일에 섞였다")
@@ -704,11 +712,10 @@ def test_wall_clock_reads_outside_injection_do_not_grow() -> None:
     돌려라.
     """
     measured: dict[str, int] = {}
-    for root in (DOMAIN_ROOT, PORTS_ROOT, APPLICATION_ROOT):
-        for path in _iter_py_files(root):
-            count = sum(1 for node in ast.walk(ast.parse(path.read_text())) if _is_wall_clock_call(node))
-            if count:
-                measured[_rel(path)] = count
+    for path in _iter_py_files(DOMAIN_ROOT) + _iter_py_files(PORTS_ROOT) + _iter_usecase_files():
+        count = sum(1 for node in ast.walk(ast.parse(path.read_text())) if _is_wall_clock_call(node))
+        if count:
+            measured[_rel(path)] = count
     assert measured == _WALL_CLOCK_READS, (
         "core(domain·ports·application) 의 벽시계 직접 읽기 인벤토리가 달라졌다"
         "(app/common/clock.py §3).\n"
