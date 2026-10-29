@@ -63,7 +63,12 @@ def main() -> int:
             )
             return 2
 
-        client = make_sqs_client(endpoint_url=settings.sqs_endpoint_url, region=settings.aws_region)
+        # 읽기 상한은 long poll 대기보다 커야 한다. 같으면 빈 큐에서 기다리다 `ReadTimeoutError` 가 난다.
+        client = make_sqs_client(
+            endpoint_url=settings.sqs_endpoint_url,
+            region=settings.aws_region,
+            read_timeout_seconds=settings.store_worker_wait_seconds + 5,
+        )
         consumer = build(settings, SqsMessageQueue(client=client, queue_url=settings.report_queue_url))
         stopping = threading.Event()
 

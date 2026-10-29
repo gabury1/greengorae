@@ -40,7 +40,12 @@ def events(monkeypatch) -> list[str]:
         return FakeConsumer(events)
 
     monkeypatch.setattr(entry, "runtime", fake_runtime)
-    monkeypatch.setattr(entry, "make_sqs_client", lambda **_: object())
+
+    def fake_client(**kwargs):
+        events.append(f"client:read_timeout={kwargs['read_timeout_seconds']}")
+        return object()
+
+    monkeypatch.setattr(entry, "make_sqs_client", fake_client)
     monkeypatch.setattr(entry, "build", fake_build)
     handlers: dict = {}
 
@@ -65,7 +70,9 @@ def test_main_builds_on_the_report_queue_and_runs_inside_the_runtime(monkeypatch
     assert entry.main() == 0
 
     assert events[0] == "enter"
-    assert events[1] == "build:http://localhost:9324/000000000000/tempio-report"
+    # long poll 대기(기본 20초)보다 읽기 상한이 커야 빈 큐에서 `ReadTimeoutError` 가 안 난다
+    assert events[1] == "client:read_timeout=25"
+    assert events[2] == "build:http://localhost:9324/000000000000/tempio-report"
     assert events[-3:] == ["serve", "stopping:True", "exit"]
     assert sum(e.startswith("signal:") for e in events) == 2
 
