@@ -164,17 +164,16 @@ class TestNoStoreScopeAnywhere:
         params = inspect.signature(getattr(owner, slot)).parameters
         assert "store_id" not in params, f"{slot}: 매장에 안 매달린 엔티티에 경계 인자가 생겼다"
 
-    def test_find_all_takes_nothing_at_all(self):
-        """전역 목록이다 — 경계도 선택 필터도 아직 없다.
+    def test_find_all_opens_only_the_mac_filter(self):
+        """전역 목록이다 — 경계는 없고, 선택 필터는 저장 워커가 거르는 `mac_addresses` 하나다.
 
-        필터를 여는 것 자체는 정상이지만, 그때 기본값은 `UNSET` 이어야 한다(`None` 은
-        SQL NULL 이라 뜻이 다르다). 그 규약을 재는 것은
+        필터의 기본값이 `UNSET` 인지는
         `test_orm_conventions.test_find_all_filters_default_to_unset_and_the_scope_does_not`
-        이고, 여기서는 "오늘은 축이 하나도 안 열려 있다"만 못박는다.
+        가 재고, 여기서는 "열린 축이 그 하나뿐이다"만 못박는다.
         """
         for owner in (DeviceRepository, PostgresDeviceRepository):
             names = [n for n in inspect.signature(owner.find_all).parameters if n != "self"]
-            assert names == [], f"find_all 에 축이 생겼다 — {names}"
+            assert names == ["mac_addresses"], f"find_all 의 축이 달라졌다 — {names}"
 
 
 class TestKeysAreKeywordOnlyNaturalKeys:

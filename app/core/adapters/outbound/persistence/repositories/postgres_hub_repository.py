@@ -164,6 +164,39 @@ class PostgresHubRepository(HubRepository):
         # 읽는 호출자가 없다. 수가 필요한 화면은 `find`·`find_all` 의 상관 서브쿼리가 채운다.
         return self._hub(row)
 
+    def announce_many(self, hubs: list[Hub]) -> dict[str, Hub]:
+        if not hubs:
+            return {}
+        hubs_table = HubRow.__table__
+        # 칸마다 `announce` 와 같다 — 넣는 값 · 고치는 칸 셋 · 시각은 `now()`.
+        # NOTE 고치는 칸을 늘리지 마라. 이유는 `announce` 의 NOTE 와 같다.
+        stmt = pg_insert(hubs_table).values(
+            [
+                {
+                    "id": hub.id,
+                    "name": hub.name,
+                    "mac_address": hub.mac_address,
+                    "firmware_version": hub.firmware_version,
+                    "status": hub.status,
+                    "last_seen_at": func.now(),
+                    "created_at": func.now(),
+                    "updated_at": func.now(),
+                }
+                for hub in hubs
+            ]
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[hubs_table.c.mac_address],
+            set_={
+                "status": stmt.excluded.status,
+                "last_seen_at": func.now(),
+                "updated_at": func.now(),
+            },
+        ).returning(*hubs_table.c)
+        with write_tx(self.session_factory) as session:
+            rows = session.execute(stmt).mappings().all()
+        return {row["mac_address"]: self._hub(row) for row in rows}
+
     # ------------------------------------------------------------------ #
     # R                                                                    #
     # ------------------------------------------------------------------ #

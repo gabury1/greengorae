@@ -4,7 +4,7 @@ from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.device.aircon import Aircon
-from app.core.ports.repositories.store_scope import AnyStore
+from app.core.ports.repositories.store_scope import UNSET, AnyStore, Unset
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -205,5 +205,17 @@ class AirconRepository(Protocol):
 
             A: begin; select … where <없는 키> for update;   -- 0행
             B: begin; insert <같은 키>;                       -- 막히지 않는다
+        """
+        ...
+
+    def find_all(self, *, store_id: UUID | AnyStore, ids: list[UUID] | Unset = UNSET) -> list[Aircon]:
+        """에어컨 목록. 점유자는 저장 워커의 존 풀이 하나다(묶음 하나의 에어컨을 한 번에 읽는다).
+
+        `store_id` 는 경계다 — 기본값이 없다(store_scope.py). 저장 워커의 묶음은 여러 매장에
+        걸쳐서 `ANY_STORE` 로 읽고, 매장 경계는 부르는 쪽이 에어컨의 `store_id` 와 허브의
+        매장을 맞대어 건다(단건 `_zone_of` 의 `find(store_id=hub.store_id, …)` 와 같은 결과).
+
+        `ids` — 주면 그 에어컨들만. `UNSET` 이면 거르지 않는다. 빈 목록이면 문장을 내지 않고
+        빈 목록이다.
         """
         ...

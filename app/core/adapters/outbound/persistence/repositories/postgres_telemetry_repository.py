@@ -107,6 +107,33 @@ class PostgresTelemetryRepository(TelemetryRepository):
             )
         return SensorReading(**row)
 
+    def create_many(self, readings: list[SensorReading]) -> int:
+        if not readings:
+            return 0
+        sensor_readings = SensorReadingRow.__table__
+        # 칸마다 적는 값은 `create` 와 같다(근거는 거기 주석). 여러 행 VALUES 한 문장이다.
+        # NOTE 넣은 수는 `RETURNING id` 의 행 수로 센다. 여러 행 VALUES 에서 드라이버의
+        #      `rowcount` 는 -1 이 온다(실측 2026-10-30, psycopg 3). `id` 만 돌려받으므로
+        #      `create` 의 `RETURNING *` + 엔티티 재구성 비용은 없다.
+        rows = [
+            {
+                "id": reading.id,
+                "node_id": reading.node_id,
+                "zone_id": reading.zone_id,
+                "temperature": reading.temperature,
+                "humidity": reading.humidity,
+                "extra": reading.extra,
+                "measured_at": _to_utc(reading.measured_at),
+                "created_at": _to_utc(reading.created_at),
+            }
+            for reading in readings
+        ]
+        with write_tx(self.session_factory) as session:
+            inserted = session.execute(
+                insert(sensor_readings).values(rows).returning(sensor_readings.c.id)
+            ).all()
+        return len(inserted)
+
     def get_max_cmd_id(self) -> int:
         command_logs = CommandLogRow.__table__
         with self.engine.connect() as conn:

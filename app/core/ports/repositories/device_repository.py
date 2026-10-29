@@ -4,6 +4,7 @@ from typing import Callable, Optional, Protocol, runtime_checkable
 
 from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.values.mac_address import MacAddress
+from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -102,7 +103,7 @@ class DeviceRepository(Protocol):
         """
         ...
 
-    def find_all(self) -> list[Device]:
+    def find_all(self, *, mac_addresses: list[MacAddress] | Unset = UNSET) -> list[Device]:
         """재고 목록 — 대장에 있는 물건 전부를 엔티티로 준다.
 
         **경계 인자가 없다.** 다른 `find_all` 은 `store_id` 를 경계로 받지만 물건은 매장에
@@ -110,11 +111,12 @@ class DeviceRepository(Protocol):
         그 사실이 `_STORE_UNBOUND_FIND_ALL` 의 `None` 등록으로 서명돼 있다 — 경계를
         빠뜨려 fail-open 이 된 것이 아니다.
 
-        **선택 필터를 하나도 안 열었다.** 설계문서의 목록 API 는 `device_type`·`deployed`·
-        `retired` 셋으로 거르지만, 그 축들을 지금 여는 것은 점유자 0인 슬롯을 미리 파는
-        것과 같은 함정이다(허브 포트 `find_all` docstring 의 "재 보고 안 연다"). 목록
-        유즈케이스가 들어오는 슬라이스가 **그때 실제로 거르는 축만** 연다. 그때 선택
-        필터의 기본값은 `UNSET` 이다 — `None` 은 그 자리에서 SQL NULL(`IS NULL`)이라
+        **선택 필터는 실제로 거르는 축만 연다.** 설계문서의 목록 API 는 `device_type`·`deployed`·
+        `retired` 셋으로 거르지만 그 축들은 점유자가 0 이라 안 열었다(허브 포트 `find_all`
+        docstring 의 "재 보고 안 연다"). 연 축은 하나다:
+          · `mac_addresses` — 주면 그 MAC 들만. 점유자는 저장 워커의 대장 확인이다(묶음 하나의
+            허브 · 노드를 한 번에 읽는다). 빈 목록이면 문장을 내지 않고 빈 목록이다.
+        선택 필터의 기본값은 `UNSET` 이다 — `None` 은 그 자리에서 SQL NULL(`IS NULL`)이라
         뜻이 다르고, 둘을 겸하면 조용히 틀린 결과가 나온다
         (`ports/repositories/store_scope.py`).
 

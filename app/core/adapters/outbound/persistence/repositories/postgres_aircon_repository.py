@@ -19,7 +19,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
 )
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.ports.repositories.aircon_repository import AirconRepository
-from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
+from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.domain.models.device.aircon import Aircon
 
 
@@ -303,3 +303,16 @@ class PostgresAirconRepository(AirconRepository):
         if row is None:
             return None
         return self._aircon(row)
+
+    def find_all(self, *, store_id: UUID | AnyStore, ids: list[UUID] | Unset = UNSET) -> list[Aircon]:
+        aircons = AirconRow.__table__
+        criteria = []
+        if store_id is not ANY_STORE:
+            criteria.append(aircons.c.store_id == store_id)
+        if ids is not UNSET:
+            if not ids:
+                return []
+            criteria.append(aircons.c.id.in_(ids))
+        with read_tx(self.session_factory) as session:
+            rows = session.execute(select(aircons).where(*criteria).order_by(aircons.c.id)).mappings().all()
+        return [self._aircon(row) for row in rows]

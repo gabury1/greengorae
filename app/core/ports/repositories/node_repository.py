@@ -78,6 +78,17 @@ class NodeRepository(Protocol):
         """
         ...
 
+    def announce_many(self, nodes: list[Node]) -> dict[str, Node]:
+        """노드 여럿이 한꺼번에 자기를 알린다 — `announce` 의 묶음판, **한 문장**.
+
+        칸마다 하는 일과 소속 조건(`WHERE nodes.hub_id = excluded.hub_id`)은 `announce` 와
+        같다. 돌려주는 것은 MAC(canonical 문자열) → 저장된 노드이고, **넘긴 MAC 이 결과에
+        없으면 그 노드는 다른 허브 소속이라 안 고쳤다는 뜻이다**(단건 `announce` 의 `None`).
+
+        같은 MAC 두 번 · 넘기는 순서 · 빈 목록은 허브 `announce_many` 와 같다.
+        """
+        ...
+
     def attach(
         self,
         *,

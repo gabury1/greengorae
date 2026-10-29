@@ -56,6 +56,20 @@ class HubRepository(Protocol):
         """
         ...
 
+    def announce_many(self, hubs: list[Hub]) -> dict[str, Hub]:
+        """허브 여럿이 한꺼번에 자기를 알린다 — `announce` 의 묶음판, **한 문장**.
+
+        칸마다 하는 일은 `announce` 와 같다: 새 MAC 이면 넣고, 있으면 `status` ·
+        `last_seen_at` · `updated_at` 만 고친다(`store_id` · `name` 을 되쓰지 않는다).
+        돌려주는 것은 MAC(canonical 문자열) → 저장된 허브다.
+
+        **같은 MAC 이 두 번 들어오면 Postgres 가 문장을 거부한다**(`ON CONFLICT DO UPDATE
+        command cannot affect row a second time`). 중복을 빼는 것은 부르는 쪽의 몫이고,
+        여러 워커가 같은 허브들을 동시에 알릴 때 서로 기다리다 교착하지 않게 MAC 순으로
+        넘긴다. 빈 목록이면 문장을 내지 않고 빈 dict 다.
+        """
+        ...
+
     def find(
         self,
         *,

@@ -197,7 +197,7 @@ class TestFindTakesTheLockAsAnArgument:
 class TestSlotsWithNoOccupantAreNotDeclared:
     """점유자 0인 슬롯은 다음 사람이 집어드는 함정이다 — 선언하지 않는다."""
 
-    @pytest.mark.parametrize("slot", ["find_by", "find_all"])
+    @pytest.mark.parametrize("slot", ["find_by"])
     def test_empty_slot_is_absent(self, slot):
         assert not hasattr(AirconRepository, slot), (
             f"`{slot}` 은 이번 판에서 점유자가 0이다. 완결성을 이유로 만들지 말 것(설계문서 배치표 1)."

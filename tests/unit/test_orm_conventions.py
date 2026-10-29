@@ -1636,7 +1636,11 @@ _FIND_ALL_REQUIRED_KEYS: dict[str, frozenset[str]] = {
 # 안 넣는다 — 매장 경계가 실재하고(다만 `zone_schedules` 에 그 컬럼이 없어 `zones` 조인으로
 # 걸린다) 그 슬롯이 술어를 실제로 건다. `zone_id` 는 필터가 아니라 목록의 주어라
 # `_FIND_ALL_REQUIRED_KEYS` 에 등록했다.
-_EXPECTED_FIND_ALL_DEFS = 18
+# 2026-10-30: 에어컨이 포트·어댑터 두 정의를 들여왔다(18 → 20). 점유자는 저장 워커의 존
+# 풀이다. `_STORE_UNBOUND_FIND_ALL` 에는 안 넣는다 — `aircons.store_id` 가 실재하고 경계
+# 인자 `store_id` 를 기본값 없이 받는다. 같은 날 기기 대장 `find_all` 이 선택 필터
+# `mac_addresses`(기본값 `UNSET`)를 열었다 — 정의 수는 그대로다.
+_EXPECTED_FIND_ALL_DEFS = 20
 
 
 def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
@@ -1918,7 +1922,10 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # `HubRepository.next_whitelist_revision`. `hub_id` 를 첫 키워드 전용 인자로 받는다 —
 # 그 허브의 채번기만 원자적으로 갱신해야 하므로, 인자가 빠지면 남의 허브의 발행 번호를
 # 대신 올릴 길이 열린다.
-_EXPECTED_BOUNDARY_SLOTS = 67
+# 2026-10-30: 67 → 69. 에어컨 `find_all` 의 포트·어댑터 짝(+2) — 저장 워커가 묶음 하나의
+# 에어컨을 한 번에 읽는다. 묶음이 여러 매장에 걸쳐 `ANY_STORE` 로 부르고, 매장 경계는
+# 부르는 쪽이 허브의 매장과 맞대어 건다(포트 docstring).
+_EXPECTED_BOUNDARY_SLOTS = 69
 
 
 def test_the_boundary_argument_comes_first() -> None:

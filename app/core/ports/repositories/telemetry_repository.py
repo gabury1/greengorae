@@ -79,6 +79,25 @@ class TelemetryRepository(Protocol):
         """
         ...
 
+    def create_many(self, readings: list[SensorReading]) -> int:
+        """시계열 여러 건을 `public.sensor_readings` 에 **한 문장으로** 기록하고 넣은 행 수를 준다.
+
+        `create` 의 묶음판이다 — 저장 워커가 큐에서 꺼낸 묶음 하나를 한 번에 넣는다. 칸마다
+        적는 값은 `create` 와 같다(`id` · `created_at` · `zone_id` 모두 엔티티 값, 근거는 위
+        `create` docstring). 다른 점은 둘이다:
+          · **행을 되돌려 엔티티를 다시 세우지 않는다.** 호출부가 쓰는 것은 넣은 수 하나다.
+          · 빈 목록이면 문장을 내지 않고 0 이다.
+
+        주변 `UnitOfWork` 에 합류한다(`create` 와 같다). 같은 (노드, 시각)이 겹치는 행을
+        버리는 일은 아직 하지 않는다 — 멱등 키 걸음의 몫이다.
+
+        Raises:
+            그대로 올린다 — 한 행이라도 PK · FK 를 어기면(`IntegrityError`) 문장 전체가
+            실패하고, 어느 행인지는 알려 주지 않는다. 묶음을 한 건씩 다시 넣는 판단은
+            부르는 쪽(저장 워커)이 한다.
+        """
+        ...
+
     def issue(self, log: CommandLog) -> None:
         """명령 로그 1건을 발급한다 — 죽은 pending 스윕 + INSERT 를 **한 트랜잭션**으로.
 

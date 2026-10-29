@@ -16,6 +16,7 @@ from app.core.adapters.outbound.persistence.support.device_row_converters import
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.values.mac_address import MacAddress
+from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.ports.repositories.device_repository import DeviceRepository
 
 
@@ -130,13 +131,19 @@ class PostgresDeviceRepository(DeviceRepository):
             return None
         return self._device(row)
 
-    def find_all(self) -> list[Device]:
-        # 술어가 없다 — 대장 전체다. 경계도 선택 필터도 안 여는 근거는 포트 docstring.
+    def find_all(self, *, mac_addresses: list[MacAddress] | Unset = UNSET) -> list[Device]:
+        # 경계가 없다 — 대장은 매장에 안 매달린다. 선택 필터는 `mac_addresses` 하나(포트 docstring).
         devices = DeviceRow.__table__
+        statement = select(devices)
+        if mac_addresses is not UNSET:
+            if not mac_addresses:
+                return []
+            # 값객체를 저장 표기(text)로 푼다 — `find` 와 같다.
+            statement = statement.where(devices.c.mac_address.in_([mac.value for mac in mac_addresses]))
         with read_tx(self.session_factory) as session:
             # 정렬은 `created_at` 단독이다. 화면 순서는 목록 유즈케이스·조회 쪽이 정하고,
             # 이 슬롯은 "먼저 등록한 것이 먼저"라는 안정된 순서만 준다.
-            rows = session.execute(select(devices).order_by(devices.c.created_at)).mappings().all()
+            rows = session.execute(statement.order_by(devices.c.created_at)).mappings().all()
         return [self._device(row) for row in rows]
 
     # ------------------------------------------------------------------ #

@@ -427,6 +427,7 @@ class TestAdapterActuallyImplementsEverySlot:
         "slot",
         [
             "announce",
+            "announce_many",
             "claim_slot",
             "unpair_all",
             "find",

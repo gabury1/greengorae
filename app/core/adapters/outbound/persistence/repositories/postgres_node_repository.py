@@ -154,6 +154,45 @@ class PostgresNodeRepository(NodeRepository):
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._node(row)
 
+    def announce_many(self, nodes: list[Node]) -> dict[str, Node]:
+        if not nodes:
+            return {}
+        nodes_table = NodeRow.__table__
+        # 칸마다 `announce` 와 같다 — 넣는 값 · 고치는 칸 · 소속 조건.
+        # NOTE 고치는 칸을 늘리지 마라. 이유는 `announce` 의 NOTE 와 같다.
+        stmt = pg_insert(nodes_table).values(
+            [
+                {
+                    "id": node.id,
+                    "hub_id": node.hub_id,
+                    "mac_address": node.mac_address,
+                    "node_type": node.node_type,
+                    "firmware_version": node.firmware_version,
+                    "status": node.status,
+                    "last_seen_at": func.now(),
+                    "created_at": func.now(),
+                    "updated_at": func.now(),
+                }
+                for node in nodes
+            ]
+        )
+        # 다른 허브 소속이면 WHERE 가 안 맞아 그 행은 RETURNING 에 안 나온다(`announce` 의 None).
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[nodes_table.c.mac_address],
+            set_={
+                "hub_id": stmt.excluded.hub_id,
+                "node_type": stmt.excluded.node_type,
+                "firmware_version": stmt.excluded.firmware_version,
+                "status": stmt.excluded.status,
+                "last_seen_at": func.now(),
+                "updated_at": func.now(),
+            },
+            where=(nodes_table.c.hub_id == stmt.excluded.hub_id),
+        ).returning(*nodes_table.c)
+        with write_tx(self.session_factory) as session:
+            rows = session.execute(stmt).mappings().all()
+        return {row["mac_address"]: self._node(row) for row in rows}
+
     def list_member_macs(self, hub_id: UUID) -> tuple[NodeMacView, ...]:
         """이 허브 밑의 노드 전체 — MAC 과 폐기 여부(대장 조인). **판정하지 않는다.**
 

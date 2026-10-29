@@ -162,6 +162,7 @@ class TestAdapterActuallyImplementsEverySlot:
         "slot",
         [
             "announce",
+            "announce_many",
             "find",
             "find_by",
             "find_all",
