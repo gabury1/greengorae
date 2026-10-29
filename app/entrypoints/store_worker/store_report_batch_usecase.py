@@ -1,5 +1,9 @@
 """저장 워커 · Usecase — 큐에서 꺼낸 허브 보고 묶음 하나를 차례대로 저장한다.
 
+이름의 「보고(Report)」는 수신 계약(`ReportBatch` · `ReportItem`)과 같은 뜻으로, 허브가 보낸 것
+전부다 — 센서 보고 · hub_status · whitelist · ACK. 한 통에 종류가 섞여 오고 통은 전부 저장된
+뒤에만 지우므로, 종류마다 usecase 를 나누지 않고 여기서 차례를 한 번에 진다.
+
 부품은 Usecase 이고 규율도 같다. `app/core/application/` 은 WAS 몫만 두므로 별도 프로세스의
 usecase 는 그 진입점 패키지에 산다. 어댑터를 모르는 것은 import-linter
 「저장 워커 usecase 는 어댑터를 모른다」가, 시계 주입은 `test_clock_injection_convention.py` 가 잰다.
@@ -31,7 +35,7 @@ class AckItem:
 
 @dataclass(frozen=True)
 class IngestBatch:
-    """큐 한 번에서 꺼낸 원문을 종류별로 가른 것. 가르기는 부르는 쪽(큐 consumer)이 한다."""
+    """큐 한 번에서 꺼낸 원문을 종류별로 가른 것. 가르기는 `report_parser.py:ReportParser` 가 한다."""
 
     hub_statuses: list[str]
     whitelists: list[WhitelistItem]
