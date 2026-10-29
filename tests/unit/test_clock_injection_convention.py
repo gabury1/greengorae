@@ -265,10 +265,10 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     "sensor_readings": {
         "app/core/adapters/outbound/persistence/repositories/postgres_telemetry_repository.py"
         "::PostgresTelemetryRepository.create": "운영",
-        # 저장 워커의 묶음 넣기. 칸마다 `create` 와 같은 값을 적는다(엔티티의 `created_at`).
-        # 부르는 쪽(`ReportService.process_reports`)이 아직 없어 `dead` 다 — 배선되면 빨개진다.
+        # 저장 워커의 묶음 넣기(`ReportService.process_reports`). 칸마다 `create` 와 같은 값을
+        # 적는다(엔티티의 `created_at`).
         "app/core/adapters/outbound/persistence/repositories/postgres_telemetry_repository.py"
-        "::PostgresTelemetryRepository.create_many": "dead",
+        "::PostgresTelemetryRepository.create_many": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
         "scripts/seed-live.sh": "비-Python",
         # NOTE **타임스탬프를 안 쓴다.** 검출기가 `update sensor_readings` 를 보고 잡은

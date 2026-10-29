@@ -150,6 +150,12 @@ class FakeDeviceRepository(AirconRepository):
             return aircon
         return None
 
+    def find_all(self, *, store_id: UUID | AnyStore, ids: list[UUID] | Unset = UNSET) -> list[Aircon]:
+        aircons = [a for a in self.aircons.values() if store_id is ANY_STORE or a.store_id == store_id]
+        if ids is not UNSET:
+            aircons = [a for a in aircons if a.id in set(ids)]
+        return sorted(aircons, key=lambda a: a.id)
+
     def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodesView]:
         result = []
         for aircon in self.aircons.values():
@@ -243,6 +249,13 @@ class FakeNodeRepository(NodeRepository):
         node = node.model_copy(update={"last_seen_at": now, "created_at": now, "updated_at": now})
         self.nodes[node.id] = node
         return node
+
+    def announce_many(self, nodes: list[Node]) -> dict[str, Node]:
+        # 실 어댑터는 한 문장이다. 대역은 단건을 차례로 불러 같은 결과를 낸다(소속이 안 맞으면 빠진다).
+        macs = [node.mac_address for node in nodes]
+        assert len(macs) == len(set(macs)), "한 문장에 같은 MAC 이 두 번이면 Postgres 가 거부한다"
+        announced = {node.mac_address: self.announce(node) for node in nodes}
+        return {mac: node for mac, node in announced.items() if node is not None}
 
     def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         node = self.nodes.get(node_id)
@@ -475,6 +488,12 @@ class FakeHubRepository(HubRepository):
         index[hub.mac_address] = hub.id
         return hub
 
+    def announce_many(self, hubs: list[Hub]) -> dict[str, Hub]:
+        # 실 어댑터는 한 문장이다. 대역은 단건을 차례로 불러 같은 결과를 낸다.
+        macs = [hub.mac_address for hub in hubs]
+        assert len(macs) == len(set(macs)), "한 문장에 같은 MAC 이 두 번이면 Postgres 가 거부한다"
+        return {hub.mac_address: self.announce(hub) for hub in hubs}
+
     # `release` 슬롯은 없다 — 소속 해제는 U(`Hub.release_from_store` 콜백)이고
     # 자식 노드 해제는 `FakeNodeRepository.unpair_all` 이다. 둘을 묶는 것은
     # `HubService.unassign` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
@@ -620,8 +639,10 @@ class FakeDeviceLedgerRepository(DeviceRepository):
                 return device
         return None
 
-    def find_all(self) -> list[Device]:
-        return list(self.devices.values())
+    def find_all(self, *, mac_addresses: list[MacAddress] | Unset = UNSET) -> list[Device]:
+        if mac_addresses is UNSET:
+            return list(self.devices.values())
+        return [self.devices[mac.value] for mac in mac_addresses if mac.value in self.devices]
 
     # -- U --
 

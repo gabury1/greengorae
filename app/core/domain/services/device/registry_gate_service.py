@@ -1,6 +1,7 @@
 """domain · Service — 대장에 살아 있는 물건인가를 한 곳에서 잰다."""
 
 import logging
+from dataclasses import dataclass
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.device import Device
@@ -9,6 +10,15 @@ from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.repositories.device_repository import DeviceRepository
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RegistryCheck:
+    """`check_many` 에 넘기는 한 건 — `require_in_registry` 의 세 인자와 같다."""
+
+    mac_address: str
+    expected: DeviceType | frozenset[DeviceType]
+    role: str
 
 
 class RegistryGateService:
@@ -61,20 +71,65 @@ class RegistryGateService:
             self._reject(mac_address, role=role, reason="malformed_mac")
             raise AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED)
 
-        device = self.device_repository.find(mac_address=key)
+        verdict = self._judge(key, self.device_repository.find(mac_address=key), expected=expected, role=role)
+        if isinstance(verdict, AppException):
+            raise verdict
+        return verdict
+
+    def check_many(self, checks: list[RegistryCheck]) -> list[Device | AppException]:
+        """`require_in_registry` 의 묶음판 — 대장을 **한 번** 읽고 건마다 같은 판정을 낸다.
+
+        돌려주는 목록은 `checks` 와 순서 · 길이가 같고, 건마다 통과한 대장 줄이거나 거부
+        예외다(던지지 않는다 — 한 건의 거부가 묶음의 나머지를 멈추지 않게). 거부 로그
+        `device_announce_rejected` 는 건마다 단건과 같은 사유로 남는다. 같은 MAC 을 여러 번
+        넘기지 않는 것은 부르는 쪽의 몫이다(넘기면 로그도 그만큼 남는다).
+
+        Raises:
+            대장 조회의 DB 오류는 그대로 올린다.
+        """
+        keys: list[MacAddress | None] = []
+        for check in checks:
+            try:
+                keys.append(MacAddress(value=check.mac_address))
+            except ValueError:
+                keys.append(None)
+        valid = [key for key in keys if key is not None]
+        found = self.device_repository.find_all(mac_addresses=valid) if valid else []
+        devices = {device.mac_address.value: device for device in found}
+
+        verdicts: list[Device | AppException] = []
+        for check, key in zip(checks, keys, strict=True):
+            if key is None:
+                self._reject(check.mac_address, role=check.role, reason="malformed_mac")
+                verdicts.append(AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED))
+                continue
+            verdicts.append(
+                self._judge(key, devices.get(key.value), expected=check.expected, role=check.role)
+            )
+        return verdicts
+
+    def _judge(
+        self,
+        key: MacAddress,
+        device: Device | None,
+        *,
+        expected: DeviceType | frozenset[DeviceType],
+        role: str,
+    ) -> Device | AppException:
+        """대장 줄 하나로 판정한다. 단건과 묶음이 이 한 벌을 쓴다 — 거부면 로그를 남기고 예외를 돌려준다."""
         if device is None:
             self._reject(key.value, role=role, reason="unregistered")
-            raise AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED)
+            return AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED)
         # 판정을 여기서 다시 적지 않는다(`retired_at is not None`) — 폐기의 뜻이 바뀌는 날
         # 한쪽만 고치는 사고가 난다. 정본은 도메인의 `is_retired_state` 다.
         if device.is_retired():
             self._reject(key.value, role=role, reason="retired")
-            raise AppException(DeviceErrorCode.DEVICE_RETIRED)
+            return AppException(DeviceErrorCode.DEVICE_RETIRED)
         allowed = {expected} if isinstance(expected, DeviceType) else expected
         if device.device_type not in allowed:
             self._reject(key.value, role=role, reason="type_mismatch")
             wanted = "/".join(sorted(t.value for t in allowed))
-            raise AppException(
+            return AppException(
                 DeviceErrorCode.DEVICE_TYPE_MISMATCH,
                 detail=(f"대장은 {device.device_type.value} 로 적혀 있는데 {wanted} 로 보고해 왔습니다"),
             )

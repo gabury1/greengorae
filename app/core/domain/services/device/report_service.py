@@ -7,11 +7,14 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
+from app.core.domain.services.device.device_assignment_service import ReportedPair
 from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.store_scope import ANY_STORE
 from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
@@ -53,39 +56,7 @@ class ReportService:
         1~4 는 트랜잭션 하나다. 4 가 DB 에서 실패하면 1 의 쓰기도 되감기고, 실패는
         삼켜 로그로 남긴다 — 수신 루프는 안 죽는다.
         """
-        _reading = {
-            "hub_id": report.hub_id,
-            "node_id": report.node_id,
-        }
-        # 필드별 None 가드: 센서마다 실을 수 있는 측정치가 달라 있는 값만 페이로드에 넣는다.
-        #
-        # NOTE **이 페이로드가 수신 원본의 유일한 사본이다.** 여기 없는 필드는 **어디에도
-        # 안 남는다.** 그래서 계약의 계측 필드를 전부 싣는다 — 새 필드가 `SensorReport` 에
-        # 생기면 여기도 늘려라.
-        # 세는 명령(레포 루트에서): `grep -Hn "Optional" app/core/ports/contracts/sensor_report.py`
-        if report.temperature is not None:
-            _reading["temperature_c"] = report.temperature
-        if report.humidity is not None:
-            _reading["humidity_pct"] = report.humidity
-        if report.lux is not None:
-            _reading["lux"] = report.lux
-        if report.battery_voltage is not None:
-            _reading["battery_voltage"] = report.battery_voltage
-        # NOTE BLE 와 WiFi 를 `ble_rssi`/`wifi_rssi` 로 갈라 싣는다. 둘을 `rssi` 한 이름에
-        # 합치면 그 이름이 거짓이 된다. 이 키들은 로그 페이로드 키라서 `docs/database/*` 의
-        # `rssi` 컬럼과는 무관하다 — 이름을 다시 손댈 때 그 둘을 같은 것으로 세지 마라.
-        if report.ble_rssi is not None:
-            _reading["ble_rssi"] = report.ble_rssi
-        if report.wifi_rssi is not None:
-            _reading["wifi_rssi"] = report.wifi_rssi
-        if report.free_heap is not None:
-            _reading["free_heap"] = report.free_heap
-        if report.uptime_ms is not None:
-            _reading["uptime_ms"] = report.uptime_ms
-        if report.seq is not None:
-            _reading["seq"] = report.seq
-        if report.reset_anomaly is not None:
-            _reading["reset_anomaly"] = report.reset_anomaly
+        _reading = self._receipt_payload(report)
         # 시각은 여기서 **한 번만** 읽어 아래까지 내린다(clock 규약 §2) — 자동등록과
         # 센서리딩이 각자 벽시계를 읽으면 같은 리포트가 두 시각으로 갈린다.
         now = datetime.now(timezone.utc)
@@ -142,6 +113,83 @@ class ReportService:
                 # 사유는 `_register` 의 warning 이 이미 남겼다.
                 logger.warning("report transaction rolled back", exc_info=True)
 
+    def process_reports(self, reports: list[SensorReport], *, now: datetime) -> int:
+        """`process_report` 의 묶음판 — 묶음 하나 · 트랜잭션 하나 · 문장 다섯. 넣은 리딩 수를 준다.
+
+        판정과 로그는 단건과 같다. 보고마다 수신 로그 한 줄(`sensor_reading` · `node_status`)을
+        남기고, 대장 거부 · 소속 어긋남인 보고는 리딩 없이 지나가며, 값 규칙(습도 범위 등)에
+        걸린 리딩은 `sensor_readings_save_failed` 를 남기고 뺀다.
+
+        **DB 오류는 삼키지 않는다.** 단건은 보고 하나를 버리고 계속하지만, 묶음에서 삼키면 DB 가
+        멈춘 동안 받은 통이 지워진다. 트랜잭션이 되감기고 예외가 부르는 쪽(저장 워커)으로 간다 —
+        멈춤을 기다릴지 한 건씩 다시 넣을지는 거기서 정한다.
+
+        시각은 부르는 쪽이 한 번 읽어 넘긴다(clock 규약 §2).
+        """
+        if not reports:
+            return 0
+        pairs = [ReportedPair(report.hub_id, report.node_id, report.node_type) for report in reports]
+        with self.unit_of_work:
+            registered = self.device_assignment.upsert_many(pairs, now=now)
+            aircons = self._aircons_of([result for result in registered.values() if result is not None])
+            readings: list[SensorReading] = []
+            for report, pair in zip(reports, pairs, strict=True):
+                result = registered[pair]
+                if result is None:
+                    # 단건 `_register` 가 삼키며 남기는 줄과 같은 자리다. 사유는 대장 관문 · 소속 판정이 이미 남겼다.
+                    logger.warning(
+                        "device auto-registration failed: hub=%s node=%s", pair.hub_mac, pair.node_mac
+                    )
+                    hub, node = None, None
+                else:
+                    hub, node = result
+                zone_id = self._zone_from(hub, node, aircons)
+                payload = self._receipt_payload(report)
+                store_id = hub.store_id if hub is not None and node is not None else None
+                payload["store_id"] = str(store_id) if store_id is not None else None
+                payload["zone_id"] = str(zone_id) if zone_id is not None else None
+                logger.info(
+                    "센서 수신",
+                    extra={
+                        "_obs": {
+                            "event": "sensor_reading" if report.temperature is not None else "node_status",
+                            "log_group": "telemetry",
+                            "payload": payload,
+                        }
+                    },
+                )
+                if node is not None and report.temperature is not None:
+                    reading = self._reading_of(report, node_id=node.id, zone_id=zone_id, now=now)
+                    if reading is not None:
+                        readings.append(reading)
+            return self.telemetry_repository.create_many(readings) if readings else 0
+
+    def _aircons_of(self, registered: list[tuple[Hub, Node]]) -> dict[UUID, Aircon]:
+        """묶음에 걸린 에어컨을 한 번에 읽는다. 매장에 붙은 허브 · 에어컨에 붙은 노드만 존이 있다."""
+        aircon_ids = sorted(
+            {
+                node.aircon_id
+                for hub, node in registered
+                if hub.store_id is not None and node.aircon_id is not None
+            }
+        )
+        if not aircon_ids:
+            return {}
+        return {
+            aircon.id: aircon
+            for aircon in self.aircon_repository.find_all(store_id=ANY_STORE, ids=aircon_ids)
+        }
+
+    @staticmethod
+    def _zone_from(hub: Hub | None, node: Node | None, aircons: dict[UUID, Aircon]) -> UUID | None:
+        """단건 `_zone_of` 와 같은 판정 — 에어컨이 허브와 같은 매장일 때만 그 존이다."""
+        if hub is None or node is None or hub.store_id is None or node.aircon_id is None:
+            return None
+        aircon = aircons.get(node.aircon_id)
+        if aircon is None or aircon.store_id != hub.store_id:
+            return None
+        return aircon.zone_id
+
     def _register(self, report: SensorReport, *, now: datetime) -> tuple[Hub | None, Node | None]:
         """보고한 허브 · 노드를 존재 보장한다. 실패하거나 거부되면 둘 다 `None` 이다."""
         try:
@@ -193,6 +241,44 @@ class ReportService:
         except Exception:
             self._log_save_failed(report)
             return None
+
+    @staticmethod
+    def _receipt_payload(report: SensorReport) -> dict:
+        """수신 로그 한 줄의 페이로드 — 단건과 묶음이 같은 것을 싣는다(`store_id` · `zone_id` 는 부르는 쪽이 더한다)."""
+        _reading = {
+            "hub_id": report.hub_id,
+            "node_id": report.node_id,
+        }
+        # 필드별 None 가드: 센서마다 실을 수 있는 측정치가 달라 있는 값만 페이로드에 넣는다.
+        #
+        # NOTE **이 페이로드가 수신 원본의 유일한 사본이다.** 여기 없는 필드는 **어디에도
+        # 안 남는다.** 그래서 계약의 계측 필드를 전부 싣는다 — 새 필드가 `SensorReport` 에
+        # 생기면 여기도 늘려라.
+        # 세는 명령(레포 루트에서): `grep -Hn "Optional" app/core/ports/contracts/sensor_report.py`
+        if report.temperature is not None:
+            _reading["temperature_c"] = report.temperature
+        if report.humidity is not None:
+            _reading["humidity_pct"] = report.humidity
+        if report.lux is not None:
+            _reading["lux"] = report.lux
+        if report.battery_voltage is not None:
+            _reading["battery_voltage"] = report.battery_voltage
+        # NOTE BLE 와 WiFi 를 `ble_rssi`/`wifi_rssi` 로 갈라 싣는다. 둘을 `rssi` 한 이름에
+        # 합치면 그 이름이 거짓이 된다. 이 키들은 로그 페이로드 키라서 `docs/database/*` 의
+        # `rssi` 컬럼과는 무관하다 — 이름을 다시 손댈 때 그 둘을 같은 것으로 세지 마라.
+        if report.ble_rssi is not None:
+            _reading["ble_rssi"] = report.ble_rssi
+        if report.wifi_rssi is not None:
+            _reading["wifi_rssi"] = report.wifi_rssi
+        if report.free_heap is not None:
+            _reading["free_heap"] = report.free_heap
+        if report.uptime_ms is not None:
+            _reading["uptime_ms"] = report.uptime_ms
+        if report.seq is not None:
+            _reading["seq"] = report.seq
+        if report.reset_anomaly is not None:
+            _reading["reset_anomaly"] = report.reset_anomaly
+        return _reading
 
     @staticmethod
     def _log_save_failed(report: SensorReport) -> None:

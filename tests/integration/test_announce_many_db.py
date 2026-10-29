@@ -194,3 +194,55 @@ def test_find_all_filters_return_only_the_asked_keys(engine):
     aircons = PostgresAirconRepository(sessionmaker(engine)).find_all(store_id=ANY_STORE, ids=[AIRCON_IDS[0]])
     assert [a.id for a in aircons] == [AIRCON_IDS[0]]
     assert PostgresAirconRepository(sessionmaker(engine)).find_all(store_id=ANY_STORE, ids=[]) == []
+
+
+def test_a_batch_of_200_reports_costs_five_statements(engine):
+    """대장 한 번 · 허브 한 번 · 노드 한 번 · 에어컨 한 번 · 리딩 한 번 — 보고 수와 상관없다."""
+    from sqlalchemy import event
+
+    from app.common.config import Settings
+    from app.core.ports.contracts.sensor_report import SensorReport
+    from app.entrypoints.store_worker.build import build
+    from tests.conftest import FakeMessageQueue
+
+    service = build(Settings(database_url=DB_URL), FakeMessageQueue()).usecase.report_service
+    reports = [
+        SensorReport.from_mqtt_payload(
+            HUB_MACS[0],
+            {
+                "node_id": NODE_MACS[i % 5],
+                "node_type": "sensor",
+                "temperature": 20.0 + i % 7,
+                "humidity": 40.0,
+            },
+        )
+        for i in range(200)
+    ]
+    # 첫 묶음이 허브 · 노드를 세운다. 그 뒤 허브를 매장에, 노드를 에어컨에 붙여 존 풀이까지 타게 한다.
+    service.process_reports(reports[:5], now=NOW)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update hubs set store_id = :store_id where mac_address = :mac"),
+            {"store_id": str(STORE_ID), "mac": HUB_MACS[0]},
+        )
+        # 에어컨 하나에 센서 하나다(`uq_nodes_active_aircon_type`)
+        for mac, aircon_id in zip(NODE_MACS[:2], AIRCON_IDS, strict=True):
+            conn.execute(
+                text("update nodes set aircon_id = :aircon_id where mac_address = :mac"),
+                {"aircon_id": str(aircon_id), "mac": mac},
+            )
+
+    statements: list[str] = []
+    listened = service.telemetry_repository.engine
+
+    def count(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.split()[0].upper())
+
+    event.listen(listened, "before_cursor_execute", count)
+    try:
+        inserted = service.process_reports(reports, now=NOW)
+    finally:
+        event.remove(listened, "before_cursor_execute", count)
+
+    assert inserted == 200
+    assert statements == ["SELECT", "INSERT", "INSERT", "SELECT", "INSERT"]
