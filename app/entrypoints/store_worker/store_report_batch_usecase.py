@@ -14,7 +14,6 @@ from datetime import datetime
 from typing import Callable
 
 from app.common.clock import utc_now
-from app.common.error import AppException
 from app.core.domain.services import DeviceAssignmentService, ReportService
 from app.core.ports.contracts.sensor_report import SensorReport
 
@@ -47,6 +46,7 @@ class IngestBatch:
 class StoreBatchResult:
     reports: int  # 저장으로 넘긴 보고 수
     rejected: int  # 대장이 거부한 hub_status 수
+    inserted: int  # 실제로 넣은 리딩 수(대장 거부 · 값 규칙에 걸린 보고는 빠진다)
 
 
 class StoreReportBatchUsecase:
@@ -65,35 +65,31 @@ class StoreReportBatchUsecase:
     def execute(self, batch: IngestBatch) -> StoreBatchResult:
         """묶음 하나를 hub_status → 보고 차례로 저장한다.
 
-        1. hub_status — 허브마다 한 번 `upsert_hub`. 묶음 안에 같은 허브가 여럿이어도
-           하는 일(생존 갱신)이 같아 한 번이면 된다. 대장이 거부하면 사유는 도메인 서비스가
-           `device_announce_rejected` 로 남기고, 여기서는 세고 넘어간다
-        2. 보고 — 하나씩 `process_report`. 보고 한 건이 트랜잭션 하나다
+        1. hub_status — `upsert_hubs` 한 번. 같은 허브가 여럿이어도 한 번만 잰다. 대장이 거부한
+           허브의 사유는 도메인 서비스가 `device_announce_rejected` 로 남기고, 여기서는 센다
+        2. 보고 — `process_reports` 한 번. 묶음 하나가 트랜잭션 하나다
         3. whitelist · ACK — 묶음에 실려 오지만 아직 부르지 않는다(ACK 떼기 걸음이 채운다)
 
-        **도메인 거부 말고는 삼키지 않는다.** DB 오류가 여기서 올라가야 consumer 가 큐에서
-        지우지 않는다.
+        **삼키지 않는다.** DB 오류가 여기서 올라가야 consumer 가 큐에서 지우지 않고, 멈춤을
+        기다릴지 한 건씩 다시 넣을지 정한다.
 
         Args:
             batch: 종류별로 가른 묶음.
         Returns:
-            넘긴 보고 수와 거부된 hub_status 수.
+            넘긴 보고 수 · 거부된 hub_status 수 · 넣은 리딩 수.
         Raises:
-            도메인 거부(`AppException`)가 아닌 예외는 그대로 올라간다.
+            저장 중 난 예외는 그대로 올라간다.
         """
-        # 1 hub_status. 순서를 지키며 중복을 접는다.
         now = self.clock()
-        rejected = 0
-        for hub_mac in dict.fromkeys(batch.hub_statuses):
-            try:
-                self.device_assignment.upsert_hub(hub_mac, now=now)
-            except AppException:
-                rejected += 1
 
-        # 2 보고. NOTE `process_report` 는 DB 오류까지 삼킨다 — 이 걸음에서는 DB 가 멈춰도
-        #   보고 통이 지워진다. 묶음 저장(`process_reports`)으로 바꾸는 다음 걸음이 막는다.
-        for report in batch.reports:
-            self.report_service.process_report(report)
+        # 1 hub_status
+        rejected = 0
+        if batch.hub_statuses:
+            hub_macs = list(dict.fromkeys(batch.hub_statuses))
+            rejected = len(hub_macs) - len(self.device_assignment.upsert_hubs(hub_macs, now=now))
+
+        # 2 보고
+        inserted = self.report_service.process_reports(batch.reports, now=now) if batch.reports else 0
 
         # 3 whitelist · ACK — 다음 걸음.
-        return StoreBatchResult(reports=len(batch.reports), rejected=rejected)
+        return StoreBatchResult(reports=len(batch.reports), rejected=rejected, inserted=inserted)

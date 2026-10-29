@@ -5,13 +5,25 @@ HTTP 라우터와 같은 자리(밖에서 안으로 부르는 쪽)다. 큐를 �
 """
 
 import logging
+from typing import Callable
+
+from sqlalchemy.exc import DataError, IntegrityError, InterfaceError, OperationalError
 
 from app.core.ports.contracts.queue_message import ReportBatch, ReportItem
 from app.core.ports.external.message_queue import MessageQueue
 from app.entrypoints.store_worker.report_parser import ReportParser
-from app.entrypoints.store_worker.store_report_batch_usecase import StoreReportBatchUsecase
+from app.entrypoints.store_worker.store_report_batch_usecase import IngestBatch, StoreReportBatchUsecase
 
 logger = logging.getLogger(__name__)
+
+# DB 가 멈췄거나 연결이 끊겼다 — 보고 잘못이 아니라 다시 넣어도 같다. 통을 지우지 않고 기다린다.
+_UNAVAILABLE = (OperationalError, InterfaceError)
+# 묶음 안 어떤 한 행이 잘못됐다 — 어느 행인지는 DB 가 알려 주지 않는다. 한 건씩 다시 넣어 그 행만 뺀다.
+_BAD_ROW = (IntegrityError, DataError)
+
+
+class DatabaseUnavailable(Exception):
+    """DB 가 멈춰 이 바퀴의 통을 하나도 안 지웠다. 기다리는 일은 부르는 쪽(`__main__.serve`)이 한다."""
 
 
 class SqsReportConsumer:
@@ -22,11 +34,14 @@ class SqsReportConsumer:
         *,
         receive_max: int,
         wait_seconds: int,
+        probe: Callable[[], None],
     ):
         self.queue = queue
         self.usecase = usecase
         self.receive_max = receive_max
         self.wait_seconds = wait_seconds
+        # DB 에 `SELECT 1` 을 한 번 친다. 멈춰 있으면 예외를 낸다. 조립기가 엔진으로 만든다.
+        self.probe = probe
         self.parser = ReportParser()
 
     def run_once(self) -> None:
@@ -37,8 +52,16 @@ class SqsReportConsumer:
            않는다 — 수신 쪽 버그라 지우면 잃고, 남겨 두면 받은 횟수가 차서 DLQ 로 간다
         3. 모은 원문을 파서가 종류별로 갈라 묶음 하나로 만든다. 원문이 깨진 것은 파서가 로그 뒤
            버린다 — 다시 받아도 깨져 있으니 통은 지운다
-        4. usecase 에 묶음 하나로 넘긴다. **예외가 나면 아무것도 지우지 않는다**(C1)
+        4. usecase 에 묶음 하나로 넘긴다. 실패하면 갈래가 셋이다(W3)
+           - DB 가 멈췄다(`OperationalError` · `InterfaceError`): 아무것도 안 지우고
+             `DatabaseUnavailable` 을 올린다
+           - 어떤 한 행이 잘못됐다(`IntegrityError` · `DataError`): 한 건씩 다시 넣어 그 행만
+             빼고 `store_batch_row_rejected` 를 남긴다
+           - 그 밖: 아무것도 안 지우고 그대로 올린다(C1)
         5. 봉투를 연 통을 지운다
+
+        Raises:
+            DatabaseUnavailable: DB 가 멈춰 이 바퀴의 통을 하나도 안 지웠다.
         """
         # 1
         messages = self.queue.dequeue(self.receive_max, self.wait_seconds)
@@ -74,5 +97,58 @@ class SqsReportConsumer:
         batch = self.parser.parse(items)
 
         # 4 · 5
-        self.usecase.execute(batch)
+        try:
+            self.usecase.execute(batch)
+        except _UNAVAILABLE as exc:
+            raise DatabaseUnavailable from exc
+        except _BAD_ROW as exc:
+            self._store_one_by_one(batch, exc)
         self.queue.complete(handles)
+
+    def database_ready(self) -> bool:
+        """DB 가 다시 받는가 — `probe` 가 멈춤 오류를 내면 아니다."""
+        try:
+            self.probe()
+        except _UNAVAILABLE:
+            return False
+        return True
+
+    def _store_one_by_one(self, batch: IngestBatch, first_error: Exception) -> None:
+        """묶음을 한 건씩 다시 넣어 잘못된 행만 뺀다. 데이터 오류 때만 타는 드문 길이다."""
+        dropped = 0
+        for single in _singles(batch):
+            try:
+                self.usecase.execute(single)
+            except _UNAVAILABLE as exc:
+                raise DatabaseUnavailable from exc
+            except _BAD_ROW:
+                dropped += 1
+        logger.error(
+            "store batch had a bad row; stored one by one and dropped %d",
+            dropped,
+            extra={
+                "_obs": {
+                    "event": "store_batch_row_rejected",
+                    "log_group": "system",
+                    "payload": {
+                        "dropped": dropped,
+                        "reports": len(batch.reports),
+                        "hub_statuses": len(batch.hub_statuses),
+                        "error_type": type(first_error).__name__,
+                    },
+                }
+            },
+        )
+
+
+def _singles(batch: IngestBatch) -> list[IngestBatch]:
+    """묶음을 한 건짜리 묶음들로 편다 — hub_status 하나씩 · 보고 하나씩. whitelist · ACK 는 한 묶음으로 둔다."""
+    singles = [
+        IngestBatch(hub_statuses=[hub], whitelists=[], reports=[], acks=[]) for hub in batch.hub_statuses
+    ]
+    singles += [
+        IngestBatch(hub_statuses=[], whitelists=[], reports=[report], acks=[]) for report in batch.reports
+    ]
+    if batch.whitelists or batch.acks:
+        singles.append(IngestBatch(hub_statuses=[], whitelists=batch.whitelists, reports=[], acks=batch.acks))
+    return singles

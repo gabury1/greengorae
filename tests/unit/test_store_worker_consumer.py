@@ -31,7 +31,7 @@ class FakeUsecase:
         self.batches.append(batch)
         if self.fail is not None:
             raise self.fail
-        return StoreBatchResult(reports=len(batch.reports), rejected=0)
+        return StoreBatchResult(reports=len(batch.reports), rejected=0, inserted=len(batch.reports))
 
 
 def _item(raw: dict | str, hub: str = HUB) -> ReportItem:
@@ -50,7 +50,7 @@ def _queue_with(*batches: ReportBatch) -> FakeMessageQueue:
 
 
 def _consumer(queue, usecase) -> SqsReportConsumer:
-    return SqsReportConsumer(queue=queue, usecase=usecase, receive_max=10, wait_seconds=0)
+    return SqsReportConsumer(queue=queue, usecase=usecase, receive_max=10, wait_seconds=0, probe=lambda: None)
 
 
 def test_one_round_hands_the_batch_over_and_empties_the_queue():
@@ -107,3 +107,102 @@ def test_empty_queue_does_not_call_the_usecase():
     _consumer(FakeMessageQueue(), usecase).run_once()
 
     assert usecase.batches == []
+
+
+# --- 묶음이 실패했을 때(W3) -------------------------------------------------------------
+
+from sqlalchemy.exc import IntegrityError, OperationalError  # noqa: E402
+
+from app.entrypoints.store_worker.consumer import DatabaseUnavailable  # noqa: E402
+
+
+def _db_down() -> OperationalError:
+    return OperationalError("select 1", {}, Exception("connection refused"))
+
+
+def _bad_row() -> IntegrityError:
+    return IntegrityError("insert", {}, Exception("fk_sensor_readings_zone_id_zones"))
+
+
+class ScriptedUsecase:
+    """부를 때마다 판정 함수로 실패를 정한다. 받은 묶음은 적어 둔다."""
+
+    def __init__(self, judge):
+        self.batches: list[IngestBatch] = []
+        self.judge = judge
+
+    def execute(self, batch: IngestBatch) -> StoreBatchResult:
+        self.batches.append(batch)
+        error = self.judge(batch, len(self.batches))
+        if error is not None:
+            raise error
+        return StoreBatchResult(reports=len(batch.reports), rejected=0, inserted=len(batch.reports))
+
+
+def _three_reports_queue() -> FakeMessageQueue:
+    nodes = ["9e:1f:00:00:0a:02", "9e:1f:00:00:0a:03", "9e:1f:00:00:0a:04"]
+    return _queue_with(ReportBatch(items=[_item(_report_raw(node=n)) for n in nodes]))
+
+
+def test_database_unavailable_keeps_every_message_and_says_so():
+    queue = _three_reports_queue()
+    usecase = ScriptedUsecase(lambda batch, n: _db_down())
+
+    try:
+        _consumer(queue, usecase).run_once()
+        raised = None
+    except DatabaseUnavailable as exc:
+        raised = exc
+
+    assert raised is not None
+    assert len(queue.entries) == 1
+    # 한 건씩 다시 넣지 않는다 — DB 가 없으면 다시 넣어도 같다
+    assert len(usecase.batches) == 1
+
+
+def test_bad_row_retries_one_by_one_drops_only_it_and_completes(caplog):
+    queue = _three_reports_queue()
+    bad_node = "9E:1F:00:00:0A:03"
+
+    def judge(batch, n):
+        if n == 1:
+            return _bad_row()
+        return _bad_row() if [r.node_id for r in batch.reports] == [bad_node] else None
+
+    usecase = ScriptedUsecase(judge)
+
+    with caplog.at_level(logging.ERROR):
+        _consumer(queue, usecase).run_once()
+
+    singles = [[r.node_id for r in b.reports] for b in usecase.batches[1:]]
+    assert singles == [["9E:1F:00:00:0A:02"], [bad_node], ["9E:1F:00:00:0A:04"]]
+    assert queue.entries == []
+    rejected = [
+        r._obs for r in caplog.records if getattr(r, "_obs", {}).get("event") == "store_batch_row_rejected"
+    ]
+    assert len(rejected) == 1
+    assert rejected[0]["payload"]["dropped"] == 1
+    assert rejected[0]["payload"]["error_type"] == "IntegrityError"
+
+
+def test_database_going_down_while_retrying_one_by_one_keeps_the_messages():
+    queue = _three_reports_queue()
+    usecase = ScriptedUsecase(lambda batch, n: _bad_row() if n == 1 else _db_down())
+
+    try:
+        _consumer(queue, usecase).run_once()
+    except DatabaseUnavailable:
+        pass
+
+    assert len(queue.entries) == 1
+
+
+def test_database_ready_asks_the_probe():
+    def down():
+        raise _db_down()
+
+    consumer = _consumer(FakeMessageQueue(), FakeUsecase())
+    consumer.probe = down
+    assert consumer.database_ready() is False
+    consumer.probe = lambda: None
+    assert consumer.database_ready() is True

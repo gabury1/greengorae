@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     # 저장 워커가 한 바퀴에 꺼내는 통 수(SQS 상한 10)와, 비었을 때 기다리는 초(롱폴, SQS 상한 20).
     store_worker_receive_max: int = 10  # TEMPIO_STORE_WORKER_RECEIVE_MAX
     store_worker_wait_seconds: int = 20  # TEMPIO_STORE_WORKER_WAIT_SECONDS
+    # DB 가 멈췄을 때 다시 확인하는 간격의 상한(1초부터 두 배씩 늘린다).
+    store_worker_db_retry_max_seconds: int = 30  # TEMPIO_STORE_WORKER_DB_RETRY_MAX_SECONDS
 
     # --- 수신 워커(receiver) ---
     # 영구 세션의 열쇠. 복제본마다 달라야 하고 재시작 뒤 같아야 한다(W5) — 바뀌면 꺼진 동안 쌓인 보고를 못 받는다.

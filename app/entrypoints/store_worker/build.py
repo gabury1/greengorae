@@ -4,7 +4,7 @@
 앱의 객체그래프를 통째로 올릴 까닭이 없다. 저장소의 생성 인자(임계 설정)는 앱 조립과 같다.
 """
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
@@ -63,4 +63,11 @@ def build(settings: Settings, queue: MessageQueue) -> SqsReportConsumer:
         usecase,
         receive_max=settings.store_worker_receive_max,
         wait_seconds=settings.store_worker_wait_seconds,
+        probe=lambda: _ping(engine),
     )
+
+
+def _ping(engine) -> None:
+    """`SELECT 1` 한 번 — DB 가 멈췄으면 `OperationalError` 가 난다."""
+    with engine.connect() as conn:
+        conn.execute(text("select 1"))

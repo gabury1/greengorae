@@ -14,20 +14,25 @@ from app.common.bootstrap import runtime
 from app.common.config import Settings
 from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, make_sqs_client
 from app.entrypoints.store_worker.build import build
-from app.entrypoints.store_worker.consumer import SqsReportConsumer
+from app.entrypoints.store_worker.consumer import DatabaseUnavailable, SqsReportConsumer
 
 logger = logging.getLogger(__name__)
 
 
-def serve(consumer: SqsReportConsumer, stopping: threading.Event) -> None:
+def serve(consumer: SqsReportConsumer, stopping: threading.Event, *, retry_max_seconds: int) -> None:
     """`stopping` 이 설 때까지 한 바퀴씩 돈다. 한 바퀴의 실패는 로그만 남기고 다음 바퀴로 간다.
 
     바퀴 중간에는 멈추지 않는다 — 시그널은 신호만 세우고, 지금 바퀴가 끝난 뒤 여기서 나간다.
     실패한 바퀴의 통은 지우지 않았으므로 visibility 가 끝나면 다시 보인다.
+
+    DB 가 멈췄으면(`DatabaseUnavailable`) 바퀴를 돌지 않고 돌아올 때까지 기다린다(W3) —
+    꺼내 봐야 넣을 데가 없다. 기다리는 동안에도 시그널에 바로 깬다.
     """
     while not stopping.is_set():
         try:
             consumer.run_once()
+        except DatabaseUnavailable as exc:
+            _wait_for_database(consumer, stopping, exc, retry_max_seconds=retry_max_seconds)
         except Exception as exc:
             logger.error(
                 "store batch failed: %s",
@@ -40,6 +45,50 @@ def serve(consumer: SqsReportConsumer, stopping: threading.Event) -> None:
                     }
                 },
             )
+
+
+def _wait_for_database(
+    consumer: SqsReportConsumer,
+    stopping: threading.Event,
+    exc: DatabaseUnavailable,
+    *,
+    retry_max_seconds: int,
+) -> None:
+    """DB 가 돌아올 때까지 1초부터 두 배씩(최대 `retry_max_seconds`) 늘려 가며 확인한다.
+
+    알림은 멈춤이 시작될 때 ERROR 한 번, 돌아올 때 INFO 한 번이다. 확인할 때마다 찍으면
+    Slack 이 30초마다 울린다.
+    """
+    cause = exc.__cause__ or exc
+    logger.error(
+        "store worker database unavailable, pausing dequeue: %s",
+        cause,
+        extra={
+            "_obs": {
+                "event": "store_worker_db_unavailable",
+                "log_group": "system",
+                "payload": {"error_type": type(cause).__name__},
+            }
+        },
+    )
+    delay = 1
+    waited = 0
+    while not stopping.wait(delay):
+        waited += delay
+        if consumer.database_ready():
+            logger.info(
+                "store worker database is back after %ds",
+                waited,
+                extra={
+                    "_obs": {
+                        "event": "store_worker_db_recovered",
+                        "log_group": "system",
+                        "payload": {"waited_seconds": waited},
+                    }
+                },
+            )
+            return
+        delay = min(delay * 2, retry_max_seconds)
 
 
 def main() -> int:
@@ -80,7 +129,7 @@ def main() -> int:
         signal.signal(signal.SIGINT, on_signal)
 
         logger.info("store worker started")
-        serve(consumer, stopping)
+        serve(consumer, stopping, retry_max_seconds=settings.store_worker_db_retry_max_seconds)
         logger.info("store worker stopped")
         return 0
 
