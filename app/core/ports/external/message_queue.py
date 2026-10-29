@@ -8,7 +8,7 @@ from app.core.ports.contracts.queue_message import QueueMessage
 class MessageQueue(ABC):
     # 순수 계약: 몸통은 `...`로 비워 두고 구현은 outbound 어댑터에 위임한다.
     # 큐 하나당 인스턴스 하나다 — 큐 URL 같은 식별자는 어댑터를 만들 때 받고, 메서드는 그것을 모른다.
-    # 셋 다 동기다. 수신은 paho 콜백 스레드에서, 저장 워커는 자기 루프에서 부른다.
+    # 셋 다 동기다. 수신은 메인 스레드의 flush 루프에서, 저장 워커는 자기 루프에서 부른다.
     @abstractmethod
     def enqueue(self, bodies: list[str]) -> list[int]:
         """본문 여러 건을 넣는다.

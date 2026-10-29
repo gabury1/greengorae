@@ -1378,7 +1378,7 @@ class FakeMessageQueue(MessageQueue):
         self.visibility_seconds = visibility_seconds
         self.monotonic = monotonic
         self.entries: list[_QueueEntry] = []
-        # 수신은 paho 콜백 스레드와 타이머 스레드가 같이 부른다 — 리스트 하나를 락 하나로 감싼다.
+        # 어느 스레드에서 불려도 되게 리스트 하나를 락 하나로 감싼다.
         self.lock = threading.Lock()
 
     def enqueue(self, bodies: list[str]) -> list[int]:

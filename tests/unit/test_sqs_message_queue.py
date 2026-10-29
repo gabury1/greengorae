@@ -9,6 +9,7 @@ from app.core.adapters.outbound.queue.sqs_message_queue import (
     SQS_MAX_BATCH,
     SQS_MAX_BODY_BYTES,
     SqsMessageQueue,
+    make_sqs_client,
 )
 
 QUEUE_URL = "http://elasticmq:9324/000000000000/tempio-report"
@@ -126,3 +127,21 @@ def test_complete_with_nothing_makes_no_call():
     queue.complete([])
 
     assert client.calls == []
+
+
+def test_the_client_fails_fast_instead_of_holding_a_call_for_minutes():
+    # 클라이언트를 만들기만 한다 — 네트워크에 나가지 않는다.
+    config = make_sqs_client(endpoint_url="http://localhost:9324", region="elasticmq").meta.config
+
+    assert (config.connect_timeout, config.read_timeout) == (2, 5)
+    # botocore 는 `max_attempts`(재시도 수)를 첫 시도를 더한 `total_max_attempts` 로 바꿔 담는다.
+    assert config.retries == {"total_max_attempts": 3, "mode": "standard"}
+
+
+def test_long_poll_consumers_can_raise_the_read_timeout_above_the_wait():
+    config = make_sqs_client(
+        endpoint_url="http://localhost:9324", region="elasticmq", read_timeout_seconds=25
+    ).meta.config
+
+    assert config.read_timeout == 25
+    assert config.connect_timeout == 2
