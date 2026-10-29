@@ -146,7 +146,7 @@ class PahoReportSubscriber:
 
     def _drop(self, client: Any, message: Any, reason: str) -> None:
         logger.warning("report on %s dropped and acked: %s", message.topic, reason)
-        client.ack(message.mid, _REPORT_QOS)
+        self.ack([message.mid])
 
     # --- 메인 스레드가 부르는 것 ---
 
@@ -175,11 +175,16 @@ class PahoReportSubscriber:
     def ack(self, mids: list[int]) -> None:
         """받은 순서대로 PUBACK 한다. 큐에 들어간 것만 넘겨야 한다 — 여기서는 가리지 않는다.
 
+        mid 0 은 건너뛴다. QoS0 으로 온 메시지는 mid 가 0 이고 돌려줄 것이 없다(MQTT 패킷 id 는
+        1~65535). PUBACK mid=0 을 보내면 브로커가 protocol error 로 연결을 끊는다 — mosquitto 2 실측.
+        지금 펌웨어와 가상 허브는 보고를 QoS0 으로 보낸다(D13).
+
         Args:
             mids: `on_report` 로 받은 mid 들.
         """
         for mid in mids:
-            self.client.ack(mid, _REPORT_QOS)
+            if mid:
+                self.client.ack(mid, _REPORT_QOS)
 
     def is_subscribed(self) -> bool:
         """마지막 SUBACK 이 성공이고 그 뒤로 끊기지 않았으면 True."""

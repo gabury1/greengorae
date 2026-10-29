@@ -233,3 +233,14 @@ def test_ack_acks_every_mid_in_the_given_order():
     subscriber.ack([5, 6, 7])
 
     assert _acks(client) == [("ack", 5, 1), ("ack", 6, 1), ("ack", 7, 1)]
+
+
+def test_qos0_reports_have_mid_0_and_are_never_acked():
+    # mosquitto 2 는 PUBACK mid=0 을 protocol error 로 끊는다(실측). 펌웨어 보고는 지금 QoS0(D13).
+    clients: list[_FakePahoClient] = []
+    subscriber = _subscriber([], clients)
+    (client,) = clients
+
+    subscriber.ack([0, 7, 0, 8])
+
+    assert _acks(client) == [("ack", 7, 1), ("ack", 8, 1)]

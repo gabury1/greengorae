@@ -67,13 +67,13 @@ def _wait_until(predicate, timeout: float = WAIT_SECONDS) -> bool:
     return predicate()
 
 
-def _publish(host: str, port: int, topic: str, payloads: list[str]) -> None:
+def _publish(host: str, port: int, topic: str, payloads: list[str], qos: int = 1) -> None:
     publisher = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"test-pub-{uuid4().hex[:8]}")
     publisher.connect(host, port)
     publisher.loop_start()
     try:
         for payload in payloads:
-            publisher.publish(topic, payload.encode("utf-8"), qos=1).wait_for_publish(timeout=5)
+            publisher.publish(topic, payload.encode("utf-8"), qos=qos).wait_for_publish(timeout=5)
     finally:
         publisher.disconnect()
         publisher.loop_stop()
@@ -162,4 +162,53 @@ def test_reports_published_to_the_broker_land_in_the_queue_and_are_acked(report_
         assert redelivered == []
     finally:
         again.stop()
+        _forget_session(host, port, client_id)
+
+
+def test_qos0_and_qos1_reports_together_do_not_get_the_receiver_kicked(report_queue):
+    # 지금 펌웨어 · 가상 허브는 보고를 QoS0 으로 보낸다(D13). QoS0 의 mid 0 에 PUBACK 을 보내면
+    # mosquitto 가 protocol error 로 끊고, 다시 붙는 사이 QoS1 보고가 두 번 들어갔다(실측).
+    host, port = _broker()
+    group = f"rx-{uuid4().hex[:8]}"
+    client_id = f"{group}-1"
+    settings = Settings(
+        _env_file=None,
+        mqtt_broker_host=host,
+        mqtt_broker_port=port,
+        sqs_endpoint_url=_sqs_endpoint_url(),
+        report_queue_url=report_queue.queue_url,
+        aws_region="elasticmq",
+        receiver_client_id=client_id,
+        receiver_share_group=group,
+    )
+    subscriber, forwarder = build(settings)
+    disconnects: list[object] = []
+    original = subscriber.client.on_disconnect
+
+    def record_disconnect(*args):
+        disconnects.append(args)
+        return original(*args)
+
+    subscriber.client.on_disconnect = record_disconnect
+    stop = threading.Event()
+    worker = threading.Thread(target=run, args=(subscriber, forwarder, stop), daemon=True)
+    worker.start()
+    qos0 = ['{"seq":10}', '{"seq":11}', '{"seq":12}']
+    qos1 = ['{"seq":13}', '{"seq":14}', '{"seq":15}']
+    try:
+        assert _wait_until(subscriber.is_subscribed), "receiver did not subscribe"
+        _publish(host, port, TOPIC, qos0, qos=0)
+        time.sleep(1.0)  # QoS0 묶음이 flush · ACK 될 시간
+        _publish(host, port, TOPIC, qos1, qos=1)
+
+        items = _drain(report_queue, len(qos0) + len(qos1))
+        time.sleep(QUIET_SECONDS)
+        leftovers = report_queue.dequeue(max_messages=10, wait_seconds=1)
+        items += [item for m in leftovers for item in ReportBatch.from_json(m.body).items]
+
+        assert sorted(item.raw for item in items) == sorted(qos0 + qos1)  # 중복 없음
+        assert disconnects == []  # 쫓겨나지 않았다
+    finally:
+        stop.set()
+        worker.join(WAIT_SECONDS)
         _forget_session(host, port, client_id)
