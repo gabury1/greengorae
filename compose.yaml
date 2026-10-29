@@ -76,6 +76,37 @@ services:
       postgres:
         condition: service_healthy
 
+  # 수신 워커(2단계 S3) — 브로커에서 보고를 받아 묶어 SQS(로컬은 ElasticMQ)에 넣는다. DB 를 모른다.
+  # elasticmq 와 같은 `workers` 프로파일 — 기본 `make up` 은 옛 모양 그대로(server 안 구독기가 저장).
+  # 같은 이미지에서 진입점만 바꾼다. CMD 를 덮으므로 alembic 은 돌지 않는다(그건 server 몫).
+  # client id 는 영구 세션의 열쇠라 복제본마다 다르게, 재시작 뒤에도 같게(W5).
+  receiver:
+    profiles: ["workers"]
+    build:
+      context: .
+    container_name: tempio-receiver
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.receiver"]
+    environment:
+      TEMPIO_MQTT_BROKER_HOST: mosquitto
+      TEMPIO_MQTT_BROKER_PORT: 1883
+      TEMPIO_SQS_ENDPOINT_URL: http://elasticmq:9324
+      TEMPIO_REPORT_QUEUE_URL: http://elasticmq:9324/000000000000/tempio-report
+      TEMPIO_AWS_REGION: elasticmq
+      TEMPIO_RECEIVER_CLIENT_ID: tempio-rx-1
+      TEMPIO_RECEIVER_SHARE_GROUP: tempio-rx
+      TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}
+      TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}
+      TEMPIO_SERVICE_NAME: tempio-receiver
+      TZ: Asia/Seoul
+    # 종료는 SIGTERM → 마지막 flush · ACK → 끊기. 큐가 흔들리면 재시도로 몇 초 더 걸린다.
+    stop_grace_period: 30s
+    depends_on:
+      mosquitto:
+        condition: service_started
+      elasticmq:
+        condition: service_started
+
   # 펌웨어 모커 — 실허브 없이 MQTT 파이프라인 E2E 검증용.
   # 기본으로는 안 뜨고, `docker compose --profile mock up -d`일 때만 기동한다.
   #
