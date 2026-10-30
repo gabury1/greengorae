@@ -57,7 +57,7 @@ class ReportParser:
                     callback_label = "on_ack"
                     batch.acks.append(self._cmd_ack(hub_id, data))
                 else:
-                    batch.reports.append(self._sensor_report(hub_id, data))
+                    batch.reports.append(self._sensor_report(hub_id, data, item.received_at))
             except Exception as exc:
                 self._log_parse_error(hub_id, callback_label, exc)
         return batch
@@ -115,12 +115,12 @@ class ReportParser:
         )
         return AckItem(hub_mac=hub_id, cmd_id=cmd_id, success=success)
 
-    def _sensor_report(self, hub_id: str, data: dict) -> SensorReport:
+    def _sensor_report(self, hub_id: str, data: dict, received_at: datetime) -> SensorReport:
         # 펌웨어는 node_id 를 소문자 + 콜론으로 보낸다. MAC 이 아니면 값객체가 거부해
         # `parse` 의 except 로 간다. `data` 는 `parse` 가 방금 연 사본이라 고쳐 써도 된다.
         if "node_id" in data:
             data["node_id"] = MacAddress(value=data["node_id"]).value
-        return SensorReport.from_mqtt_payload(hub_id, data)
+        return SensorReport.from_mqtt_payload(hub_id, data, received_at=received_at)
 
     def _log_parse_error(self, hub_id: str | None, callback_label: str, exc: Exception) -> None:
         logger.error(

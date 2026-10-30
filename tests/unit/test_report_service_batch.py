@@ -35,16 +35,18 @@ STRANGER = "AA:BB:CC:DD:EE:09"
 
 
 class RecordingTelemetry:
-    def __init__(self, fail: Exception | None = None):
+    def __init__(self, fail: Exception | None = None, duplicates: int = 0):
         self.batches: list[list] = []
         self.singles: list = []
         self.fail = fail
+        # DB 가 이미 있는 (노드, 측정 시각)이라 버린 수 — 진짜 저장소의 `ON CONFLICT DO NOTHING`
+        self.duplicates = duplicates
 
     def create_many(self, readings):
         if self.fail is not None:
             raise self.fail
         self.batches.append(list(readings))
-        return len(readings)
+        return len(readings) - self.duplicates
 
     def create(self, reading):
         self.singles.append(reading)
@@ -175,3 +177,28 @@ def test_an_aircon_of_another_store_gives_no_zone():
     world.service.process_reports([_report()], now=NOW)
 
     assert world.telemetry.batches[0][0].zone_id is None
+
+
+def test_readings_the_database_already_had_are_counted_in_a_log(caplog):
+    world = World(RecordingTelemetry(duplicates=2))
+
+    with caplog.at_level(logging.INFO):
+        inserted = world.service.process_reports([_report(), _report(), _report()], now=NOW)
+
+    assert inserted == 1
+    dropped = [
+        r._obs["payload"]
+        for r in caplog.records
+        if getattr(r, "_obs", {}).get("event") == "sensor_readings_duplicates_dropped"
+    ]
+    assert dropped == [{"handed": 3, "inserted": 1, "dropped": 2}]
+
+
+def test_no_duplicate_log_when_every_reading_was_new(caplog):
+    world = World()
+
+    with caplog.at_level(logging.INFO):
+        world.service.process_reports([_report()], now=NOW)
+
+    events = [r._obs["event"] for r in caplog.records if hasattr(r, "_obs")]
+    assert "sensor_readings_duplicates_dropped" not in events

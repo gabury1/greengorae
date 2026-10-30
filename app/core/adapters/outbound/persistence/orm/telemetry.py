@@ -38,6 +38,8 @@ class SensorReadingRow(Base):
         # 최신값 조회의 정렬(`measured_at desc, id desc`)을 끝까지 담는다 — `id` 가 빠지면 플래너가
         # 정렬이 딱 맞는 PK 를 역방향으로 훑는 쪽을 고를 수 있다(20261019_0001).
         Index("ix_sensor_readings_node_measured_at", "node_id", text("measured_at desc"), text("id desc")),
+        # 같은 보고가 두 번 와도 한 행만 남긴다 — 저장 워커가 `ON CONFLICT DO NOTHING` 으로 쓴다(20261030_0001).
+        Index("uq_sensor_readings_node_measured_at", "node_id", "measured_at", unique=True),
         # 존 축 기간 조회(존의 기록을 시간 역순으로)를 위한 인덱스다(20261002_0001). 존을
         # 지울 때 귀속을 푸는 UPDATE 도 앞머리 `zone_id` 로 이 인덱스를 탈 수 있다 — 다만
         # 그 존의 행이 테이블 대부분이면 순차 스캔이 더 싸서 플래너가 그쪽을 고를 수 있다.

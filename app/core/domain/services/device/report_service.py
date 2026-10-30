@@ -162,7 +162,23 @@ class ReportService:
                     reading = self._reading_of(report, node_id=node.id, zone_id=zone_id, now=now)
                     if reading is not None:
                         readings.append(reading)
-            return self.telemetry_repository.create_many(readings) if readings else 0
+            if not readings:
+                return 0
+            inserted = self.telemetry_repository.create_many(readings)
+            dropped = len(readings) - inserted
+            if dropped > 0:
+                # 이미 있는 (노드, 측정 시각)이라 저장소가 버렸다 — 큐가 같은 통을 다시 준 것이다.
+                logger.info(
+                    "이미 저장된 리딩을 버렸다",
+                    extra={
+                        "_obs": {
+                            "event": "sensor_readings_duplicates_dropped",
+                            "log_group": "telemetry",
+                            "payload": {"handed": len(readings), "inserted": inserted, "dropped": dropped},
+                        }
+                    },
+                )
+            return inserted
 
     def _aircons_of(self, registered: list[tuple[Hub, Node]]) -> dict[UUID, Aircon]:
         """묶음에 걸린 에어컨을 한 번에 읽는다. 매장에 붙은 허브 · 에어컨에 붙은 노드만 존이 있다."""

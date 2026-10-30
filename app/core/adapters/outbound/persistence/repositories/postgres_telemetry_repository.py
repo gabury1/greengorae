@@ -6,6 +6,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import Text, cast, exists, func, insert, literal, select, true, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
@@ -115,6 +116,8 @@ class PostgresTelemetryRepository(TelemetryRepository):
         # NOTE 넣은 수는 `RETURNING id` 의 행 수로 센다. 여러 행 VALUES 에서 드라이버의
         #      `rowcount` 는 -1 이 온다(실측 2026-10-30, psycopg 3). `id` 만 돌려받으므로
         #      `create` 의 `RETURNING *` + 엔티티 재구성 비용은 없다.
+        # 같은 (노드, 측정 시각)은 버린다 — 큐가 같은 통을 다시 준 것이다(20261030_0001).
+        # 버린 행은 RETURNING 에 안 나오므로, 넘긴 수 − 반환값이 버린 수다.
         rows = [
             {
                 "id": reading.id,
@@ -129,9 +132,13 @@ class PostgresTelemetryRepository(TelemetryRepository):
             for reading in readings
         ]
         with write_tx(self.session_factory) as session:
-            inserted = session.execute(
-                insert(sensor_readings).values(rows).returning(sensor_readings.c.id)
-            ).all()
+            statement = (
+                pg_insert(sensor_readings)
+                .values(rows)
+                .on_conflict_do_nothing(index_elements=["node_id", "measured_at"])
+                .returning(sensor_readings.c.id)
+            )
+            inserted = session.execute(statement).all()
         return len(inserted)
 
     def get_max_cmd_id(self) -> int:

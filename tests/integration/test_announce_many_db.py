@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -170,7 +170,13 @@ def test_readings_are_written_in_one_statement_and_counted(engine):
         [Node.provision(hub_id=hub.id, mac_address=NODE_MACS[0], node_type=NodeType.SENSOR_NODE, now=NOW)]
     )[NODE_MACS[0]]
     readings = [
-        SensorReading.record(node_id=node.id, temperature=24.0 + i, humidity=40.0, measured_at=NOW, now=NOW)
+        SensorReading.record(
+            node_id=node.id,
+            temperature=24.0 + i,
+            humidity=40.0,
+            measured_at=NOW + timedelta(minutes=5 * i),
+            now=NOW,
+        )
         for i in range(3)
     ]
 
@@ -244,5 +250,6 @@ def test_a_batch_of_200_reports_costs_five_statements(engine):
     finally:
         event.remove(listened, "before_cursor_execute", count)
 
-    assert inserted == 200
+    # 앞 다섯은 첫 묶음에서 이미 넣었다 — 같은 (노드, 측정 시각)이라 리딩 문장이 버린다
+    assert inserted == 195
     assert statements == ["SELECT", "INSERT", "INSERT", "SELECT", "INSERT"]

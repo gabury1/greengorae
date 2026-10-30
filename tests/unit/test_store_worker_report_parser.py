@@ -43,6 +43,12 @@ def test_three_kinds_are_split_like_the_old_subscriber():
     assert [(r.hub_id, r.node_id) for r in batch.reports] == [(HUB, NODE)]
 
 
+def test_the_time_the_receiver_got_the_report_becomes_its_measured_time():
+    batch = ReportParser().parse([_item(_report_raw())])
+
+    assert batch.reports[0].timestamp == RECEIVED
+
+
 def test_hub_status_without_whitelist_adds_only_the_hub():
     batch = ReportParser().parse([_item({"type": "hub_status"})])
 
