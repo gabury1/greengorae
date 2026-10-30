@@ -222,6 +222,7 @@ from app.core.domain.services.auth.session_gate_service import SessionGateServic
 from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.domain.services import (
     AirconService,
+    CommandAckService,
     CommandService,
     DeviceAssignmentService,
     DeviceRegistrationService,
@@ -555,10 +556,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         unit_of_work=unit_of_work,
     )
     command_service = CommandService(
-        device_command_repository=device_command_repo,
         telemetry_repository=telemetry_repository,
         publisher=publisher,
         hub_service=hub_service,
+    )
+    # ACK 정착은 발행을 모른다 — 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
+    command_ack_service = CommandAckService(
+        device_command_repository=device_command_repo,
+        telemetry_repository=telemetry_repository,
     )
     # 설정 변경 명령의 어휘. 포트를 안 든다 — 재료가 전부 경로 파라미터고, 발행은
     # `CommandService` 가 진다. 창구 넷이 공유한다.
@@ -620,7 +625,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     membership_grant_service = MembershipGrantService(membership_repository)
 
     subscriber.on_report(report_service.process_report)
-    subscriber.on_ack(command_service.process_ack)
+    subscriber.on_ack(command_ack_service.process_ack)
     # 허브 heartbeat(hub_status) → 허브 last_seen_at 갱신.
     # upsert 재사용: ON CONFLICT는 last_seen/status/updated_at만 갱신하므로
     # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.

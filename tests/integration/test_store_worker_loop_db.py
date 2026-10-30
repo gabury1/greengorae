@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import text
+from uuid6 import uuid7
 
 from app.common.config import Settings
 from app.core.ports.contracts.queue_message import ReportBatch, ReportItem
@@ -44,6 +45,12 @@ def _cleanup(engine) -> None:
             {"mac": SENSOR_MAC},
         )
         conn.execute(text("delete from nodes where mac_address = :mac"), {"mac": SENSOR_MAC})
+        conn.execute(
+            text(
+                "delete from device_commands where hub_id in (select id from hubs where mac_address = :mac)"
+            ),
+            {"mac": HUB_MAC},
+        )
         conn.execute(text("delete from hubs where mac_address = :mac"), {"mac": HUB_MAC})
         purge_devices(conn, HUB_MAC, SENSOR_MAC)
 
@@ -79,4 +86,47 @@ def test_one_round_stores_reports_and_hub_status_then_empties_the_queue(engine):
         ).scalar_one()
     assert readings == 2
     assert hub_seen is not None
+    assert queue.entries == []
+
+
+def test_one_round_also_settles_acks_and_records_the_whitelist(engine):
+    """ACK 와 whitelist 도 같은 바퀴에서 저장된다 — 모르는 명령의 ACK 는 로그만 남기고 통은 지운다."""
+    queue = FakeMessageQueue()
+    consumer = build(Settings(database_url=DB_URL), queue)
+    # 첫 바퀴: hub_status 로 허브 행을 만든다. 명령은 그 허브를 가리켜야 한다
+    queue.enqueue([ReportBatch(items=[_item({"type": "hub_status"})]).to_json()])
+    consumer.run_once()
+    command_id = uuid7()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "insert into device_commands (id, hub_id, command_type, payload, source, status, sent_at)"
+                " values (:id, (select id from hubs where mac_address = :mac), 'HUB_STATUS',"
+                " '{\"mqtt_cmd_id\": 77}', 'SYSTEM', 'SENT', now())"
+            ),
+            {"id": command_id, "mac": HUB_MAC},
+        )
+    queue.enqueue(
+        [
+            ReportBatch(
+                items=[
+                    _item({"type": "hub_status", "whitelist": {"phase": "applied"}}),
+                    _item({"type": "cmd_ack", "cmd_id": 77, "success": True}),
+                    _item({"type": "cmd_ack", "cmd_id": 404, "success": True}),
+                ]
+            ).to_json()
+        ]
+    )
+
+    consumer.run_once()
+
+    with engine.connect() as conn:
+        status, acked_at = conn.execute(
+            text("select status, acked_at from device_commands where id = :id"), {"id": command_id}
+        ).one()
+        whitelist = conn.execute(
+            text("select whitelist_report from hubs where mac_address = :mac"), {"mac": HUB_MAC}
+        ).scalar_one()
+    assert (status, acked_at is not None) == ("ACKED", True)
+    assert whitelist == {"phase": "applied"}
     assert queue.entries == []

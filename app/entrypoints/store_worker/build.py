@@ -11,6 +11,9 @@ from app.common.config import Settings
 from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
     PostgresDeviceRepository,
 )
@@ -23,7 +26,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repo
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.entrypoints.store_worker.store_report_batch_usecase import StoreReportBatchUsecase
-from app.core.domain.services import DeviceAssignmentService, ReportService
+from app.core.domain.services import CommandAckService, DeviceAssignmentService, ReportService
 from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.ports.external.message_queue import MessageQueue
 from app.entrypoints.store_worker.consumer import SqsReportConsumer
@@ -51,13 +54,26 @@ def build(settings: Settings, queue: MessageQueue) -> SqsReportConsumer:
     device_assignment = DeviceAssignmentService(
         hub_repo, node_repo, RegistryGateService(PostgresDeviceRepository(session_factory))
     )
+    telemetry_repo = PostgresTelemetryRepository(engine)
     report_service = ReportService(
-        telemetry_repository=PostgresTelemetryRepository(engine),
+        telemetry_repository=telemetry_repo,
         device_assignment=device_assignment,
         aircon_repository=PostgresAirconRepository(session_factory),
         unit_of_work=unit_of_work,
     )
-    usecase = StoreReportBatchUsecase(report_service=report_service, device_assignment=device_assignment)
+    command_ack_service = CommandAckService(
+        device_command_repository=PostgresDeviceCommandRepository(
+            session_factory,
+            command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+        ),
+        telemetry_repository=telemetry_repo,
+    )
+    usecase = StoreReportBatchUsecase(
+        report_service=report_service,
+        device_assignment=device_assignment,
+        hub_repository=hub_repo,
+        command_ack_service=command_ack_service,
+    )
     return SqsReportConsumer(
         queue,
         usecase,
