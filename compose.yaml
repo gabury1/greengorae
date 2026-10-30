@@ -70,6 +70,14 @@ services:
       TEMPIO_LOKI_URL: ${TEMPIO_LOKI_URL:-}               # 예: http://loki:3100/loki/api/v1/push
       TEMPIO_SERVICE_NAME: ${TEMPIO_SERVICE_NAME:-tempio-server}
       TEMPIO_LOKI_LABELS: ${TEMPIO_LOKI_LABELS:-}         # "k1=v1,k2=v2" 형식(저카디널리티만)
+    # 응답하면 alembic 이 끝난 것이다. 저장 워커가 이걸 기다려 마이그레이션 뒤에 뜬다.
+    # 검사는 운영 compose(`deploy/prod/compose.prod.yaml`)와 같다.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=3).status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
     depends_on:
       mosquitto:
         condition: service_started
@@ -104,6 +112,41 @@ services:
     depends_on:
       mosquitto:
         condition: service_started
+      elasticmq:
+        condition: service_started
+
+  # 저장 워커(2단계 S4) — ElasticMQ 에서 보고 통을 꺼내 DB 에 저장한다. 수신 워커와 같은 `workers` 프로파일.
+  # 같은 이미지에서 진입점만 바꾸고, alembic 은 돌리지 않는다. server 가 healthy 가 된 뒤에 떠서
+  # 유니크 인덱스가 있는 DB 만 본다(C5).
+  # NOTE 이 프로파일에서는 server 안 옛 구독기도 같은 보고를 저장해 행이 두 벌 생긴다(W9).
+  #      옛 길은 S8 이 끈다.
+  # 끝내 못 넣은 통은 `greengorae-report-dlq` 로 간다. 들여다보기:
+  #   aws --endpoint-url http://localhost:9324 --region elasticmq sqs receive-message \
+  #     --queue-url http://localhost:9324/000000000000/greengorae-report-dlq
+  store-worker:
+    profiles: ["workers"]
+    build:
+      context: .
+    container_name: tempio-store-worker
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.store_worker"]
+    environment:
+      TEMPIO_DATABASE_URL: ${TEMPIO_DATABASE_URL:-postgresql+psycopg://tempio:tempio@postgres:5432/tempio}
+      TEMPIO_SQS_ENDPOINT_URL: http://elasticmq:9324
+      TEMPIO_REPORT_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-report
+      TEMPIO_AWS_REGION: elasticmq
+      # 기기 상태 판정은 server 와 같은 값을 써야 두 길의 결과가 갈리지 않는다.
+      TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS: ${TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS:-30}
+      TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS:-90}
+      TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}
+      TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}
+      TEMPIO_SERVICE_NAME: tempio-store-worker
+      TZ: Asia/Seoul
+    # 종료는 SIGTERM → 지금 바퀴(꺼내기 · 저장 · 지우기)를 끝내고 나간다. long poll 20초를 넘게 준다.
+    stop_grace_period: 30s
+    depends_on:
+      server:
+        condition: service_healthy
       elasticmq:
         condition: service_started
 
