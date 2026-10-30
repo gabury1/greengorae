@@ -12,7 +12,7 @@ from app.core.adapters.outbound.queue.sqs_message_queue import (
     make_sqs_client,
 )
 
-QUEUE_URL = "http://elasticmq:9324/000000000000/tempio-report"
+QUEUE_URL = "http://elasticmq:9324/000000000000/greengorae-report"
 
 
 class _FakeSqsClient:

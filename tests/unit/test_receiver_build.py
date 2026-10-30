@@ -32,7 +32,7 @@ def _settings(**overrides) -> Settings:
         "sqs_endpoint_url": "http://elasticmq.test:9324",
         "report_queue_url": "http://elasticmq.test:9324/000000000000/reports",
         "aws_region": "eu-test-1",
-        "receiver_client_id": "tempio-rx-7",
+        "receiver_client_id": "greengorae-rx-7",
         "receiver_share_group": "rx-group",
         "receiver_batch_max": 17,
         "receiver_batch_max_bytes": 12_345,
@@ -69,7 +69,7 @@ def test_build_wires_settings_into_queue_forwarder_and_subscriber(made):
 
     assert isinstance(subscriber, PahoReportSubscriber)
     assert (subscriber.host, subscriber.port) == ("broker.test", 1884)
-    assert subscriber.client_id == "tempio-rx-7"
+    assert subscriber.client_id == "greengorae-rx-7"
     assert subscriber.topic == "$share/rx-group/tempio/+/report"
     assert subscriber.on_report == forwarder.add
 

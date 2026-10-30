@@ -30,7 +30,7 @@ services:
       - ./infra/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
 
-  # 수신 워커 큐 — 로컬에서 SQS 를 대신한다. 큐 URL 은 http://localhost:9324/000000000000/tempio-report
+  # 수신 워커 큐 — 로컬에서 SQS 를 대신한다. 큐 URL 은 http://localhost:9324/000000000000/greengorae-report
   elasticmq:
     # 워커 길(수신 → 큐 → 저장 워커)을 로컬에서 볼 때만. 기본 `make up` 은 옛 모양 그대로다.
     profiles: ["workers"]
@@ -91,10 +91,10 @@ services:
       TEMPIO_MQTT_BROKER_HOST: mosquitto
       TEMPIO_MQTT_BROKER_PORT: 1883
       TEMPIO_SQS_ENDPOINT_URL: http://elasticmq:9324
-      TEMPIO_REPORT_QUEUE_URL: http://elasticmq:9324/000000000000/tempio-report
+      TEMPIO_REPORT_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-report
       TEMPIO_AWS_REGION: elasticmq
-      TEMPIO_RECEIVER_CLIENT_ID: tempio-rx-1
-      TEMPIO_RECEIVER_SHARE_GROUP: tempio-rx
+      TEMPIO_RECEIVER_CLIENT_ID: greengorae-rx-1
+      TEMPIO_RECEIVER_SHARE_GROUP: greengorae-rx
       TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}
       TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}
       TEMPIO_SERVICE_NAME: tempio-receiver

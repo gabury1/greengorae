@@ -74,9 +74,9 @@ class Settings(BaseSettings):
 
     # --- 수신 워커(receiver) ---
     # 영구 세션의 열쇠. 복제본마다 달라야 하고 재시작 뒤 같아야 한다(W5) — 바뀌면 꺼진 동안 쌓인 보고를 못 받는다.
-    receiver_client_id: str = "tempio-rx-1"  # TEMPIO_RECEIVER_CLIENT_ID
+    receiver_client_id: str = "greengorae-rx-1"  # TEMPIO_RECEIVER_CLIENT_ID
     # 공유 구독 그룹. 같은 그룹의 복제본끼리 보고 한 건을 하나만 받는다.
-    receiver_share_group: str = "tempio-rx"  # TEMPIO_RECEIVER_SHARE_GROUP
+    receiver_share_group: str = "greengorae-rx"  # TEMPIO_RECEIVER_SHARE_GROUP
     # 묶음 한 통의 상한 셋 — 건수 · JSON 바이트 · 첫 항목 뒤 기다리는 밀리초. 먼저 닿는 쪽에서 보낸다(D2).
     receiver_batch_max: int = 200  # TEMPIO_RECEIVER_BATCH_MAX
     receiver_batch_max_bytes: int = 200_000  # TEMPIO_RECEIVER_BATCH_MAX_BYTES

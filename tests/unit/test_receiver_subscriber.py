@@ -79,8 +79,8 @@ def _subscriber(reports: list[tuple[ReportItem, int]], clients: list[_FakePahoCl
     return PahoReportSubscriber(
         host="broker",
         port=1883,
-        client_id="tempio-rx-1",
-        share_group="tempio-rx",
+        client_id="greengorae-rx-1",
+        share_group="greengorae-rx",
         on_report=on_report or collect,
         client_factory=factory,
     )
@@ -97,8 +97,8 @@ def test_connect_subscribes_the_shared_report_topic_with_qos1():
 
     client.on_connect(client, None, {}, _CONNACK_OK, None)
 
-    assert ("subscribe", f"$share/tempio-rx/{MQTT_TOPIC_REPORT_PATTERN}", 1) in client.calls
-    assert client.client_id == "tempio-rx-1"
+    assert ("subscribe", f"$share/greengorae-rx/{MQTT_TOPIC_REPORT_PATTERN}", 1) in client.calls
+    assert client.client_id == "greengorae-rx-1"
 
 
 def test_a_successful_suback_marks_subscribed_and_a_failed_one_clears_it():
