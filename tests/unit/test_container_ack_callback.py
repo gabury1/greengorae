@@ -1,7 +1,6 @@
-"""컨테이너 배선 — 옛 구독기의 `on_ack` 이 `CommandAckService.process_ack` 에 꽂혔는가.
+"""컨테이너 — 옛 구독기가 ACK 를 받으면 `CommandAckService.process_ack` 을 부르는가.
 
-ACK 정착은 발행을 모르는 `CommandAckService` 가 진다. 저장 워커도 같은 서비스를 쓰므로
-옛 길이 다른 본문을 부르면 규칙이 두 벌이 된다.
+저장 워커도 같은 서비스를 쓴다. 옛 구독기가 다른 함수를 부르면 ACK 규칙이 두 벌이 된다.
 
 DB 없이 돈다: `PostgresSchemaReadiness.verify_ready` 를 no-op 으로 막는다(다른 컨테이너
 테스트와 같은 방식).

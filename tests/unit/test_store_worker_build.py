@@ -6,7 +6,7 @@ from app.entrypoints.store_worker.consumer import SqsReportConsumer
 from tests.conftest import FakeMessageQueue
 
 
-def test_build_wires_the_consumer_onto_the_given_queue():
+def test_build_connects_the_consumer_to_the_given_queue():
     queue = FakeMessageQueue()
 
     consumer = build(Settings(), queue)

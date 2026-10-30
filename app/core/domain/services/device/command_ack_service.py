@@ -1,4 +1,4 @@
-"""domain · Service — 허브가 돌려준 ACK 가 명령을 무엇으로 종착시키는가."""
+"""domain · Service — 허브가 돌려준 ACK 로 명령을 끝낸다."""
 
 import logging
 
@@ -23,7 +23,7 @@ class CommandAckService:
         self.telemetry_repository = telemetry_repository
 
     def process_ack(self, hub_id: str, cmd_id: int, success: bool):
-        """ACK 하나로 명령 이력과 명령을 함께 종착시킨다.
+        """ACK 하나로 명령 이력과 명령을 함께 끝낸다.
 
         Args:
             hub_id: ACK 를 보낸 허브의 MAC.

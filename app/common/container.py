@@ -560,7 +560,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         publisher=publisher,
         hub_service=hub_service,
     )
-    # ACK 정착은 발행을 모른다 — 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
+    # 저장소 둘만 받는다. 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
     command_ack_service = CommandAckService(
         device_command_repository=device_command_repo,
         telemetry_repository=telemetry_repository,

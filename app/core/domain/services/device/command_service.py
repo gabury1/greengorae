@@ -1,4 +1,4 @@
-"""domain · Service — 명령이 어느 번호·어느 허브로 나가는가. ACK 정착은 `command_ack_service.py`."""
+"""domain · Service — 명령이 어느 번호·어느 허브로 나가는가."""
 
 import asyncio
 import json

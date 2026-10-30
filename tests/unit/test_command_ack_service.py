@@ -1,7 +1,6 @@
-"""CommandAckService — 허브가 돌려준 ACK 가 명령을 종착시킨다.
+"""CommandAckService — 허브가 돌려준 ACK 로 명령 이력과 명령을 끝낸다.
 
-ACK 정착은 발행을 모른다. 생성자에 publisher · `HubService` 가 없고, 저장소 둘만 받는다.
-옛 구독기(`container.py` 의 `subscriber.on_ack`)와 저장 워커가 같은 인스턴스 모양을 쓴다.
+서비스가 저장소 둘만 받으므로 대역 하나(`FakeRepo`)가 둘을 겸한다.
 """
 
 import logging
@@ -27,14 +26,12 @@ class FakeRepo:
         self.commands: dict = {}
 
     def settle(self, *, hub_id, cmd_id, outcome, now):
-        # 원자 `settle` — 서비스가 bool 을 어휘로 번역해 내리는지, 시각을 함께
-        # 내리는지가 여기서 보인다. 0행 무음이라 반환은 rowcount 다.
+        # 서비스가 넘긴 결과와 시각을 그대로 담는다. 반환값은 바꾼 행 수다.
         self.settled.append({"hub_id": hub_id, "cmd_id": cmd_id, "outcome": outcome, "now": now})
         return 1
 
-    # device_commands 쪽은 정본 R(`find_latest`) + U(`update`) 를 탄다.
-    # NOTE **대역이 엔티티에 콜백을 실제로 먹인다.** 인자만 담아 두면 어댑터가 종착 방어를
-    #    안 걸어도 테스트가 초록이 된다.
+    # NOTE 대역이 콜백을 엔티티에 실제로 적용한다. 인자만 담아 두면, 끝난 명령을 막는
+    #      엔티티 검사가 빠져도 테스트가 통과한다.
     def find_latest(self, *, hub_mac, mqtt_cmd_id):
         return self.commands.get((hub_mac, mqtt_cmd_id))
 
@@ -64,13 +61,8 @@ def _service(repo: FakeRepo) -> CommandAckService:
 
 
 @pytest.mark.parametrize(("success", "outcome"), [(True, "success"), (False, "fail")])
-def test_process_ack_translates_the_bool_into_the_settle_vocabulary(success, outcome):
-    """bool 플래그는 서비스 경계에서 끝난다 — 저장소 포트에는 `outcome=` 어휘로 내린다.
-
-    MQTT 구독자가 넘기는 와이어 모양(`on_ack(hub_id, cmd_id, success)`)은 그대로 두되,
-    두 업무 전이를 bool 로 가르던 것을 원자 `settle` 의 어휘로 바꾼 것이 배치표 §8 이다.
-    `device_commands` 쪽은 bool 을 두 엔티티 행위로 갈라 내린다 — 그 비대칭도 함께 잰다.
-    """
+def test_process_ack_records_success_or_failure(success, outcome):
+    """허브가 보낸 성공 여부를 명령 이력에는 "success"/"fail" 로, 명령에는 ACKED/FAILED 로 남긴다."""
     repo = FakeRepo()
     command = _pending_command()
     repo.commands[(_HUB_MAC, 42)] = command
@@ -78,18 +70,12 @@ def test_process_ack_translates_the_bool_into_the_settle_vocabulary(success, out
     _service(repo).process_ack(_HUB_MAC, 42, success)
 
     assert [(s["hub_id"], s["cmd_id"], s["outcome"]) for s in repo.settled] == [(_HUB_MAC, 42, outcome)]
-    # bool 이 두 엔티티 행위로 갈렸다 — SQL SET 절이 아니라 `mark_acked`/`fail` 이 정한다.
+    # 명령의 상태는 엔티티 메서드(`mark_acked` · `fail`)가 바꾼다.
     assert repo.device_acks == [(command.id, CommandStatus.ACKED if success else CommandStatus.FAILED)]
 
 
 def test_an_ack_for_a_command_that_already_settled_is_refused_and_logged(caplog):
-    """중복 배달·재전송으로 끝난 명령에 ACK 가 또 오면 **되돌리지 않는다.**
-
-    구 `update_device_command_ack` 은 그 판정을 `WHERE status IN ('PENDING','SENT')` 로
-    했다 — 도메인 규칙(끝난 명령은 다시 못 바꾼다)이 SQL 술어에 있었고, 걸러진 경우
-    **조용한 0행**이라 아무도 몰랐다. 이제 `DeviceCommand.mark_acked` 가 거절하고,
-    거절됐다는 사실이 로그로 남는다.
-    """
+    """이미 끝난 명령에 ACK 가 또 오면(재전송 · 중복 배달) 상태를 되돌리지 않고 로그를 남긴다."""
     repo = FakeRepo()
     command = _pending_command(mqtt_cmd_id=9)
     command.fail("먼저 실패로 끝났다", now=datetime(2026, 8, 1, tzinfo=timezone.utc))
@@ -98,15 +84,15 @@ def test_an_ack_for_a_command_that_already_settled_is_refused_and_logged(caplog)
     with caplog.at_level(logging.WARNING):
         _service(repo).process_ack(_HUB_MAC, 9, True)
 
-    # 종착이 안 풀렸다.
+    # 상태가 그대로다.
     assert command.status is CommandStatus.FAILED
     assert command.acked_at is None
-    # 조용히 넘어가지 않는다 — 구 슬롯의 0행 무음이 여기서 보이게 됐다.
+    # 거절했다는 사실이 로그로 남는다.
     assert any("already settled" in record.message for record in caplog.records)
 
 
 def test_an_ack_for_an_unknown_command_is_logged_and_does_not_raise():
-    """MQTT 콜백이라 올려도 받을 곳이 없다 — 구 슬롯의 0행 무음과 같은 결말이되, 로그가 남는다."""
+    """모르는 명령의 ACK 는 예외를 올리지 않고, 어떤 명령도 건드리지 않는다."""
     repo = FakeRepo()
 
     _service(repo).process_ack(_HUB_MAC, 404, True)
@@ -115,12 +101,10 @@ def test_an_ack_for_an_unknown_command_is_logged_and_does_not_raise():
 
 
 def test_process_ack_supplies_the_ack_time_from_the_app_clock():
-    """`acked_at` 은 DB 시계가 아니라 서비스가 읽어 내리는 앱 시계다(clock 규약 §3).
+    """ACK 를 받은 시각은 서비스가 읽어 명령 이력과 명령에 같은 값으로 넘긴다.
 
-    전에는 어댑터가 `func.now()` 로 직접 찍었다. 어댑터·포트는 시계를 주입받지 않으므로
-    그 값이 문장 밖에서 와야 한다.
-    NOTE 이 테스트는 "시각이 실려 온다"까지만 잰다 — 그 값이 DB 에 그대로 찍히는지는
-    실 DB 쪽(`test_seam_repositories_db` 의 command_logs 그물)이 잰다.
+    NOTE 이 테스트는 시각이 넘어오는지까지만 잰다. 그 값이 DB 에 그대로 찍히는지는
+    `tests/integration/test_seam_repositories_db.py` 가 잰다.
     """
     repo = FakeRepo()
     command = _pending_command(mqtt_cmd_id=7)
@@ -133,5 +117,5 @@ def test_process_ack_supplies_the_ack_time_from_the_app_clock():
     now = repo.settled[0]["now"]
     assert now.tzinfo is not None, "naive datetime 을 내리면 저장 시각이 서버 로컬시간 가정에 흔들린다"
     assert before <= now <= after
-    # 같은 값이 엔티티에도 실렸다 — `acked_at` 은 이제 `mark_acked` 가 정한다.
+    # 명령에도 같은 시각이 찍혔다.
     assert command.acked_at == now
