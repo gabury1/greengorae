@@ -1,8 +1,8 @@
 """domain · Service — 허브가 돌려준 ACK 가 명령을 무엇으로 종착시키는가."""
 
 import logging
-from datetime import datetime, timezone
 
+from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 from app.core.ports.repositories.telemetry_repository import TelemetryRepository
@@ -35,7 +35,7 @@ class CommandAckService:
             AppException: 찾은 명령이 갱신 전에 사라지면 DeviceErrorCode.COMMAND_NOT_FOUND.
         """
         # 옛 구독기는 usecase 를 거치지 않으므로 시계를 여기서 읽는다.
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         self.telemetry_repository.settle(
             hub_id=hub_id,
             cmd_id=cmd_id,
