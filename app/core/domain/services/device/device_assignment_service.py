@@ -128,72 +128,99 @@ class DeviceAssignmentService:
         앞의 허브로 먼저 알리고, 소속이 안 맞으면 다음 허브로 한 번 더 알린다. 평소에는
         노드 문장이 하나이고, 노드가 허브를 옮기는 드문 묶음에서만 더 나간다.
         """
-        pairs = list(dict.fromkeys(pairs))
-        hub_macs = list(dict.fromkeys(pair.hub_mac for pair in pairs))
-
-        # 노드 종류가 어휘 밖이면 대장을 묻기 전에 거부다 — 단건의 `NodeType(node_type)` 자리.
-        node_keys: list[tuple[str, str]] = []
-        expected_by_key: dict[tuple[str, str], DeviceType] = {}
+        # 1. 같은 보고가 여러 번 왔으면 한 번만 본다.
+        unique_pairs: list[ReportedPair] = []
         for pair in pairs:
-            key = (pair.node_mac, pair.node_type)
-            if key in expected_by_key:
-                continue
+            if pair not in unique_pairs:
+                unique_pairs.append(pair)
+
+        # 2. 대장에 물을 것을 모은다. 허브는 MAC 마다 한 번, 노드는 쌍마다 한 번이다.
+        hub_macs: list[str] = []
+        for pair in unique_pairs:
+            if pair.hub_mac not in hub_macs:
+                hub_macs.append(pair.hub_mac)
+        hub_checks: list[RegistryCheck] = []
+        for hub_mac in hub_macs:
+            hub_checks.append(RegistryCheck(hub_mac, DeviceType.HUB, "hub"))
+
+        # node_type 이 잘못된 쌍은 대장에 묻지 않고 거부한다. 단건도 같은 곳에서 먼저 막힌다.
+        checked_pairs: list[ReportedPair] = []
+        node_checks: list[RegistryCheck] = []
+        for pair in unique_pairs:
             try:
-                expected_by_key[key] = DeviceType(NodeType(pair.node_type).value)
+                node_type = NodeType(pair.node_type)
             except ValueError:
                 continue
-            node_keys.append(key)
+            expected = DeviceType(node_type.value)
+            checked_pairs.append(pair)
+            node_checks.append(RegistryCheck(pair.node_mac, expected, "node"))
 
-        checks = [RegistryCheck(mac, DeviceType.HUB, "hub") for mac in hub_macs]
-        checks += [
-            RegistryCheck(mac, expected_by_key[(mac, node_type)], "node") for mac, node_type in node_keys
-        ]
-        verdicts = self.registry_gate.check_many(checks)
-        hub_ok = {
-            mac
-            for mac, verdict in zip(hub_macs, verdicts[: len(hub_macs)], strict=True)
-            if not isinstance(verdict, AppException)
-        }
-        node_ok = {
-            key
-            for key, verdict in zip(node_keys, verdicts[len(hub_macs) :], strict=True)
-            if not isinstance(verdict, AppException)
-        }
+        # 3. 대장은 한 번만 읽는다. 판정은 넘긴 순서대로 온다 — 허브 판정 다음에 노드 판정이다.
+        verdicts = self.registry_gate.check_many(hub_checks + node_checks)
+        hub_verdicts = verdicts[: len(hub_checks)]
+        node_verdicts = verdicts[len(hub_checks) :]
 
-        hubs = self.hub_repository.announce_many(
-            [Hub.provision(mac_address=mac, now=now) for mac in sorted(hub_ok)]
-        )
+        registered_hub_macs: list[str] = []
+        for hub_mac, verdict in zip(hub_macs, hub_verdicts, strict=True):
+            if not isinstance(verdict, AppException):
+                registered_hub_macs.append(hub_mac)
 
-        results: dict[ReportedPair, tuple[Hub, Node] | None] = {pair: None for pair in pairs}
-        waiting: dict[str, list[ReportedPair]] = {}
-        for pair in pairs:
-            if pair.hub_mac in hubs and (pair.node_mac, pair.node_type) in node_ok:
-                waiting.setdefault(pair.node_mac, []).append(pair)
+        registered_pairs: list[ReportedPair] = []
+        for pair, verdict in zip(checked_pairs, node_verdicts, strict=True):
+            if not isinstance(verdict, AppException):
+                registered_pairs.append(pair)
 
-        while waiting:
-            tries = {node_mac: queue.pop(0) for node_mac, queue in waiting.items()}
-            announced = self.node_repository.announce_many(
-                [
-                    Node.provision(
-                        hub_id=hubs[pair.hub_mac].id,
-                        mac_address=pair.node_mac,
-                        node_type=pair.node_type,
-                        now=now,
-                    )
-                    for _, pair in sorted(tries.items())
-                ]
-            )
-            for node_mac, pair in tries.items():
+        # 4. 대장을 지난 허브를 한 문장으로 알린다. 노드가 거부돼도 허브는 알린다(단건과 같다).
+        #    MAC 순으로 넣어 워커 둘이 같은 허브들을 쓸 때 교착하지 않게 한다(판 문서 C4).
+        hubs_to_announce: list[Hub] = []
+        for hub_mac in sorted(registered_hub_macs):
+            hubs_to_announce.append(Hub.provision(mac_address=hub_mac, now=now))
+        hubs = self.hub_repository.announce_many(hubs_to_announce)
+
+        # 5. 허브와 노드가 둘 다 지난 쌍을 노드마다 줄 세운다. 줄 안의 순서는 보고가 온 순서다.
+        results: dict[ReportedPair, tuple[Hub, Node] | None] = {}
+        for pair in unique_pairs:
+            results[pair] = None
+        queue_by_node: dict[str, list[ReportedPair]] = {}
+        for pair in registered_pairs:
+            if pair.hub_mac not in hubs:
+                continue
+            if pair.node_mac not in queue_by_node:
+                queue_by_node[pair.node_mac] = []
+            queue_by_node[pair.node_mac].append(pair)
+
+        # 6. 한 바퀴마다 노드별로 줄의 맨 앞 쌍을 한 문장으로 알린다.
+        #    평소에는 노드마다 쌍이 하나라 한 바퀴로 끝난다. 한 묶음 안에서 노드가 허브를
+        #    옮겼을 때만 줄이 길어져 다음 바퀴가 돈다.
+        while queue_by_node:
+            this_round: dict[str, ReportedPair] = {}
+            for node_mac, queue in queue_by_node.items():
+                this_round[node_mac] = queue.pop(0)
+
+            nodes_to_announce: list[Node] = []
+            for node_mac in sorted(this_round):
+                pair = this_round[node_mac]
+                hub = hubs[pair.hub_mac]
+                node = Node.provision(
+                    hub_id=hub.id, mac_address=pair.node_mac, node_type=pair.node_type, now=now
+                )
+                nodes_to_announce.append(node)
+            announced = self.node_repository.announce_many(nodes_to_announce)
+
+            for node_mac, pair in this_round.items():
                 node = announced.get(node_mac)
-                if node is not None:
-                    results[pair] = (hubs[pair.hub_mac], node)
-                    # 붙은 뒤에 같은 노드를 다른 허브로 알린 쌍은 소속이 안 맞는다 — 단건이 그 차례에서 낼 결과다.
-                    for later in waiting.pop(node_mac):
-                        self._log_hub_mismatch(node_mac=later.node_mac, hub_mac=later.hub_mac)
-                else:
+                if node is None:
+                    # 이 허브로는 소속이 안 맞았다. 줄에 다음 허브가 남았으면 다음 바퀴에 그 허브로 알린다.
                     self._log_hub_mismatch(node_mac=pair.node_mac, hub_mac=pair.hub_mac)
-                    if not waiting[node_mac]:
-                        del waiting[node_mac]
+                    if not queue_by_node[node_mac]:
+                        del queue_by_node[node_mac]
+                    continue
+
+                results[pair] = (hubs[pair.hub_mac], node)
+                # 노드가 이 허브에 붙었으니, 줄에 남은 다른 허브의 쌍은 소속이 안 맞는다.
+                # 단건을 차례대로 불렀어도 그 쌍들은 같은 결과를 낸다.
+                for later_pair in queue_by_node.pop(node_mac):
+                    self._log_hub_mismatch(node_mac=later_pair.node_mac, hub_mac=later_pair.hub_mac)
         return results
 
     def _log_hub_mismatch(self, *, node_mac: str, hub_mac: str) -> None:

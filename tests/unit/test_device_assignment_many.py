@@ -215,6 +215,8 @@ def test_a_batch_of_many_pairs_matches_calling_the_single_path_in_order(caplog):
 
     single_world = World()
     prepare(single_world)
+    caplog.set_level(logging.INFO)
+    caplog.clear()
     single = {}
     for pair in pairs:
         try:
@@ -225,13 +227,20 @@ def test_a_batch_of_many_pairs_matches_calling_the_single_path_in_order(caplog):
         except (AppException, ValueError):
             single.setdefault(pair, None)
 
+    single_events = _events(caplog)
+
     batch_world = World()
     prepare(batch_world)
+    caplog.clear()
     results = batch_world.service.upsert_many(pairs, now=NOW)
     batch = {pair: None if r is None else (r[0].mac_address, r[1].mac_address) for pair, r in results.items()}
+    batch_events = _events(caplog)
 
     assert batch == single
     assert batch_world.snapshot() == single_world.snapshot()
+    # 남는 로그도 같다. 묶음은 대장 거부를 먼저 한꺼번에 남기므로 차례만 다르다
+    assert sorted(batch_events) == sorted(single_events)
+    assert "node_report_hub_mismatch" in batch_events
 
 
 def test_a_node_moving_between_hubs_in_one_batch_is_tried_again_with_the_next_hub():
