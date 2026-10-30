@@ -67,14 +67,14 @@ def events(monkeypatch) -> list[str]:
 
 
 def test_main_builds_on_the_report_queue_and_runs_inside_the_runtime(monkeypatch, events):
-    monkeypatch.setenv("TEMPIO_REPORT_QUEUE_URL", "http://localhost:9324/000000000000/tempio-report")
+    monkeypatch.setenv("TEMPIO_REPORT_QUEUE_URL", "http://localhost:9324/000000000000/greengorae-report")
 
     assert entry.main() == 0
 
     assert events[0] == "enter"
     # long poll 대기(기본 20초)보다 읽기 상한이 커야 빈 큐에서 `ReadTimeoutError` 가 안 난다
     assert events[1] == "client:read_timeout=25"
-    assert events[2] == "build:http://localhost:9324/000000000000/tempio-report"
+    assert events[2] == "build:http://localhost:9324/000000000000/greengorae-report"
     assert events[-4:] == ["serve", "retry_max=30", "stopping:True", "exit"]
     assert sum(e.startswith("signal:") for e in events) == 2
 
