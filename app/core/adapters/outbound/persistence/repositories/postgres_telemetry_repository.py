@@ -187,16 +187,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
         outcome: CommandLogOutcome,
         now: datetime,
     ) -> int:
-        """원자 `settle` — 부분 유니크 pending 슬롯 CAS. **단문 그대로다.**
-
-        반환 `int` 는 0행 무음을 보이게 한다(오늘 이 값을 읽는 호출자는 0이다).
-        `acked_at` 은 인자 `now`(앱 시계)다 — 판정 (a)(b)(c) 는 포트 docstring 에 있고,
-        같은 행의 `created_at` 도 앱 시계라 한 행의 두 시각이 같은 시계로 선다.
-
-        WHERE 의 세 술어가 곧 CAS 다 — 읽고 나서 쓰지 않는다. `issue` 의 스윕이 같은
-        슬롯의 pending 을 `timeout` 으로 밀어내므로, 행 id 로 잠그면 이미 밀려난 옛
-        행을 닫는다.
-        """
+        """pending 조건을 건 UPDATE 한 문장이다. 읽고 나서 고치지 않는 까닭은 포트 docstring 에 있다."""
         command_logs = CommandLogRow.__table__
         with self.engine.begin() as conn:
             result = conn.execute(

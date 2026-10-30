@@ -532,7 +532,7 @@ def test_settle_stamps_the_outcome_and_the_app_clock_acked_at(engine, outcome):
     """`acked_at` 이 이 판에서 DB 시계(`func.now()`)에서 인자 `now` 로 옮겼다.
 
     같은 행의 `created_at` 이 이미 앱 시계라 이 변경이 한 행 안에서 갈려 있던 두 시각을
-    합친다. 판정 (a)(b)(c) 는 포트 `settle` docstring 에 있다.
+    합친다. 앱 시계로 찍는 판정은 포트 `settle` docstring 에 있다.
     NOTE 뮤테이션으로 확인했다: `.values(acked_at=func.now())` 로 되돌리면 아래 동등 단언이
     빨개진다(2020년 값이 절대 안 나온다).
     """

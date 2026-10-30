@@ -93,7 +93,7 @@ _WALL_CLOCK_READS = {
     # (`func.now()`)에서 앱 시계로 옮기면서 생겼다. 시계를 어댑터가 읽으면 §3 위반이므로
     # 여기서 읽어 내린다. 옛 구독기 콜백은 usecase 를 안 거치고, 저장 워커 usecase 는
     # 거치지만 두 길이 본문 하나를 쓰도록 시계도 여기서 읽는다.
-    # 판정 (a)(b)(c) 는 `ports/repositories/telemetry_repository.settle` docstring.
+    # 앱 시계로 찍는 판정은 `ports/repositories/telemetry_repository.settle` docstring.
     "app/core/domain/services/device/command_ack_service.py": 1,
     # 수신 시각을 서버 UTC 로 확정한다(노드 시계 불신) — 포트 계약 안의 기본값.
     "app/core/ports/contracts/sensor_report.py": 1,

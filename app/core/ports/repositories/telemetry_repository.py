@@ -149,39 +149,27 @@ class TelemetryRepository(Protocol):
         outcome: CommandLogOutcome,
         now: datetime,
     ) -> int:
-        """와이어 ACK 를 정착시킨다 — 부분 유니크 pending 슬롯 CAS(**단문 UPDATE**).
+        """ACK 를 받은 명령 이력 한 행을 pending 에서 결과로 바꾼다.
 
-        NOTE **`find` → `update` 로 쪼갤 수 없다.** 술어가 곧 CAS 다 —
-        `(hub_id, cmd_id, status='pending')` 로 잠그지 않고 찍는다. 같은
-        `(hub_id, cmd_id)` 의 pending 은 `issue` 의 스윕이 `timeout` 으로 밀어내므로,
-        행 id 로 읽고 나중에 쓰면 **이미 밀려난 옛 행**을 닫는다.
+        `(hub_id, cmd_id, status='pending')` 를 조건으로 건 UPDATE 한 문장이다.
 
-        **0행은 실패가 아니다(0행 무음).** 대상 pending 이 없는 ACK(중복 ACK · 이미
-        timeout 된 명령)는 정상 흐름이고 예외를 던지지 않는다 — 그래서 U 슬롯이 아니라
-        원자다(U 는 대상 행을 반드시 잠그므로 부재가 곧 404 다). 반환하는 `int` 는
-        **호출자가 판정에 쓰라는 값이 아니라** 그 무음이 몇 행이었는지 보이게 하는
-        것이다. 오늘 이 값을 읽는 호출자는 0이다.
+        NOTE 행을 먼저 읽고 그 id 로 고치는 두 단계로 나누지 않는다. `cmd_id` 는 1~65535 를
+        돌며 다시 쓰이고, 새 명령을 기록하는 `issue` 가 같은 번호의 오래된 pending 을 timeout 으로
+        바꾼다. 읽고 나서 고치면 그 사이 timeout 된 옛 행을 닫을 수 있다.
 
-        NOTE **`acked_at` 은 앱 시계(인자 `now`)다 — DB 시계(`func.now()`)가 아니다.**
-        clock 규약 §4 판정:
-          (a) 이 컬럼을 `func.now()` 와 비교하는 SQL 이 없다. (`device_commands.acked_at`
-              은 `postgres_store_queries` 의 `last_applied_at` 에 쓰이지만 **다른
-              테이블**이다 — 이 슬롯이 만지는 것은 `runtime.command_logs` 다.)
-          (b) 정렬·커서 키가 아니다 — `get_command_logs` 는 `order_by(id desc)` 다.
-          (c) 이 컬럼을 찍는 다른 쓰기가 없다. `dev_seed` 는 `device_commands` 만
-              건드리고 `runtime.command_logs` 에는 손대지 않는다.
-        **같은 행의 `created_at` 도 앱 시계**라(`issue` 참조), 한 행의 두 시각이 같은
-        시계로 선다. 세는 명령:
+        `acked_at` 은 DB 시계가 아니라 인자 `now`(앱 시계)로 찍는다. 이 컬럼을 DB 시각과
+        비교하는 SQL 도, 이 컬럼으로 정렬하는 조회도, 이 컬럼을 쓰는 다른 곳도 없다. 같은 행의
+        `created_at` 도 앱 시계라 한 행의 두 시각이 같은 시계에서 나온다. 세는 명령:
         `grep -rn "command_logs" app scripts migrations tests | grep -v device_commands`.
 
         Args:
-            hub_id: 명령을 보낸 허브의 MAC. `issue` 가 쓴 것과 같은 키여야 한다.
-            cmd_id: 와이어 명령 번호(1~65535 순환).
-            outcome: 정착 결과.
-            now: ACK 수신 시각(앱 시계). 호출자가 읽어 내린다 — 어댑터는 시계를
-                주입받지 않는다(clock 규약 §3).
+            hub_id: 명령을 보낸 허브의 MAC. `issue` 가 쓴 것과 같은 값이어야 한다.
+            cmd_id: 허브가 돌려준 명령 번호(1~65535 를 돈다).
+            outcome: 결과. "success" 또는 "fail".
+            now: ACK 를 받은 시각. 부르는 쪽이 읽어 넘긴다.
         Returns:
-            갱신된 행 수. 0이면 대상 pending 이 없었다는 뜻이고 실패가 아니다.
+            바꾼 행 수. 같은 ACK 가 또 왔거나 이미 timeout 된 명령이면 0 이고, 오류가 아니다.
+            지금 이 값을 읽는 곳은 없다.
         """
         ...
 
