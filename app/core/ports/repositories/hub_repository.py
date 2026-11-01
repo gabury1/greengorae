@@ -245,13 +245,15 @@ class HubRepository(Protocol):
         ...
 
     def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
-        """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다.
+        """허브가 보낸 화이트리스트 상태 원문으로 덮어쓴다. 지금 값보다 이르게 받은 보고면 덮지 않는다.
 
         **`update(mutate)` 왕복과 다른, 전용 원자다.** `Hub` 엔티티는
         `whitelist_report` 필드를 안 갖는다 — 정본이 아니라 관측이라서다.
-        구현은 단순하다: `UPDATE hubs SET whitelist_report = :report, whitelist_reported_at
-        = :observed_at WHERE id = :hub_id`. 행 upsert 가 아니다 — 허브 행 자체는
-        `announce` 가 이미 만들어 뒀다는 전제다.
+        구현은 조건을 건 UPDATE 한 문장이다: `UPDATE hubs SET whitelist_report = :report,
+        whitelist_reported_at = :observed_at WHERE id = :hub_id AND (whitelist_reported_at IS NULL
+        OR whitelist_reported_at <= :observed_at)`. 큐는 순서를 약속하지 않아서, 다시 배달된 옛
+        보고가 늦게 처리돼도 새 보고를 덮지 않게 한다. 같은 시각이면 덮는다(같은 보고의 재배달).
+        행 upsert 가 아니다 — 허브 행 자체는 `announce` 가 이미 만들어 뒀다는 전제다.
 
         **강한 스키마 검증을 하지 않는다.** `report` 는 허브가 보낸 `whitelist` 객체를
         그대로 옮긴 dict 다 — 모르는 phase·필드가 와도 이 슬롯은 판정하지 않고 그대로
@@ -265,7 +267,7 @@ class HubRepository(Protocol):
                 콜백)는 이미 그 허브의 존재를 전제로 도는 경로라 이 자리에서 다시
                 존재를 확인할 이유가 없다.
             report: 허브가 보낸 `whitelist` 객체 원문(JSON object).
-            observed_at: 이 보고를 받은 시각.
+            observed_at: 이 보고를 받은 시각. 저장된 시각보다 이르면 아무것도 바꾸지 않는다.
         """
         ...
 

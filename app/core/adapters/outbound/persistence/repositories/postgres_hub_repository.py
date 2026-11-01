@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import BigInteger, column, func, select, table, update
+from sqlalchemy import BigInteger, column, func, or_, select, table, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
@@ -366,7 +366,9 @@ class PostgresHubRepository(HubRepository):
         return self._hub(row)
 
     def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
-        """허브가 보낸 화이트리스트 상태 원문을 그대로 덮어쓴다 — `update(mutate)` 왕복 밖의 전용 원자.
+        """허브가 보낸 화이트리스트 상태 원문으로 덮어쓴다 — `update(mutate)` 왕복 밖의 전용 원자.
+
+        지금 값보다 이르게 받은 보고면 덮지 않는다. 비교는 WHERE 에 두어 읽기와 쓰기가 한 문장이다.
 
         **`HubRow` 에 이 두 컬럼을 선언하지 않는다.** `Hub` 엔티티가 이 값을 필드로 안
         가지므로(정본이 아니라 관측 스냅샷이다), ORM 에 컬럼을
@@ -392,7 +394,10 @@ class PostgresHubRepository(HubRepository):
         with write_tx(self.session_factory) as session:
             session.execute(
                 update(hubs)
-                .where(hubs.c.id == hub_id)
+                .where(
+                    hubs.c.id == hub_id,
+                    or_(hubs.c.whitelist_reported_at.is_(None), hubs.c.whitelist_reported_at <= observed_at),
+                )
                 .values(whitelist_report=report, whitelist_reported_at=observed_at)
             )
 

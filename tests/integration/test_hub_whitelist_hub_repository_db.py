@@ -110,6 +110,33 @@ def test_a_second_report_overwrites_the_first(engine):
     assert _stored(engine)["whitelist_report"] == {"phase": "applied_saved"}
 
 
+def test_an_older_report_does_not_overwrite_a_newer_one(engine):
+    """큐는 순서를 약속하지 않는다 — 늦게 처리된 옛 보고(재배달 · 다른 워커)가 새 보고를 덮지 않는다."""
+    repo = _repo(engine)
+    newer = datetime(2026, 11, 1, 6, 0, 2, tzinfo=timezone.utc)
+    older = datetime(2026, 11, 1, 6, 0, 1, tzinfo=timezone.utc)
+    repo.record_whitelist_report(hub_id=HUB_ID, report={"phase": "applied_saved"}, observed_at=newer)
+
+    repo.record_whitelist_report(hub_id=HUB_ID, report={"phase": "received"}, observed_at=older)
+
+    stored = _stored(engine)
+    assert stored["whitelist_report"] == {"phase": "applied_saved"}
+    assert stored["whitelist_reported_at"] == newer
+
+
+def test_a_newer_report_overwrites_an_older_one(engine):
+    repo = _repo(engine)
+    older = datetime(2026, 11, 1, 6, 0, 1, tzinfo=timezone.utc)
+    newer = datetime(2026, 11, 1, 6, 0, 2, tzinfo=timezone.utc)
+    repo.record_whitelist_report(hub_id=HUB_ID, report={"phase": "received"}, observed_at=older)
+
+    repo.record_whitelist_report(hub_id=HUB_ID, report={"phase": "applied_saved"}, observed_at=newer)
+
+    stored = _stored(engine)
+    assert stored["whitelist_report"] == {"phase": "applied_saved"}
+    assert stored["whitelist_reported_at"] == newer
+
+
 def test_an_unknown_top_level_shape_is_stored_verbatim(engine):
     """강한 스키마 검증이 없다 — 계약에 없는 phase·필드도 그대로 저장된다."""
     repo = _repo(engine)
