@@ -16,6 +16,7 @@ from typing import Callable
 
 from app.common.clock import utc_now
 from app.common.error import AppException
+from app.core.domain.models.device.hub import Hub
 from app.core.domain.services import CommandAckService, DeviceAssignmentService, ReportService
 from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -76,8 +77,8 @@ class StoreReportBatchUsecase:
 
         1. hub_status — `upsert_hubs` 한 번. 같은 허브가 여럿이어도 한 번만 잰다. 대장이 거부한
            허브의 사유는 도메인 서비스가 `device_announce_rejected` 로 남기고, 여기서는 센다
-        2. whitelist — 허브마다 가장 늦게 받은 것 하나만 저장한다. 큐는 순서를 약속하지 않아서
-           통 안의 순서가 아니라 받은 시각으로 고른다. 대장에 없는 허브의 것은 버린다
+        2. whitelist — 1 에서 대장을 지난 허브의 것만, 허브마다 가장 늦게 받은 것 하나를 저장한다.
+           큐는 순서를 약속하지 않아서 통 안의 순서가 아니라 받은 시각으로 고른다
         3. 보고 — `process_reports` 한 번. 묶음 하나가 트랜잭션 하나다
         4. ACK — 하나씩 `process_ack`. 도메인이 거부한 ACK 하나는 `store_ack_rejected` 를 남기고
            나머지를 계속한다. 보고 뒤에 두는 까닭은 보고에서 한 행이 잘못돼 consumer 가 한 건씩
@@ -96,10 +97,12 @@ class StoreReportBatchUsecase:
         now = self.clock()
 
         # 1 hub_status
+        accepted: dict[str, Hub] = {}
         rejected = 0
         if batch.hub_statuses:
             hub_macs = list(dict.fromkeys(batch.hub_statuses))
-            rejected = len(hub_macs) - len(self.device_assignment.upsert_hubs(hub_macs, now=now))
+            accepted = self.device_assignment.upsert_hubs(hub_macs, now=now)
+            rejected = len(hub_macs) - len(accepted)
 
         # 2 whitelist
         latest_by_hub: dict[str, WhitelistItem] = {}
@@ -108,7 +111,8 @@ class StoreReportBatchUsecase:
             if kept is None or item.received_at > kept.received_at:
                 latest_by_hub[item.hub_mac] = item
         for item in latest_by_hub.values():
-            hub = self.hub_repository.find_by(mac_address=item.hub_mac)
+            # 대장이 거부한 허브의 것은 버린다. 거부 사유는 1 이 이미 남겼다
+            hub = accepted.get(item.hub_mac)
             if hub is None:
                 continue
             self.hub_repository.record_whitelist_report(

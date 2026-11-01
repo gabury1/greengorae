@@ -185,6 +185,30 @@ def test_bad_row_retries_one_by_one_drops_only_it_and_completes(caplog):
     assert rejected[0]["payload"]["error_type"] == "IntegrityError"
 
 
+def test_retrying_one_by_one_keeps_each_whitelist_with_its_hub_status():
+    """whitelist 는 `upsert_hubs` 가 받아 준 허브만 저장하므로, 다시 넣을 때도 제 허브의 hub_status 와 함께 간다."""
+    hub_b = "9E:1F:00:00:0B:01"
+    queue = _queue_with(
+        ReportBatch(
+            items=[
+                _item({"type": "hub_status", "whitelist": {"phase": "a"}}),
+                _item({"type": "hub_status", "whitelist": {"phase": "b"}}, hub=hub_b),
+                _item(_report_raw()),
+            ]
+        )
+    )
+    usecase = ScriptedUsecase(lambda batch, n: _bad_row() if n == 1 else None)
+
+    _consumer(queue, usecase).run_once()
+
+    retried = [
+        (b.hub_statuses, [w.report["phase"] for w in b.whitelists])
+        for b in usecase.batches[1:]
+        if b.whitelists
+    ]
+    assert retried == [([HUB], ["a"]), ([hub_b], ["b"])]
+
+
 def test_database_going_down_while_retrying_one_by_one_keeps_the_messages():
     queue = _three_reports_queue()
     usecase = ScriptedUsecase(lambda batch, n: _bad_row() if n == 1 else _db_down())

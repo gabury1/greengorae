@@ -1,7 +1,8 @@
 """`StoreReportBatchUsecase` — 저장 워커가 큐 한 번에서 꺼낸 묶음을 차례대로 도메인 서비스에 넘긴다.
 
 차례는 hub_status → whitelist → 보고 → ACK 이다. hub_status 는 `upsert_hubs` 한 번, whitelist 는
-허브마다 가장 늦게 받은 것 하나, 보고는 `process_reports` 한 번, ACK 는 하나씩 `process_ack` 이다.
+`upsert_hubs` 가 받아 준 허브마다 가장 늦게 받은 것 하나, 보고는 `process_reports` 한 번, ACK 는
+하나씩 `process_ack` 이다.
 """
 
 import logging
@@ -39,7 +40,7 @@ class FakeDeviceAssignment:
         self.calls.append(("upsert_hubs", list(hub_macs), now))
         if self.fail is not None:
             raise self.fail
-        return {mac: object() for mac in dict.fromkeys(hub_macs) if mac not in self.reject}
+        return {mac: FakeHub(HUB_IDS[mac]) for mac in dict.fromkeys(hub_macs) if mac not in self.reject}
 
 
 class FakeReportService:
@@ -63,11 +64,6 @@ class FakeHubRepository:
     def __init__(self, calls: list, fail: Exception | None = None):
         self.calls = calls
         self.fail = fail
-
-    def find_by(self, *, mac_address: str):
-        if mac_address not in HUB_IDS:
-            return None
-        return FakeHub(HUB_IDS[mac_address])
 
     def record_whitelist_report(self, *, hub_id: UUID, report: dict, observed_at: datetime) -> None:
         self.calls.append(("record_whitelist_report", hub_id, report, observed_at))
@@ -161,20 +157,18 @@ def test_empty_kinds_call_nothing():
     assert (result.reports, result.inserted, result.rejected) == (0, 0, 0)
 
 
-def test_whitelist_keeps_only_the_latest_received_per_hub_and_skips_unknown_hubs():
+def test_whitelist_keeps_only_the_latest_received_per_hub():
     """큐는 순서를 약속하지 않는다 — 통 안의 순서가 아니라 받은 시각으로 가장 늦은 것을 고른다."""
     calls: list = []
     later = NOW + timedelta(seconds=30)
     # 가장 늦은 것이 첫째도 끝도 아니게 둔다 — 「첫 것」 · 「끝 것」으로 골라도 테스트가 잡는다
     batch = IngestBatch(
-        hub_statuses=[],
+        hub_statuses=[HUB_A, HUB_B],
         whitelists=[
             WhitelistItem(hub_mac=HUB_A, report={"phase": "middle"}, received_at=NOW + timedelta(seconds=10)),
             WhitelistItem(hub_mac=HUB_A, report={"phase": "late"}, received_at=later),
             WhitelistItem(hub_mac=HUB_B, report={"phase": "only"}, received_at=NOW),
             WhitelistItem(hub_mac=HUB_A, report={"phase": "early"}, received_at=NOW),
-            # 대장에 없는 허브 — 조용히 버린다(옛 구독기 `_record_hub_whitelist_report` 와 같다)
-            WhitelistItem(hub_mac=HUB_UNKNOWN, report={"phase": "x"}, received_at=NOW),
         ],
         reports=[],
         acks=[],
@@ -182,9 +176,31 @@ def test_whitelist_keeps_only_the_latest_received_per_hub_and_skips_unknown_hubs
 
     _usecase(calls).execute(batch)
 
-    assert calls == [
+    assert calls[1:] == [
         ("record_whitelist_report", HUB_IDS[HUB_A], {"phase": "late"}, later),
         ("record_whitelist_report", HUB_IDS[HUB_B], {"phase": "only"}, NOW),
+    ]
+
+
+def test_whitelist_is_stored_only_for_hubs_upsert_hubs_accepted():
+    """대장이 거부한 허브(폐기 · 종류 다름 · 미등록)의 whitelist 는 저장하지 않는다. 옛 길도 쓰지 않는다."""
+    calls: list = []
+    batch = IngestBatch(
+        hub_statuses=[HUB_A, HUB_B],
+        whitelists=[
+            WhitelistItem(hub_mac=HUB_A, report={"phase": "rejected-hub"}, received_at=NOW),
+            WhitelistItem(hub_mac=HUB_B, report={"phase": "kept"}, received_at=NOW),
+            # hub_status 없이 온 whitelist 는 받아 준 허브가 없으니 버린다
+            WhitelistItem(hub_mac=HUB_UNKNOWN, report={"phase": "x"}, received_at=NOW),
+        ],
+        reports=[],
+        acks=[],
+    )
+
+    _usecase(calls, reject_hubs={HUB_A}).execute(batch)
+
+    assert [call for call in calls if call[0] == "record_whitelist_report"] == [
+        ("record_whitelist_report", HUB_IDS[HUB_B], {"phase": "kept"}, NOW),
     ]
 
 

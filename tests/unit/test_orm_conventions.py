@@ -1373,13 +1373,12 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # 오는데 `record_whitelist_report` 는 `hub_id` 로 찾으므로, 저장 전에 MAC→Hub 를 이
 # 슬롯으로 한 번 해석한다. 근거는 위 문단과 같다:
 # `uq_hubs_mac_address` 가 `postgresql_where` 없는 전면 UNIQUE 라 최대 1행을 보장한다.
-# 저장 워커 `store_report_batch_usecase.py` 의 whitelist 갈래도 같은 까닭으로 같은 메서드를 부른다.
 #
 # `device_assignment_service._log_hub_mismatch` 가 `node_repository.find_by(mac_address=)`
 # 를 부른다 — 보고가 소속을 못 채운 원인(다른 허브 소유 vs 무소속)을 가르려고 현재
 # `hub_id` 를 다시 읽는다. 근거는 `uq_nodes_mac_address`(조건 없는 전면 UNIQUE).
 _EXPECTED_FIND_BY_DEFS = 5
-_EXPECTED_FIND_BY_CALLS = 11
+_EXPECTED_FIND_BY_CALLS = 10
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
