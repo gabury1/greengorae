@@ -9,7 +9,7 @@ class CommandIssuedResult(BaseModel):
     """명령을 허브로 내보냈다는 사실.
 
     "장비가 그렇게 됐다" 가 아니다 — 발행은 비동기라 결과는 ACK 로 따로 오고
-    (`CommandService.process_ack`), `cmd_id` 가 그 둘을 잇는 유일한 열쇠다. 실어 나르는
+    (`CommandAckService.process_ack`), `cmd_id` 가 그 둘을 잇는 유일한 열쇠다. 실어 나르는
     것이 하나뿐이어도 값이 있는 이유다.
 
     NOTE 필드 이름을 바꾸지 마라. 대시보드가 `tempioFetch<{ cmd_id: number }>` 로 받는다.

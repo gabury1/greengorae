@@ -63,7 +63,7 @@
 
  [③ cmd_ack]  type="cmd_ack", cmd_id, success
    mqtt_subscriber.py:56-64  ("type"=="cmd_ack" 분기 → 센서처리 스킵)
-     → command_service.process_ack()
+     → command_ack_service.process_ack()
          → telemetry settle()          → runtime.command_logs  (pending → success/fail)
          → update_device_command_ack() → public.device_commands (PENDING/SENT → ACKED/FAILED)
    ※ cmd_id로 매칭한다. 서버가 명령 보낼 때 채번해둔 그 번호를 그대로 되돌려야 함.
@@ -316,7 +316,7 @@ async def _ack(client: aiomqtt.Client, topic: str, cmd_id: int, node_id: str) ->
     """cmd_ack 한 건 발행 — 실펌웨어 형식 (cmd_ack_report.h).
 
     의미: 명령을 받은 IR 노드가 "그 명령 잘 실행했다"고 회신.
-    서버 행로(§2-③): command_service.process_ack → command_logs/device_commands를
+    서버 행로(§2-③): command_ack_service.process_ack → command_logs/device_commands를
     pending → success로 갱신. cmd_id로 어느 명령에 대한 응답인지 매칭한다.
 
     주의: success는 bool true (정수 1 아님). node_id는 명령 target IR 노드 MAC.

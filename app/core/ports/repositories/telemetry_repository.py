@@ -171,7 +171,8 @@ class TelemetryRepository(Protocol):
             hub_id: 명령을 보낸 허브의 MAC. `issue` 가 쓴 것과 같은 값이어야 한다.
             cmd_id: 허브가 돌려준 명령 번호(1~65535 를 돈다).
             outcome: 결과. "success" 또는 "fail".
-            now: ACK 를 받은 시각. 부르는 쪽이 읽어 넘긴다.
+            now: ACK 를 처리한 시각(앱 시계). 부르는 쪽이 읽어 넘긴다. 받은 시각이 아니다 —
+                DB 가 멈췄다 풀리면 밀린 ACK 가 처리한 시각으로 찍힌다.
         Returns:
             바꾼 행 수. 같은 ACK 가 또 왔거나 이미 timeout 된 명령이면 0 이고, 오류가 아니다.
             지금 이 값을 읽는 곳은 없다.
