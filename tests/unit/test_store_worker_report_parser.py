@@ -73,6 +73,19 @@ def test_broken_raw_is_dropped_with_a_log_and_the_rest_goes_on(caplog):
     assert _events(caplog).count("mqtt_message_error") == 2
 
 
+def test_cmd_ack_whose_cmd_id_is_not_a_command_number_is_dropped_with_a_log(caplog):
+    """명령 번호는 0~65535 정수다(없으면 0). 그 밖의 값은 DB 까지 가기 전에 여기서 버린다."""
+    bad = ["7", 7.0, True, {}, [7], None, -1, 65536]
+    good = [{"type": "cmd_ack", "cmd_id": 7, "success": True}, {"type": "cmd_ack", "success": True}]
+    raws = [{"type": "cmd_ack", "cmd_id": value, "success": True} for value in bad] + good
+
+    with caplog.at_level(logging.ERROR):
+        batch = ReportParser().parse([_item(raw) for raw in raws])
+
+    assert [ack.cmd_id for ack in batch.acks] == [7, 0]
+    assert _events(caplog).count("mqtt_message_error") == len(bad)
+
+
 def test_non_mac_identifiers_are_rejected_by_the_value_object(caplog):
     # MAC 의 정본은 값객체(`MacAddress`)다. `canonical_mac` 처럼 원본을 흘려보내지 않는다
     with caplog.at_level(logging.ERROR):

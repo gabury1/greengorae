@@ -185,6 +185,31 @@ def test_bad_row_retries_one_by_one_drops_only_it_and_completes(caplog):
     assert rejected[0]["payload"]["error_type"] == "IntegrityError"
 
 
+def test_a_bad_ack_is_dropped_alone_and_the_acks_after_it_go_on(caplog):
+    """한 건씩 다시 넣을 때 ACK 도 하나씩 간다. 하나가 데이터 오류를 내도 그 뒤 ACK 는 처리된다."""
+    queue = _queue_with(
+        ReportBatch(items=[_item({"type": "cmd_ack", "cmd_id": n, "success": True}) for n in (7, 8, 9)])
+    )
+
+    def judge(batch, n):
+        if n == 1:
+            return _bad_row()
+        return _bad_row() if [ack.cmd_id for ack in batch.acks] == [8] else None
+
+    usecase = ScriptedUsecase(judge)
+
+    with caplog.at_level(logging.ERROR):
+        _consumer(queue, usecase).run_once()
+
+    assert [[ack.cmd_id for ack in b.acks] for b in usecase.batches[1:]] == [[7], [8], [9]]
+    assert queue.entries == []
+    rejected = [
+        r._obs for r in caplog.records if getattr(r, "_obs", {}).get("event") == "store_batch_row_rejected"
+    ]
+    assert rejected[0]["payload"]["dropped"] == 1
+    assert rejected[0]["payload"]["acks"] == 3
+
+
 def test_retrying_one_by_one_keeps_each_whitelist_with_its_hub_status():
     """whitelist 는 `upsert_hubs` 가 받아 준 허브만 저장하므로, 다시 넣을 때도 제 허브의 hub_status 와 함께 간다."""
     hub_b = "9E:1F:00:00:0B:01"

@@ -134,6 +134,7 @@ class SqsReportConsumer:
                         "dropped": dropped,
                         "reports": len(batch.reports),
                         "hub_statuses": len(batch.hub_statuses),
+                        "acks": len(batch.acks),
                         "error_type": type(first_error).__name__,
                     },
                 }
@@ -142,7 +143,7 @@ class SqsReportConsumer:
 
 
 def _singles(batch: IngestBatch) -> list[IngestBatch]:
-    """묶음을 한 건짜리 묶음들로 편다 — 허브 하나씩 · 보고 하나씩. ACK 는 한 묶음으로 둔다.
+    """묶음을 한 건짜리 묶음들로 편다 — 허브 하나씩 · 보고 하나씩 · ACK 하나씩.
 
     whitelist 는 제 허브의 hub_status 와 함께 간다. usecase 가 대장을 지난 허브의 것만 저장한다.
     """
@@ -158,6 +159,5 @@ def _singles(batch: IngestBatch) -> list[IngestBatch]:
     singles += [
         IngestBatch(hub_statuses=[], whitelists=[], reports=[report], acks=[]) for report in batch.reports
     ]
-    if batch.acks:
-        singles.append(IngestBatch(hub_statuses=[], whitelists=[], reports=[], acks=batch.acks))
+    singles += [IngestBatch(hub_statuses=[], whitelists=[], reports=[], acks=[ack]) for ack in batch.acks]
     return singles

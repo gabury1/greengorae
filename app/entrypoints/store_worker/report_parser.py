@@ -31,6 +31,10 @@ _HUB_STATUS_FIELDS = (
 )
 
 
+# 명령 번호는 허브가 돌려준 16비트 수다. 0 은 번호가 빠진 ACK 이고 옛 구독기와 같이 그대로 넘긴다.
+_CMD_ID_MAX = 65535
+
+
 class ReportParser:
     def parse(self, items: list[ReportItem]) -> IngestBatch:
         """원문들을 hub_status(+ whitelist) · ACK · 센서 보고로 갈라 묶음 하나로 만든다.
@@ -101,6 +105,10 @@ class ReportParser:
 
     def _cmd_ack(self, hub_id: str, data: dict) -> AckItem:
         cmd_id = data.get("cmd_id", 0)
+        # 번호가 아닌 값은 DB 가 받지 않아 같은 묶음의 다른 저장까지 다시 돌게 한다. 여기서 버린다.
+        # bool 은 int 의 하위 형이라 따로 막는다.
+        if isinstance(cmd_id, bool) or not isinstance(cmd_id, int) or not 0 <= cmd_id <= _CMD_ID_MAX:
+            raise ValueError(f"cmd_id 가 명령 번호가 아니다: {cmd_id!r}")
         success = bool(data.get("success", False))
         logger.info(
             "mqtt ack from %s",
