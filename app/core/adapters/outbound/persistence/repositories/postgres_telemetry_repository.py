@@ -41,8 +41,10 @@ class PostgresTelemetryRepository(TelemetryRepository):
         # 합류는 열린 세션(ContextVar)을 빌리는 것이라 팩토리가 컨테이너의 것과 달라도 된다.
         self.session_factory = sessionmaker(engine)
 
-    def create(self, reading: SensorReading) -> SensorReading:
+    def create(self, reading: SensorReading) -> SensorReading | None:
         """C 슬롯 — 엔티티를 받아 저장하고 RETURNING 행으로 다시 세워 돌려준다.
+
+        같은 (노드, 측정 시각) 행이 이미 있으면 넣지 않고 `None` 을 준다(`create_many` 와 같다).
 
         NOTE **고빈도 경로에 `RETURNING` 을 얹었다. 비용을 실측했다.**
         per-op 교차(한 op 단위로 arm 을 번갈아 돌려 드리프트를 상쇄, arm 당 n=1500,
@@ -78,7 +80,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
         with write_tx(self.session_factory) as session:
             row = (
                 session.execute(
-                    insert(sensor_readings)
+                    pg_insert(sensor_readings)
                     .values(
                         # 식별자는 엔티티가 들고 온다(`SensorReading.record` 의 uuid7).
                         id=reading.id,
@@ -101,11 +103,14 @@ class PostgresTelemetryRepository(TelemetryRepository):
                         # `_CANON_CRUD_ADAPTERS` C 슬롯(`test_insert_names_every_column`).
                         created_at=_to_utc(reading.created_at),
                     )
+                    .on_conflict_do_nothing(index_elements=["node_id", "measured_at"])
                     .returning(*sensor_readings.c)
                 )
                 .mappings()
-                .one()
+                .first()
             )
+        if row is None:
+            return None
         return SensorReading(**row)
 
     def create_many(self, readings: list[SensorReading]) -> int:

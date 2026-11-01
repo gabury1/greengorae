@@ -263,6 +263,33 @@ def test_report_flows_into_registration_and_public(engine):
         assert reading["extra"] == {"illuminance_lux": 287.0}
 
 
+def test_the_same_report_twice_through_the_old_path_leaves_one_row_and_no_error(engine, caplog):
+    """허브가 측정 시각을 실어 보내면 MQTT 재전달이 같은 (노드, 측정 시각)을 만든다.
+
+    두 번째 리딩은 조용히 넘어가고, 그 보고의 허브 · 노드 갱신은 되감기지 않는다.
+    """
+    service = _report_service(engine)
+    report = SensorReport(
+        hub_id=HUB_MAC,
+        node_id=SENSOR_MAC,
+        node_type="SENSOR_NODE",
+        temperature=24.8,
+        humidity=51.0,
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    service.process_report(report)
+    first = _device_rows(engine)
+    with caplog.at_level(logging.WARNING):
+        service.process_report(report)
+    second = _device_rows(engine)
+
+    assert second["readings"] == 1
+    events = [getattr(record, "_obs", {}).get("event") for record in caplog.records]
+    assert "sensor_readings_save_failed" not in events
+    assert second["hub"]["last_seen_at"] > first["hub"]["last_seen_at"]
+
+
 def test_report_from_a_paired_node_records_the_zone_of_its_aircon(engine):
     """매장에 붙은 허브 밑, 존에 배정된 에어컨에 물린 노드의 리딩은 그 존을 적는다.
 

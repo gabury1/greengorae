@@ -21,8 +21,11 @@ CommandLogOutcome = Literal["success", "fail"]
 class TelemetryRepository(Protocol):
     """센서 원격측정 쓰기·조회 + 명령 로그 발급·조회·ACK 정착 계약."""
 
-    def create(self, reading: SensorReading) -> SensorReading:
+    def create(self, reading: SensorReading) -> SensorReading | None:
         """도메인 시계열 1건을 `public.sensor_readings` 에 기록하고 **저장된 값**을 반환한다.
+
+        같은 (노드, 측정 시각) 행이 이미 있으면 넣지 않고 `None` 을 준다. 허브가 측정 시각을
+        실어 보내면 MQTT 재전달이 같은 키를 만든다 — 그 재전달은 오류가 아니다(20261030_0001).
 
         **입력은 엔티티다.** 호출부(`ReportService.process_report`)가 `SensorReading.record`
         를 불러 값 규칙(습도 0~100 · `extra` 빈 dict→None)을 태우고, 그 엔티티가 들고 온
