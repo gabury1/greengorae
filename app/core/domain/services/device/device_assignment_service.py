@@ -152,19 +152,22 @@ class DeviceAssignmentService:
             checked_pairs.append(pair)
             node_checks.append(RegistryCheck(pair.node_mac, expected, "node"))
 
-        # 3. 대장은 한 번만 읽는다. 판정은 넘긴 순서대로 온다 — 허브 판정 다음에 노드 판정이다.
-        verdicts = self.registry_gate.check_many(hub_checks + node_checks)
-        hub_verdicts = verdicts[: len(hub_checks)]
-        node_verdicts = verdicts[len(hub_checks) :]
-
+        # 3. 대장은 한 번만 읽는다. 허브를 먼저 판정하고, 노드는 허브가 지난 쌍만 판정한다 —
+        #    단건이 허브 거부에서 멈춰 노드를 묻지 않는 것과 같다(거부 로그도 같아진다).
+        devices = self.registry_gate.read_many(
+            [check.mac_address for check in hub_checks] + [check.mac_address for check in node_checks]
+        )
         registered_hub_macs: list[str] = []
-        for hub_mac, verdict in zip(hub_macs, hub_verdicts, strict=True):
-            if not isinstance(verdict, AppException):
+        for hub_mac, check in zip(hub_macs, hub_checks, strict=True):
+            if not isinstance(self.registry_gate.judge(check, devices), AppException):
                 registered_hub_macs.append(hub_mac)
 
+        passed_hubs = set(registered_hub_macs)
         registered_pairs: list[ReportedPair] = []
-        for pair, verdict in zip(checked_pairs, node_verdicts, strict=True):
-            if not isinstance(verdict, AppException):
+        for pair, check in zip(checked_pairs, node_checks, strict=True):
+            if pair.hub_mac not in passed_hubs:
+                continue
+            if not isinstance(self.registry_gate.judge(check, devices), AppException):
                 registered_pairs.append(pair)
 
         # 4. 대장을 지난 허브를 한 문장으로 알린다. 노드가 거부돼도 허브는 알린다(단건과 같다).

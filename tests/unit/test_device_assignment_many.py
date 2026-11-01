@@ -69,6 +69,11 @@ def _hub_retired(world):
     world.register(NODE, "SENSOR_NODE")
 
 
+def _hub_retired_node_retired(world):
+    world.register(HUB, "HUB", retired_at=NOW)
+    world.register(NODE, "SENSOR_NODE", retired_at=NOW)
+
+
 def _hub_type_mismatch(world):
     world.register(HUB, "SENSOR_NODE")
     world.register(NODE, "SENSOR_NODE")
@@ -115,6 +120,9 @@ CASES = [
     ("허브 대장 없음", lambda world: world.register(NODE, "SENSOR_NODE"), "SENSOR_NODE", False),
     ("허브 폐기", _hub_retired, "SENSOR_NODE", False),
     ("허브 종류 다름", _hub_type_mismatch, "SENSOR_NODE", False),
+    # 허브가 거부되면 단건은 노드를 대장에 묻지 않는다 — 노드도 거부될 물건이어도 로그는 허브 한 줄이다
+    ("허브 · 노드 둘 다 대장 없음", lambda world: None, "SENSOR_NODE", False),
+    ("허브 · 노드 둘 다 폐기", _hub_retired_node_retired, "SENSOR_NODE", False),
     ("노드 대장 없음", _node_unregistered, "SENSOR_NODE", False),
     ("노드 폐기", _node_retired, "SENSOR_NODE", False),
     ("노드 종류 다름", _node_type_mismatch, "SENSOR_NODE", False),

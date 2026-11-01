@@ -87,26 +87,43 @@ class RegistryGateService:
         Raises:
             대장 조회의 DB 오류는 그대로 올린다.
         """
-        keys: list[MacAddress | None] = []
-        for check in checks:
-            try:
-                keys.append(MacAddress(value=check.mac_address))
-            except ValueError:
-                keys.append(None)
-        valid = [key for key in keys if key is not None]
-        found = self.device_repository.find_all(mac_addresses=valid) if valid else []
-        devices = {device.mac_address.value: device for device in found}
+        devices = self.read_many([check.mac_address for check in checks])
+        return [self.judge(check, devices) for check in checks]
 
-        verdicts: list[Device | AppException] = []
-        for check, key in zip(checks, keys, strict=True):
-            if key is None:
-                self._reject(check.mac_address, role=check.role, reason="malformed_mac")
-                verdicts.append(AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED))
+    def read_many(self, mac_addresses: list[str]) -> dict[str, Device]:
+        """대장을 한 번 읽어 MAC → 대장 줄로 준다. 판정은 하지 않는다 — `judge` 가 한다.
+
+        판정을 나눠 두는 까닭은 부르는 쪽이 앞의 판정을 보고 뒤의 판정을 건너뛸 수 있게
+        하려는 것이다. 허브가 거부되면 그 쌍의 노드는 묻지 않는다(단건과 같다).
+
+        Args:
+            mac_addresses: 읽을 MAC. MAC 이 아닌 값은 빼고 읽는다(그 판정은 `judge` 가 거부한다).
+        Returns:
+            대장에 있는 것만 담은 MAC(대문자 · 콜론) → 대장 줄.
+        Raises:
+            대장 조회의 DB 오류는 그대로 올린다.
+        """
+        keys: list[MacAddress] = []
+        for mac_address in mac_addresses:
+            try:
+                keys.append(MacAddress(value=mac_address))
+            except ValueError:
                 continue
-            verdicts.append(
-                self._judge(key, devices.get(key.value), expected=check.expected, role=check.role)
-            )
-        return verdicts
+        found = self.device_repository.find_all(mac_addresses=keys) if keys else []
+        return {device.mac_address.value: device for device in found}
+
+    def judge(self, check: RegistryCheck, devices: dict[str, Device]) -> Device | AppException:
+        """`read_many` 가 읽어 둔 대장으로 한 건을 판정한다. 판정과 거부 로그는 단건과 같다.
+
+        Returns:
+            통과한 대장 줄이거나 거부 예외다(던지지 않는다).
+        """
+        try:
+            key = MacAddress(value=check.mac_address)
+        except ValueError:
+            self._reject(check.mac_address, role=check.role, reason="malformed_mac")
+            return AppException(DeviceErrorCode.DEVICE_NOT_REGISTERED)
+        return self._judge(key, devices.get(key.value), expected=check.expected, role=check.role)
 
     def _judge(
         self,
