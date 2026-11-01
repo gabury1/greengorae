@@ -128,11 +128,8 @@ class DeviceAssignmentService:
         앞의 허브로 먼저 알리고, 소속이 안 맞으면 다음 허브로 한 번 더 알린다. 평소에는
         노드 문장이 하나이고, 노드가 허브를 옮기는 드문 묶음에서만 더 나간다.
         """
-        # 1. 같은 보고가 여러 번 왔으면 한 번만 본다.
-        unique_pairs: list[ReportedPair] = []
-        for pair in pairs:
-            if pair not in unique_pairs:
-                unique_pairs.append(pair)
+        # 1. 같은 보고가 여러 번 왔으면 한 번만 본다. 순서를 지키며 중복을 뺀다 — 뒤 단계가 앞의 허브를 먼저 본다.
+        unique_pairs = list(dict.fromkeys(pairs))
 
         # 2. 대장에 물을 것을 모은다. 허브는 MAC 마다 한 번, 노드는 쌍마다 한 번이다.
         hub_macs: list[str] = []
