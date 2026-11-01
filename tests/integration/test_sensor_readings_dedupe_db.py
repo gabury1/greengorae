@@ -19,6 +19,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
@@ -181,3 +182,32 @@ def test_upgrade_builds_the_unique_key_and_downgrade_removes_it(scratch) -> None
     assert "UNIQUE" in built
     assert "(node_id, measured_at)" in built
     assert removed is None
+
+
+def test_a_build_that_failed_on_duplicates_fails_again_until_they_are_cleaned(scratch) -> None:
+    """겹친 행 때문에 빌드가 실패하면 INVALID 인덱스가 남는다.
+
+    서버는 재시작하며 마이그레이션을 다시 돈다. 그때 남은 INVALID 인덱스를 「이미 있다」로 넘기면
+    리비전만 오르고, 저장소의 ON CONFLICT 가 기댈 인덱스가 없다. 겹친 행이 남아 있는 동안은
+    다시 돌아도 실패해야 하고, 정리한 뒤에는 제대로 지어져야 한다.
+    """
+    engine, schema = scratch
+    node_id = uuid4()
+    with engine.begin() as conn:
+        for _ in range(2):
+            conn.execute(
+                text(f"insert into {schema}.sensor_readings values (:id, :node_id, :measured_at)"),
+                {"id": uuid4(), "node_id": node_id, "measured_at": NOW},
+            )
+
+    for _ in range(2):
+        with engine.connect() as conn, pytest.raises(IntegrityError):
+            _run(conn, schema, "upgrade")
+
+    with engine.begin() as conn:
+        conn.execute(text(f"delete from {schema}.sensor_readings"))
+    with engine.connect() as conn:
+        _run(conn, schema, "upgrade")
+        built = _index_definition(conn, schema)
+
+    assert built is not None
