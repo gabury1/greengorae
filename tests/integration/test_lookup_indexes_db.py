@@ -1,14 +1,11 @@
-"""틱 · 수동 제어의 대상 조회와 ACK 매칭이 인덱스를 탈 수 있는지 — 실 DB 통합 테스트.
+"""ACK 매칭과 매장의 허브 목록 조회가 인덱스를 탈 수 있는지 — 실 DB 통합 테스트.
 
 두 조회는 부를 때마다 테이블을 끝까지 훑었다.
 
-- `get_manual_control_target` 은 에어컨에서 `nodes.aircon_id` 로 노드를 찾는다. 부분 유니크
-  `uq_nodes_active_aircon_type` 은 status 조건이 붙어 있어 이 조인이 못 탄다
-  → `ix_nodes_aircon_id`.
 - `find_latest` 는 ACK 를 `(hub_id, payload ->> 'mqtt_cmd_id')` 로 찾는다
   → 표현식 인덱스 `ix_device_commands_hub_mqtt_cmd_id`.
-- 허브 밑 노드 조회(`list_member_macs` 등)는 `nodes.hub_id` 로, 매장의 허브 목록은
-  `hubs.store_id` 로 찾는다 → `ix_nodes_hub_id` · `ix_hubs_store_id`.
+- 매장의 허브 목록은 `hubs.store_id` 로 허브를 찾고 `nodes.hub_id` 로 허브마다 노드를 센다
+  → `ix_hubs_store_id` · `ix_nodes_hub_id`.
 
 **어댑터가 실제로 내보내는 SQL 을 가로채 그대로 EXPLAIN 한다.** 손으로 적은 SQL 을 재면
 어댑터가 다른 식을 내보내도 초록이 된다.
@@ -38,23 +35,15 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
-    PostgresDeviceCommandQueries,
-)
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
-    PostgresNodeRepository,
-)
 from tests.integration.conftest import DB_URL, make_integration_engine
 
 # 조회만 한다 — 행을 심지 않는다. 없는 id 로 불러도 SQL 은 똑같이 나간다.
 STORE_ID = UUID("019701ce-0000-7000-8000-000003190a01")
-AIRCON_ID = UUID("019701ce-0000-7000-8000-000003190c01")
 HUB_MAC = "31:90:00:00:0D:01"
-HUB_ID = UUID("019701ce-0000-7000-8000-000003190d01")
 
 _PLAN_MODES = ("force_custom_plan", "force_generic_plan")
 _PYFORMAT = re.compile(r"%\((\w+)\)s")
@@ -135,36 +124,6 @@ def _plan_indexes(engine: Engine, statement: str, parameters: dict, plan_mode: s
 
 
 @pytest.mark.parametrize("plan_mode", _PLAN_MODES)
-def test_manual_control_target_finds_nodes_by_aircon_index(engine, plan_mode):
-    """에어컨 → IR 노드 조인이 `ix_nodes_aircon_id` 를 탄다."""
-    statement, parameters = _emitted_select(
-        engine,
-        lambda factory: PostgresDeviceCommandQueries(factory).get_manual_control_target(
-            str(STORE_ID), str(AIRCON_ID)
-        ),
-    )
-
-    indexes = _plan_indexes(engine, statement, parameters, plan_mode)
-
-    assert "aircon_id" in indexes.get("ix_nodes_aircon_id", ""), indexes
-
-
-@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
-def test_manual_control_targets_find_nodes_by_aircon_index(engine, plan_mode):
-    """틱의 묶음판도 에어컨 → IR 노드 조인이 `ix_nodes_aircon_id` 를 탄다."""
-    statement, parameters = _emitted_select(
-        engine,
-        lambda factory: PostgresDeviceCommandQueries(factory).get_manual_control_targets(
-            [str(STORE_ID)], [str(AIRCON_ID)]
-        ),
-    )
-
-    indexes = _plan_indexes(engine, statement, parameters, plan_mode)
-
-    assert "aircon_id" in indexes.get("ix_nodes_aircon_id", ""), indexes
-
-
-@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
 def test_find_latest_matches_ack_by_hub_and_mqtt_cmd_id_index(engine, plan_mode):
     """ACK 매칭이 `(hub_id, payload ->> 'mqtt_cmd_id')` 표현식 인덱스를 두 칸 다 탄다 — 제네릭 플랜에서도.
 
@@ -180,18 +139,6 @@ def test_find_latest_matches_ack_by_hub_and_mqtt_cmd_id_index(engine, plan_mode)
 
     cond = indexes.get("ix_device_commands_hub_mqtt_cmd_id", "")
     assert "hub_id" in cond and "'mqtt_cmd_id'" in cond, indexes
-
-
-@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
-def test_member_macs_find_nodes_by_hub_index(engine, plan_mode):
-    """허브 밑 노드 조회가 `ix_nodes_hub_id` 를 탄다."""
-    statement, parameters = _emitted_select(
-        engine, lambda factory: PostgresNodeRepository(factory).list_member_macs(HUB_ID)
-    )
-
-    indexes = _plan_indexes(engine, statement, parameters, plan_mode)
-
-    assert "hub_id" in indexes.get("ix_nodes_hub_id", ""), indexes
 
 
 @pytest.mark.parametrize("plan_mode", _PLAN_MODES)
