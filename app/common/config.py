@@ -76,6 +76,13 @@ class Settings(BaseSettings):
     store_worker_wait_seconds: int = 20  # TEMPIO_STORE_WORKER_WAIT_SECONDS
     # DB 가 멈췄을 때 다시 확인하는 간격의 상한(1초부터 두 배씩 늘린다).
     store_worker_db_retry_max_seconds: int = 30  # TEMPIO_STORE_WORKER_DB_RETRY_MAX_SECONDS
+    # 제어 큐 두 개의 URL. 사람이 누른 것은 수동 명령 큐에, 틱이 계산한 묶음은 자동 명령 큐에 넣는다.
+    manual_command_queue_url: str = ""  # TEMPIO_MANUAL_COMMAND_QUEUE_URL
+    auto_command_queue_url: str = ""  # TEMPIO_AUTO_COMMAND_QUEUE_URL
+    # 제어 워커가 한 바퀴에 꺼내는 메시지 수(SQS 상한 10)와, 두 큐가 다 비었을 때 수동 명령 큐에서 기다리는 초.
+    # 기다리는 동안 자동 명령 큐의 묶음은 길어야 이만큼 늦으므로, 저장 워커(20)보다 짧게 둔다.
+    control_worker_receive_max: int = 10  # TEMPIO_CONTROL_WORKER_RECEIVE_MAX
+    control_worker_wait_seconds: int = 5  # TEMPIO_CONTROL_WORKER_WAIT_SECONDS
 
     # --- 수신 워커(receiver) ---
     # 영구 세션의 열쇠. 복제본마다 달라야 하고 재시작 뒤 같아야 한다(W5) — 바뀌면 꺼진 동안 쌓인 보고를 못 받는다.

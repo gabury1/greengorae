@@ -211,7 +211,12 @@ class TestTargetRules:
         assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
 
     def test_노드_명령은_노드가_필요하다(self):
-        for t in (CommandType.SET_INTERVAL, CommandType.RESET_NODE, CommandType.TEST):
+        for t in (
+            CommandType.SET_INTERVAL,
+            CommandType.RESET_NODE,
+            CommandType.TEST,
+            CommandType.SET_PROTOCOL,
+        ):
             with pytest.raises(AppException) as exc:
                 DeviceCommand.issue(
                     command_type=t,
@@ -223,14 +228,16 @@ class TestTargetRules:
             assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
 
     def test_허브_명령은_허브가_필요하다(self):
-        with pytest.raises(AppException) as exc:
-            DeviceCommand.issue(
-                command_type=CommandType.HUB_STATUS,
-                payload={},
-                source=CommandSource.SYSTEM,
-                now=NOW,
-            )
-        assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
+        for t in (CommandType.HUB_STATUS, CommandType.RESET_HUB):
+            with pytest.raises(AppException) as exc:
+                DeviceCommand.issue(
+                    command_type=t,
+                    payload={},
+                    source=CommandSource.SYSTEM,
+                    now=NOW,
+                    node_id=uuid4(),
+                )
+            assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
 
     def test_맞는_타겟이면_통과한다(self):
         DeviceCommand.issue(

@@ -171,6 +171,18 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "제어 워커 진입점은 조립기를 모른다"
+type = "forbidden"
+# 제어 워커는 큐에서 꺼내 명령을 허브로 보내기만 한다. 조립기(container)가 import 되면 앱의
+# 객체 그래프(라우터 · 스케줄러 · 유스케이스 전부)가 딸려 온다. 브로커는 막지 않는다. 명령을 보내는 것이 이 워커의 일이다.
+source_modules = ["app.entrypoints.control_worker"]
+forbidden_modules = [
+    "app.common.container",
+    "app.common.dependencies",
+    "app.main",
+]
+
+[[tool.importlinter.contracts]]
 name = "저장 워커 usecase 는 어댑터를 모른다"
 type = "forbidden"
 # 진입점 패키지에 살지만 부품은 Usecase 라 application 과 같은 선을 지킨다. 위 레이어 계약은
