@@ -95,7 +95,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
 
             rows = (
                 session.execute(
-                    # 매장 경계는 조인으로 진다 — `device_commands` 에 `store_id` 가 없다.
+                    # 매장 경계는 조인으로 진다 — `store_id` 칸은 기록 순간의 사실이고 옛 행은 비어 있다.
                     # 「매장 → 에어컨 → 명령」으로 `ix_device_commands_aircon_created_at` 을 타
                     # 그 매장 에어컨들의 명령만 읽는다. 명령을 만드는 곳(틱 · 수동 제어)은
                     # 둘 다 IR_SEND 로 `aircon_id` 를 채운다 — 노드 · 허브를 거쳐 매장에 닿는
@@ -157,6 +157,9 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                         sent_at=command.sent_at,
                         acked_at=command.acked_at,
                         error_message=command.error_message,
+                        cmd_id=command.cmd_id,
+                        tick_at=command.tick_at,
+                        store_id=command.store_id,
                         # NOTE **DB 시계다.** 만료 표시가 조회 시점에 `expires_at` 으로
                         # 판정되는데 그 비교 상대가 DB 시계라, 발행을 앱 시계로 찍으면
                         # skew 만큼 TTL 이 늘거나 준다. 같은 행의 `created_at` 도
@@ -201,8 +204,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         device_commands = DeviceCommandRow.__table__
         with write_tx(self.session_factory) as session:
             # (1) 대상 행을 잠근다. 매장 경계 arm 은 없다 — `device_commands` 는 매장에
-            #     매달린 테이블이 아니고(`store_id` 컬럼이 없다) 경계는 발행 시점에
-            #     호출부가 이미 쳤다.
+            #     매달린 테이블이 아니고(`store_id` 는 기록 순간의 사실일 뿐 경계가 아니다)
+            #     경계는 발행 시점에 호출부가 이미 쳤다.
             locked = (
                 session.execute(
                     select(device_commands).where(device_commands.c.id == command_id).with_for_update()
@@ -222,9 +225,9 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
 
             # (4) 저장 시점 불변식 없음 — 이 엔티티의 규칙은 전부 한 행으로 판정된다.
 
-            # (5) 통짜 UPDATE + RETURNING. `device_commands` 14컬럼 중 식별자를 뺀 13개를
+            # (5) 통짜 UPDATE + RETURNING. `device_commands` 17컬럼 중 기본 키 둘(`id` · `created_at`)을 뺀 15개를
             #     전부 적는다. 여기서 빠진 컬럼은 지워지는 게 아니라 **갱신이 조용히 유실**된다.
-            #     시각 셋(`sent_at`·`acked_at`·`created_at`)은 잠근 행에서 복원한 값을 그대로
+            #     시각 둘(`sent_at`·`acked_at`)은 잠근 행에서 복원한 값을 그대로
             #     되쓴다 — 값이 안 바뀌므로 DB 시계/앱 시계 판정이 달라지지 않는다.
             row = (
                 session.execute(
@@ -243,7 +246,9 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                         acked_at=entity.acked_at,
                         expires_at=entity.expires_at,
                         error_message=entity.error_message,
-                        created_at=entity.created_at,
+                        cmd_id=entity.cmd_id,
+                        tick_at=entity.tick_at,
+                        store_id=entity.store_id,
                     )
                     .returning(*device_commands.c)
                 )

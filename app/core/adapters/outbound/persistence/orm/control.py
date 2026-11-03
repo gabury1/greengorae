@@ -15,6 +15,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    PrimaryKeyConstraint,
     Text,
     func,
     text,
@@ -81,9 +82,16 @@ class DeviceCommandRow(Base):
         # ACK 를 명령에 맞추는 `find_latest` 의 식 그대로다(20261019_0001) — 쿼리가 키를
         # 바인드 파라미터로 내보내면 식이 달라져 못 탄다. 표현식엔 라벨이 없어 이름을 손으로 적는다.
         Index("ix_device_commands_hub_mqtt_cmd_id", "hub_id", text("(payload ->> 'mqtt_cmd_id')")),
+        Index("ix_device_commands_hub_cmd_id", "hub_id", "cmd_id"),
+        # 시간 칸이 기본 키에 있어야 하이퍼테이블이 된다(20261103_0001).
+        PrimaryKeyConstraint("id", "created_at", name="pk_device_commands"),
         CheckConstraint(
-            "command_type IN ('IR_SEND', 'IR_TIMING', 'SET_INTERVAL', 'RESET_NODE', 'TEST', 'HUB_STATUS')",
+            "command_type IN ('IR_SEND', 'IR_TIMING', 'SET_INTERVAL', 'RESET_NODE', 'TEST', 'HUB_STATUS',"
+            " 'SET_PROTOCOL', 'RESET_HUB')",
             name="ck_device_commands_command_type",
+        ),
+        CheckConstraint(
+            "cmd_id IS NULL OR cmd_id BETWEEN 1 AND 65535", name="ck_device_commands_cmd_id_range"
         ),
         CheckConstraint("source IN ('AUTO', 'MANUAL', 'SYSTEM')", name="ck_device_commands_source"),
         CheckConstraint(
@@ -103,16 +111,16 @@ class DeviceCommandRow(Base):
             name="ck_device_commands_ir_target",
         ),
         CheckConstraint(
-            "command_type not in ('SET_INTERVAL', 'RESET_NODE', 'TEST') or node_id is not null",
+            "command_type not in ('SET_INTERVAL', 'RESET_NODE', 'TEST', 'SET_PROTOCOL') or node_id is not null",
             name="ck_device_commands_node_target",
         ),
         CheckConstraint(
-            "command_type != 'HUB_STATUS' or hub_id is not null",
+            "command_type not in ('HUB_STATUS', 'RESET_HUB') or hub_id is not null",
             name="ck_device_commands_hub_target",
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column()
     aircon_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("aircons.id"), default=None)
     node_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("nodes.id"), default=None)
     hub_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("hubs.id"), default=None)
@@ -125,4 +133,7 @@ class DeviceCommandRow(Base):
     acked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=None)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=None)
     error_message: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    cmd_id: Mapped[Optional[int]] = mapped_column(Integer, default=None)
+    tick_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=None)
+    store_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("stores.id"), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

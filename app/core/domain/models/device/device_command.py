@@ -38,7 +38,9 @@ class DeviceCommand(BaseModel):
         CommandType.SET_INTERVAL: "node_id",
         CommandType.RESET_NODE: "node_id",
         CommandType.TEST: "node_id",
+        CommandType.SET_PROTOCOL: "node_id",
         CommandType.HUB_STATUS: "hub_id",
+        CommandType.RESET_HUB: "hub_id",
     }
 
     id: UUID
@@ -62,6 +64,11 @@ class DeviceCommand(BaseModel):
     acked_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
     error_message: Optional[str] = None
+    # 허브로 나간 MQTT 명령 번호(1~65535 순환) · 자동 틱 시각 · 기록하는 순간의 매장.
+    #   칸만 먼저 넓혔다 — 채우는 코드는 제어 워커 문서 ②-1 · ③ 이 붙인다.
+    cmd_id: Optional[int] = None
+    tick_at: Optional[datetime] = None
+    store_id: Optional[UUID] = None
     created_at: datetime
 
     @classmethod

@@ -10,3 +10,5 @@ class CommandType(StrEnum):
     RESET_NODE = "RESET_NODE"  # 노드 재시작 — 타겟: 노드
     TEST = "TEST"  # 노드 점검용 — 타겟: 노드
     HUB_STATUS = "HUB_STATUS"  # 허브 상태 조회 — 타겟: 허브
+    SET_PROTOCOL = "SET_PROTOCOL"  # 노드 IR 프로토콜 변경 — 타겟: 노드
+    RESET_HUB = "RESET_HUB"  # 허브 재시작 — 타겟: 허브
