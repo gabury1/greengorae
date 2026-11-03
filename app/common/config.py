@@ -98,6 +98,15 @@ class Settings(BaseSettings):
     receiver_batch_max_bytes: int = 200_000  # TEMPIO_RECEIVER_BATCH_MAX_BYTES
     receiver_batch_ms: int = 500  # TEMPIO_RECEIVER_BATCH_MS
 
+    # --- 스케줄러 워커(scheduler) ---
+    # 스케줄 큐 두 개의 URL. 계산 시작 신호는 5분마다 하나 들어오고, 버킷 큐에는 그것을 펼친 작업이 들어간다.
+    schedule_trigger_queue_url: str = ""  # TEMPIO_SCHEDULE_TRIGGER_QUEUE_URL
+    schedule_bucket_queue_url: str = ""  # TEMPIO_SCHEDULE_BUCKET_QUEUE_URL
+    # 스케줄러가 한 바퀴에 꺼내는 메시지 수(SQS 상한 10)와, 두 큐가 다 비었을 때 신호 큐에서 기다리는 초.
+    # 기다리는 동안 버킷 작업은 길어야 이만큼 늦으므로, 제어 워커와 같은 5초로 둔다.
+    scheduler_receive_max: int = 10  # TEMPIO_SCHEDULER_RECEIVE_MAX
+    scheduler_wait_seconds: int = 5  # TEMPIO_SCHEDULER_WAIT_SECONDS
+
     @property
     def is_production(self) -> bool:
         # strip+lower 정규화로 "Prod"/" production " 등 환경변수 표기 흔들림을 흡수.
