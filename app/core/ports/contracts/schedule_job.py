@@ -17,7 +17,7 @@ from app.core.ports.contracts.queue_job import QueueJob, QueueName
 class ScheduleJob(QueueJob):
     """스케줄러에게 시킬 일 한 건. 종류는 아래 둘이고 `from_json` 이 `kind` 로 가른다.
 
-    `tick_at` 은 틱 경계 시각이다(처리 시각이 아니다). 같은 tick 이 두 번 와도 같은 키가 된다.
+    `tick_at` 은 틱 경계 시각이다(처리 시각이 아니다). 같은 신호가 두 번 와도 같은 키가 된다.
     `buckets` 는 매장을 몇 몫으로 나누나다. 코드와 DB 는 이 수를 모르고 메시지가 들고 온다.
     """
 
@@ -48,16 +48,16 @@ class ScheduleJob(QueueJob):
         return tick_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-class TickScheduleJob(ScheduleJob):
-    """틱 하나. 스케줄러가 `buckets` 개 bucket 작업으로 펼친다."""
+class ScheduleTriggerJob(ScheduleJob):
+    """계산 시작 신호 하나. 스케줄러가 `buckets` 개 bucket 작업으로 펼친다."""
 
     queue_name: ClassVar[QueueName] = QueueName.SCHEDULE_TRIGGER
 
-    kind: Literal["tick"] = "tick"
+    kind: Literal["trigger"] = "trigger"
 
 
-class BucketScheduleJob(ScheduleJob):
-    """틱 하나의 `k` 번째 몫. 매장은 `hashtext(id) % buckets = k` 로 고른다."""
+class ScheduleBucketJob(ScheduleJob):
+    """계산 시작 신호 하나의 `k` 번째 몫. 매장은 `hashtext(id) % buckets = k` 로 고른다."""
 
     queue_name: ClassVar[QueueName] = QueueName.SCHEDULE_BUCKET
 
@@ -65,12 +65,12 @@ class BucketScheduleJob(ScheduleJob):
     k: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def _k_is_one_of_the_buckets(self) -> BucketScheduleJob:
+    def _k_is_one_of_the_buckets(self) -> ScheduleBucketJob:
         if self.k >= self.buckets:
             raise ValueError("k 는 0 부터 buckets - 1 까지다")
         return self
 
 
 _JOB: TypeAdapter[ScheduleJob] = TypeAdapter(
-    Annotated[Union[TickScheduleJob, BucketScheduleJob], Field(discriminator="kind")]
+    Annotated[Union[ScheduleTriggerJob, ScheduleBucketJob], Field(discriminator="kind")]
 )

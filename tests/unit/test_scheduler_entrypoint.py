@@ -14,8 +14,8 @@ import app.entrypoints.scheduler.__main__ as entry
 
 
 class _Settings:
-    def __init__(self, tick: str = "http://q/tick", bucket: str = "http://q/bucket") -> None:
-        self.schedule_trigger_queue_url = tick
+    def __init__(self, trigger: str = "http://q/trigger", bucket: str = "http://q/bucket") -> None:
+        self.schedule_trigger_queue_url = trigger
         self.schedule_bucket_queue_url = bucket
         self.scheduler_wait_seconds = 5
         self.scheduler_receive_max = 10
@@ -61,13 +61,13 @@ def test_main_builds_both_queues_and_serves(monkeypatch, events) -> None:
     assert events[0] == "enter" and events[-1] == "exit"
     # 읽기 상한은 long poll 대기보다 커야 한다(저장 워커 · 제어 워커와 같은 까닭).
     assert "client:read_timeout=10" in events
-    assert "build:http://q/tick|http://q/bucket" in events
+    assert "build:http://q/trigger|http://q/bucket" in events
     assert "serve" in events
 
 
-@pytest.mark.parametrize("missing", ["tick", "bucket"])
+@pytest.mark.parametrize("missing", ["trigger", "bucket"])
 def test_main_refuses_to_start_without_both_queue_urls(monkeypatch, events, missing) -> None:
-    urls = {"tick": "http://q/tick", "bucket": "http://q/bucket", missing: ""}
+    urls = {"trigger": "http://q/trigger", "bucket": "http://q/bucket", missing: ""}
     monkeypatch.setattr(entry, "Settings", lambda: _Settings(**urls))
 
     assert entry.main() == 2
