@@ -200,7 +200,7 @@ class PostgresNodeRepository(NodeRepository):
         `devices.retired_at` 을 조인해 `retired` 필드만 채우고 거르지 않는다.
 
         읽을 때 `.upper()` 로 다시 접지 않는다 — `nodes.mac_address` 에 쓰는 자리는
-        `attach`(canonical 을 쓴다)와 `announce`(펌웨어 원문을 `canonical_mac()` 으로
+        `attach`(canonical 을 쓴다)와 `announce`(펌웨어 원문을 `MacAddress` 로
         정규화한 뒤 저장) 둘뿐이라 저장값이 이미 canonical 대문자다. 읽을 때 또 접으면
         정규화가 깨진 행(소문자 저장)이 있어도 조용히 가려진다.
         """

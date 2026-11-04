@@ -1,4 +1,4 @@
-"""MAC 정규화 유틸 및 펌웨어 MQTT 계약 수신 정규화 테스트.
+"""펌웨어 MQTT 계약 수신 정규화 테스트. MAC 표기를 접는 규칙은 test_mac_address_value_object.py 가 잰다.
 
 실펌웨어 근거 (검증된 C++ 코드):
   - hub_id: MAC 콜론 제거+소문자 "aabbccddeeff"  (hub_id.cpp)
@@ -9,63 +9,7 @@
 서버/seed는 canonical MAC(대문자+콜론)과 대문자 node_type을 쓴다.
 """
 
-from app.common.mac import canonical_mac, topic_hub_id
 from app.core.ports.contracts.sensor_report import SensorReport
-
-
-# ---------------------------------------------------------------------------
-# canonical_mac
-# ---------------------------------------------------------------------------
-
-
-class TestCanonicalMac:
-    def test_lowercase_no_colon_to_canonical(self):
-        """펌웨어 hub_id 형식 'aabbccddeeff' → 'AA:BB:CC:DD:EE:FF'"""
-        assert canonical_mac("aabbccddeeff") == "AA:BB:CC:DD:EE:FF"
-
-    def test_lowercase_with_colon_to_canonical(self):
-        """펌웨어 node_id 형식 'aa:bb:cc:dd:ee:ff' → 'AA:BB:CC:DD:EE:FF'"""
-        assert canonical_mac("aa:bb:cc:dd:ee:ff") == "AA:BB:CC:DD:EE:FF"
-
-    def test_already_canonical_unchanged(self):
-        """이미 canonical 형식은 그대로 반환"""
-        assert canonical_mac("AA:BB:CC:DD:EE:FF") == "AA:BB:CC:DD:EE:FF"
-
-    def test_seed_mac_unchanged(self):
-        """seed(seed-live.sh)의 MAC 'AA:BB:CC:DD:EE:01' → canonical 유지"""
-        assert canonical_mac("AA:BB:CC:DD:EE:01") == "AA:BB:CC:DD:EE:01"
-
-    def test_non_mac_string_returned_as_is(self):
-        """비MAC 식별자(12자 미만 hex 아님)는 입력 그대로 반환해 보호"""
-        assert canonical_mac("not-a-mac") == "not-a-mac"
-
-    def test_non_mac_too_short_returned_as_is(self):
-        """11자리 hex — 짧아서 MAC이 아님, 그대로 반환"""
-        assert canonical_mac("aabbccddee1") == "aabbccddee1"
-
-    def test_mixed_case_with_colon(self):
-        """혼합 대소문자 + 콜론도 canonical로 정규화"""
-        assert canonical_mac("Aa:Bb:Cc:Dd:Ee:Ff") == "AA:BB:CC:DD:EE:FF"
-
-
-# ---------------------------------------------------------------------------
-# topic_hub_id
-# ---------------------------------------------------------------------------
-
-
-class TestTopicHubId:
-    def test_canonical_to_topic_format(self):
-        """canonical MAC → 펌웨어 토픽 형식 (콜론 제거 + 소문자)"""
-        assert topic_hub_id("AA:BB:CC:DD:EE:FF") == "aabbccddeeff"
-
-    def test_seed_mac_to_topic_format(self):
-        """seed MAC 'AA:BB:CC:DD:EE:01' → 'aabbccddee01'"""
-        assert topic_hub_id("AA:BB:CC:DD:EE:01") == "aabbccddee01"
-
-    def test_canonical_to_topic_roundtrip(self):
-        """canonical_mac → topic_hub_id 라운드트립이 항상 일관됨"""
-        raw = "aa:bb:cc:dd:ee:ff"
-        assert topic_hub_id(canonical_mac(raw)) == "aabbccddeeff"
 
 
 # ---------------------------------------------------------------------------

@@ -38,7 +38,7 @@
 2. 내가 발행한 메시지가 서버에서 어떻게 처리되나 (조사로 확인한 실제 경로)
 ──────────────────────────────────────────────────────────────────────────
 모든 수신 입구 = app/core/adapters/inbound/mqtt_subscriber.py (토픽 구독 + 4종 분기).
-서버는 받자마자 MAC을 canonical_mac()으로 정규화(app/common/mac.py:16) →
+서버는 받자마자 MAC을 MacAddress 로 정규화(domain/models/device/values/mac_address.py) →
 모커가 소문자로 보내도 seed가 깔아둔 대문자 레코드와 같은 디바이스로 붙는다.
 
 ★ 2026-08-17부터 **리포트가 곧 등록이 아니다.** upsert 앞에 기기 대장(devices) 게이트가
@@ -145,7 +145,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [mock-hub] %(message
 logger = logging.getLogger(__name__)
 
 # ── 디바이스 식별자 상수 ──────────────────────────────────────────────────
-# seed(seed-live.sh)와 동일한 물리 MAC. 서버가 canonical_mac()으로 정규화하므로
+# seed(seed-live.sh)와 동일한 물리 MAC. 서버가 MacAddress 로 정규화하므로
 # 모커가 소문자로 보내도 seed가 깔아둔 허브 레코드(대문자)에 그대로 붙는다.
 DEFAULT_HUB_MAC = "AA:BB:CC:DD:EE:01"
 # 실펌웨어 형식: BLE MAC 소문자+콜론 (ble_data.cpp)
@@ -161,8 +161,8 @@ ACK_DELAY_SEC = 1.0  # 명령 수신 후 ACK까지 지연 — 실허브의 IR �
 def _firmware_hub_id(mac: str) -> str:
     """MAC 'AA:BB:CC:DD:EE:01' → 펌웨어 토픽 형식 'aabbccddee01' (hub_id.cpp).
 
-    MQTT 토픽은 콜론 없는 소문자 hex만 쓴다. 서버도 topic_hub_id()로 똑같이
-    토픽을 만들어 구독하므로(app/common/mac.py:29), 여기서 형식을 안 맞추면
+    MQTT 토픽은 콜론 없는 소문자 hex만 쓴다. 서버도 MacAddress.compact 로 똑같이
+    토픽을 만들어 구독하므로, 여기서 형식을 안 맞추면
     내가 발행한 메시지가 서버 토픽과 안 겹쳐 영영 안 닿는다.
     """
     return mac.replace(":", "").lower()
@@ -250,7 +250,7 @@ def _sensor_report(node_id: str, started_at: float) -> dict:
     """
     minute = time.time() / 60.0  # humidity/lux 사인파의 위상 — 분 단위로 천천히 출렁
     return {
-        "node_id": node_id,  # 소문자+콜론 (ble_data.cpp) → 서버가 canonical_mac 정규화
+        "node_id": node_id,  # 소문자+콜론 (ble_data.cpp) → 서버가 MacAddress 로 정규화
         "node_type": "sensor",  # 소문자 (ble_data.cpp) — 서버가 'SENSOR_NODE'로 승격
         # 핵심: 온도는 인과 없는 순수 랜덤. "에어컨 켜면 ↓" 모델 없음(모커라서, §5).
         "temperature": round(random.uniform(20.0, 30.0), 1),

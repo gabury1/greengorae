@@ -1,15 +1,12 @@
 """MacAddress 값객체 단위 테스트.
 
-`devices.mac_address` 는 자연키 PK 라 **거르지 못한 값이 곧 기본키**가 된다. 그런데 정규화의
-정본인 `canonical_mac` 은 검증기가 아니다 — 형식이 틀리면 예외 없이 원본을 그대로 돌려준다.
-그래서 두 가지를 함께 잰다: 정규화는 그 유틸을 그대로 물려받는가, 그 유틸의 가드는 여기서
-거부로 바뀌는가.
+`devices.mac_address` 는 자연키 PK 라 **거르지 못한 값이 곧 기본키**가 된다. 그래서 두 가지를
+함께 잰다: 펌웨어 · 사람이 섞어 쓰는 표기가 하나로 접히는가, MAC 이 아닌 값은 거부되는가.
 """
 
 import pytest
 from pydantic import ValidationError
 
-from app.common.mac import canonical_mac
 from app.core.domain.models.device.values.mac_address import MacAddress
 
 
@@ -27,6 +24,9 @@ class TestNormalization:
     def test_keeps_already_canonical_value(self):
         assert MacAddress(value="AA:BB:CC:DD:EE:01").value == "AA:BB:CC:DD:EE:01"
 
+    def test_folds_mixed_case(self):
+        assert MacAddress(value="Aa:Bb:Cc:Dd:Ee:Ff").value == "AA:BB:CC:DD:EE:FF"
+
     def test_trims_surrounding_space(self):
         assert MacAddress(value="  aa:bb:cc:dd:ee:ff  ").value == "AA:BB:CC:DD:EE:FF"
 
@@ -36,7 +36,7 @@ class TestNormalization:
 
 
 class TestRejection:
-    """무엇이 거부되나 — `canonical_mac` 이 열어 둔 가드를 이 값이 닫는 자리."""
+    """무엇이 거부되나."""
 
     @pytest.mark.parametrize(
         "raw",
@@ -55,12 +55,6 @@ class TestRejection:
         with pytest.raises(ValidationError):
             MacAddress(value=raw)
 
-    def test_covers_the_guard_that_canonical_mac_leaves_open(self):
-        """이 값객체가 필요한 이유의 실증 — 유틸은 비MAC 을 예외 없이 그대로 돌려준다."""
-        assert canonical_mac("hello") == "hello"
-        with pytest.raises(ValidationError):
-            MacAddress(value="hello")
-
 
 class TestValueSemantics:
     """값으로서의 성질 — 정체성이 없고(표기 무관 동등) 바꿀 수 없다."""
@@ -73,3 +67,18 @@ class TestValueSemantics:
         mac = MacAddress(value="AA:BB:CC:DD:EE:FF")
         with pytest.raises(ValidationError):
             mac.value = "AA:BB:CC:DD:EE:01"
+
+
+class TestCompact:
+    """`compact` — 콜론 없는 소문자 12자리. 펌웨어가 허브를 부르는 모양이고 캐시 키에도 쓴다."""
+
+    def test_is_lowercase_hex_without_colons(self):
+        assert MacAddress(value="AA:BB:CC:DD:EE:FF").compact == "aabbccddeeff"
+
+    @pytest.mark.parametrize("written", ["aa:bb:cc:dd:ee:ff", "AABBCCDDEEFF", "aabbccddeeff"])
+    def test_every_notation_gives_one_compact_form(self, written):
+        assert MacAddress(value=written).compact == "aabbccddeeff"
+
+    def test_is_not_serialized(self):
+        """저장 · 응답에 실리는 값은 `value` 하나뿐이다. `compact` 는 거기서 읽어 낸 모양이다."""
+        assert MacAddress(value="AA:BB:CC:DD:EE:FF").model_dump() == {"value": "AA:BB:CC:DD:EE:FF"}

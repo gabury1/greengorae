@@ -87,7 +87,7 @@ def test_cmd_ack_whose_cmd_id_is_not_a_command_number_is_dropped_with_a_log(capl
 
 
 def test_non_mac_identifiers_are_rejected_by_the_value_object(caplog):
-    # MAC 의 정본은 값객체(`MacAddress`)다. `canonical_mac` 처럼 원본을 흘려보내지 않는다
+    # MAC 의 정본은 값객체(`MacAddress`)다. MAC 이 아닌 식별자를 흘려보내지 않는다
     with caplog.at_level(logging.ERROR):
         batch = ReportParser().parse(
             [

@@ -281,7 +281,7 @@ def test_a_malformed_mac_request_is_422_before_reaching_the_usecase():
 def test_a_hyphenated_mac_request_is_normalized_to_canonical_colon_form():
     """현장 표기(`AA-BB-CC-DD-EE-FF`)도 받아야 한다.
 
-    `common/mac.py` 의 전역 정규화(`canonical_mac`)는 콜론만 벗겨내고 하이픈은 모른다 —
+    `MacAddress` 의 정규화는 콜론만 벗겨내고 하이픈은 모른다 —
     그걸 고치면 다른 채널(예: RegisterDeviceRequest)의 규칙까지 바뀐다. 그래서 이
     DTO 의 validator 에서만 하이픈을 콜론으로 바꾼 뒤 `_validate_mac` 에 넘긴다.
     """

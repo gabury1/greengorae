@@ -90,7 +90,7 @@ type = "layers"
 # 프레임워크·의존성 없는 순수 공용만 core 전체보다 아래에 둔다.
 layers = [
     "app.core",
-    "app.common.error | app.common.clock | app.common.constants | app.common.mac | app.common.config",
+    "app.common.error | app.common.clock | app.common.constants | app.common.config",
 ]
 
 [[tool.importlinter.contracts]]

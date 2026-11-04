@@ -2,10 +2,8 @@
 publish_commands() 호출에서 펌웨어 토픽 형식(tempio/<콜론없는 소문자>/commands)으로
 변환되는지 검증한다.
 
-test_mac_normalization.py의 예전 TestMqttPublisherTopicFormat은 canonical_mac/topic_hub_id
-순수 함수만 조합해 기대 문자열을 계산했을 뿐 MqttPublisher를 세우지 않았다 — publisher
-안에서 topic_hub_id 호출을 지워도 그 테스트는 통과했다. 여기서는 aiomqtt.Client를
-대역으로 바꿔치기하고, 실제 publish_commands()가 대역에 넘긴 topic 인자를 읽는다.
+MAC 을 접는 규칙만 따로 재면 publisher 안에서 그 호출을 지워도 통과한다. 그래서 여기서는
+aiomqtt.Client를 대역으로 바꿔치기하고, 실제 publish_commands()가 대역에 넘긴 topic 인자를 읽는다.
 """
 
 from __future__ import annotations
@@ -56,7 +54,7 @@ def _envelope(hub_id: str) -> CommandEnvelope:
 
 class TestMqttPublisherTopicFormat:
     """CommandEnvelope.hub_id가 canonical MAC일 때 발행 토픽이
-    tempio/{topic_hub_id}/commands 형식이 되는지, 실제 발행 경로에서 확인한다.
+    tempio/{MacAddress.compact}/commands 형식이 되는지, 실제 발행 경로에서 확인한다.
     """
 
     @pytest.mark.asyncio

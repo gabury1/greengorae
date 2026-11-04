@@ -25,15 +25,15 @@ from datetime import datetime, timezone
 
 import aiomqtt
 
-sys.path.insert(0, ".")  # 레포 루트에서 실행한다는 전제 — app.common.mac 재사용
-from app.common.mac import topic_hub_id  # noqa: E402
+sys.path.insert(0, ".")  # 레포 루트에서 실행한다는 전제 — MacAddress 재사용
+from app.core.domain.models.device.values.mac_address import MacAddress  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="[fake-hub] %(message)s")
 logger = logging.getLogger("fake_hub_whitelist_ack")
 
 
 async def run(*, hub_mac: str, broker_host: str, broker_port: int, once: bool) -> None:
-    topic_id = topic_hub_id(hub_mac)
+    topic_id = MacAddress(value=hub_mac).compact
     commands_topic = f"tempio/{topic_id}/commands"
     report_topic = f"tempio/{topic_id}/report"
 

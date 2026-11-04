@@ -226,7 +226,7 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 **기타 상수 같은 규칙:**
 
 - env는 전부 `TEMPIO_` prefix (`app/common/config.py`). 시크릿은 `.env`, 커밋 금지.
-- MAC은 항상 `canonical_mac()`으로 정규화 후 사용 (`app/common/mac.py`) — 펌웨어가 콜론 유무·대소문자를 섞어 보낸다.
+- MAC은 항상 `MacAddress` 값객체로 정규화 후 사용 (`app/core/domain/models/device/values/mac_address.py`) — 펌웨어가 콜론 유무·대소문자를 섞어 보낸다.
 - 구조화 로그는 `logger.info(..., extra={"_obs": {...}})` 패턴 — Loki 조회의 기반이므로 event 이름을 아무렇게나 짓지 말고 기존 event 목록을 먼저 확인.
 - 실물 에어컨을 건드리는 코드(제어 배선)는 env 플래그가 아니라 **명시적 PR**로만 켠다 — qp/rule 자동제어를 껐다가 결국 전삭제(§4)까지 간 것이 선례다.
 

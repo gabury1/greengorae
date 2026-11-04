@@ -478,7 +478,6 @@ def test_경로의_MAC_도_표기를_접어_넘긴다():
 def test_형식이_깨진_경로_MAC_은_네_창구_모두에서_422_다(call):
     """경로에서 안 거르면 안쪽 값객체가 raw `ValidationError` 로 터져 500 이 된다.
 
-    `canonical_mac()` 은 형식이 틀리면 예외 없이 원본을 반환하는 가드라(설계 결정 D2)
     거절은 값객체가 지는데, 그 예외는 `AppException` 이 아니라 채널이 못 번역한다.
     """
     repository = FakeDeviceRepository(existing=_device())

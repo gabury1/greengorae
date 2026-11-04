@@ -23,7 +23,6 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
 from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
-from app.common.mac import topic_hub_id
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
@@ -32,6 +31,7 @@ from app.core.adapters.outbound.queue.sqs_job_queue import SqsJobQueue
 from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, make_sqs_client
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums import CommandSource, CommandStatus, CommandType
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.control_job import ManualControlJob
 from app.entrypoints.control_worker.build import build
 from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
@@ -129,7 +129,7 @@ async def test_a_manual_job_is_published_to_the_hub_and_marked_sent(engine, queu
         auto_command=auto,
         publisher=publisher,
     )
-    topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=topic_hub_id(HUB_MAC))
+    topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=MacAddress(value=HUB_MAC).compact)
     async with aiomqtt.Client(host, port) as listener:
         await listener.subscribe(topic, qos=1)
         await publisher.connect()

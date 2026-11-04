@@ -7,7 +7,7 @@ import aiomqtt
 
 from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
 from app.common.error import AppException, InfraErrorCode
-from app.common.mac import topic_hub_id
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.command import CommandEnvelope
 from app.core.ports.contracts.hub_whitelist import HubWhitelistCommand
 from app.core.ports.external.message_broker import CommandPublisher, HubWhitelistPublisher
@@ -110,7 +110,7 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
 
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
         # envelope.hub_id는 canonical MAC → 펌웨어 토픽 형식(콜론 없는 소문자)으로 변환
-        topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=topic_hub_id(envelope.hub_id))
+        topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=MacAddress(value=envelope.hub_id).compact)
         payload = json.dumps({"commands": [cmd.model_dump() for cmd in envelope.commands]})
         await self._publish_with_retry(
             topic=topic,
@@ -129,7 +129,7 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
             ValueError: 패킷(토픽+본문)이 허브 수신 버퍼(1024B)를 넘으면 — 발행 자체를
                 시도하지 않는다(`_ensure_packet_fits`).
         """
-        topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=topic_hub_id(hub_mac))
+        topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=MacAddress(value=hub_mac).compact)
         # `separators=(",", ":")` — 공백 없이 compact 하게. 1024B 한도 안에서 공백은
         # 순수 낭비다.
         payload = json.dumps({"whitelist": command.model_dump()}, separators=(",", ":"))

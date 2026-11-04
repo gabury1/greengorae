@@ -9,8 +9,8 @@ from typing import Callable
 import aiomqtt
 
 from app.common.constants import MQTT_TOPIC_REPORT_PATTERN
-from app.common.mac import canonical_mac
 from app.common.tracing import SpanLike, span
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.sensor_report import SensorReport
 
 logger = logging.getLogger(__name__)
@@ -111,8 +111,8 @@ class MqttSubscriber:
             if len(parts) != 3:
                 return
             # 펌웨어는 토픽에 콜론 없는 소문자 hub_id를 사용 (hub_id.cpp)
-            # → canonical MAC으로 정규화
-            hub_id = canonical_mac(parts[1])
+            # → canonical MAC으로 정규화. MAC 이 아니면 ValueError 를 아래 except 가 받는다
+            hub_id = MacAddress(value=parts[1]).value
 
             data: dict = json.loads(message.payload.decode())
 
@@ -257,7 +257,7 @@ class MqttSubscriber:
             # → canonical MAC으로 정규화 후 from_mqtt_payload 호출
             current.set_attribute("tempio.mqtt.message_type", "report")
             if "node_id" in data:
-                data = {**data, "node_id": canonical_mac(data["node_id"])}
+                data = {**data, "node_id": MacAddress(value=data["node_id"]).value}
             report = SensorReport.from_mqtt_payload(hub_id, data)
 
             if self._callback:
