@@ -43,6 +43,12 @@ class DeviceCommand(BaseModel):
         CommandType.RESET_HUB: "hub_id",
     }
 
+    # 저장 이름과 wire 이름(펌웨어가 받는 이름)이 다른 종류. 나머지는 같은 이름으로 나간다.
+    WIRE_NAMES: ClassVar[dict[CommandType, str]] = {
+        CommandType.RESET_NODE: "RESET",
+        CommandType.RESET_HUB: "HUB_RESET",
+    }
+
     id: UUID
     decision_id: Optional[UUID] = None
     aircon_id: Optional[UUID] = None
@@ -207,10 +213,9 @@ class DeviceCommand(BaseModel):
         "나갈 때 브로커가 준 번호를 기록한다"는 도메인 사실이 SQL 한 줄에만 남고, 정본 U 의
         통짜 UPDATE 로는 표현할 수 없게 된다. 그래서 여기서 얹는다.
 
-        NOTE **전용 필드가 아니라 `payload` 안의 키 하나다.** IR 명령 내용(무엇을 시킬까)과
-        전송 식별자(어떻게 되찾을까)가 같은 dict 에 섞여 있다는 뜻이다. 컬럼으로 빼면
-        ACK 조회가 JSON 을 안 뒤져도 되지만 마이그레이션이 붙는 별건이다 — 그때
-        옮길 값이 이미 엔티티 안에 있게 하려고 이 자리를 엔티티로 올렸다.
+        NOTE 번호는 `cmd_id` 칸과 `payload` 의 `mqtt_cmd_id` 키 두 곳에 적는다. ACK 조회는 아직
+        payload 키(표현식 인덱스)를 읽고, 다음 번호 시드는 칸을 읽는다. payload 키는 ACK 가
+        칸으로 옮겨 가면 걷어 낸다.
 
         `payload` 를 제자리에서 고치지 않고 새 dict 로 갈아 끼운다 — 호출자가 넘긴 dict 를
         공유하고 있을 수 있어서다(`DeviceCommand.issue` 가 받은 그 객체다).
@@ -227,6 +232,7 @@ class DeviceCommand(BaseModel):
             raise AppException(DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN)
         self.status = CommandStatus.SENT
         self.sent_at = now
+        self.cmd_id = mqtt_cmd_id
         self.payload = {**self.payload, "mqtt_cmd_id": mqtt_cmd_id}
 
     def mark_acked(self, *, now: datetime) -> None:
@@ -269,39 +275,43 @@ class DeviceCommand(BaseModel):
         self.status = CommandStatus.FAILED
         self.error_message = error_message
 
-    def to_command(self, *, target_mac: str, cmd_id: int) -> Command:
-        """이 명령을 장치가 알아듣는 발행 형태로 옮긴다. **아직 비어 있다.**
+    def to_command(self, *, hub_mac: str, node_mac: Optional[str]) -> Command:
+        """이 명령을 wire 명령(`Command`, 허브로 실제로 나가는 모양)으로 옮긴다.
 
-        자리를 먼저 잡아 두는 이유: 발행 형태를 조립할 값의 대부분(`command_type`·`payload`)을
-        이 타입이 이미 쥐고 있다. 지금은 그 조립이 도메인 서비스·유스케이스에 흩어져 있어,
-        같은 명령이 경로마다 다른 모양으로 나갈 수 있다.
+        대상 MAC 은 이 타입이 스스로 구할 수 없어(여기는 `node_id` · `hub_id` UUID 만 안다)
+        부르는 쪽이 찾아 넘긴다. 어느 MAC 을 대상으로 싣는지는 종류가 정한다.
 
-        모자란 값 둘은 인자로 받는다 — 이 타입이 스스로 구할 수 없기 때문이다.
+            노드 대상(IR · 설정 · 테스트 · 노드 리셋)   node_mac
+            허브 재시작                                hub_mac
+            허브 상태 요청                              빈 문자열(허브 전체에 묻는다)
 
-            target_mac  대상의 MAC. 여기는 `node_id`·`hub_id`(UUID) 만 알아 조회가 필요하다
-            cmd_id      허브별 1~65535 순환 채번. 재시작을 견디려 DB max 에서 이어간다
-
-        **왜 아직 구현하지 않았나.** 남은 조각이 `command_type` → 프로토콜 표기 매핑인데
-        (예: `RESET_NODE` → `"RESET"`), 프로토콜 개편이 예정돼 있어 지금 만들면 그때 통째로
-        버려진다. 개편에서 "프로토콜 어휘 = 저장 어휘"로 맞추면 매핑 자체가 사라지고, 그때
-        이 메서드는 두 인자를 받아 조립만 하는 얇은 것이 된다(백로그 F-13).
+        저장 이름과 wire 이름이 다른 것은 둘이다: `RESET_NODE` → `RESET`, `RESET_HUB` → `HUB_RESET`.
+        나머지는 같다. 번호(`cmd_id`)는 0 으로 둔다 — 발행할 때 매긴다. payload 에 남은 옛 번호
+        (`mqtt_cmd_id`)는 싣지 않는다.
 
         Args:
-            target_mac: 명령이 나갈 장치의 MAC 주소.
-            cmd_id: 허브 단위 순환 명령 번호.
-        **포트 계약을 반환한다.** 도메인이 포트를 아는 것은 헥사고날의 정의이지만
-        (포트는 도메인이 소유한 계약), `lint-imports` 의 층 목록은 `ports -> domain.models`
-        가 실재해서 models 를 맨 아래 둔 탓에 반대 방향이 형식상 위반으로 잡힌다. 그래서
-        `pyproject.toml` 의 `ignore_imports` 에 이 한 줄만 예외로 등록해 뒀다.
-        **필드로 품는 것은 여전히 안 된다** — 경계 데이터를 엔티티가 소유하면 Entity 규율
-        §2 위반이 맞다. 여기는 반환 타입일 뿐이다.
-
+            hub_mac: 명령이 지나갈 허브의 MAC.
+            node_mac: 대상 노드의 MAC. 허브 대상 종류면 None 이어도 된다.
         Returns:
             발행 포트가 받는 명령 형태.
         Raises:
-            AppException: 언제나 DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED.
+            AppException: 노드 대상 종류인데 `node_mac` 이 없으면 DeviceErrorCode.COMMAND_TARGET_MISSING.
         """
-        raise AppException(DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED)
+        if self.command_type is CommandType.HUB_STATUS:
+            # 허브 상태 요청만 대상이 비어 있다. 지금 펌웨어 계약이 그렇다.
+            target = ""
+        elif self.TARGET_BY_TYPE[self.command_type] == "hub_id":
+            target = hub_mac
+        else:
+            if node_mac is None:
+                raise AppException(DeviceErrorCode.COMMAND_TARGET_MISSING)
+            target = node_mac
+        payload = {key: value for key, value in self.payload.items() if key != "mqtt_cmd_id"}
+        return Command(
+            target=target,
+            type=self.WIRE_NAMES.get(self.command_type, self.command_type.value),
+            payload=payload,
+        )
 
     def effective_status(self, now: datetime) -> CommandStatus:
         """지금 화면에 보일 상태. **저장값이 아니라 판정이다.**

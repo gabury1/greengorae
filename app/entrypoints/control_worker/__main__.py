@@ -13,6 +13,7 @@ from typing import Any, Protocol
 
 from app.common.bootstrap import runtime
 from app.common.config import Settings
+from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, make_sqs_client
 from app.core.ports.external.job_consumer import JobConsumer
 from app.entrypoints.control_worker.build import build
@@ -45,6 +46,18 @@ async def serve(consumer: JobConsumer, stopping: _Stopping) -> None:
                     }
                 },
             )
+
+
+async def run(consumer: JobConsumer, publisher: MqttPublisher, stopping: _Stopping) -> None:
+    """브로커 연결을 연 채 `serve` 를 돌고, 멈추면 연결을 닫는다.
+
+    연결은 루프 하나에 하나다. 연결이 끊기면 발행기가 발행할 때 다시 붙는다(`MqttPublisher`).
+    """
+    await publisher.connect()
+    try:
+        await serve(consumer, stopping)
+    finally:
+        await publisher.disconnect()
 
 
 def _has_queue_urls(settings: Settings) -> bool:
@@ -89,10 +102,12 @@ def main() -> int:
             region=settings.aws_region,
             read_timeout_seconds=settings.control_worker_wait_seconds + 5,
         )
+        publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
         consumer = build(
             settings,
             manual_command=SqsMessageQueue(client=client, queue_url=settings.manual_command_queue_url),
             auto_command=SqsMessageQueue(client=client, queue_url=settings.auto_command_queue_url),
+            publisher=publisher,
         )
         # 시그널 처리기는 메인 스레드에서 돈다. 루프 밖에서 세워도 안전하게 threading 쪽을 쓴다.
         stopping = threading.Event()
@@ -107,7 +122,7 @@ def main() -> int:
         signal.signal(signal.SIGINT, on_signal)
 
         logger.info("control worker started")
-        asyncio.run(serve(consumer, stopping))
+        asyncio.run(run(consumer, publisher, stopping))
         logger.info("control worker stopped")
         return 0
 

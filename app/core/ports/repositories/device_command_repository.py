@@ -9,6 +9,26 @@ from app.core.domain.models.device.device_command import DeviceCommand
 
 
 class DeviceCommandRepository(Protocol):
+    def find(self, command_id: UUID, *, for_update: bool = False) -> Optional[DeviceCommand]:
+        """명령 id 로 행 하나를 찾는다. 없으면 `None`. 저장값 그대로다.
+
+        제어 워커가 큐에서 받은 작업의 `command_id` 로 보낼 명령을 읽는 슬롯이다. 매장 경계
+        조건은 없다 — `update` 와 같은 까닭으로, 경계는 기록할 때 호출부가 이미 쳤다.
+
+        `for_update` 의 뜻은 `find_latest` 와 같다.
+        """
+        ...
+
+    def has_newer(self, command: DeviceCommand) -> bool:
+        """같은 대상 · 같은 종류에 이 명령보다 나중에 만든 명령이 있나.
+
+        제어 큐는 순서를 지키지 않는다. 22도 → 23도를 연달아 누르면 22도가 나중에 올 수 있다.
+        보내기 직전에 이것을 물어 늦게 온 옛 명령을 거른다. 「나중」은 정렬 키
+        `(created_at, id)` 로 잰다 — 같은 시각이면 uuid7 인 `id` 가 가른다. 대상은 종류가
+        정한 칸(`DeviceCommand.TARGET_BY_TYPE`)이다. 더 새 명령의 상태는 보지 않는다.
+        """
+        ...
+
     def find_latest(
         self, *, hub_mac: str, mqtt_cmd_id: int, for_update: bool = False
     ) -> Optional[DeviceCommand]:

@@ -193,7 +193,7 @@ class TestAdapterActuallyImplementsEverySlot:
     상속된 `...` 본문이 None 을 조용히 반환한다. "자기 클래스가 직접 정의했나"를 잰다.
     """
 
-    @pytest.mark.parametrize("slot", ["find_latest", "find_all", "create", "update"])
+    @pytest.mark.parametrize("slot", ["find", "has_newer", "find_latest", "find_all", "create", "update"])
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresDeviceCommandRepository.__dict__, (
             f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"
@@ -233,3 +233,36 @@ class TestTheUpdateSlotLocksInsideItself:
         locking = _sql(session.statements[0])
         assert locking.startswith("SELECT"), f"첫 문장이 락 SELECT 가 아니다: {locking}"
         assert "FOR UPDATE" in locking, "잠그지 않고 읽으면 판정이 잠기지 않은 값을 본다"
+
+
+def _find_sql(*, for_update: bool) -> str:
+    session = _RecordingSession()
+    repo = PostgresDeviceCommandRepository(_SessionFactory(session))
+
+    repo.find(uuid4(), for_update=for_update)
+
+    assert len(session.statements) == 1, f"한 문장이 아니다: {len(session.statements)}"
+    return _sql(session.statements[0])
+
+
+class TestFindReadsOneRowById:
+    """`find` — 큐가 준 명령 id 로 행 하나를 읽는다. 제어 워커가 보내기 전에 부른다."""
+
+    def test_it_selects_by_id_only(self):
+        sql = _find_sql(for_update=False)
+        assert sql.startswith("SELECT") and "FROM device_commands" in sql
+        assert "WHERE device_commands.id =" in sql
+        assert "FOR UPDATE" not in sql
+
+    def test_turning_it_on_emits_for_update(self):
+        assert _find_sql(for_update=True).endswith("FOR UPDATE")
+
+    def test_missing_row_is_none(self):
+        session = _RecordingSession(script=[[]])
+        assert PostgresDeviceCommandRepository(_SessionFactory(session)).find(uuid4()) is None
+
+    @pytest.mark.parametrize("owner", [DeviceCommandRepository, PostgresDeviceCommandRepository])
+    def test_for_update_is_keyword_only_and_defaults_to_false(self, owner):
+        param = inspect.signature(getattr(owner, "find")).parameters["for_update"]
+        assert param.default is False
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY

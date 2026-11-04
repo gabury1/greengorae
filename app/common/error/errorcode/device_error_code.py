@@ -130,12 +130,6 @@ class DeviceErrorCode(BaseErrorCode):
         HTTPStatus.UNPROCESSABLE_ENTITY,
         "수동 명령에는 지시한 회원이 필요합니다",
     )
-    # `DeviceCommand.to_command` 가 아직 비어 있다 — 프로토콜 개편 뒤에 채운다(백로그 F-13).
-    # 자리를 먼저 잡아 두는 이유는 §5 참조.
-    COMMAND_WIRE_NOT_IMPLEMENTED = (
-        HTTPStatus.NOT_IMPLEMENTED,
-        "장치 발행 형태 변환이 아직 연결되지 않았습니다",
-    )
     # 에어컨 기본정보 값 규칙 — 판정은 Aircon 엔티티가 진다(`_clean`).
     # 빈 값과 짧은 값을 가르는 이유는 사용자에게 다른 말을 해줘야 하기 때문이다
     # ("입력하세요" ↔ "너무 짧습니다"). Store 쪽 `STORE_PROFILE_FIELD_*` 과 같은 계보.

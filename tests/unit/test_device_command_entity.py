@@ -75,6 +75,12 @@ class TestMarkSent:
         # 넘겨받은 dict 를 제자리에서 고치지 않는다 — 호출자가 같은 객체를 쥐고 있을 수 있다.
         assert "mqtt_cmd_id" not in before
 
+    def test_번호를_칸에도_적는다(self):
+        # ACK 조회와 다음 번호 시드가 칸을 읽는다. payload 의 키는 옛 행과 맞추려고 남긴다.
+        cmd = _issued()
+        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
+        assert cmd.cmd_id == 41
+
     def test_대기가_아니면_거부한다(self):
         cmd = _issued()
         cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
@@ -288,21 +294,63 @@ class TestManualNeedsMember:
 
 
 class TestToCommand:
-    """발행 형태 변환 — 자리만 잡아 둔 상태(백로그 F-13)."""
+    """wire 명령(`Command`)으로 옮긴다. 대상 MAC 은 부르는 쪽이 찾아 넘긴다."""
 
-    def test_아직_구현되지_않았음을_알린다(self):
-        # 조용히 None 을 돌려주거나 빈 형태를 만들지 않는다 — 부르는 쪽이 "된 줄 알고"
-        # 넘어가면 장치로 빈 명령이 나간다.
+    HUB_MAC = "44:B1:76:17:0D:2A"
+    NODE_MAC = "9E:1F:00:00:0A:02"
+
+    def _wire(self, command_type: CommandType, **targets):
+        cmd = _issued(command_type=command_type, aircon_id=None, payload={"x": 1}, **targets)
+        return cmd.to_command(hub_mac=self.HUB_MAC, node_mac=self.NODE_MAC)
+
+    @pytest.mark.parametrize(
+        ("command_type", "wire_type"),
+        [
+            (CommandType.SET_INTERVAL, "SET_INTERVAL"),
+            (CommandType.SET_PROTOCOL, "SET_PROTOCOL"),
+            (CommandType.TEST, "TEST"),
+            (CommandType.RESET_NODE, "RESET"),
+        ],
+    )
+    def test_노드_명령은_노드_MAC_으로_간다(self, command_type, wire_type):
+        wire_command = self._wire(command_type, node_id=uuid4())
+        assert (wire_command.type, wire_command.target, wire_command.payload) == (
+            wire_type,
+            self.NODE_MAC,
+            {"x": 1},
+        )
+
+    def test_IR_명령은_IR_노드_MAC_으로_간다(self):
+        cmd = _issued(node_id=uuid4(), hub_id=uuid4())
+        wire_command = cmd.to_command(hub_mac=self.HUB_MAC, node_mac=self.NODE_MAC)
+        assert (wire_command.type, wire_command.target, wire_command.payload) == (
+            "IR_SEND",
+            self.NODE_MAC,
+            {"temp": 24},
+        )
+
+    def test_허브_재시작은_허브_MAC_으로_HUB_RESET(self):
+        # 저장 이름은 RESET_HUB, wire 이름은 HUB_RESET 이다.
+        wire_command = self._wire(CommandType.RESET_HUB, hub_id=uuid4())
+        assert (wire_command.type, wire_command.target) == ("HUB_RESET", self.HUB_MAC)
+
+    def test_허브_상태_요청은_대상이_비어_있다(self):
+        wire_command = self._wire(CommandType.HUB_STATUS, hub_id=uuid4())
+        assert (wire_command.type, wire_command.target) == ("HUB_STATUS", "")
+
+    def test_번호는_싣지_않고_0_으로_둔다(self):
+        # 번호는 발행 때 매긴다. 이미 한 번 나간 행이라도 payload 의 옛 번호는 싣지 않는다.
+        cmd = _issued(node_id=uuid4())
+        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
+        wire_command = cmd.to_command(hub_mac=self.HUB_MAC, node_mac=self.NODE_MAC)
+        assert wire_command.cmd_id == 0
+        assert "mqtt_cmd_id" not in wire_command.payload
+
+    def test_노드_명령인데_노드_MAC_이_없으면_거절한다(self):
+        cmd = _issued(command_type=CommandType.TEST, aircon_id=None, node_id=uuid4(), payload={})
         with pytest.raises(AppException) as exc:
-            _issued().to_command(target_mac="44:B1:76:17:0D:2A", cmd_id=1)
-        assert exc.value.error_code is DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED
-
-    def test_시그니처가_모자란_값_둘을_받는다(self):
-        # 이 타입이 스스로 구할 수 없는 것 — MAC 은 조회가 필요하고 cmd_id 는 채번기 몫이다.
-        import inspect
-
-        params = inspect.signature(DeviceCommand.to_command).parameters
-        assert "target_mac" in params and "cmd_id" in params
+            cmd.to_command(hub_mac=self.HUB_MAC, node_mac=None)
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
 
 
 class TestWhyUnreachable:

@@ -33,6 +33,33 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         self.session_factory = session_factory
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
 
+    def find(self, command_id: UUID, *, for_update: bool = False) -> Optional[DeviceCommand]:
+        """id 한 칸 조건으로 행 하나. 없으면 `None`. `for_update` 계약은 포트 docstring 이 진다."""
+        device_commands = DeviceCommandRow.__table__
+        statement = select(device_commands).where(device_commands.c.id == command_id)
+        if for_update:
+            statement = statement.with_for_update()
+        with self.session_factory() as session:
+            row = session.execute(statement).mappings().first()
+        if row is None:
+            return None
+        return self._command(row)
+
+    def has_newer(self, command: DeviceCommand) -> bool:
+        """같은 대상 칸 · 같은 종류 · 정렬 키가 더 뒤인 행이 하나라도 있나. 포트 docstring 참조."""
+        device_commands = DeviceCommandRow.__table__
+        target = DeviceCommand.TARGET_BY_TYPE[command.command_type]
+        statement = select(
+            exists().where(
+                device_commands.c[target] == getattr(command, target),
+                device_commands.c.command_type == command.command_type,
+                tuple_(device_commands.c.created_at, device_commands.c.id)
+                > tuple_(literal(command.created_at), literal(command.id)),
+            )
+        )
+        with self.session_factory() as session:
+            return bool(session.execute(statement).scalar_one())
+
     def find_latest(
         self, *, hub_mac: str, mqtt_cmd_id: int, for_update: bool = False
     ) -> Optional[DeviceCommand]:

@@ -21,6 +21,19 @@ class _Settings:
         self.control_worker_receive_max = 10
         self.sqs_endpoint_url = "http://q"
         self.aws_region = "elasticmq"
+        self.mqtt_broker_host = "broker"
+        self.mqtt_broker_port = 1883
+
+
+class _Publisher:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    async def connect(self) -> None:
+        self.events.append("connect")
+
+    async def disconnect(self) -> None:
+        self.events.append("disconnect")
 
 
 @pytest.fixture()
@@ -39,7 +52,7 @@ def events(monkeypatch) -> list[str]:
         events.append(f"client:read_timeout={kwargs['read_timeout_seconds']}")
         return object()
 
-    def fake_build(settings, *, manual_command, auto_command):
+    def fake_build(settings, *, manual_command, auto_command, publisher):
         events.append(f"build:{manual_command.queue_url}|{auto_command.queue_url}")
         return object()
 
@@ -50,6 +63,7 @@ def events(monkeypatch) -> list[str]:
     monkeypatch.setattr(entry, "make_sqs_client", fake_client)
     monkeypatch.setattr(entry, "build", fake_build)
     monkeypatch.setattr(entry, "serve", fake_serve)
+    monkeypatch.setattr(entry, "MqttPublisher", lambda host, port: _Publisher(events))
     monkeypatch.setattr(entry.signal, "signal", lambda signum, handler: events.append(f"signal:{signum}"))
     return events
 
@@ -62,7 +76,8 @@ def test_main_builds_both_queues_and_serves(monkeypatch, events) -> None:
     # 읽기 상한은 long poll 대기보다 커야 한다(저장 워커와 같은 까닭).
     assert "client:read_timeout=10" in events
     assert "build:http://q/manual|http://q/auto" in events
-    assert "serve" in events
+    # 브로커 연결은 루프를 도는 동안만 열려 있다.
+    assert events.index("connect") < events.index("serve") < events.index("disconnect")
 
 
 @pytest.mark.parametrize("missing", ["manual", "auto"])
@@ -98,3 +113,18 @@ async def test_serve_keeps_going_after_a_failed_round_and_stops_on_the_flag(capl
 
     assert consumer.rounds == 3
     assert any(getattr(r, "_obs", {}).get("event") == "control_round_failed" for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_run_closes_the_broker_connection_even_when_serving_fails(monkeypatch) -> None:
+    events: list[str] = []
+
+    async def failing_serve(consumer, stopping):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(entry, "serve", failing_serve)
+
+    with pytest.raises(RuntimeError):
+        await entry.run(object(), _Publisher(events), asyncio.Event())
+
+    assert events == ["connect", "disconnect"]
