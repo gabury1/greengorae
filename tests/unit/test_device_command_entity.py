@@ -218,7 +218,7 @@ class TestTargetRules:
     def test_노드_명령은_노드가_필요하다(self):
         for t in (
             CommandType.SET_INTERVAL,
-            CommandType.RESET_NODE,
+            CommandType.NODE_RESET,
             CommandType.TEST,
             CommandType.SET_PROTOCOL,
         ):
@@ -234,7 +234,7 @@ class TestTargetRules:
             assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
 
     def test_허브_명령은_허브가_필요하다(self):
-        for t in (CommandType.HUB_STATUS, CommandType.RESET_HUB):
+        for t in (CommandType.HUB_STATUS, CommandType.HUB_RESTART):
             with pytest.raises(AppException) as exc:
                 DeviceCommand.issue(
                     command_type=t,
@@ -300,14 +300,23 @@ class TestManualNeedsMember:
 
 
 class TestToCommand:
-    """wire 명령(`Command`)으로 옮긴다. 대상 MAC 은 부르는 쪽이 찾아 넘긴다."""
+    """wire 명령(`Command`)으로 옮긴다. 노드 MAC 은 부르는 쪽이 찾아 넘긴다."""
 
-    HUB_MAC = "44:B1:76:17:0D:2A"
     NODE_MAC = "9E:1F:00:00:0A:02"
 
     def _wire(self, command_type: CommandType, **targets):
         cmd = _issued(command_type=command_type, aircon_id=None, payload={"x": 1}, **targets)
-        return cmd.to_command(hub_mac=self.HUB_MAC, node_mac=self.NODE_MAC)
+        return cmd.to_command(node_mac=self.NODE_MAC)
+
+    def test_모든_종류가_저장_이름_그대로_나간다(self):
+        # 펌웨어가 받는 이름이 곧 저장 이름이다. 둘이 갈리면 펌웨어는 모르는 명령으로 버린다.
+        for command_type, targets in (
+            (CommandType.SET_INTERVAL, {"node_id": uuid4()}),
+            (CommandType.NODE_RESET, {"node_id": uuid4()}),
+            (CommandType.HUB_RESTART, {"hub_id": uuid4()}),
+            (CommandType.HUB_STATUS, {"hub_id": uuid4()}),
+        ):
+            assert self._wire(command_type, **targets).type == command_type.value
 
     @pytest.mark.parametrize(
         ("command_type", "wire_type"),
@@ -315,7 +324,7 @@ class TestToCommand:
             (CommandType.SET_INTERVAL, "SET_INTERVAL"),
             (CommandType.SET_PROTOCOL, "SET_PROTOCOL"),
             (CommandType.TEST, "TEST"),
-            (CommandType.RESET_NODE, "RESET"),
+            (CommandType.NODE_RESET, "NODE_RESET"),
         ],
     )
     def test_노드_명령은_노드_MAC_으로_간다(self, command_type, wire_type):
@@ -328,17 +337,17 @@ class TestToCommand:
 
     def test_IR_명령은_IR_노드_MAC_으로_간다(self):
         cmd = _issued(node_id=uuid4(), hub_id=uuid4())
-        wire_command = cmd.to_command(hub_mac=self.HUB_MAC, node_mac=self.NODE_MAC)
+        wire_command = cmd.to_command(node_mac=self.NODE_MAC)
         assert (wire_command.type, wire_command.target, wire_command.payload) == (
             "IR_SEND",
             self.NODE_MAC,
             {"temp": 24},
         )
 
-    def test_허브_재시작은_허브_MAC_으로_HUB_RESET(self):
-        # 저장 이름은 RESET_HUB, wire 이름은 HUB_RESET 이다.
-        wire_command = self._wire(CommandType.RESET_HUB, hub_id=uuid4())
-        assert (wire_command.type, wire_command.target) == ("HUB_RESET", self.HUB_MAC)
+    def test_허브_재시작은_대상이_비어_있다(self):
+        # 펌웨어는 대상이 빈 명령만 허브 명령으로 받는다. 허브 MAC 을 실으면 노드 명령으로 보고 버린다.
+        wire_command = self._wire(CommandType.HUB_RESTART, hub_id=uuid4())
+        assert (wire_command.type, wire_command.target) == ("HUB_RESTART", "")
 
     def test_허브_상태_요청은_대상이_비어_있다(self):
         wire_command = self._wire(CommandType.HUB_STATUS, hub_id=uuid4())
@@ -347,14 +356,14 @@ class TestToCommand:
     def test_행의_번호를_그대로_싣는다(self):
         # 다시 보내도 같은 번호다. payload 의 mqtt_cmd_id 키는 본문이 아니라 싣지 않는다.
         cmd = _issued(node_id=uuid4())
-        wire_command = cmd.to_command(hub_mac=self.HUB_MAC, node_mac=self.NODE_MAC)
+        wire_command = cmd.to_command(node_mac=self.NODE_MAC)
         assert wire_command.cmd_id == 41
         assert "mqtt_cmd_id" not in wire_command.payload
 
     def test_노드_명령인데_노드_MAC_이_없으면_거절한다(self):
         cmd = _issued(command_type=CommandType.TEST, aircon_id=None, node_id=uuid4(), payload={})
         with pytest.raises(AppException) as exc:
-            cmd.to_command(hub_mac=self.HUB_MAC, node_mac=None)
+            cmd.to_command(node_mac=None)
         assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
 
 

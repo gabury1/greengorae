@@ -198,7 +198,7 @@ def _seed(engine) -> None:
             text(
                 """
                 insert into device_commands (id, node_id, command_type, payload, source, status)
-                values (:id, :node_id, 'RESET_NODE', '{}'::jsonb, 'SYSTEM', 'PENDING')
+                values (:id, :node_id, 'NODE_RESET', '{}'::jsonb, 'SYSTEM', 'PENDING')
                 """
             ),
             {"id": str(uuid4()), "node_id": str(DETACHED_WITH_COMMANDS_NODE_ID)},

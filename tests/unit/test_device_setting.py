@@ -21,8 +21,8 @@ NODE = "9E:1F:00:00:0D:01"
     [
         (SetInterval(node_mac=NODE, interval_sec=60), CommandType.SET_INTERVAL, NODE, {"interval_sec": 60}),
         (NodeTest(node_mac=NODE, led=True), CommandType.TEST, NODE, {"led": True}),
-        (ResetNode(node_mac=NODE), CommandType.RESET_NODE, NODE, {}),
-        (ResetHub(), CommandType.RESET_HUB, None, {}),
+        (ResetNode(node_mac=NODE), CommandType.NODE_RESET, NODE, {}),
+        (ResetHub(), CommandType.HUB_RESTART, None, {}),
         (HubStatus(), CommandType.HUB_STATUS, None, {}),
     ],
 )

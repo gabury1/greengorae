@@ -20,7 +20,7 @@ def test_설정_유스케이스는_접수증을_낸다():
 
 def test_접수증은_행의_번호_하나를_담는다():
     command = DeviceCommand.issue(
-        command_type=CommandType.RESET_HUB,
+        command_type=CommandType.HUB_RESTART,
         payload={},
         source=CommandSource.MANUAL,
         now=datetime(2026, 11, 4, tzinfo=timezone.utc),

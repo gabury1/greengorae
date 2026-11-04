@@ -40,17 +40,11 @@ class DeviceCommand(BaseModel):
         CommandType.IR_SEND: "aircon_id",
         CommandType.IR_TIMING: "aircon_id",
         CommandType.SET_INTERVAL: "node_id",
-        CommandType.RESET_NODE: "node_id",
+        CommandType.NODE_RESET: "node_id",
         CommandType.TEST: "node_id",
         CommandType.SET_PROTOCOL: "node_id",
         CommandType.HUB_STATUS: "hub_id",
-        CommandType.RESET_HUB: "hub_id",
-    }
-
-    # 저장 이름과 wire 이름(펌웨어가 받는 이름)이 다른 종류. 나머지는 같은 이름으로 나간다.
-    WIRE_NAMES: ClassVar[dict[CommandType, str]] = {
-        CommandType.RESET_NODE: "RESET",
-        CommandType.RESET_HUB: "HUB_RESET",
+        CommandType.HUB_RESTART: "hub_id",
     }
 
     id: UUID
@@ -278,33 +272,29 @@ class DeviceCommand(BaseModel):
         self.status = CommandStatus.FAILED
         self.error_message = error_message
 
-    def to_command(self, *, hub_mac: str, node_mac: Optional[str]) -> Command:
+    def to_command(self, *, node_mac: Optional[str]) -> Command:
         """이 명령을 wire 명령(`Command`, 허브로 실제로 나가는 모양)으로 옮긴다.
 
-        대상 MAC 은 이 타입이 스스로 구할 수 없어(여기는 `node_id` · `hub_id` UUID 만 안다)
-        부르는 쪽이 찾아 넘긴다. 어느 MAC 을 대상으로 싣는지는 종류가 정한다.
+        노드 MAC 은 이 타입이 스스로 구할 수 없어(여기는 `node_id` UUID 만 안다) 부르는 쪽이
+        찾아 넘긴다. 대상 칸에 무엇을 싣는지는 종류가 정한다.
 
             노드 대상(IR · 설정 · 테스트 · 노드 리셋)   node_mac
-            허브 재시작                                hub_mac
-            허브 상태 요청                              빈 문자열(허브 전체에 묻는다)
+            허브 대상(허브 재시작 · 허브 상태 요청)      빈 문자열
 
-        저장 이름과 wire 이름이 다른 것은 둘이다: `RESET_NODE` → `RESET`, `RESET_HUB` → `HUB_RESET`.
-        나머지는 같다. 번호는 행의 `cmd_id` 를 그대로 싣는다(다시 보내도 같은 번호). payload 의
-        `mqtt_cmd_id` 키는 본문이 아니라 싣지 않는다.
+        허브 대상 명령의 대상을 비우는 것은 펌웨어 계약이다. 허브는 대상이 빈 명령만 자기 명령으로
+        받고, 허브 MAC 이 실린 명령은 노드 명령으로 보고 버린다. 어느 허브로 가는지는 봉투의 토픽이
+        정한다. 종류 이름은 저장 이름 그대로 나간다. 번호는 행의 `cmd_id` 를 그대로 싣는다(다시 보내도
+        같은 번호). payload 의 `mqtt_cmd_id` 키는 본문이 아니라 싣지 않는다.
 
         Args:
-            hub_mac: 명령이 지나갈 허브의 MAC.
             node_mac: 대상 노드의 MAC. 허브 대상 종류면 None 이어도 된다.
         Returns:
             발행 포트가 받는 명령 형태.
         Raises:
             AppException: 노드 대상 종류인데 `node_mac` 이 없으면 DeviceErrorCode.COMMAND_TARGET_MISSING.
         """
-        if self.command_type is CommandType.HUB_STATUS:
-            # 허브 상태 요청만 대상이 비어 있다. 지금 펌웨어 계약이 그렇다.
+        if self.TARGET_BY_TYPE[self.command_type] == "hub_id":
             target = ""
-        elif self.TARGET_BY_TYPE[self.command_type] == "hub_id":
-            target = hub_mac
         else:
             if node_mac is None:
                 raise AppException(DeviceErrorCode.COMMAND_TARGET_MISSING)
@@ -312,7 +302,7 @@ class DeviceCommand(BaseModel):
         payload = {key: value for key, value in self.payload.items() if key != "mqtt_cmd_id"}
         return Command(
             target=target,
-            type=self.WIRE_NAMES.get(self.command_type, self.command_type.value),
+            type=self.command_type.value,
             payload=payload,
             cmd_id=self.cmd_id or 0,
         )

@@ -93,9 +93,7 @@ class SendCommandUsecase:
             return
 
         # 5
-        wire_command = command.to_command(
-            hub_mac=hub.mac_address, node_mac=node.mac_address if node else None
-        )
+        wire_command = command.to_command(node_mac=node.mac_address if node else None)
         await self.command_service.send_command(hub.mac_address, [wire_command])
 
         # 6

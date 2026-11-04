@@ -191,10 +191,10 @@ def test_cmd_id_at_the_edges_is_kept(engine, edge: int) -> None:
 def test_the_two_settings_types_are_accepted_with_their_targets(engine) -> None:
     with engine.begin() as conn:
         _insert_command(conn, command_type="SET_PROTOCOL", payload={}, hub=False)
-        _insert_command(conn, command_type="RESET_HUB", payload={}, hub=True)
+        _insert_command(conn, command_type="HUB_RESTART", payload={}, hub=True)
 
 
-@pytest.mark.parametrize(("command_type", "hub"), [("SET_PROTOCOL", True), ("RESET_HUB", False)])
+@pytest.mark.parametrize(("command_type", "hub"), [("SET_PROTOCOL", True), ("HUB_RESTART", False)])
 def test_the_two_settings_types_need_their_target(engine, command_type: str, hub: bool) -> None:
     with pytest.raises(IntegrityError):
         with engine.begin() as conn:

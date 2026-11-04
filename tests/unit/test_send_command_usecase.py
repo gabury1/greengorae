@@ -130,12 +130,14 @@ async def test_a_pending_command_goes_to_its_hub_and_is_marked_sent() -> None:
 
 @pytest.mark.asyncio
 async def test_a_hub_command_goes_to_the_hub_itself() -> None:
-    row = _row(CommandType.RESET_HUB, hub_id=HUB_ID)
+    row = _row(CommandType.HUB_RESTART, hub_id=HUB_ID)
     sender = _Sender()
 
     await _usecase(_Commands(row), sender).execute(row.id)
 
-    assert [(c.type, c.target) for c in sender.sent[0].commands] == [("HUB_RESET", HUB_MAC)]
+    # 봉투는 그 허브의 토픽으로 가고, 명령의 대상은 비운다(펌웨어는 빈 대상만 허브 명령으로 받는다).
+    assert sender.sent[0].hub_id == HUB_MAC
+    assert [(c.type, c.target) for c in sender.sent[0].commands] == [("HUB_RESTART", "")]
 
 
 @pytest.mark.asyncio

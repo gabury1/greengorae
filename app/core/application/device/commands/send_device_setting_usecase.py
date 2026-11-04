@@ -22,8 +22,8 @@ AUDIT_EVENTS: dict[CommandType, tuple[str, str]] = {
     CommandType.SET_INTERVAL: ("node_interval_commanded", "노드 보고 주기 변경 명령"),
     CommandType.SET_PROTOCOL: ("node_protocol_commanded", "노드 IR 프로토콜 설정 명령"),
     CommandType.TEST: ("node_test_commanded", "노드 통신 테스트 명령"),
-    CommandType.RESET_NODE: ("node_reset_commanded", "노드 리셋 명령"),
-    CommandType.RESET_HUB: ("hub_reset_commanded", "허브 리셋 명령"),
+    CommandType.NODE_RESET: ("node_reset_commanded", "노드 리셋 명령"),
+    CommandType.HUB_RESTART: ("hub_reset_commanded", "허브 재시작 명령"),
     CommandType.HUB_STATUS: ("hub_status_commanded", "허브 상태 보고 요청"),
 }
 

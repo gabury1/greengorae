@@ -86,8 +86,8 @@ class DeviceCommandRow(Base):
         # 시간 칸이 기본 키에 있어야 하이퍼테이블이 된다(20261103_0001).
         PrimaryKeyConstraint("id", "created_at", name="pk_device_commands"),
         CheckConstraint(
-            "command_type IN ('IR_SEND', 'IR_TIMING', 'SET_INTERVAL', 'RESET_NODE', 'TEST', 'HUB_STATUS',"
-            " 'SET_PROTOCOL', 'RESET_HUB')",
+            "command_type IN ('IR_SEND', 'IR_TIMING', 'SET_INTERVAL', 'NODE_RESET', 'TEST', 'HUB_STATUS',"
+            " 'SET_PROTOCOL', 'HUB_RESTART')",
             name="ck_device_commands_command_type",
         ),
         CheckConstraint(
@@ -111,11 +111,11 @@ class DeviceCommandRow(Base):
             name="ck_device_commands_ir_target",
         ),
         CheckConstraint(
-            "command_type not in ('SET_INTERVAL', 'RESET_NODE', 'TEST', 'SET_PROTOCOL') or node_id is not null",
+            "command_type not in ('SET_INTERVAL', 'NODE_RESET', 'TEST', 'SET_PROTOCOL') or node_id is not null",
             name="ck_device_commands_node_target",
         ),
         CheckConstraint(
-            "command_type not in ('HUB_STATUS', 'RESET_HUB') or hub_id is not null",
+            "command_type not in ('HUB_STATUS', 'HUB_RESTART') or hub_id is not null",
             name="ck_device_commands_hub_target",
         ),
     )

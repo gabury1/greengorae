@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
@@ -90,7 +90,7 @@ async def test_a_hub_setting_has_no_node(admin) -> None:
     await _usecase(dispatch).execute(admin, HUB_MAC, ResetHub())
 
     [command] = dispatch.dispatched
-    assert (command.command_type, command.node_id, command.hub_id) == (CommandType.RESET_HUB, None, HUB_ID)
+    assert (command.command_type, command.node_id, command.hub_id) == (CommandType.HUB_RESTART, None, HUB_ID)
 
 
 @pytest.mark.asyncio

@@ -459,9 +459,9 @@ class TestSendDeviceSettingUsecase:
                 CommandType.SET_INTERVAL,
                 {"interval_sec": 30},
             ),
-            (ResetNode(node_mac=_SEED_NODE_MAC), CommandType.RESET_NODE, {}),
+            (ResetNode(node_mac=_SEED_NODE_MAC), CommandType.NODE_RESET, {}),
             (NodeTest(node_mac=_SEED_NODE_MAC, led=True), CommandType.TEST, {"led": True}),
-            (ResetHub(), CommandType.RESET_HUB, {}),
+            (ResetHub(), CommandType.HUB_RESTART, {}),
             (HubStatus(), CommandType.HUB_STATUS, {}),
         ],
     )

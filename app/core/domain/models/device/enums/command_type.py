@@ -4,11 +4,14 @@ from enum import StrEnum
 
 
 class CommandType(StrEnum):
+    # 값이 곧 펌웨어가 받는 이름이다. 저장 이름과 허브로 나가는 이름을 따로 두지 않는다.
     IR_SEND = "IR_SEND"  # 에어컨으로 IR 명령 발사 — 타겟: 에어컨
     IR_TIMING = "IR_TIMING"  # IR 타이밍 조정 — 타겟: 에어컨
     SET_INTERVAL = "SET_INTERVAL"  # 노드 리포트 주기 변경 — 타겟: 노드
-    RESET_NODE = "RESET_NODE"  # 노드 재시작 — 타겟: 노드
+    NODE_RESET = (
+        "NODE_RESET"  # 노드 리셋(payload level 0 재부팅 · 1 페어링 삭제 · 2 공장 초기화) — 타겟: 노드
+    )
     TEST = "TEST"  # 노드 점검용 — 타겟: 노드
     HUB_STATUS = "HUB_STATUS"  # 허브 상태 조회 — 타겟: 허브
     SET_PROTOCOL = "SET_PROTOCOL"  # 노드 IR 프로토콜 변경 — 타겟: 노드
-    RESET_HUB = "RESET_HUB"  # 허브 재시작 — 타겟: 허브
+    HUB_RESTART = "HUB_RESTART"  # 허브 재부팅(지우는 것 없음) — 타겟: 허브

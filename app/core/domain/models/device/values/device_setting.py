@@ -64,14 +64,14 @@ class NodeTest(DeviceSetting):
 class ResetNode(DeviceSetting):
     """노드를 하드 리셋한다. 되돌릴 수 없는 물리 동작이다."""
 
-    command_type: ClassVar[CommandType] = CommandType.RESET_NODE
+    command_type: ClassVar[CommandType] = CommandType.NODE_RESET
     node_mac: str
 
 
 class ResetHub(DeviceSetting):
     """허브를 재시작한다. 매장 하나의 장비 전체가 잠깐 끊긴다."""
 
-    command_type: ClassVar[CommandType] = CommandType.RESET_HUB
+    command_type: ClassVar[CommandType] = CommandType.HUB_RESTART
 
 
 class HubStatus(DeviceSetting):
