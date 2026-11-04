@@ -30,7 +30,7 @@ from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatu
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.control import ManualControlTargetView
 from app.core.ports.contracts.zone import ZoneWithAirconsView
-from app.core.ports.external.command_number_counter import CommandNumberCounter
+from app.core.domain.services.device.command_number_service import CommandNumberService
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
@@ -179,7 +179,7 @@ class DispatchZoneScheduleUsecase:
         store_business_hours_service: StoreBusinessHoursService,
         clock: Callable[[], datetime] = utc_now,
         *,
-        command_number_counter: CommandNumberCounter,
+        command_number_service: CommandNumberService,
     ):
         self.store_repository = store_repository
         self.zone_queries = zone_queries
@@ -190,7 +190,7 @@ class DispatchZoneScheduleUsecase:
         self.device_command_repository = device_command_repository
         self.command_service = command_service
         # 행을 넣기 전에 허브별 번호를 받는다. 발행은 행의 번호 그대로 나간다.
-        self.command_number_counter = command_number_counter
+        self.command_number_service = command_number_service
         # 규칙 판정 재료. 존 목록(`ListZonesUsecase`)과 같은 인스턴스를 써야 화면과 실제가 안 갈린다.
         self.store_queries = store_queries
         self.zone_temperature_service = zone_temperature_service
@@ -526,7 +526,7 @@ class DispatchZoneScheduleUsecase:
                 node_id=UUID(target.ir_node_id),
                 hub_id=UUID(target.hub_id),
                 store_id=store_id,
-                cmd_id=self.command_number_counter.next(hub_mac=target.hub_mac),
+                cmd_id=self.command_number_service.next(hub_mac=target.hub_mac),
             )
         )
         # wire 명령도 행과 같은 번호로 나간다. ACK 가 그 번호로 행을 찾는다.

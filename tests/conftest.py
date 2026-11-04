@@ -18,7 +18,8 @@ from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.contracts.queue_message import QueueMessage
-from app.core.ports.external.command_number_counter import CommandNumberCounter
+from app.core.adapters.outbound.cache.in_memory_cache import InMemoryCache
+from app.core.domain.services.device.command_number_service import CommandNumberService
 from app.core.ports.external.message_queue import MessageQueue
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
@@ -1355,7 +1356,7 @@ def send_device_setting_usecase(hub_service, node_service, fake_device_command_r
     return SendDeviceSettingUsecase(
         hub_service=hub_service,
         node_service=node_service,
-        command_number_counter=FakeCommandNumberCounter(),
+        command_number_service=make_command_number_service(),
         command_dispatch_service=CommandDispatchService(
             device_command_repository=fake_device_command_repo, job_queue=fake_job_queue
         ),
@@ -1414,25 +1415,15 @@ class FakeMessageQueue(MessageQueue):
             self.entries = [entry for entry in self.entries if entry.handle not in to_delete]
 
 
-class FakeCommandNumberCounter(CommandNumberCounter):
-    """허브별 dict 카운터. 키가 없으면 `seed_source.latest_cmd_ids` 값 + 1,000 부터 — 진짜와 같은 규칙."""
+class _NoStoredNumbers:
+    """`latest_cmd_ids` 대역 — DB 에 남은 번호가 없다."""
 
-    def __init__(self, seed_source=None) -> None:
-        self.seed_source = seed_source
-        self.values: dict[str, int] = {}
-        self.lock = threading.Lock()
+    def latest_cmd_ids(self, hub_macs) -> dict[str, int]:
+        return {}
 
-    def next(self, *, hub_mac: str) -> int:
-        return self.next_many([hub_mac])[0]
 
-    def next_many(self, hub_macs) -> list[int]:
-        with self.lock:
-            missing = [mac for mac in dict.fromkeys(hub_macs) if mac not in self.values]
-            latest = self.seed_source.latest_cmd_ids(missing) if (missing and self.seed_source) else {}
-            for mac in missing:
-                self.values[mac] = latest[mac] + 1000 if mac in latest else 0
-            numbers = []
-            for mac in hub_macs:
-                self.values[mac] += 1
-                numbers.append((self.values[mac] - 1) % 65535 + 1)
-            return numbers
+def make_command_number_service(seed_source=None) -> CommandNumberService:
+    """메모리 캐시를 쥔 진짜 번호 서비스. 시드를 안 주면 허브마다 1 부터 매긴다."""
+    return CommandNumberService(
+        cache=InMemoryCache(), device_command_repository=seed_source or _NoStoredNumbers()
+    )

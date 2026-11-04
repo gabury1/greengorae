@@ -17,7 +17,7 @@ from app.core.application.device.commands.send_device_setting_usecase import Sen
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.enums import CommandSource, CommandStatus, CommandType
 from app.core.domain.models.device.values.device_setting import HubStatus, NodeTest, ResetHub, SetInterval
-from tests.conftest import FakeCommandNumberCounter
+from tests.conftest import make_command_number_service
 
 NOW = datetime(2026, 11, 4, 3, 0, tzinfo=timezone.utc)
 HUB_ID = UUID("019701ce-0000-7000-8000-000000000e01")
@@ -55,7 +55,7 @@ def _usecase(dispatch: _Dispatch) -> SendDeviceSettingUsecase:
     return SendDeviceSettingUsecase(
         hub_service=_Hubs(),
         node_service=_Nodes(),
-        command_number_counter=FakeCommandNumberCounter(),
+        command_number_service=make_command_number_service(),
         command_dispatch_service=dispatch,
         clock=lambda: NOW,
     )

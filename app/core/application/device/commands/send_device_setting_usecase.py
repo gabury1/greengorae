@@ -16,7 +16,7 @@ from app.core.domain.models.device.values.device_setting import DeviceSetting
 from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.node_service import NodeService
-from app.core.ports.external.command_number_counter import CommandNumberCounter
+from app.core.domain.services.device.command_number_service import CommandNumberService
 
 # 설정 종류마다 남길 감사 이벤트와 문구.
 AUDIT_EVENTS: dict[CommandType, tuple[str, str]] = {
@@ -37,14 +37,14 @@ class SendDeviceSettingUsecase:
         *,
         hub_service: HubService,
         node_service: NodeService,
-        command_number_counter: CommandNumberCounter,
+        command_number_service: CommandNumberService,
         command_dispatch_service: CommandDispatchService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.hub_service = hub_service
         # 명령을 기록하기 전에 대상 노드가 그 허브 것인지 묻는 문. 없으면 경로의 MAC 이 검증 없이 나간다.
         self.node_service = node_service
-        self.command_number_counter = command_number_counter
+        self.command_number_service = command_number_service
         self.command_dispatch_service = command_dispatch_service
         self.clock = clock
 
@@ -96,7 +96,7 @@ class SendDeviceSettingUsecase:
             hub_id=hub.id,
             member_id=UUID(admin.member_id),
             store_id=hub.store_id,
-            cmd_id=self.command_number_counter.next(hub_mac=hub.mac_address),
+            cmd_id=self.command_number_service.next(hub_mac=hub.mac_address),
         )
 
         # 4

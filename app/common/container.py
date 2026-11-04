@@ -14,8 +14,8 @@ from app.common.config import Settings
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.inbound.zone_schedule_tick import ZoneScheduleTick
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
-from app.core.adapters.outbound.cache.in_memory_command_number_counter import InMemoryCommandNumberCounter
-from app.core.adapters.outbound.cache.valkey_command_number_counter import ValkeyCommandNumberCounter
+from app.core.adapters.outbound.cache.in_memory_cache import InMemoryCache
+from app.core.adapters.outbound.cache.valkey_cache import ValkeyCache
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.queue.in_process_job_queue import InProcessJobQueue
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
@@ -132,6 +132,7 @@ from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import Su
 from app.core.application.control.send_command_usecase import SendCommandUsecase
 from app.core.application.device.commands.send_device_setting_usecase import SendDeviceSettingUsecase
 from app.core.application.device.queries.get_hub_command_logs_usecase import GetHubCommandLogsUsecase
+from app.core.domain.services.device.command_number_service import CommandNumberService
 from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
 from app.entrypoints.control_worker.router import ControlJobRouter
 from app.core.application import (
@@ -552,13 +553,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     command_service = CommandService(publisher=publisher, hub_service=hub_service)
     # 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
     command_ack_service = CommandAckService(device_command_repository=device_command_repo)
-    # 명령 번호는 행을 넣을 때 허브별로 매긴다. 캐시 주소가 없으면(로컬 · 개발) 앱 프로세스 안
-    # 카운터를 쓴다 — 앱을 여럿 띄우면 번호가 겹치므로 운영 · 발표에는 캐시 주소를 반드시 둔다.
-    command_number_counter = (
-        ValkeyCommandNumberCounter.from_url(settings.cache_url, device_command_repo)
-        if settings.cache_url
-        else InMemoryCommandNumberCounter(device_command_repo)
-    )
+    # 캐시 주소가 없으면(로컬 · 개발) 앱 프로세스 안 캐시를 쓴다. 앱을 여럿 띄우면 명령 번호가
+    # 겹치므로 운영 · 발표에는 캐시 주소를 반드시 둔다.
+    cache = ValkeyCache.from_url(settings.cache_url) if settings.cache_url else InMemoryCache()
+    # 명령 번호는 행을 넣을 때 허브별로 매긴다.
+    command_number_service = CommandNumberService(cache=cache, device_command_repository=device_command_repo)
     # 앱은 명령을 직접 내보내지 않는다. 기록 → 커밋 → 작업 큐에 넣고, 보내는 일은 제어 워커의
     # 라우터가 한다. 앱이 SQS 작업 큐로 넘어가기 전까지는 같은 프로세스 안에서 그 라우터를 바로 부른다.
     control_job_router = ControlJobRouter(
@@ -667,7 +666,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_temperature_service,
             zone_schedule_rule_judgement_service,
             StoreBusinessHoursService(),
-            command_number_counter=command_number_counter,
+            command_number_service=command_number_service,
         ),
         settings.zone_schedule_tick_seconds,
     )
@@ -752,7 +751,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repository),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
         manual_control_usecase=ManualControlUsecase(
-            device_command_queries, command_number_counter, command_dispatch_service
+            device_command_queries, command_number_service, command_dispatch_service
         ),
         resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(
             dashboard_token_verifier,
@@ -898,7 +897,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         send_device_setting_usecase=SendDeviceSettingUsecase(
             hub_service=hub_service,
             node_service=node_service,
-            command_number_counter=command_number_counter,
+            command_number_service=command_number_service,
             command_dispatch_service=command_dispatch_service,
         ),
         get_hub_command_logs_usecase=GetHubCommandLogsUsecase(hub_service, device_command_repo),

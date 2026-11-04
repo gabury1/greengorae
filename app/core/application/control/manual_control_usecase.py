@@ -14,7 +14,7 @@ from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
-from app.core.ports.external.command_number_counter import CommandNumberCounter
+from app.core.domain.services.device.command_number_service import CommandNumberService
 from app.core.ports.contracts.command import Command
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
@@ -38,12 +38,12 @@ class ManualControlUsecase:
     def __init__(
         self,
         device_command_queries: DeviceCommandQueries,
-        command_number_counter: CommandNumberCounter,
+        command_number_service: CommandNumberService,
         command_dispatch_service: CommandDispatchService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.device_command_queries = device_command_queries
-        self.command_number_counter = command_number_counter
+        self.command_number_service = command_number_service
         self.command_dispatch_service = command_dispatch_service
         self.clock = clock
 
@@ -119,7 +119,7 @@ class ManualControlUsecase:
             hub_id=UUID(target.hub_id),
             member_id=UUID(admin.member_id),
             store_id=UUID(store_id),
-            cmd_id=self.command_number_counter.next(hub_mac=target.hub_mac),
+            cmd_id=self.command_number_service.next(hub_mac=target.hub_mac),
         )
 
         # 4. 기록하고 제어 워커에게 넘긴다

@@ -14,7 +14,9 @@ from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.control import ManualControlTargetView
 from app.core.ports.contracts.control_job import ManualControlJob
 from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
-from tests.conftest import FakeCommandNumberCounter, FakeJobQueue
+from app.core.domain.services.device.command_number_service import CommandNumberService
+from app.core.ports.external.cache_keys import command_number_key
+from tests.conftest import FakeJobQueue, make_command_number_service
 
 # 식별자는 진짜 UUID 다 — 정본 포트가 엔티티(`DeviceCommand`, UUID 필드)를 받으므로
 # "aircon-1" 같은 임의 문자열은 애초에 엔티티가 안 받는다. 그게 이번 전환이 산 타입 안전이다.
@@ -41,7 +43,7 @@ def reachable_target(**overrides) -> ManualControlTargetView:
         "ir_node_mac": "node-mac-1",
         "hub_id": str(HUB_ID),
         "hub_status": "ONLINE",
-        "hub_mac": "hub-mac-1",
+        "hub_mac": "AA:BB:CC:DD:EE:00",
     }
     data.update(overrides)
     return ManualControlTargetView(**data)
@@ -83,13 +85,13 @@ def manual_control(
     repo: FakeDashboardManualControlRepository,
     *,
     job_queue: FakeJobQueue | None = None,
-    counter: FakeCommandNumberCounter | None = None,
+    counter: CommandNumberService | None = None,
     clock=lambda: ISSUED_AT,
 ) -> ManualControlUsecase:
     """앱과 같은 조립이다. 기록과 큐 넣기는 진짜 `CommandDispatchService` 가 한다."""
     return ManualControlUsecase(
         repo,
-        counter or FakeCommandNumberCounter(),
+        counter or make_command_number_service(),
         CommandDispatchService(device_command_repository=repo, job_queue=job_queue or FakeJobQueue()),
         clock=clock,
     )
@@ -155,14 +157,14 @@ async def test_manual_control_records_a_numbered_pending_command_and_hands_it_to
 async def test_manual_control_numbers_per_hub_mac():
     """번호는 허브 MAC 마다 따로다 — 허브는 자기 번호로 옛 명령을 거른다. UUID 로 세면 허브와 안 맞는다."""
     repo = FakeDashboardManualControlRepository(reachable_target(hub_mac="AA:BB:CC:DD:EE:01"))
-    counter = FakeCommandNumberCounter()
+    counter = make_command_number_service()
     usecase = manual_control(repo, counter=counter)
 
     await usecase.execute(store_id=str(STORE_ID), admin=ADMIN, **command_args(power="ON"))
     await usecase.execute(store_id=str(STORE_ID), admin=ADMIN, **command_args(power="OFF"))
 
     assert [record[0].cmd_id for record in repo.created_records] == [1, 2]
-    assert counter.values == {"AA:BB:CC:DD:EE:01": 2}
+    assert counter.cache.values == {command_number_key("AA:BB:CC:DD:EE:01"): 2}
 
 
 @pytest.mark.asyncio

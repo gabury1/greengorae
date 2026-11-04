@@ -65,7 +65,7 @@ from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatu
 from app.core.ports.contracts.control import ManualControlTargetView
 from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.contracts.zone import ZoneWithAirconsView
-from tests.conftest import FakeCommandNumberCounter, make_aircon
+from tests.conftest import make_command_number_service, make_aircon
 
 
 # **UTC 와 KST 의 요일이 갈리는 시각.** UTC 로는 2026-08-24(월) 22:05 이고 KST 로는
@@ -404,7 +404,7 @@ class _Bench:
             ZoneScheduleRuleJudgementService(),
             StoreBusinessHoursService(),
             clock=lambda: now,
-            command_number_counter=FakeCommandNumberCounter(),
+            command_number_service=make_command_number_service(),
         )
 
 
@@ -625,7 +625,7 @@ class TestOperationMode:
             ZoneScheduleRuleJudgementService(),
             StoreBusinessHoursService(),
             clock=lambda: NOW,
-            command_number_counter=FakeCommandNumberCounter(),
+            command_number_service=make_command_number_service(),
         )
 
         result = await usecase.execute()
