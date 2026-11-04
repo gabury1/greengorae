@@ -475,7 +475,7 @@ class TestSendDeviceSettingUsecase:
         command_type,
         payload,
     ):
-        result = await send_device_setting_usecase.execute(DEVICE_ADMIN, _SEED_HUB_MAC, setting)
+        result = await send_device_setting_usecase.execute(DEVICE_ADMIN, seeded_hub.id, setting)
 
         [command] = fake_device_command_repo.created
         assert command.command_type is command_type
@@ -487,17 +487,9 @@ class TestSendDeviceSettingUsecase:
         assert fake_job_queue.jobs == [ManualControlJob(command_id=command.id)]
 
     @pytest.mark.asyncio
-    async def test_a_hub_id_given_as_uuid_resolves_to_the_same_hub(
-        self, send_device_setting_usecase, fake_device_command_repo, seeded_hub
-    ):
-        await send_device_setting_usecase.execute(DEVICE_ADMIN, str(seeded_hub.id), HubStatus())
-
-        assert fake_device_command_repo.created[0].hub_id == seeded_hub.id
-
-    @pytest.mark.asyncio
     async def test_an_unknown_hub_is_refused(self, send_device_setting_usecase, fake_device_command_repo):
         with pytest.raises(AppException) as exc:
-            await send_device_setting_usecase.execute(DEVICE_ADMIN, "hub-001", ResetHub())
+            await send_device_setting_usecase.execute(DEVICE_ADMIN, uuid4(), ResetHub())
 
         assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
         assert fake_device_command_repo.created == []

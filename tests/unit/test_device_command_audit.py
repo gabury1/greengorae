@@ -12,6 +12,8 @@ NOTE 로그가 뜻하는 것은 "명령을 접수했다"이지 "노드가 리셋
 
 from types import SimpleNamespace
 
+from uuid import UUID
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -30,7 +32,8 @@ from app.core.domain.models.device.values.device_setting import (
 )
 from tests.conftest import make_hub, make_node
 
-HUB = "AA:BB:CC:DD:EE:00"  # 심어 둘 허브의 MAC — `set-*` 둘은 실재하는 허브를 요구한다
+HUB = "AA:BB:CC:DD:EE:00"  # 심어 둘 허브의 MAC — 감사에는 MAC 이 남는다
+HUB_ID = UUID("019701ce-0000-7000-8000-0000000000e0")  # 그 허브의 UUID — 경로와 유즈케이스는 이것을 받는다
 NODE = "AA:BB:CC:DD:EE:01"
 # 기록하는 행의 지시자 칸이 UUID 라 행위자도 UUID 다.
 ADMIN = DashboardSession(
@@ -55,11 +58,11 @@ def _seed_hub_and_node(fake_repo):
     """허브 하나와 그 허브의 노드 하나를 심는다.
 
     설정 명령은 보내기 전에 허브를 세우고, 노드 설정이면 그 허브의 노드인지 확인한다
-    (`HubService.resolve` · `NodeService.resolve_node_on_hub`).
+    (`HubService.get_by_id` · `NodeService.resolve_node_on_hub`).
     """
     from uuid import uuid4
 
-    hub = make_hub(store_id=uuid4(), mac_address=HUB)
+    hub = make_hub(store_id=uuid4(), mac_address=HUB, id=HUB_ID)
     fake_repo.hubs[hub.id] = hub
     fake_repo._hub_mac_index[hub.mac_address] = hub.id
     node = make_node(hub_id=hub.id, mac_address=NODE)
@@ -78,7 +81,7 @@ async def test_command_leaves_an_audit_trail_naming_the_actor(
 ):
     """명령 한 건마다 감사 한 줄. 그 줄이 행위자를 이름으로 댄다."""
     with caplog.at_level("INFO"):
-        await send_device_setting_usecase.execute(ADMIN, HUB, setting)
+        await send_device_setting_usecase.execute(ADMIN, HUB_ID, setting)
 
     records = audit_records(caplog, event)
     assert len(records) == 1, f"{event} 감사 로그가 {len(records)}건이다 (1건이어야 한다)"
@@ -98,7 +101,7 @@ async def test_audit_carries_the_command_id_for_tracking(send_device_setting_use
     없으면 "누가 시켰나" 와 "그래서 됐나" 가 따로 놀아 사후 추적이 끊긴다.
     """
     with caplog.at_level("INFO"):
-        await send_device_setting_usecase.execute(ADMIN, HUB, setting)
+        await send_device_setting_usecase.execute(ADMIN, HUB_ID, setting)
 
     payload = audit_records(caplog, event)[0]._obs["payload"]
     assert isinstance(payload.get("cmd_id"), int), f"{event} payload={payload}"
@@ -109,7 +112,7 @@ async def test_audit_carries_the_command_id_for_tracking(send_device_setting_use
 async def test_node_targeted_commands_name_the_node(send_device_setting_usecase, caplog, setting, event):
     """노드를 겨냥한 명령은 어느 노드였는지도 남긴다 (허브만으로는 못 좁힌다)."""
     with caplog.at_level("INFO"):
-        await send_device_setting_usecase.execute(ADMIN, HUB, setting)
+        await send_device_setting_usecase.execute(ADMIN, HUB_ID, setting)
 
     payload = audit_records(caplog, event)[0]._obs["payload"]
     assert payload.get("node_mac") == NODE, f"{event} payload={payload}"
@@ -133,7 +136,7 @@ def test_router_hands_the_whole_session_to_the_usecase(caplog, send_device_setti
     client = TestClient(app, raise_server_exceptions=False)
 
     with caplog.at_level("INFO"):
-        response = client.post(f"/api/v1/devices/hubs/{HUB}/nodes/{NODE}/reset")
+        response = client.post(f"/api/v1/devices/hubs/{HUB_ID}/nodes/{NODE}/reset")
 
     assert response.status_code == 200, f"body={response.text[:200]}"
     records = audit_records(caplog, "node_reset_commanded")

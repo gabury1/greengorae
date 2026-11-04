@@ -51,7 +51,7 @@ async def test_그_허브의_노드면_명령이_나간다(
     hub = make_hub(store_id=uuid4())
     _seed(fake_repo, hub=hub, node=make_node(hub_id=hub.id, mac_address=MAC))
 
-    await send_device_setting_usecase.execute(ADMIN, str(hub.id), setting)
+    await send_device_setting_usecase.execute(ADMIN, hub.id, setting)
 
     assert len(fake_device_command_repo.created) == 1
     assert len(fake_job_queue.jobs) == 1
@@ -67,7 +67,7 @@ async def test_남의_허브에_붙은_노드면_명령이_안_나간다(
     _seed(fake_repo, hub=other_hub, node=make_node(hub_id=other_hub.id, mac_address=MAC))
 
     with pytest.raises(AppException) as caught:
-        await send_device_setting_usecase.execute(ADMIN, str(target_hub.id), setting)
+        await send_device_setting_usecase.execute(ADMIN, target_hub.id, setting)
 
     assert caught.value.error_code is DeviceErrorCode.NODE_NOT_CONNECTED
     assert fake_device_command_repo.created == [], "거절했는데 명령이 이미 기록됐다"
@@ -82,7 +82,7 @@ async def test_없는_노드면_명령이_안_나간다(
     _seed(fake_repo, hub=hub)
 
     with pytest.raises(AppException) as caught:
-        await send_device_setting_usecase.execute(ADMIN, str(hub.id), setting)
+        await send_device_setting_usecase.execute(ADMIN, hub.id, setting)
 
     assert caught.value.error_code is DeviceErrorCode.NODE_NOT_FOUND
     assert fake_device_command_repo.created == [], "거절했는데 명령이 이미 기록됐다"
@@ -97,7 +97,7 @@ async def test_매장에서_뺀_허브면_명령이_안_나간다(
     _seed(fake_repo, hub=hub, node=make_node(hub_id=hub.id, mac_address=MAC))
 
     with pytest.raises(AppException) as caught:
-        await send_device_setting_usecase.execute(ADMIN, str(hub.id), setting)
+        await send_device_setting_usecase.execute(ADMIN, hub.id, setting)
 
     assert caught.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
     assert fake_device_command_repo.created == [], "거절했는데 명령이 이미 기록됐다"
@@ -111,7 +111,7 @@ async def test_거절하면_감사도_안_남는다(send_device_setting_usecase,
     _seed(fake_repo, hub=hub)
 
     with caplog.at_level("INFO"), pytest.raises(AppException):
-        await send_device_setting_usecase.execute(ADMIN, str(hub.id), setting)
+        await send_device_setting_usecase.execute(ADMIN, hub.id, setting)
 
     audits = [r for r in caplog.records if getattr(r, "_obs", {}).get("log_group") == "audit"]
     assert audits == [], f"안 보냈는데 감사가 남았다: {[r._obs['event'] for r in audits]}"

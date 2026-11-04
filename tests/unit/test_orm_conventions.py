@@ -1377,12 +1377,8 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # `device_assignment_service._log_hub_mismatch` 가 `node_repository.find_by(mac_address=)`
 # 를 부른다 — 보고가 소속을 못 채운 원인(다른 허브 소유 vs 무소속)을 가르려고 현재
 # `hub_id` 를 다시 읽는다. 근거는 `uq_nodes_mac_address`(조건 없는 전면 UNIQUE).
-#
-# `HubService.resolve` 가 `hub_repository.find_by(mac_address=)` 를 부른다 — 설정 명령과 허브
-# 명령 로그가 허브를 UUID · MAC 어느 쪽으로 받아도 같은 허브 하나로 세운다. 근거는 위 허브
-# 문단의 `uq_hubs_mac_address`(조건 없는 전면 UNIQUE)다.
 _EXPECTED_FIND_BY_DEFS = 5
-_EXPECTED_FIND_BY_CALLS = 11
+_EXPECTED_FIND_BY_CALLS = 10
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:

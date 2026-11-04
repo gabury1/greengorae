@@ -44,14 +44,14 @@ def setting_sent(usecase) -> object:
     """대역이 받은 설정 Vo. 라우터가 경로를 맞는 Vo 로 옮겼는지 본다."""
     [(args, _kwargs)] = usecase.calls
     _admin, hub_id, setting = args
-    assert hub_id == HUB_MAC
+    assert hub_id == UUID(HUB_ID)
     return setting
 
 
 def test_wire_device_request_hub_status(wire_app, client):
     usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=41))
 
-    response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/status")
+    response = client.post(f"/api/v1/devices/hubs/{HUB_ID}/status")
 
     # 상태는 MQTT 보고로 따로 온다 — 응답 본문은 비어 있다.
     assert_wire("device_request_hub_status", response)
@@ -85,7 +85,7 @@ def test_wire_device_command_history(wire_app, client):
         ],
     )
 
-    response = client.get(f"/api/v1/devices/hubs/{HUB_MAC}/commands")
+    response = client.get(f"/api/v1/devices/hubs/{HUB_ID}/commands")
 
     assert_wire("device_command_history", response)
 
@@ -93,7 +93,7 @@ def test_wire_device_command_history(wire_app, client):
 def test_wire_device_send_test(wire_app, client):
     usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=42))
 
-    response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/test?target={NODE_MAC}&led=true")
+    response = client.post(f"/api/v1/devices/hubs/{HUB_ID}/test?target={NODE_MAC}&led=true")
 
     # 요청이 쿼리 파라미터라 라우터가 겨냥한 값을 응답에 되돌려 준다. 세 키가 외부 계약이다.
     assert_wire("device_send_test", response)
@@ -104,7 +104,7 @@ def test_wire_device_set_protocol(wire_app, client):
     usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=42))
 
     response = client.post(
-        f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/set-protocol",
+        f"/api/v1/devices/hubs/{HUB_ID}/nodes/{NODE_MAC}/set-protocol",
         json={"protocol": "TCL112AC"},
     )
 
@@ -116,7 +116,7 @@ def test_wire_device_set_interval(wire_app, client):
     usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=43))
 
     response = client.post(
-        f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/set-interval",
+        f"/api/v1/devices/hubs/{HUB_ID}/nodes/{NODE_MAC}/set-interval",
         json={"interval_sec": 60},
     )
 
@@ -127,7 +127,7 @@ def test_wire_device_set_interval(wire_app, client):
 def test_wire_device_reset_node(wire_app, client):
     usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=44))
 
-    response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/reset")
+    response = client.post(f"/api/v1/devices/hubs/{HUB_ID}/nodes/{NODE_MAC}/reset")
 
     assert_wire("device_reset_node", response)
     assert setting_sent(usecase) == ResetNode(node_mac=NODE_MAC)
@@ -136,7 +136,7 @@ def test_wire_device_reset_node(wire_app, client):
 def test_wire_device_reset_hub(wire_app, client):
     usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=45))
 
-    response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/reset")
+    response = client.post(f"/api/v1/devices/hubs/{HUB_ID}/reset")
 
     assert_wire("device_reset_hub", response)
     assert setting_sent(usecase) == ResetHub()
@@ -158,9 +158,19 @@ def test_wire_device_set_interval_validation_error(wire_app, client):
     assert usecase.calls == []
 
 
+def test_wire_device_hub_given_as_mac_is_rejected(wire_app, client):
+    # 장치 경로의 허브는 UUID 하나로만 받는다. MAC 이 오면 유즈케이스에 닿기 전에 422 로 막는다.
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=41))
+
+    response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/status")
+
+    assert response.status_code == 422
+    assert usecase.calls == []
+
+
 def test_wire_device_raw_command_route_is_gone(wire_app, client):
     # 날 명령을 그대로 허브로 쏘던 경로는 없앴다. 명령은 전부 기록된 행에서 나간다.
-    response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/command", json={"commands": []})
+    response = client.post(f"/api/v1/devices/hubs/{HUB_ID}/command", json={"commands": []})
 
     assert response.status_code in (404, 405)
 

@@ -36,7 +36,7 @@ class RejectingVerifier:
         raise AppException(DashboardErrorCode.DASHBOARD_UNAUTHORIZED)
 
 
-HUB = "AA:BB:CC:DD:EE:FF"
+HUB = "019701ce-0000-7000-8000-0000000000ff"  # 허브 UUID — 장치 경로는 UUID 만 받는다
 NODE = "11:22:33:44:55:66"
 SESSION = DashboardSession(member_id="admin-1", email="admin@example.com", is_platform_admin=True)
 

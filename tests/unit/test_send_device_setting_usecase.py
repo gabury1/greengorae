@@ -29,10 +29,10 @@ NODE_MAC = "9E:1F:00:00:0E:02"
 
 
 class _Hubs:
-    def resolve(self, hub_id: str):
-        if hub_id in (str(HUB_ID), HUB_MAC):
+    def get_by_id(self, hub_id: UUID):
+        if hub_id == HUB_ID:
             return SimpleNamespace(id=HUB_ID, mac_address=HUB_MAC, store_id=STORE_ID)
-        raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        return None
 
 
 class _Nodes:
@@ -70,9 +70,7 @@ def admin() -> DashboardSession:
 async def test_a_node_setting_is_recorded_pending_with_its_target_and_number(admin) -> None:
     dispatch = _Dispatch()
 
-    result = await _usecase(dispatch).execute(
-        admin, str(HUB_ID), SetInterval(node_mac=NODE_MAC, interval_sec=60)
-    )
+    result = await _usecase(dispatch).execute(admin, HUB_ID, SetInterval(node_mac=NODE_MAC, interval_sec=60))
 
     [command] = dispatch.dispatched
     assert command.command_type is CommandType.SET_INTERVAL
@@ -87,7 +85,7 @@ async def test_a_node_setting_is_recorded_pending_with_its_target_and_number(adm
 async def test_a_hub_setting_has_no_node(admin) -> None:
     dispatch = _Dispatch()
 
-    await _usecase(dispatch).execute(admin, HUB_MAC, ResetHub())
+    await _usecase(dispatch).execute(admin, HUB_ID, ResetHub())
 
     [command] = dispatch.dispatched
     assert (command.command_type, command.node_id, command.hub_id) == (CommandType.HUB_RESTART, None, HUB_ID)
@@ -97,8 +95,8 @@ async def test_a_hub_setting_has_no_node(admin) -> None:
 async def test_numbers_go_up_per_hub(admin) -> None:
     usecase = _usecase(_Dispatch())
 
-    first = await usecase.execute(admin, HUB_MAC, HubStatus())
-    second = await usecase.execute(admin, HUB_MAC, NodeTest(node_mac=NODE_MAC, led=True))
+    first = await usecase.execute(admin, HUB_ID, HubStatus())
+    second = await usecase.execute(admin, HUB_ID, NodeTest(node_mac=NODE_MAC, led=True))
 
     assert (first.cmd_id, second.cmd_id) == (1, 2)
 
@@ -109,7 +107,7 @@ async def test_a_node_of_another_hub_is_refused_before_anything_is_recorded(admi
     dispatch = _Dispatch()
 
     with pytest.raises(AppException) as exc:
-        await _usecase(dispatch).execute(admin, HUB_MAC, NodeTest(node_mac="9E:1F:00:00:0E:FF"))
+        await _usecase(dispatch).execute(admin, HUB_ID, NodeTest(node_mac="9E:1F:00:00:0E:FF"))
 
     assert exc.value.error_code is DeviceErrorCode.NODE_NOT_CONNECTED
     assert dispatch.dispatched == []
@@ -120,7 +118,7 @@ async def test_an_invalid_value_is_refused_before_anything_is_recorded(admin) ->
     dispatch = _Dispatch()
 
     with pytest.raises(Exception):
-        await _usecase(dispatch).execute(admin, HUB_MAC, SetInterval(node_mac=NODE_MAC, interval_sec=1))
+        await _usecase(dispatch).execute(admin, HUB_ID, SetInterval(node_mac=NODE_MAC, interval_sec=1))
 
     assert dispatch.dispatched == []
 
@@ -128,7 +126,7 @@ async def test_an_invalid_value_is_refused_before_anything_is_recorded(admin) ->
 @pytest.mark.asyncio
 async def test_each_setting_leaves_its_own_audit_line(admin, caplog) -> None:
     with caplog.at_level(logging.INFO):
-        await _usecase(_Dispatch()).execute(admin, HUB_MAC, ResetHub())
+        await _usecase(_Dispatch()).execute(admin, HUB_ID, ResetHub())
 
     events = [getattr(r, "_obs", {}).get("event") for r in caplog.records]
     assert "hub_reset_commanded" in events

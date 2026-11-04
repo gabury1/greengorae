@@ -5,6 +5,7 @@ from typing import Callable
 from uuid import UUID
 
 from app.common.clock import utc_now
+from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result.command_issued_result import CommandIssuedResult
 from app.core.domain.models.auth.values.session import DashboardSession
@@ -48,7 +49,7 @@ class SendDeviceSettingUsecase:
         self.clock = clock
 
     async def execute(
-        self, admin: DashboardSession, hub_id: str, setting: DeviceSetting
+        self, admin: DashboardSession, hub_id: UUID, setting: DeviceSetting
     ) -> CommandIssuedResult:
         """설정 명령 한 건을 접수한다.
 
@@ -62,7 +63,7 @@ class SendDeviceSettingUsecase:
 
         Args:
             admin: 명령하는 관리자. `member_id` 가 행과 감사에 실린다.
-            hub_id: 허브 식별자. UUID · MAC 둘 다 받는다.
+            hub_id: 허브 UUID.
             setting: 보낼 설정.
 
         Returns:
@@ -73,9 +74,11 @@ class SendDeviceSettingUsecase:
                 노드면 NODE_NOT_CONNECTED, 값이 범위 밖이면 정본 엔티티가 거절한다.
         """
         # 1
-        hub = self.hub_service.resolve(hub_id)
+        hub = self.hub_service.get_by_id(hub_id)
+        if hub is None:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         node = (
-            self.node_service.resolve_node_on_hub(mac_address=setting.node_mac, hub_id=hub_id)
+            self.node_service.resolve_node_on_hub(mac_address=setting.node_mac, hub_id=str(hub_id))
             if setting.node_mac is not None
             else None
         )

@@ -1,5 +1,7 @@
 """디바이스(허브/노드) 제어 HTTP 인바운드 어댑터."""
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Security
 
 from app.common.dependencies import (
@@ -53,7 +55,7 @@ def supported_protocols(
 # 응답은 「접수됨」이다 — 발행은 제어 워커가 하고, 나갔는지 · 허브가 받았는지는 허브 명령 로그로 본다.
 @device_router.post("/hubs/{hub_id}/status")
 async def request_hub_status(
-    hub_id: str,
+    hub_id: UUID,
     admin: DashboardSession = Security(get_dashboard_admin_session),
     send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
@@ -64,7 +66,7 @@ async def request_hub_status(
 
 @device_router.get("/hubs/{hub_id}/commands")
 def command_history(
-    hub_id: str,
+    hub_id: UUID,
     limit: int = 50,  # 조회 상한 기본값. 무한 로그 반환을 막는 안전 페이지 크기.
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     get_hub_command_logs_usecase: GetHubCommandLogsUsecase = Depends(get_hub_command_logs_usecase),
@@ -76,7 +78,7 @@ def command_history(
 
 @device_router.post("/hubs/{hub_id}/test")
 async def send_test(
-    hub_id: str,
+    hub_id: UUID,
     target: str,
     led: bool = False,  # LED 점멸 동반 여부(현장에서 어느 노드가 반응하는지 눈으로 확인용).
     admin: DashboardSession = Security(get_dashboard_admin_session),
@@ -89,7 +91,7 @@ async def send_test(
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-protocol")
 async def set_protocol(
-    hub_id: str,
+    hub_id: UUID,
     mac_address: str,
     req: SetProtocolRequest,
     admin: DashboardSession = Security(get_dashboard_admin_session),
@@ -101,7 +103,7 @@ async def set_protocol(
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-interval")
 async def set_interval(
-    hub_id: str,
+    hub_id: UUID,
     mac_address: str,
     req: SetIntervalRequest,
     admin: DashboardSession = Security(get_dashboard_admin_session),
@@ -113,7 +115,7 @@ async def set_interval(
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/reset")
 async def reset_node(
-    hub_id: str,
+    hub_id: UUID,
     mac_address: str,
     admin: DashboardSession = Security(get_dashboard_admin_session),
     send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
@@ -123,7 +125,7 @@ async def reset_node(
 
 @device_router.post("/hubs/{hub_id}/reset")
 async def reset_hub(
-    hub_id: str,
+    hub_id: UUID,
     admin: DashboardSession = Security(get_dashboard_admin_session),
     send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
