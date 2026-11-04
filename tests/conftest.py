@@ -18,6 +18,7 @@ from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeAttachFacts, NodeMacView, NodeUnplacement
 from app.core.ports.contracts.queue_message import QueueMessage
+from app.core.ports.external.command_number_counter import CommandNumberCounter
 from app.core.ports.external.message_queue import MessageQueue
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
@@ -32,9 +33,7 @@ from app.core.domain.models.zone.zone import Zone
 from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
-from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.hub_service import HubService
@@ -1205,42 +1204,8 @@ def node_placement_service(fake_node_repo, registry_gate, hub_whitelist_service)
 
 
 # ---------------------------------------------------------------------------
-# FakeCommandService
-# ---------------------------------------------------------------------------
-
-
-class FakeCommandService:
-    """진짜 CommandService의 계약을 반영한다 — send_command가 허브 식별자를 MAC으로 해석한다.
-
-    해석을 흉내내지 않으면 가짜가 진짜 계약과 갈라져 테스트가 거짓 안심을 준다:
-    유스케이스가 UUID를 넘겨도 가짜는 그대로 기록하므로 "MAC 토픽으로 나가는가"를
-    검증할 수 없다. 해석 책임은 CommandService가 소유하므로(eaadda5) 가짜도 같이 진다.
-    """
-
-    def __init__(self, hub_service=None):
-        self.hub_service = hub_service
-        self.sent_commands: list[CommandEnvelope] = []
-        self._next_cmd_id = 1
-
-    async def send_command(self, hub_id: str, commands: list[Command]) -> int:
-        # 진짜와 동일하게 진입점에서 한 번 해석 — 이미 MAC이면 no-op.
-        hub_mac = self.hub_service.resolve_mac(hub_id) if self.hub_service else hub_id
-        cmd_id = self._next_cmd_id
-        self._next_cmd_id += 1
-        for cmd in commands:
-            cmd.cmd_id = cmd_id
-        self.sent_commands.append(CommandEnvelope(hub_id=hub_mac, commands=commands))
-        return cmd_id
-
-
-# ---------------------------------------------------------------------------
 # Fixtures — new usecases
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def fake_command_service(hub_service):
-    return FakeCommandService(hub_service=hub_service)
 
 
 @pytest.fixture
@@ -1334,48 +1299,67 @@ def list_unassigned_hubs_usecase(hub_service):
     return ListUnassignedHubsUsecase(hub_service)
 
 
+class FakeDeviceCommandRepository:
+    """명령 장부 대역 — 넣은 행을 id 로 들고, `find` · `update` 가 같은 객체를 본다."""
+
+    def __init__(self) -> None:
+        self.rows: dict = {}
+
+    def create(self, command):
+        self.rows[command.id] = command
+        return command
+
+    def find(self, command_id, *, for_update: bool = False):
+        return self.rows.get(command_id)
+
+    def update(self, command_id, mutate):
+        row = self.rows[command_id]
+        mutate(row)
+        return row
+
+    @property
+    def created(self) -> list:
+        return list(self.rows.values())
+
+
+class FakeJobQueue:
+    """작업 큐 대역 — 넣은 작업을 리스트에 쌓는다. `fail` 이면 넣기를 거부한다."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.jobs: list = []
+        self.fail = fail
+
+    async def enqueue(self, job) -> None:
+        if self.fail:
+            raise RuntimeError("job queue down")
+        self.jobs.append(job)
+
+
 @pytest.fixture
-def set_protocol_usecase(fake_command_service, node_service):
-    from app.core.application.device import SetProtocolUsecase
-
-    # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetProtocolUsecase(fake_command_service, node_service, NodeConfigService())
+def fake_device_command_repo() -> FakeDeviceCommandRepository:
+    return FakeDeviceCommandRepository()
 
 
 @pytest.fixture
-def set_interval_usecase(fake_command_service, node_service):
-    from app.core.application.device import SetIntervalUsecase
-
-    # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetIntervalUsecase(fake_command_service, node_service, NodeConfigService())
+def fake_job_queue() -> FakeJobQueue:
+    return FakeJobQueue()
 
 
 @pytest.fixture
-def reset_node_usecase(fake_command_service):
-    from app.core.application.device import ResetNodeUsecase
+def send_device_setting_usecase(hub_service, node_service, fake_device_command_repo, fake_job_queue):
+    from app.core.application.device.commands.send_device_setting_usecase import SendDeviceSettingUsecase
+    from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
 
-    return ResetNodeUsecase(fake_command_service, NodeConfigService())
-
-
-@pytest.fixture
-def reset_hub_usecase(fake_command_service, hub_service):
-    from app.core.application.device import ResetHubUsecase
-
-    return ResetHubUsecase(fake_command_service, hub_service, NodeConfigService())
-
-
-@pytest.fixture
-def hub_status_usecase(fake_command_service):
-    from app.core.application.device import HubStatusUsecase
-
-    return HubStatusUsecase(fake_command_service)
-
-
-@pytest.fixture
-def test_usecase(fake_command_service):
-    from app.core.application.device import TestUsecase
-
-    return TestUsecase(fake_command_service)
+    # 설정 여섯이 이 유스케이스 하나로 간다. 기록은 `fake_device_command_repo`, 넘긴 작업은
+    # `fake_job_queue` 에 남는다. `node_service` 는 보내기 전에 「그 허브의 노드인가」를 묻는 문이다.
+    return SendDeviceSettingUsecase(
+        hub_service=hub_service,
+        node_service=node_service,
+        command_number_counter=FakeCommandNumberCounter(),
+        command_dispatch_service=CommandDispatchService(
+            device_command_repository=fake_device_command_repo, job_queue=fake_job_queue
+        ),
+    )
 
 
 # ── MessageQueue 포트의 테스트 대역 ───────────────────────────────────────────
@@ -1428,3 +1412,27 @@ class FakeMessageQueue(MessageQueue):
         to_delete = set(handles)
         with self.lock:
             self.entries = [entry for entry in self.entries if entry.handle not in to_delete]
+
+
+class FakeCommandNumberCounter(CommandNumberCounter):
+    """허브별 dict 카운터. 키가 없으면 `seed_source.latest_cmd_ids` 값 + 1,000 부터 — 진짜와 같은 규칙."""
+
+    def __init__(self, seed_source=None) -> None:
+        self.seed_source = seed_source
+        self.values: dict[str, int] = {}
+        self.lock = threading.Lock()
+
+    def next(self, *, hub_mac: str) -> int:
+        return self.next_many([hub_mac])[0]
+
+    def next_many(self, hub_macs) -> list[int]:
+        with self.lock:
+            missing = [mac for mac in dict.fromkeys(hub_macs) if mac not in self.values]
+            latest = self.seed_source.latest_cmd_ids(missing) if (missing and self.seed_source) else {}
+            for mac in missing:
+                self.values[mac] = latest[mac] + 1000 if mac in latest else 0
+            numbers = []
+            for mac in hub_macs:
+                self.values[mac] += 1
+                numbers.append((self.values[mac] - 1) % 65535 + 1)
+            return numbers

@@ -1,25 +1,15 @@
-"""ports · Repository — 센서 시계열·명령 로그 영속 계약."""
+"""ports · Repository — 센서 시계열 영속 계약."""
 
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Protocol
 
 from app.core.ports.repositories.store_scope import UNSET, Unset
-from app.core.domain.models import CommandLog, SensorReading
+from app.core.domain.models import SensorReading
 from app.core.ports.contracts.telemetry import SensorReadingLogView
 
 
-# `settle` 이 찍을 수 있는 종료 상태. `runtime.command_logs` 의 status CHECK
-# (`ck_runtime_command_logs_status`)는 넷을 허용하지만 이 슬롯이 갈 수 있는 곳은 둘뿐이다 —
-# `pending` 은 시작값이고 `timeout` 은 `issue` 의 스윕이 찍는다. 타입으로 막아 두면
-# 어댑터가 "그 외"를 런타임에 해석할 일이 안 생긴다.
-# NOTE StrEnum 이 아니라 `Literal[str]` 이다. `CommandLog.status` 가 맨 `str` 이라
-# (`domain/models/record.py`) 어휘를 엔티티로 올리는 것은 항목 9(`runtime.*` 승격,
-# 미해결②)의 몫이다.
-CommandLogOutcome = Literal["success", "fail"]
-
-
 class TelemetryRepository(Protocol):
-    """센서 원격측정 쓰기·조회 + 명령 로그 발급·조회·ACK 정착 계약."""
+    """센서 원격측정 쓰기 · 조회 계약."""
 
     def create(self, reading: SensorReading) -> SensorReading | None:
         """도메인 시계열 1건을 `public.sensor_readings` 에 기록하고 **저장된 값**을 반환한다.
@@ -100,90 +90,6 @@ class TelemetryRepository(Protocol):
         Raises:
             IntegrityError: 한 행이라도 PK · FK 를 어기면 문장 전체가 실패한다. 어느 행인지는
                 알려 주지 않는다. 한 건씩 다시 넣을지는 부르는 쪽(저장 워커)이 정한다.
-        """
-        ...
-
-    def issue(self, log: CommandLog) -> None:
-        """명령 로그 1건을 발급한다 — 죽은 pending 스윕 + INSERT 를 **한 트랜잭션**으로.
-
-        NOTE **`CommandLog` 는 엔티티가 아니라 로그다 — 정본 슬롯으로 접지 않는다.**
-        이 테이블의 모양이 도메인이 아니라 **선(MQTT)** 쪽이다:
-          · `hub_id` 가 `hubs.id`(UUID)가 아니라 **MAC 문자열**이고 FK 가 없다
-          · `payload` 가 JSONB 가 아니라 **직렬화된 문자열**이다
-          · 스키마가 `public` 이 아니라 `runtime` 이다
-        즉 "우리가 선에 뭘 실었나"의 append-only 원장이다. 로그에 도메인 판정을 붙일
-        이유가 없고, 동시성을 CAS 로 지는 것이 로그에는 맞는 모양이다.
-
-        NOTE **`device_commands` 와 중복이 아니다 — 층이 다르고 범위도 다르다.**
-        `device_commands` 는 대시보드 수동 제어 **한 경로**만 담고(`manual_control_usecase`),
-        이 테이블은 MQTT 로 나간 **전부**를 담는다(test·set_interval·set_protocol·
-        reset_node·reset_hub·hub_status·device_router·수동제어). 그 증거가 엔티티 쪽에도
-        있다 — `DeviceCommand.decision_id` 는 필드가 있는데 `device_commands` 에 **컬럼이
-        없다**. 자동 제어가 그 테이블을 안 타서다.
-
-        NOTE **백로그에 두 테이블 일원화 계획이 있다.** 그래서 여기에 엔티티를 세우지
-        않는다 — 합쳐질 물건에 도메인 모델을 붙이면 합치기가 더 어려워진다
-        (`ControlPolicy` 를 안 세운 것과 같은 판단). 일원화가 정해지면 이 문단부터 읽어라.
-
-        NOTE **두 문장을 나누면 안 된다 — 트랜잭션이 하나여야 한다.**
-        `cmd_id` 는 1~65535 순환 채번이라 한 바퀴 돌면 같은 번호가 재사용되는데,
-        ack 를 영영 못 받은 옛 pending 이 부분 UNIQUE
-        (`uq_runtime_command_logs_pending_ack_key`)를 점유하고 있으면 재사용 번호
-        INSERT 가 충돌해 **발행이 전멸한다**(2026-07-04 라이브: 6/10부터 155건 잔존 실증).
-        `UnitOfWork` 가 그 묶음을 지므로 **트랜잭션이 이유가 되지는 않는다** — 위 TTL 판정만
-        정해지면 접힌다.
-
-        `created_at` 은 **엔티티가 들고 온 앱 시계 값**을 쓴다(호출부
-        `CommandService.send_command` 가 채운다).
-        """
-        ...
-
-    def get_max_cmd_id(self) -> int:
-        """runtime.command_logs의 마지막 cmd_id (재시작 시 채번 이어가기용).
-
-        NOTE **`for_update` 를 받지 않는다.** 집계(`MAX`)라 결과는 스칼라 하나고 잠글
-        대상 행이 없다 — 이 값으로 판정해 곧 되쓸 행이 이 슬롯 안에 없다.
-        """
-        ...
-
-    def settle(
-        self,
-        *,
-        hub_id: str,
-        cmd_id: int,
-        outcome: CommandLogOutcome,
-        now: datetime,
-    ) -> int:
-        """ACK 를 받은 명령 이력 한 행을 pending 에서 결과로 바꾼다.
-
-        `(hub_id, cmd_id, status='pending')` 를 조건으로 건 UPDATE 한 문장이다.
-
-        NOTE 행을 먼저 읽고 그 id 로 고치는 두 단계로 나누지 않는다. `cmd_id` 는 1~65535 를
-        돌며 다시 쓰이고, 새 명령을 기록하는 `issue` 가 같은 번호의 오래된 pending 을 timeout 으로
-        바꾼다. 읽고 나서 고치면 그 사이 timeout 된 옛 행을 닫을 수 있다.
-
-        `acked_at` 은 DB 시계가 아니라 인자 `now`(앱 시계)로 찍는다. 이 컬럼을 DB 시각과
-        비교하는 SQL 도, 이 컬럼으로 정렬하는 조회도, 이 컬럼을 쓰는 다른 곳도 없다. 같은 행의
-        `created_at` 도 앱 시계라 한 행의 두 시각이 같은 시계에서 나온다. 세는 명령:
-        `grep -rn "command_logs" app scripts migrations tests | grep -v device_commands`.
-
-        Args:
-            hub_id: 명령을 보낸 허브의 MAC. `issue` 가 쓴 것과 같은 값이어야 한다.
-            cmd_id: 허브가 돌려준 명령 번호(1~65535 를 돈다).
-            outcome: 결과. "success" 또는 "fail".
-            now: ACK 를 처리한 시각(앱 시계). 부르는 쪽이 읽어 넘긴다. 받은 시각이 아니다 —
-                DB 가 멈췄다 풀리면 밀린 ACK 가 처리한 시각으로 찍힌다.
-        Returns:
-            바꾼 행 수. 같은 ACK 가 또 왔거나 이미 timeout 된 명령이면 0 이고, 오류가 아니다.
-            지금 이 값을 읽는 곳은 없다.
-        """
-        ...
-
-    def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]:
-        """그 허브의 명령 로그를 최신순으로 준다.
-
-        NOTE **`for_update` 를 받지 않는다.** 목록 조회다 — 잠글 대상이 "이 행"이 아니라
-        페이지 한 장이고, 읽고 버리는 자리라 이 값으로 곧 되쓰는 호출부가 없다.
         """
         ...
 

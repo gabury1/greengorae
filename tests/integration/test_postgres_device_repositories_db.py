@@ -301,9 +301,10 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
         conn.execute(
             text(
                 """
-                insert into device_commands (id, aircon_id, hub_id, member_id, command_type, payload, source, status, sent_at)
+                insert into device_commands
+                    (id, aircon_id, hub_id, member_id, command_type, payload, source, status, sent_at, cmd_id)
                 values (:id, :aircon_id, :hub_id, :member_id, 'IR_SEND',
-                        '{"power": "ON", "mqtt_cmd_id": "77"}', 'MANUAL', 'SENT', now())
+                        '{"power": "ON"}', 'MANUAL', 'SENT', now(), 77)
                 """
             ),
             {
@@ -317,7 +318,7 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
     pg_repo = PostgresDeviceCommandRepository(sessionmaker(engine))
     # 정본 R(`find_latest`) → U(`update`). 구 `update_device_command_ack` 은 이 둘을
     # 한 문장에 뭉쳐 놓고, 종착 방어(`status IN ('PENDING','SENT')`)까지 SQL 술어로 졌다.
-    found = pg_repo.find_latest(hub_mac=hub_mac, mqtt_cmd_id=77)
+    found = pg_repo.find_latest(hub_mac=hub_mac, cmd_id=77)
     assert found is not None, "MAC→UUID 변환이 안 되면 여기서 None 이다"
     assert found.id == command_id
     pg_repo.update(found.id, lambda command: command.mark_acked(now=datetime.now(timezone.utc)))

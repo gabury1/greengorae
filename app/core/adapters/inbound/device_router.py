@@ -3,26 +3,23 @@
 from fastapi import APIRouter, Depends, Security
 
 from app.common.dependencies import (
-    get_command_service,
     get_dashboard_admin_session,
-    get_hub_status_usecase,
-    get_reset_hub_usecase,
-    get_reset_node_usecase,
-    get_set_interval_usecase,
-    get_set_protocol_usecase,
-    get_test_usecase,
+    get_hub_command_logs_usecase,
+    get_send_device_setting_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.dto.device_request import SetIntervalRequest, SetProtocolRequest
-from app.core.application import HubStatusUsecase, TestUsecase
-from app.core.application.device import (
-    ResetHubUsecase,
-    ResetNodeUsecase,
-    SetIntervalUsecase,
-    SetProtocolUsecase,
-)
+from app.core.application.device.commands.send_device_setting_usecase import SendDeviceSettingUsecase
+from app.core.application.device.queries.get_hub_command_logs_usecase import GetHubCommandLogsUsecase
 from app.core.domain.models.device.enums.aircon_protocol import AirconProtocol
-from app.core.domain.services import CommandService
+from app.core.domain.models.device.values.device_setting import (
+    HubStatus,
+    NodeTest,
+    ResetHub,
+    ResetNode,
+    SetInterval,
+    SetProtocol,
+)
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 device_router = APIRouter(prefix="/devices", tags=["devices"])
@@ -52,26 +49,16 @@ def supported_protocols(
     return success([protocol.value for protocol in AirconProtocol])
 
 
-@device_router.post("/hubs/{hub_id}/command")
-async def send_command(
-    hub_id: str,
-    commands: list,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
-    command_service: CommandService = Depends(get_command_service),
-):
-    # hub_id는 UUID·MAC 둘 다 허용 — 발행용 MAC 해석은 send_command가 소유한다.
-    # (이 해석을 건너뛰면 UUID로 부른 요청의 명령이 조용히 유실된다.)
-    await command_service.send_command(hub_id, commands)
-    return success()
-
-
+# 설정 경로 여섯은 모두 같은 유스케이스를 부른다. 경로마다 다른 것은 어떤 설정 Vo 를 세우는가뿐이다.
+# 응답은 「접수됨」이다 — 발행은 제어 워커가 하고, 나갔는지 · 허브가 받았는지는 허브 명령 로그로 본다.
 @device_router.post("/hubs/{hub_id}/status")
 async def request_hub_status(
     hub_id: str,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: HubStatusUsecase = Depends(get_hub_status_usecase),
+    send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
-    await usecase.execute(admin, hub_id)
+    # 상태는 이 응답이 아니라 MQTT 보고로 따로 온다. 돌려줄 것이 없다.
+    await send_device_setting_usecase.execute(admin, hub_id, HubStatus())
     return success()
 
 
@@ -80,11 +67,11 @@ def command_history(
     hub_id: str,
     limit: int = 50,  # 조회 상한 기본값. 무한 로그 반환을 막는 안전 페이지 크기.
     _admin: DashboardSession = Security(get_dashboard_admin_session),
-    command_service: CommandService = Depends(get_command_service),
+    get_hub_command_logs_usecase: GetHubCommandLogsUsecase = Depends(get_hub_command_logs_usecase),
 ):
     # 어느 허브에 무슨 명령이 오갔는지는 그 자체로 운영 정보라, 쓰기 경로와 같은
     # 자격(대시보드 관리자 세션)으로 닫는다.
-    return success(command_service.get_command_logs(hub_id, limit))
+    return success(get_hub_command_logs_usecase.execute(hub_id=hub_id, limit=limit))
 
 
 @device_router.post("/hubs/{hub_id}/test")
@@ -93,10 +80,11 @@ async def send_test(
     target: str,
     led: bool = False,  # LED 점멸 동반 여부(현장에서 어느 노드가 반응하는지 눈으로 확인용).
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: TestUsecase = Depends(get_test_usecase),
+    send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
-    # 에코백 세 키는 유즈케이스가 조립한다 — 라우터는 반환을 그대로 통과시킨다(규율 §3).
-    return success(await usecase.execute(admin, hub_id, target, led))
+    result = await send_device_setting_usecase.execute(admin, hub_id, NodeTest(node_mac=target, led=led))
+    # 요청이 쿼리 파라미터라 되짚을 본문이 없어, 겨냥한 값을 응답에 되돌려 준다.
+    return success({"cmd_id": result.cmd_id, "target": target, "led": led})
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-protocol")
@@ -105,10 +93,10 @@ async def set_protocol(
     mac_address: str,
     req: SetProtocolRequest,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: SetProtocolUsecase = Depends(get_set_protocol_usecase),
+    send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
-    result = await usecase.execute(admin, hub_id, mac_address, req.protocol)
-    return success(result)
+    setting = SetProtocol(node_mac=mac_address, protocol=req.protocol)
+    return success(await send_device_setting_usecase.execute(admin, hub_id, setting))
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-interval")
@@ -117,10 +105,10 @@ async def set_interval(
     mac_address: str,
     req: SetIntervalRequest,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: SetIntervalUsecase = Depends(get_set_interval_usecase),
+    send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
-    result = await usecase.execute(admin, hub_id, mac_address, req.interval_sec)
-    return success(result)
+    setting = SetInterval(node_mac=mac_address, interval_sec=req.interval_sec)
+    return success(await send_device_setting_usecase.execute(admin, hub_id, setting))
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/reset")
@@ -128,17 +116,15 @@ async def reset_node(
     hub_id: str,
     mac_address: str,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: ResetNodeUsecase = Depends(get_reset_node_usecase),
+    send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
-    result = await usecase.execute(admin, hub_id, mac_address)
-    return success(result)
+    return success(await send_device_setting_usecase.execute(admin, hub_id, ResetNode(node_mac=mac_address)))
 
 
 @device_router.post("/hubs/{hub_id}/reset")
 async def reset_hub(
     hub_id: str,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: ResetHubUsecase = Depends(get_reset_hub_usecase),
+    send_device_setting_usecase: SendDeviceSettingUsecase = Depends(get_send_device_setting_usecase),
 ):
-    result = await usecase.execute(admin, hub_id)
-    return success(result)
+    return success(await send_device_setting_usecase.execute(admin, hub_id, ResetHub()))

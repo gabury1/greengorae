@@ -25,6 +25,7 @@ dependencies = [
     "opentelemetry-instrumentation-httpx>=0.66b1",
     "boto3>=1.35",
     "paho-mqtt>=2.1.0",
+    "valkey>=6.1",
 ]
 
 [dependency-groups]
@@ -132,7 +133,7 @@ forbidden_modules = ["fastapi", "sqlalchemy", "psycopg", "app.core.adapters"]
 name = "포트는 구현 기술을 모른다"
 type = "forbidden"
 source_modules = ["app.core.ports"]
-forbidden_modules = ["sqlalchemy", "fastapi", "paho", "boto3"]
+forbidden_modules = ["sqlalchemy", "fastapi", "paho", "boto3", "valkey"]
 
 [[tool.importlinter.contracts]]
 name = "수신 진입점은 DB·조립기를 모른다"

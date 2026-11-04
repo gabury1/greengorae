@@ -33,7 +33,7 @@ from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
 from app.core.adapters.outbound.persistence.orm.control import ControlPolicyRow, DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, DeviceRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
-from app.core.adapters.outbound.persistence.orm.telemetry import CommandLogRow, SensorReadingRow
+from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.orm.store import _STORE_SCHEDULE_SERVER_DEFAULT, StoreRow
 from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitationRow
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
@@ -1377,8 +1377,12 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # `device_assignment_service._log_hub_mismatch` 가 `node_repository.find_by(mac_address=)`
 # 를 부른다 — 보고가 소속을 못 채운 원인(다른 허브 소유 vs 무소속)을 가르려고 현재
 # `hub_id` 를 다시 읽는다. 근거는 `uq_nodes_mac_address`(조건 없는 전면 UNIQUE).
+#
+# `HubService.resolve` 가 `hub_repository.find_by(mac_address=)` 를 부른다 — 설정 명령과 허브
+# 명령 로그가 허브를 UUID · MAC 어느 쪽으로 받아도 같은 허브 하나로 세운다. 근거는 위 허브
+# 문단의 `uq_hubs_mac_address`(조건 없는 전면 UNIQUE)다.
 _EXPECTED_FIND_BY_DEFS = 5
-_EXPECTED_FIND_BY_CALLS = 10
+_EXPECTED_FIND_BY_CALLS = 11
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
@@ -1925,7 +1929,9 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 2026-10-30: 67 → 69. 에어컨 `find_all` 의 포트·어댑터 짝(+2) — 저장 워커가 묶음 하나의
 # 에어컨을 한 번에 읽는다. 묶음이 여러 매장에 걸쳐 `ANY_STORE` 로 부르고, 매장 경계는
 # 부르는 쪽이 허브의 매장과 맞대어 건다(포트 docstring).
-_EXPECTED_BOUNDARY_SLOTS = 69
+# 2026-11-04: 69 → 67. 명령 이력 `runtime.command_logs` 의 원자 `settle` 포트·어댑터 짝(-2)을
+# 걷었다. 명령 이력은 `device_commands` 한 표로 합쳤고, ACK 는 정본 U(`update`)로 그 행을 끝낸다.
+_EXPECTED_BOUNDARY_SLOTS = 67
 
 
 def test_the_boundary_argument_comes_first() -> None:
@@ -2053,18 +2059,8 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
 # 이어 앱 시계와 DB 시계가 한 정렬 키에 섞이는 것(그쪽은 실 DB 쪽
 # `test_w16_entity_supplies_the_row_but_not_the_timestamps` 도 함께 잡는다).
 #
-# **2026-08-01 로 `postgres_telemetry_repository.issue` 가 들어왔다**(배치표 §8 원자,
-# 구 `save_command_log`). 그 슬롯은 스윕 UPDATE + INSERT **두 문장**이라 위
-# `_sole_values_call_keys` 의 "유일한 `.values()`" 전제를 그대로 못 쓴다 — 그래서
-# `statement="insert"` 로 좁혀 읽는다. 문장을 나누는 것이 금지된 자리라(2026-07-04 발행
-# 전멸) 슬롯을 한 문장으로 만들어 맞추는 것은 답이 아니고, 읽는 쪽이 좁히는 것이 맞다.
-#
-# NOTE **같은 판의 원자 `settle` 은 여기 없다 — 올릴 등록부가 없어서다.** 그 슬롯은
-# 조건부 UPDATE 로 두 컬럼(`status`·`acked_at`)만 찍는 CAS 라, "전 컬럼을 쓴다"는 주장을
-# 애초에 하지 않는다(정본 U 의 통짜 UPDATE 와 다르다). 컬럼이 하나 늘어도 `settle` 이
-# 값을 버리는 일이 없으므로 이 래칫이 잴 대상이 아니다. 그 슬롯의 계약(0행 무음 ·
-# `acked_at` 앱 시계)은 실 DB 쪽 `test_report_pipeline_db` 가 잰다 —
-# **"검사기가 안 봄"이 아니라 "다른 검사기가 본다"** 이고, 둘을 구별해 적는다.
+# 2026-08-01 에 들어왔던 `postgres_telemetry_repository.issue`(명령 이력 원자)는 2026-11-04 에
+# 슬롯째 걷었다. 명령 이력을 `device_commands` 한 표로 합쳐 그 행은 정본 C `create` 가 넣는다.
 #
 #   (모듈 stem, 메서드 이름, 저장 테이블, **일부러 안 넣어 DB 가 정하는 컬럼**)
 _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
@@ -2081,17 +2077,6 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
     # 자리였다. 그 두 원자가 정본 슬롯으로 접히면서 폐기가 엔티티 전이(U 슬롯)로 가고
     # INSERT 문장 하나만 남아 `create` 가 됐다 — 이제 위 `_CANON_CRUD_ADAPTERS` 의
     # `postgres_refresh_token_repository` 줄이 `{"create", "update"}` 로 잰다.
-    (
-        "postgres_telemetry_repository",
-        "issue",
-        CommandLogRow.__table__,
-        # `id` — `runtime.command_logs.id` 는 **IDENTITY** 다(마이그레이션
-        #   20260606_0002 의 `sa.Identity()`, 실측 `information_schema.columns
-        #   .is_identity = 'YES'`). 엔티티(`CommandLog.id`)가 `Optional[int] = None`
-        #   인 것도 같은 이유다 — 채번 전에도 같은 타입으로 명령을 표현한다.
-        # `acked_at` — 갓 발급된 pending 엔 없는 값이다. `settle` 이 ACK 를 받아 찍는다.
-        frozenset({"id", "acked_at"}),
-    ),
     (
         # 정본 C `create` 의 **두 번째** INSERT — 신규 매장의 기본 제어정책.
         # 같은 메서드·같은 트랜잭션이고, 잴 수 있게 메서드로 떼어 놓은 자리다

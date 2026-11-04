@@ -16,7 +16,7 @@ NOTE 이 저장소는 MQTT 고빈도 경로이고 유일한 쓰기 호출부(`Re
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -41,7 +41,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repo
     PostgresTelemetryRepository,
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
-from app.core.domain.models import CommandLog, SensorReading
+from app.core.domain.models import SensorReading
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.domain.services.device.report_service import ReportService
@@ -58,9 +58,6 @@ from tests.integration.conftest import DB_URL
 # 쓰는 비-MAC 표기는 배치 줄을 raw SQL 로 직접 심어 게이트를 안 타는 자리들이다.
 HUB_MAC = "9E:1F:00:00:01:01"
 SENSOR_MAC = "9E:1F:00:00:01:02"
-# `runtime.command_logs.hub_id` 는 FK 가 없는 Text 라 위 허브와 별개로 둔다 —
-# 명령 로그 그물이 센서 픽스처의 생사에 묶이지 않게 한다.
-CMD_HUB_MAC = "IT:PIPE:HUB:CMD"
 # 존 귀속 케이스 전용 매장·존·에어컨. 위 허브·노드를 이 매장에 붙여 쓴다.
 STORE_ID = UUID("019701ce-0000-7000-8000-000002981a01")
 ZONE_ID = UUID("019701ce-0000-7000-8000-000002981b01")
@@ -94,7 +91,6 @@ def _cleanup(engine) -> None:
             ),
             {"mac": SENSOR_MAC},
         )
-        conn.execute(text("delete from runtime.command_logs where hub_id = :mac"), {"mac": CMD_HUB_MAC})
         conn.execute(text("delete from nodes where mac_address = :mac"), {"mac": SENSOR_MAC})
         conn.execute(text("delete from hubs where mac_address = :mac"), {"mac": HUB_MAC})
         # 노드·허브가 가리키던 것들 — 에어컨이 존을, 존·에어컨이 매장을 가리킨다.
@@ -483,113 +479,3 @@ def test_create_persists_the_entity_identity_and_the_app_clock_created_at(engine
     assert row["id"] == reading.id
     assert row["created_at"] == stamped
     assert row["node_id"] == node_id
-
-
-# ────────────────────────────────────────────────────────────────────────────
-# 원자 `issue` / `settle` (배치표 §8 · 구 `save_command_log` / `update_command_ack`)
-# ────────────────────────────────────────────────────────────────────────────
-
-
-def _log(cmd_id: int, *, created_at: datetime) -> CommandLog:
-    return CommandLog(
-        cmd_id=cmd_id,
-        hub_id=CMD_HUB_MAC,
-        target="AIRCON",
-        type="power",
-        payload='{"on": true}',
-        created_at=created_at.isoformat(),
-    )
-
-
-def _command_rows(engine, cmd_id: int):
-    with engine.connect() as conn:
-        return (
-            conn.execute(
-                text(
-                    """
-                    select id, status, acked_at, created_at
-                    from runtime.command_logs
-                    where hub_id = :hub and cmd_id = :cmd
-                    order by id
-                    """
-                ),
-                {"hub": CMD_HUB_MAC, "cmd": cmd_id},
-            )
-            .mappings()
-            .all()
-        )
-
-
-def test_issue_sweeps_the_dead_pending_and_inserts_in_one_transaction(engine):
-    """같은 `(hub_id, cmd_id)` 재사용이 발행 전멸로 이어지지 않는다 — 2026-07-04 회귀 그물.
-
-    `cmd_id` 는 1~65535 순환이라 한 바퀴 돌면 같은 번호가 재사용된다. 그때 ack 를 영영
-    못 받은 옛 pending 이 부분 UNIQUE(`uq_runtime_command_logs_pending_ack_key`)를 쥐고
-    있으면 재사용 번호 INSERT 가 충돌해 **발행이 전멸한다**(라이브 실증: 6/10부터 155건
-    잔존). 그래서 `issue` 는 스윕 UPDATE + INSERT 를 한 트랜잭션으로 묶는다.
-
-    NOTE 이 테스트는 "두 문장이 같은 트랜잭션인가"를 직접 못 잰다 — 재는 것은 **결과**다
-    (충돌 없이 옛 행이 timeout 으로 밀려나고 새 pending 이 선다). 두 문장을 나눠도 단일
-    스레드에서는 여기가 초록일 수 있다. 남은 창은 그 동시성이고, 이 그물은 스윕 자체를
-    지운 경우를 잡는다(그때는 IntegrityError 로 빨개진다).
-    """
-    repo = PostgresTelemetryRepository(engine)
-    first_at = datetime(2026, 7, 4, 6, 10, tzinfo=timezone.utc)
-
-    repo.issue(_log(4242, created_at=first_at))
-    repo.issue(_log(4242, created_at=first_at + timedelta(minutes=1)))  # 번호 재사용
-
-    rows = _command_rows(engine, 4242)
-    assert [r["status"] for r in rows] == ["timeout", "pending"]
-    # 부분 UNIQUE 가 지키는 불변식: 같은 (hub_id, cmd_id) 의 pending 은 최대 하나.
-    assert sum(1 for r in rows if r["status"] == "pending") == 1
-
-
-def test_issue_stores_the_created_at_the_entity_carried(engine):
-    """`created_at` 은 호출부(`CommandService.send_command`)가 채운 앱 시계 값이다."""
-    stamped = datetime(2026, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
-
-    PostgresTelemetryRepository(engine).issue(_log(4243, created_at=stamped))
-
-    assert _command_rows(engine, 4243)[0]["created_at"] == stamped
-
-
-@pytest.mark.parametrize("outcome", ["success", "fail"])
-def test_settle_stamps_the_outcome_and_the_app_clock_acked_at(engine, outcome):
-    """`acked_at` 이 이 판에서 DB 시계(`func.now()`)에서 인자 `now` 로 옮겼다.
-
-    같은 행의 `created_at` 이 이미 앱 시계라 이 변경이 한 행 안에서 갈려 있던 두 시각을
-    합친다. 앱 시계로 찍는 판정은 포트 `settle` docstring 에 있다.
-    NOTE 뮤테이션으로 확인했다: `.values(acked_at=func.now())` 로 되돌리면 아래 동등 단언이
-    빨개진다(2020년 값이 절대 안 나온다).
-    """
-    repo = PostgresTelemetryRepository(engine)
-    repo.issue(_log(4244, created_at=datetime(2026, 2, 3, tzinfo=timezone.utc)))
-    acked = datetime(2020, 9, 9, 9, 9, 9, tzinfo=timezone.utc)  # DB 시계면 절대 못 나올 값
-
-    assert repo.settle(hub_id=CMD_HUB_MAC, cmd_id=4244, outcome=outcome, now=acked) == 1
-
-    row = _command_rows(engine, 4244)[0]
-    assert row["status"] == outcome
-    assert row["acked_at"] == acked
-
-
-def test_settle_is_silent_on_zero_rows_and_says_so_in_the_return(engine):
-    """대상 pending 이 없는 ACK(중복 ACK · 이미 timeout)는 **정상 흐름**이다.
-
-    예외가 아니라 `0` 이다 — 그래서 이 슬롯은 U 가 아니라 원자다(U 는 부재를 404 로
-    만든다). 반환 `int` 는 그 무음이 몇 행이었는지 보이게 하는 값이고, 오늘 이것을 읽는
-    프로덕션 호출자는 0이다(세는 명령: `grep -rn "\\.settle(" app`).
-    """
-    repo = PostgresTelemetryRepository(engine)
-    repo.issue(_log(4245, created_at=datetime(2026, 2, 3, tzinfo=timezone.utc)))
-    now = datetime(2026, 2, 3, 1, tzinfo=timezone.utc)
-
-    assert repo.settle(hub_id=CMD_HUB_MAC, cmd_id=4245, outcome="success", now=now) == 1
-    # 두 번째 ACK — 남은 pending 이 없다.
-    assert repo.settle(hub_id=CMD_HUB_MAC, cmd_id=4245, outcome="fail", now=now) == 0
-    # 아예 없는 명령 번호도 마찬가지다.
-    assert repo.settle(hub_id=CMD_HUB_MAC, cmd_id=4246, outcome="success", now=now) == 0
-
-    # 무음이 앞선 정착을 덮어쓰지 않았다.
-    assert _command_rows(engine, 4245)[0]["status"] == "success"

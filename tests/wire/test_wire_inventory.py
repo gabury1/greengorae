@@ -104,7 +104,6 @@ EXPECTED_ROUTES = [
     "POST /api/v1/dashboard/users/{member_id}/memberships",
     "POST /api/v1/dashboard/work-orders/{work_order_id}/cancel",
     "POST /api/v1/dashboard/work-orders/{work_order_id}/complete",
-    "POST /api/v1/devices/hubs/{hub_id}/command",
     "POST /api/v1/devices/hubs/{hub_id}/nodes/{mac_address}/reset",
     "POST /api/v1/devices/hubs/{hub_id}/nodes/{mac_address}/set-interval",
     "POST /api/v1/devices/hubs/{hub_id}/nodes/{mac_address}/set-protocol",
@@ -193,7 +192,10 @@ def test_wire_route_count_is_83():
     #   (`DELETE …/hubs/{hub_id}/nodes/{node_id}`) · 수동 동기화
     #   (`POST …/hubs/{hub_id}/whitelist/sync`) · 조회(`GET …/hubs/{hub_id}/whitelist`).
     #   관리자가 노드를 허브 밑에 미리 배치해 두는 첫 창구다.
-    assert len(_actual_routes()) == 87
+    # 2026-11-04 87 → 86: 날 명령을 허브로 바로 쏘던 `POST /devices/hubs/{hub_id}/command` 를
+    #   없앴다. 명령은 전부 기록된 행에서 제어 워커가 내보낸다. 이 경로는 성공 응답에 닿을 수조차
+    #   없었다(본문이 multipart 로 해석돼 422 · 500 만 났다).
+    assert len(_actual_routes()) == 86
 
 
 def test_no_orphan_or_missing_snapshot_files():

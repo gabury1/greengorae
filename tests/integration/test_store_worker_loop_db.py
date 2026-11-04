@@ -100,9 +100,9 @@ def test_one_round_also_settles_acks_and_records_the_whitelist(engine):
     with engine.begin() as conn:
         conn.execute(
             text(
-                "insert into device_commands (id, hub_id, command_type, payload, source, status, sent_at)"
+                "insert into device_commands (id, hub_id, command_type, payload, source, status, sent_at, cmd_id)"
                 " values (:id, (select id from hubs where mac_address = :mac), 'HUB_STATUS',"
-                " '{\"mqtt_cmd_id\": 77}', 'SYSTEM', 'SENT', now())"
+                " '{}', 'SYSTEM', 'SENT', now(), 77)"
             ),
             {"id": command_id, "mac": HUB_MAC},
         )

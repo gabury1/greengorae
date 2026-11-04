@@ -64,9 +64,8 @@ def build(settings: Settings, queue: MessageQueue) -> SqsReportConsumer:
     command_ack_service = CommandAckService(
         device_command_repository=PostgresDeviceCommandRepository(
             session_factory,
-            command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+            command_ttl_seconds=settings.command_ttl_seconds,
         ),
-        telemetry_repository=telemetry_repo,
     )
     usecase = StoreReportBatchUsecase(
         report_service=report_service,

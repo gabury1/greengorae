@@ -71,7 +71,7 @@ jobs:
               "TEMPIO_ENABLE_DEV_AUTH_TOKEN": "false",
               "TEMPIO_ENVIRONMENT": "local",
               "TEMPIO_ENABLE_DEV_DASHBOARD_AUTH": "true",
-              "TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS": "30",
+              "TEMPIO_COMMAND_TTL_SECONDS": "600",
               "TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS": "90",
               "TEMPIO_GOOGLE_OAUTH_CLIENT_ID": os.environ["TEMPIO_GOOGLE_OAUTH_CLIENT_ID"],
               "TEMPIO_APPLE_CLIENT_ID": "",

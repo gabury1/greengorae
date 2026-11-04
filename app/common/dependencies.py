@@ -29,7 +29,6 @@ from app.core.application import (
     GetSensorReadingLogsUsecase,
     GetWorkOrderDetailUsecase,
     GetRecentEventsUsecase,
-    HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
     DeleteDeviceUsecase,
@@ -50,7 +49,6 @@ from app.core.application import (
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
-    TestUsecase,
     TransferStoreOwnerUsecase,
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
@@ -88,28 +86,15 @@ from app.core.application.store import (
     UpdateStoreBusinessHoursUsecase,
     UpdateStoreTemperatureRangeUsecase,
 )
-from app.core.application.device import (
-    ResetHubUsecase,
-    ResetNodeUsecase,
-    SetIntervalUsecase,
-    SetProtocolUsecase,
-)
+from app.core.application.device.commands.send_device_setting_usecase import SendDeviceSettingUsecase
+from app.core.application.device.queries.get_hub_command_logs_usecase import GetHubCommandLogsUsecase
 from app.core.ports.external.dashboard_auth import DashboardSession
-from app.core.domain.services import CommandService
 
 
 # 모든 provider의 뿌리: request에 실려온 조합 루트(AppContainer)를 꺼낸다.
 # 여기서만 컨테이너를 만지고, 아래 함수들은 전부 이걸 경유해 구체 구현을 해석한다.
 def get_container(request: Request) -> AppContainer:
     return request.app.state.container
-
-
-def get_command_service(request: Request) -> CommandService:
-    return get_container(request).command_service
-
-
-def get_hub_status_usecase(request: Request) -> HubStatusUsecase:
-    return get_container(request).hub_status_usecase
 
 
 def get_social_login_usecase(request: Request) -> SocialLoginUsecase:
@@ -287,10 +272,6 @@ def get_dashboard_admin_session(
     # dev_mode 분기 뒤의 유스케이스에 위임한다 — 여기서 raise하면 dev_mode 우회가 죽는다.
     access_token = credentials.credentials if credentials else None
     return get_container(request).resolve_dashboard_session_usecase.execute(access_token=access_token)
-
-
-def get_test_usecase(request: Request) -> TestUsecase:
-    return get_container(request).test_usecase
 
 
 def get_api_key_verifier(request: Request, x_api_key: str = Header(None)):
@@ -503,22 +484,6 @@ def get_cancel_work_order_usecase(request: Request) -> CancelWorkOrderUsecase:
     return get_container(request).cancel_work_order_usecase
 
 
-def get_set_protocol_usecase(request: Request) -> SetProtocolUsecase:
-    return get_container(request).set_protocol_usecase
-
-
-def get_set_interval_usecase(request: Request) -> SetIntervalUsecase:
-    return get_container(request).set_interval_usecase
-
-
-def get_reset_node_usecase(request: Request) -> ResetNodeUsecase:
-    return get_container(request).reset_node_usecase
-
-
-def get_reset_hub_usecase(request: Request) -> ResetHubUsecase:
-    return get_container(request).reset_hub_usecase
-
-
 def get_get_store_schedule_usecase(request: Request) -> GetStoreScheduleUsecase:
     return get_container(request).get_store_schedule_usecase
 
@@ -529,3 +494,11 @@ def get_save_store_schedule_usecase(request: Request) -> SaveStoreScheduleUsecas
 
 def get_get_control_status_usecase(request: Request) -> GetControlStatusUsecase:
     return get_container(request).get_control_status_usecase
+
+
+def get_send_device_setting_usecase(request: Request) -> SendDeviceSettingUsecase:
+    return get_container(request).send_device_setting_usecase
+
+
+def get_hub_command_logs_usecase(request: Request) -> GetHubCommandLogsUsecase:
+    return get_container(request).get_hub_command_logs_usecase

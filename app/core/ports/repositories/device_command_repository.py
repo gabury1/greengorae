@@ -1,10 +1,10 @@
 """ports · Repository — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본."""
 
 from datetime import datetime
-from typing import Callable, Optional, Protocol
+from typing import Callable, Optional, Protocol, Sequence
 from uuid import UUID
 
-from app.core.ports.repositories.store_scope import UNSET, Unset
+from app.core.ports.repositories.store_scope import UNSET, AnyStore, Unset
 from app.core.domain.models.device.device_command import DeviceCommand
 
 
@@ -29,10 +29,16 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
-    def find_latest(
-        self, *, hub_mac: str, mqtt_cmd_id: int, for_update: bool = False
-    ) -> Optional[DeviceCommand]:
-        """허브 MAC 과 브로커 발행 번호로 살아 있는 명령 하나를 되찾는다. 없으면 `None`.
+    def latest_cmd_ids(self, hub_macs: Sequence[str]) -> dict[str, int]:
+        """허브마다 가장 최근 행의 명령 번호를 준다. 번호가 없거나 행이 없는 허브는 빠진다.
+
+        캐시 카운터를 잃었을 때 시드를 정하는 조회라, 키가 없을 때만 돈다. 번호는 1~65535 를
+        돌아 MAX 가 아니라 가장 최근 것이다.
+        """
+        ...
+
+    def find_latest(self, *, hub_mac: str, cmd_id: int, for_update: bool = False) -> Optional[DeviceCommand]:
+        """허브 MAC 과 명령 번호(`cmd_id` 칸)로 살아 있는 명령 하나를 되찾는다. 없으면 `None`.
 
         ACK 는 우리 uuid 를 모르고 브로커가 매긴 `mqtt_cmd_id` 만 들고 온다. 그 값은
         `payload` JSONB 안의 키 하나로 들어가 있어(`DeviceCommand.mark_sent` 가 넣는다)
@@ -69,11 +75,15 @@ class DeviceCommandRepository(Protocol):
     def find_all(
         self,
         *,
-        store_id: str,
+        store_id: str | AnyStore,
+        hub_id: UUID | Unset = UNSET,
         limit: int = 50,
         after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[DeviceCommand]:
         """매장의 명령을 최신순으로 준다. **저장값 그대로다.**
+
+        `store_id=ANY_STORE` 면 매장 경계 없이 고른다(플랫폼 관리자의 허브 명령 로그). 그때는
+        에어컨이 없는 설정 명령도 담긴다. `hub_id` 를 주면 그 허브의 명령만 고른다.
 
         NOTE **`after` 는 정렬 키 한 지점이다**(`(created_at, id)`). 그 지점보다 **과거**인
         행만 준다 — 정렬이 `created_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.

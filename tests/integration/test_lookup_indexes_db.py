@@ -2,8 +2,7 @@
 
 두 조회는 부를 때마다 테이블을 끝까지 훑었다.
 
-- `find_latest` 는 ACK 를 `(hub_id, payload ->> 'mqtt_cmd_id')` 로 찾는다
-  → 표현식 인덱스 `ix_device_commands_hub_mqtt_cmd_id`.
+- `find_latest` 는 ACK 를 `(hub_id, cmd_id)` 로 찾는다 → 인덱스 `ix_device_commands_hub_cmd_id`.
 - 매장의 허브 목록은 `hubs.store_id` 로 허브를 찾고 `nodes.hub_id` 로 허브마다 노드를 센다
   → `ix_hubs_store_id` · `ix_nodes_hub_id`.
 
@@ -11,11 +10,9 @@
 어댑터가 다른 식을 내보내도 초록이 된다.
 
 **플랜은 두 갈래로 잰다.** 드라이버는 같은 문장을 몇 번 돌린 뒤 준비 문장으로 바꾸고,
-Postgres 는 준비 문장에 값이 빠진 제네릭 플랜을 쓸 수 있다. 그때 JSON 키가 바인드
-파라미터(`payload ->> $2`)면 식이 인덱스(`payload ->> 'mqtt_cmd_id'`)와 달라, 인덱스는
-앞 칸 `hub_id` 로만 타고 키 비교는 필터로 떨어진다 — 그 허브의 명령을 전부 읽는다.
-값이 박힌 커스텀 플랜만 재면 이 차이가 안 보이고, 인덱스 이름만 재도 안 보인다.
-그래서 인덱스 조건(`Index Cond`)에 그 식이 들어갔는지까지 본다.
+Postgres 는 준비 문장에 값이 빠진 제네릭 플랜을 쓸 수 있다. 값이 박힌 커스텀 플랜만 재면
+제네릭 플랜에서 인덱스가 앞 칸으로만 타는 경우가 안 보이고, 인덱스 이름만 재도 안 보인다.
+그래서 인덱스 조건(`Index Cond`)에 두 칸이 다 들어갔는지까지 본다.
 
 테스트 DB 는 행이 거의 없어 플래너가 순차 스캔을 고른다. 그래서 EXPLAIN 하는 트랜잭션
 안에서만 `enable_seqscan = off` 로 묻는다 — 「탈 수 있는가」를 재는 것이지 「지금 데이터에서
@@ -124,21 +121,23 @@ def _plan_indexes(engine: Engine, statement: str, parameters: dict, plan_mode: s
 
 
 @pytest.mark.parametrize("plan_mode", _PLAN_MODES)
-def test_find_latest_matches_ack_by_hub_and_mqtt_cmd_id_index(engine, plan_mode):
-    """ACK 매칭이 `(hub_id, payload ->> 'mqtt_cmd_id')` 표현식 인덱스를 두 칸 다 탄다 — 제네릭 플랜에서도.
+def test_find_latest_matches_ack_by_hub_and_cmd_id_index(engine, plan_mode):
+    """ACK 매칭이 `(hub_id, cmd_id)` 인덱스를 두 칸 다 탄다 — 제네릭 플랜에서도.
 
     `hub_id` 만 조건이고 키 비교가 필터면 그 허브의 명령 이력을 전부 읽는다 — 두 칸이 다
     인덱스 조건에 있어야 한 행으로 바로 간다.
     """
     statement, parameters = _emitted_select(
         engine,
-        lambda factory: PostgresDeviceCommandRepository(factory).find_latest(hub_mac=HUB_MAC, mqtt_cmd_id=77),
+        lambda factory: PostgresDeviceCommandRepository(factory).find_latest(hub_mac=HUB_MAC, cmd_id=77),
     )
 
     indexes = _plan_indexes(engine, statement, parameters, plan_mode)
 
-    cond = indexes.get("ix_device_commands_hub_mqtt_cmd_id", "")
-    assert "hub_id" in cond and "'mqtt_cmd_id'" in cond, indexes
+    cond = next(
+        (cond for name, cond in indexes.items() if name.endswith("ix_device_commands_hub_cmd_id")), ""
+    )
+    assert "hub_id" in cond and "cmd_id" in cond, indexes
 
 
 @pytest.mark.parametrize("plan_mode", _PLAN_MODES)

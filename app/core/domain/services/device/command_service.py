@@ -1,104 +1,34 @@
-"""domain · Service — 명령이 어느 번호·어느 허브로 나가는가."""
+"""domain · Service — 기록된 명령을 허브로 내보낸다. 번호는 기록할 때 이미 정해져 있다."""
 
-import asyncio
-import json
 import logging
-import threading
-from datetime import datetime, timezone
 
-from app.core.ports.contracts.command import Command, CommandEnvelope
-from app.core.domain.models.record import CommandLog
-from app.core.ports.repositories.telemetry_repository import TelemetryRepository
-from app.core.ports.external.message_broker import CommandPublisher
 from app.core.domain.services.device.hub_service import HubService
+from app.core.ports.contracts.command import Command, CommandEnvelope
+from app.core.ports.external.message_broker import CommandPublisher
 
 logger = logging.getLogger(__name__)
 
 
 class CommandService:
-    """디바이스 명령 도메인 서비스. cmd_id 채번, 로그 발급, MQTT 발행을 진다."""
+    """허브 식별자를 MAC 으로 풀고 MQTT 로 발행한다. 기록 · 번호 매기기는 하지 않는다."""
 
-    def __init__(
-        self,
-        telemetry_repository: TelemetryRepository,
-        publisher: CommandPublisher,
-        hub_service: HubService,
-    ):
-        self.telemetry_repository = telemetry_repository
+    def __init__(self, publisher: CommandPublisher, hub_service: HubService):
         self.publisher = publisher
         self.hub_service = hub_service
-        self._cmd_id_counter: int | None = None  # lazy — 첫 채번 때 DB max에서 이어간다
-        self._cmd_id_lock = threading.Lock()
 
-    def _next_cmd_id(self) -> int:
-        """1~65535 순환 채번 (thread-safe).
+    async def send_command(self, hub_id: str, commands: list[Command]) -> None:
+        """명령을 허브에 발행한다. 식별자 해석 → 발행.
 
-        메모리 전용 카운터는 재시작 시 1부터 다시 시작해 runtime.command_logs의
-        pending 부분 UNIQUE (hub_id, cmd_id)와 충돌한다 → DB max에서 이어간다.
+        `hub_id` 는 UUID(내부 id)와 MAC 둘 다 받는다. 허브는 자기 MAC 토픽만 구독하므로 해석을
+        빠뜨리면 예외 없이 명령이 유실된다. 그래서 해석을 호출자 규율에 맡기지 않고 여기서 한다.
+
+        Raises:
+            ValueError: 번호(`cmd_id`)가 없는 명령이 섞여 있다. 번호는 행을 넣을 때 매기므로,
+                없으면 기록을 거치지 않고 온 명령이다.
+            발행이 실패하면 발행기의 예외가 그대로 올라온다.
         """
-        # WHY lock: to_thread(_issue_command_logs)로 워커 스레드가 섞여 돌 수 있어
-        #   counter 증가가 원자적이어야 cmd_id 중복 채번을 막는다.
-        with self._cmd_id_lock:
-            if self._cmd_id_counter is None:
-                try:
-                    self._cmd_id_counter = int(self.telemetry_repository.get_max_cmd_id() or 0)
-                except Exception:
-                    # seed 실패해도 0 폴백으로 서비스 지속 — 최악의 경우만 pending 충돌 가능.
-                    logger.error(
-                        "cmd_id seed 실패 — 0으로 폴백",
-                        extra={
-                            "_obs": {
-                                "event": "cmd_id_seed_failed",
-                                "log_group": "system",
-                                "payload": {"counter_source": "db_max_cmd_id"},
-                            }
-                        },
-                    )
-                    self._cmd_id_counter = 0
-            # 65535에서 %65535+1 → 1로 되돌아 0을 절대 내지 않음(0은 "미채번" 센티널).
-            self._cmd_id_counter = (self._cmd_id_counter % 65535) + 1
-            return self._cmd_id_counter
-
-    async def send_command(self, hub_id: str, commands: list[Command]):
-        """명령을 허브에 전송한다. 식별자 해석 → cmd_id 채번 → CommandLog 저장 → MQTT 발행.
-
-        `hub_id`는 UUID(내부 id)와 MAC 둘 다 받는다 — 어느 쪽이 오든 여기서 MAC으로
-        해석한 뒤 발행한다. 허브는 자기 MAC 토픽만 구독하므로 해석을 빠뜨리면 예외 없이
-        명령이 유실되는데(F3 버그, `2242fd0`), 그 해석을 호출자 규율에 맡기지 않고
-        이 계약 안으로 들여와 실수 자체를 구조적으로 불가능하게 만든다.
-        이미 MAC이면 해석은 no-op이라 기존 호출자 동작은 그대로다.
-        """
-        # 발행 토픽·명령 로그·ACK 조회가 전부 같은 키를 쓰도록, 해석을 맨 앞에서 한 번만 한다.
+        missing = [command for command in commands if command.cmd_id == 0]
+        if missing:
+            raise ValueError(f"번호 없는 명령은 보내지 않는다: {[command.type for command in missing]}")
         hub_mac = self.hub_service.resolve_mac(hub_id)
-
-        # cmd_id==0은 "아직 미채번" 센티널 — 호출자가 지정한 id는 그대로 존중한다.
-        for cmd in commands:
-            if cmd.cmd_id == 0:
-                cmd.cmd_id = self._next_cmd_id()
-
-        now = datetime.now(timezone.utc).isoformat()
-        logs = [
-            CommandLog(
-                cmd_id=cmd.cmd_id,
-                hub_id=hub_mac,
-                target=cmd.target,
-                type=cmd.type,
-                payload=json.dumps(cmd.payload),
-                created_at=now,
-            )
-            for cmd in commands
-        ]
-        # 순서 보장: 발행 전에 로그를 먼저 남겨야 ACK가 참조할 pending 행이 존재한다.
-        #   동기 DB 호출을 to_thread로 밀어 async 이벤트 루프를 막지 않는다.
-        await asyncio.to_thread(self._issue_command_logs, logs)
-        envelope = CommandEnvelope(hub_id=hub_mac, commands=commands)
-        await self.publisher.publish_commands(envelope)
-
-    def _issue_command_logs(self, logs: list[CommandLog]) -> None:
-        for log in logs:
-            # 원자 `issue` — 죽은 pending 스윕 + INSERT 가 저 뒤에서 한 트랜잭션이다.
-            self.telemetry_repository.issue(log)
-
-    def get_command_logs(self, hub_id: str, limit: int = 50):
-        """허브의 명령 이력을 조회한다."""
-        return self.telemetry_repository.get_command_logs(hub_id, limit)
+        await self.publisher.publish_commands(CommandEnvelope(hub_id=hub_mac, commands=commands))

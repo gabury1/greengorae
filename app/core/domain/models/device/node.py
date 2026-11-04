@@ -26,7 +26,7 @@ class Node(ReportingDevice, BaseModel):
 
     # 센서 보고 주기의 허용 범위 (최소, 최대) 초.
     # 아래는 노드·네트워크 과부하, 위는 제어에 쓸 만큼 신선하지 않은 선이다.
-    # 이 범위는 DTO·`NodeConfigService` 와 짝이다(격자 §4) — 한쪽만 고치면 같은 위반이
+    # 이 범위는 DTO·설정 Vo `SetInterval` 과 짝이다(격자 §4) — 한쪽만 고치면 같은 위반이
     # 422 와 AppException 으로 갈린다.
     REPORT_INTERVAL_LIMITS: ClassVar[tuple[int, int]] = (5, 3600)
 

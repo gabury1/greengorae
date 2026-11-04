@@ -27,12 +27,27 @@ def _issued(**overrides) -> DeviceCommand:
         source=CommandSource.MANUAL,
         member_id=uuid4(),
         now=NOW,
+        cmd_id=41,
     )
     defaults.update(overrides)
     return DeviceCommand.issue(**defaults)
 
 
 class TestIssue:
+    def test_번호를_칸과_payload_에_적는다(self):
+        # ACK 조회는 칸을 읽는다. payload 의 키는 옛 코드로 되돌렸을 때 ACK 가 찾게 남긴다.
+        payload = {"temp": 24}
+        cmd = _issued(payload=payload)
+        assert cmd.cmd_id == 41
+        assert cmd.payload == {"temp": 24, "mqtt_cmd_id": 41}
+        # 넘겨받은 dict 를 제자리에서 고치지 않는다. 호출자가 같은 객체를 쥐고 있을 수 있다.
+        assert payload == {"temp": 24}
+
+    @pytest.mark.parametrize("bad", [0, 65536, -1])
+    def test_번호가_범위_밖이면_거절한다(self, bad):
+        with pytest.raises(ValueError):
+            _issued(cmd_id=bad)
+
     def test_대기_상태로_태어난다(self):
         cmd = _issued()
         assert cmd.status is CommandStatus.PENDING
@@ -54,45 +69,28 @@ class TestIssue:
 class TestMarkSent:
     def test_보내면_시각이_찍힌다(self):
         cmd = _issued()
-        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
+        cmd.mark_sent(now=LATER)
         assert cmd.status is CommandStatus.SENT
         assert cmd.sent_at == LATER
 
-    def test_브로커가_준_번호를_payload_에_남긴다(self):
-        """ACK 가 돌아올 때 이 명령을 되찾는 열쇠다 — `payload->>'mqtt_cmd_id'` 로 찾는다.
-
-        전에는 저장소가 `jsonb_set` 으로 SQL 에서 얹어, 그 도메인 사실이 SQL 한 줄에만
-        있었다. 그래서 정본 U 의 통짜 UPDATE 로는 표현할 수 없었다.
-        """
+    def test_보내도_번호는_기록_때_것_그대로다(self):
+        # 번호는 기록할 때 정해진다. 다시 보내도 같은 번호로 나간다.
         cmd = _issued()
-        before = cmd.payload
-
-        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
-
-        assert cmd.payload["mqtt_cmd_id"] == 41
-        # 발행 때 넣은 명령 내용은 그대로 남는다.
-        assert {key: cmd.payload[key] for key in before} == before
-        # 넘겨받은 dict 를 제자리에서 고치지 않는다 — 호출자가 같은 객체를 쥐고 있을 수 있다.
-        assert "mqtt_cmd_id" not in before
-
-    def test_번호를_칸에도_적는다(self):
-        # ACK 조회와 다음 번호 시드가 칸을 읽는다. payload 의 키는 옛 행과 맞추려고 남긴다.
-        cmd = _issued()
-        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
+        cmd.mark_sent(now=LATER)
         assert cmd.cmd_id == 41
 
     def test_대기가_아니면_거부한다(self):
         cmd = _issued()
-        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
+        cmd.mark_sent(now=LATER)
         with pytest.raises(AppException) as exc:
-            cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
+            cmd.mark_sent(now=LATER)
         assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
 
 
 class TestMarkAcked:
     def test_보낸_뒤에만_확인할_수_있다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         cmd.mark_acked(now=LATER)
         assert cmd.status is CommandStatus.ACKED
         assert cmd.acked_at == LATER
@@ -110,13 +108,13 @@ class TestMarkAcked:
 
     def test_이미_보낸_것은_전송시각을_덮지_않는다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         cmd.mark_acked(now=LATER)
         assert cmd.sent_at == NOW and cmd.acked_at == LATER
 
     def test_이미_끝난_것은_거부한다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         cmd.fail("장치 무응답", now=LATER)
         with pytest.raises(AppException):
             cmd.mark_acked(now=LATER)
@@ -130,13 +128,13 @@ class TestFail:
         assert pending.error_message == "발행 실패"
 
         sent = _issued()
-        sent.mark_sent(now=NOW, mqtt_cmd_id=41)
+        sent.mark_sent(now=NOW)
         sent.fail("장치 거부", now=LATER)
         assert sent.status is CommandStatus.FAILED
 
     def test_이미_끝난_것은_거부한다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         cmd.mark_acked(now=LATER)
         with pytest.raises(AppException) as exc:
             cmd.fail("뒤늦은 실패", now=LATER)
@@ -146,14 +144,14 @@ class TestFail:
 class TestExpire:
     def test_만료시각이_지나면_만료할_수_있다(self):
         cmd = _issued(ttl=timedelta(minutes=5))
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         cmd.expire(now=NOW + timedelta(minutes=6))
         assert cmd.status is CommandStatus.EXPIRED
         assert cmd.is_settled() is True
 
     def test_아직_안_지났으면_거부한다(self):
         cmd = _issued(ttl=timedelta(minutes=5))
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         with pytest.raises(AppException) as exc:
             cmd.expire(now=NOW + timedelta(minutes=1))
         assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
@@ -161,13 +159,13 @@ class TestExpire:
     def test_만료시각이_없으면_만료하지_않는다(self):
         # 유효 시간을 안 준 명령은 스스로 늙지 않는다 — 실패로 끝내야 한다.
         cmd = _issued()
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         with pytest.raises(AppException):
             cmd.expire(now=NOW + timedelta(days=1))
 
     def test_끝난_것은_만료하지_않는다(self):
         cmd = _issued(ttl=timedelta(minutes=5))
-        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+        cmd.mark_sent(now=NOW)
         cmd.mark_acked(now=NOW)
         with pytest.raises(AppException):
             cmd.expire(now=NOW + timedelta(minutes=6))
@@ -192,7 +190,7 @@ class TestSettled:
         assert _issued().is_settled() is False
         for finish in ("ack", "fail", "expire"):
             cmd = _issued(ttl=timedelta(minutes=5))
-            cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
+            cmd.mark_sent(now=NOW)
             if finish == "ack":
                 cmd.mark_acked(now=NOW)
             elif finish == "fail":
@@ -212,6 +210,7 @@ class TestTargetRules:
                 payload={},
                 source=CommandSource.SYSTEM,
                 now=NOW,
+                cmd_id=1,
                 node_id=uuid4(),  # 엉뚱한 타겟
             )
         assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
@@ -229,6 +228,7 @@ class TestTargetRules:
                     payload={},
                     source=CommandSource.SYSTEM,
                     now=NOW,
+                    cmd_id=1,
                     aircon_id=uuid4(),
                 )
             assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
@@ -241,6 +241,7 @@ class TestTargetRules:
                     payload={},
                     source=CommandSource.SYSTEM,
                     now=NOW,
+                    cmd_id=1,
                     node_id=uuid4(),
                 )
             assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
@@ -251,6 +252,7 @@ class TestTargetRules:
             payload={},
             source=CommandSource.SYSTEM,
             now=NOW,
+            cmd_id=1,
             aircon_id=uuid4(),
         )
         DeviceCommand.issue(
@@ -258,6 +260,7 @@ class TestTargetRules:
             payload={},
             source=CommandSource.SYSTEM,
             now=NOW,
+            cmd_id=1,
             node_id=uuid4(),
         )
         DeviceCommand.issue(
@@ -265,6 +268,7 @@ class TestTargetRules:
             payload={},
             source=CommandSource.SYSTEM,
             now=NOW,
+            cmd_id=1,
             hub_id=uuid4(),
         )
 
@@ -278,6 +282,7 @@ class TestManualNeedsMember:
                 payload={},
                 source=CommandSource.MANUAL,
                 now=NOW,
+                cmd_id=1,
                 aircon_id=uuid4(),
             )
         assert exc.value.error_code is DeviceErrorCode.COMMAND_ACTOR_MISSING
@@ -289,6 +294,7 @@ class TestManualNeedsMember:
                 payload={},
                 source=s,
                 now=NOW,
+                cmd_id=1,
                 aircon_id=uuid4(),
             )
 
@@ -338,12 +344,11 @@ class TestToCommand:
         wire_command = self._wire(CommandType.HUB_STATUS, hub_id=uuid4())
         assert (wire_command.type, wire_command.target) == ("HUB_STATUS", "")
 
-    def test_번호는_싣지_않고_0_으로_둔다(self):
-        # 번호는 발행 때 매긴다. 이미 한 번 나간 행이라도 payload 의 옛 번호는 싣지 않는다.
+    def test_행의_번호를_그대로_싣는다(self):
+        # 다시 보내도 같은 번호다. payload 의 mqtt_cmd_id 키는 본문이 아니라 싣지 않는다.
         cmd = _issued(node_id=uuid4())
-        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
         wire_command = cmd.to_command(hub_mac=self.HUB_MAC, node_mac=self.NODE_MAC)
-        assert wire_command.cmd_id == 0
+        assert wire_command.cmd_id == 41
         assert "mqtt_cmd_id" not in wire_command.payload
 
     def test_노드_명령인데_노드_MAC_이_없으면_거절한다(self):

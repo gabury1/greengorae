@@ -15,7 +15,7 @@ from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 class PostgresDeviceCommandQueries(DeviceCommandQueries):
     """정본 저장소(`PostgresDeviceCommandRepository`)와 같은 `sessionmaker` 를 받는다.
 
-    `command_ack_ttl_seconds` 는 받지 않는다 — 명령 INSERT 의 `expires_at` 계산에만 쓰이는
+    `command_ttl_seconds` 는 받지 않는다 — 명령 INSERT 의 `expires_at` 계산에만 쓰이는
     값이라 조회 쪽에서는 죽은 인자가 된다.
     """
 

@@ -1,9 +1,5 @@
 """device 유스케이스 패키지의 공개 진입점(barrel/집약 모듈)."""
 
-from app.core.application.device.commands.set_protocol_usecase import SetProtocolUsecase
-from app.core.application.device.commands.set_interval_usecase import SetIntervalUsecase
-from app.core.application.device.node.reset_node_usecase import ResetNodeUsecase
-from app.core.application.device.hub.reset_hub_usecase import ResetHubUsecase
 from app.core.application.device.device.register_device_usecase import RegisterDeviceUsecase
 from app.core.application.device.device.list_devices_usecase import ListDevicesUsecase
 from app.core.application.device.device.update_device_usecase import UpdateDeviceUsecase
@@ -27,8 +23,6 @@ from app.core.application.device.node.list_unassigned_nodes_usecase import ListU
 from app.core.application.device.hub.list_unassigned_hubs_usecase import ListUnassignedHubsUsecase
 from app.core.application.device.queries.get_sensor_reading_logs_usecase import GetSensorReadingLogsUsecase
 from app.core.application.device.queries.get_commands_logs_usecase import GetCommandsLogsUsecase
-from app.core.application.device.hub.hub_status_usecase import HubStatusUsecase
-from app.core.application.device.commands.test_usecase import TestUsecase
 from app.core.application.device.node.place_node_on_hub_usecase import PlaceNodeOnHubUsecase
 from app.core.application.device.node.unplace_node_from_hub_usecase import UnplaceNodeFromHubUsecase
 from app.core.application.device.hub.sync_hub_whitelist_usecase import SyncHubWhitelistUsecase
@@ -36,10 +30,6 @@ from app.core.application.device.hub.get_hub_whitelist_usecase import GetHubWhit
 
 # __all__: 배럴의 공개 계약. `from ... import *` 및 도구의 심볼 인식 범위를 명시 고정한다.
 __all__ = [
-    "SetProtocolUsecase",
-    "SetIntervalUsecase",
-    "ResetNodeUsecase",
-    "ResetHubUsecase",
     "RegisterDeviceUsecase",
     "ListDevicesUsecase",
     "UpdateDeviceUsecase",
@@ -61,8 +51,6 @@ __all__ = [
     "ListUnassignedHubsUsecase",
     "GetSensorReadingLogsUsecase",
     "GetCommandsLogsUsecase",
-    "HubStatusUsecase",
-    "TestUsecase",
     "PlaceNodeOnHubUsecase",
     "UnplaceNodeFromHubUsecase",
     "SyncHubWhitelistUsecase",

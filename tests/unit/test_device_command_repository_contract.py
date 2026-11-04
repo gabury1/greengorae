@@ -93,7 +93,7 @@ def _find_latest_sql(*, for_update: bool) -> str:
     session = _RecordingSession()
     repo = PostgresDeviceCommandRepository(_SessionFactory(session))
 
-    repo.find_latest(hub_mac="AA:BB:CC:DD:EE:01", mqtt_cmd_id=7, for_update=for_update)
+    repo.find_latest(hub_mac="AA:BB:CC:DD:EE:01", cmd_id=7, for_update=for_update)
 
     assert len(session.statements) == 1, f"한 문장이 아니다: {len(session.statements)}"
     return _sql(session.statements[0])
@@ -168,7 +168,7 @@ class TestSignaturesEncodeTheContract:
     @pytest.mark.parametrize("owner", [DeviceCommandRepository, PostgresDeviceCommandRepository])
     def test_find_latest_takes_every_argument_by_keyword(self, owner):
         params = inspect.signature(getattr(owner, "find_latest")).parameters
-        for name in ("hub_mac", "mqtt_cmd_id"):
+        for name in ("hub_mac", "cmd_id"):
             assert params[name].kind is inspect.Parameter.KEYWORD_ONLY
             assert params[name].default is inspect.Parameter.empty
 
@@ -193,7 +193,9 @@ class TestAdapterActuallyImplementsEverySlot:
     상속된 `...` 본문이 None 을 조용히 반환한다. "자기 클래스가 직접 정의했나"를 잰다.
     """
 
-    @pytest.mark.parametrize("slot", ["find", "has_newer", "find_latest", "find_all", "create", "update"])
+    @pytest.mark.parametrize(
+        "slot", ["find", "has_newer", "latest_cmd_ids", "find_latest", "find_all", "create", "update"]
+    )
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresDeviceCommandRepository.__dict__, (
             f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"

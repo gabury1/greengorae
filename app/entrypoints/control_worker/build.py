@@ -17,9 +17,6 @@ from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository
 from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
     PostgresNodeRepository,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
-    PostgresTelemetryRepository,
-)
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.application.control.send_command_usecase import SendCommandUsecase
 from app.core.domain.services.device.command_service import CommandService
@@ -71,15 +68,11 @@ def build(
         ),
         unit_of_work=SqlAlchemyUnitOfWork(session_factory),
     )
-    command_service = CommandService(
-        telemetry_repository=PostgresTelemetryRepository(engine),
-        publisher=publisher,
-        hub_service=hub_service,
-    )
+    command_service = CommandService(publisher=publisher, hub_service=hub_service)
     send_command_usecase = SendCommandUsecase(
         device_command_repository=PostgresDeviceCommandRepository(
             session_factory,
-            command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+            command_ttl_seconds=settings.command_ttl_seconds,
         ),
         hub_repository=hub_repo,
         node_repository=node_repo,

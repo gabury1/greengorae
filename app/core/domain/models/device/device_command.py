@@ -19,6 +19,10 @@ from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.ports.contracts.command import Command
 
 
+# 허브로 나가는 명령 번호의 끝. 1 부터 여기까지 돌고 0 은 쓰지 않는다. 캐시 카운터도 이 수로 접는다.
+CMD_ID_MAX = 65535
+
+
 class DeviceCommand(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
@@ -91,6 +95,9 @@ class DeviceCommand(BaseModel):
         node_id: UUID | None = None,
         hub_id: UUID | None = None,
         member_id: UUID | None = None,
+        cmd_id: int,
+        store_id: UUID | None = None,
+        tick_at: datetime | None = None,
     ) -> DeviceCommand:
         """명령을 발행한다. **대기 상태로 태어난다.**
 
@@ -108,6 +115,10 @@ class DeviceCommand(BaseModel):
             node_id: 대상 노드.
             hub_id: 경유 허브.
             member_id: 수동 명령이면 지시한 회원.
+            cmd_id: 허브로 나갈 명령 번호(1~`CMD_ID_MAX`). 기록할 때 허브별 카운터가 매긴다.
+                칸과 payload 의 `mqtt_cmd_id` 키 둘에 적는다 — 키는 옛 코드로 되돌렸을 때 ACK 가 찾게 남긴다.
+            store_id: 기록하는 순간의 매장.
+            tick_at: 자동 틱이 만든 명령이면 그 틱 시각.
         Returns:
             대기 상태의 새 명령.
         Raises:
@@ -120,11 +131,13 @@ class DeviceCommand(BaseModel):
             raise AppException(DeviceErrorCode.COMMAND_TARGET_MISSING)
         if source is CommandSource.MANUAL and member_id is None:
             raise AppException(DeviceErrorCode.COMMAND_ACTOR_MISSING)
+        if not 1 <= cmd_id <= CMD_ID_MAX:
+            raise ValueError(f"명령 번호가 1~{CMD_ID_MAX} 밖이다: {cmd_id}")
 
         return cls(
             id=uuid7(),
             command_type=command_type,
-            payload=payload,
+            payload={**payload, "mqtt_cmd_id": cmd_id},
             source=source,
             status=CommandStatus.PENDING,
             expires_at=(now + ttl) if ttl is not None else None,
@@ -133,6 +146,9 @@ class DeviceCommand(BaseModel):
             node_id=node_id,
             hub_id=hub_id,
             member_id=member_id,
+            cmd_id=cmd_id,
+            store_id=store_id,
+            tick_at=tick_at,
             created_at=now,
         )
 
@@ -204,25 +220,14 @@ class DeviceCommand(BaseModel):
             return CommandUnreachableReason.HUB_UNREACHABLE
         return None
 
-    def mark_sent(self, *, now: datetime, mqtt_cmd_id: int) -> None:
-        """장치로 내보냈음을 기록한다 — **브로커가 매긴 번호를 함께 남긴다.**
+    def mark_sent(self, *, now: datetime) -> None:
+        """장치로 내보냈음을 기록한다. 번호는 기록할 때(`issue`) 정해져 있어 여기서는 시각만 찍는다.
 
-        `mqtt_cmd_id` 는 발행 시점에 브로커가 이 명령에 매긴 1~65535 순환 번호이고,
-        **ACK 가 돌아올 때 이 명령을 되찾는 열쇠**다(`payload->>'mqtt_cmd_id'` 로 찾는다).
-        이 번호를 저장소가 `jsonb_set(payload, '{mqtt_cmd_id}', …)` 으로 SQL 에서 얹으면
-        "나갈 때 브로커가 준 번호를 기록한다"는 도메인 사실이 SQL 한 줄에만 남고, 정본 U 의
-        통짜 UPDATE 로는 표현할 수 없게 된다. 그래서 여기서 얹는다.
-
-        NOTE 번호는 `cmd_id` 칸과 `payload` 의 `mqtt_cmd_id` 키 두 곳에 적는다. ACK 조회는 아직
-        payload 키(표현식 인덱스)를 읽고, 다음 번호 시드는 칸을 읽는다. payload 키는 ACK 가
-        칸으로 옮겨 가면 걷어 낸다.
-
-        `payload` 를 제자리에서 고치지 않고 새 dict 로 갈아 끼운다 — 호출자가 넘긴 dict 를
-        공유하고 있을 수 있어서다(`DeviceCommand.issue` 가 받은 그 객체다).
+        다시 보내도 같은 번호로 나간다. PENDING 인 행을 읽어 기록 때의 번호로 내보내면 그것이
+        다시 보내기다.
 
         Args:
             now: 전송 시각. 저장 제약이 `SENT` 에 이 값을 요구한다.
-            mqtt_cmd_id: 브로커가 매긴 발행 번호.
         Raises:
             AppException: 대기 상태가 아니면
                 DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN. 이미 나갔거나 끝난 명령을
@@ -232,8 +237,6 @@ class DeviceCommand(BaseModel):
             raise AppException(DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN)
         self.status = CommandStatus.SENT
         self.sent_at = now
-        self.cmd_id = mqtt_cmd_id
-        self.payload = {**self.payload, "mqtt_cmd_id": mqtt_cmd_id}
 
     def mark_acked(self, *, now: datetime) -> None:
         """장치가 수신을 확인했음을 기록한다. **성공 종착이다.**
@@ -286,8 +289,8 @@ class DeviceCommand(BaseModel):
             허브 상태 요청                              빈 문자열(허브 전체에 묻는다)
 
         저장 이름과 wire 이름이 다른 것은 둘이다: `RESET_NODE` → `RESET`, `RESET_HUB` → `HUB_RESET`.
-        나머지는 같다. 번호(`cmd_id`)는 0 으로 둔다 — 발행할 때 매긴다. payload 에 남은 옛 번호
-        (`mqtt_cmd_id`)는 싣지 않는다.
+        나머지는 같다. 번호는 행의 `cmd_id` 를 그대로 싣는다(다시 보내도 같은 번호). payload 의
+        `mqtt_cmd_id` 키는 본문이 아니라 싣지 않는다.
 
         Args:
             hub_mac: 명령이 지나갈 허브의 MAC.
@@ -311,6 +314,7 @@ class DeviceCommand(BaseModel):
             target=target,
             type=self.WIRE_NAMES.get(self.command_type, self.command_type.value),
             payload=payload,
+            cmd_id=self.cmd_id or 0,
         )
 
     def effective_status(self, now: datetime) -> CommandStatus:

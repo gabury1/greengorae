@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Text, cast, exists, func, insert, literal, select, true, tuple_, update
+from sqlalchemy import Text, cast, exists, literal, select, true, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
@@ -14,7 +14,6 @@ from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.device import NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import (
-    CommandLogRow,
     SensorReadingRow,
 )
 from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
@@ -25,11 +24,10 @@ from app.core.adapters.outbound.persistence.support.row_converters import (
     _to_utc,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.domain.models import CommandLog, SensorReading
+from app.core.domain.models import SensorReading
 from app.core.ports.contracts.telemetry import SensorReadingLogView
 from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.ports.repositories.telemetry_repository import (
-    CommandLogOutcome,
     TelemetryRepository,
 )
 
@@ -145,95 +143,6 @@ class PostgresTelemetryRepository(TelemetryRepository):
             )
             inserted = session.execute(statement).all()
         return len(inserted)
-
-    def get_max_cmd_id(self) -> int:
-        command_logs = CommandLogRow.__table__
-        with self.engine.connect() as conn:
-            return conn.execute(select(func.coalesce(func.max(command_logs.c.cmd_id), 0))).scalar_one()
-
-    def issue(self, log: CommandLog) -> None:
-        # cmd_id는 1~65535 순환 채번 — 한 바퀴 돌면 같은 번호가 재사용된다.
-        # ack를 영영 못 받은 옛 pending이 부분 UNIQUE (hub_id, cmd_id)를 점유하면
-        # 재사용 번호 INSERT가 충돌해 발행이 전멸 → 죽은 pending(ack TTL 한참 경과)을
-        # timeout으로 밀어내고 새 명령을 기록한다. (2026-07-04 라이브: 6/10부터 155건 잔존 실증)
-        #
-        # 그 UPDATE 다음 INSERT 두 문장은 `engine.begin()` 트랜잭션 하나로 묶여 있다.
-        # "먼저 죽은 pending 조회 → 판정 → timeout 처리 → INSERT" 왕복으로 쪼개면, 그
-        # 사이에 같은 (hub_id, cmd_id) 재사용 INSERT가 동시에 들어와 부분 UNIQUE 충돌이
-        # 다시 발행 전멸로 이어질 수 있다(위 155건 잔존 실측이 그 사고 재현 조건).
-        command_logs = CommandLogRow.__table__
-        with self.engine.begin() as conn:
-            conn.execute(
-                update(command_logs)
-                .where(
-                    command_logs.c.hub_id == log.hub_id,
-                    command_logs.c.cmd_id == log.cmd_id,
-                    command_logs.c.status == "pending",
-                )
-                .values(status="timeout")
-            )
-            conn.execute(
-                insert(command_logs).values(
-                    cmd_id=log.cmd_id,
-                    hub_id=log.hub_id,
-                    target=log.target,
-                    type=log.type,
-                    payload=log.payload,
-                    status=log.status,
-                    created_at=_to_utc(log.created_at),
-                )
-            )
-
-    def settle(
-        self,
-        *,
-        hub_id: str,
-        cmd_id: int,
-        outcome: CommandLogOutcome,
-        now: datetime,
-    ) -> int:
-        """pending 조건을 건 UPDATE 한 문장이다. 읽고 나서 고치지 않는 까닭은 포트 docstring 에 있다."""
-        command_logs = CommandLogRow.__table__
-        with self.engine.begin() as conn:
-            result = conn.execute(
-                update(command_logs)
-                .where(
-                    command_logs.c.hub_id == hub_id,
-                    command_logs.c.cmd_id == cmd_id,
-                    command_logs.c.status == "pending",
-                )
-                .values(status=outcome, acked_at=_to_utc(now))
-            )
-            # 0행은 실패가 아니다(중복 ACK · 이미 timeout 된 명령) — 예외를 만들지 않는다.
-            return result.rowcount
-
-    def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]:
-        command_logs = CommandLogRow.__table__
-        with self.engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    select(command_logs)
-                    .where(command_logs.c.hub_id == hub_id)
-                    .order_by(command_logs.c.id.desc())
-                    .limit(limit)
-                )
-                .mappings()
-                .all()
-            )
-        return [
-            CommandLog(
-                id=row["id"],
-                cmd_id=row["cmd_id"],
-                hub_id=row["hub_id"],
-                target=row["target"],
-                type=row["type"],
-                payload=row["payload"] or "",
-                status=row["status"],
-                created_at=_iso_or_none(row["created_at"]),
-                acked_at=_iso_or_none(row["acked_at"]),
-            )
-            for row in rows
-        ]
 
     def find_sensor_readings(
         self,

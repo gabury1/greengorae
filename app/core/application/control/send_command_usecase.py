@@ -48,7 +48,8 @@ class SendCommandUsecase:
            지키지 않아, 연달아 누른 22도 → 23도 중 22도가 나중에 올 수 있다
         4. 지나갈 허브와 대상 노드를 찾는다. 허브가 없거나, 기록한 뒤 노드가 다른 허브로 옮겼거나,
            IR 명령인데 노드가 다른 에어컨에 붙었으면 보내지 않고 FAILED 로 끝낸다
-        5. wire 명령(`Command`, 허브로 실제로 나가는 모양)으로 옮겨 발행한다. 번호는 발행할 때 매긴다
+        5. wire 명령(`Command`, 허브로 실제로 나가는 모양)으로 옮겨 발행한다. 번호는 기록할 때 정해진
+           행의 것 그대로다. 다시 보내도 같은 번호다
         6. SENT 로 적는다. 그 사이 ACK 가 먼저 와 이미 끝났으면 그대로 둔다
 
         Raises:
@@ -101,7 +102,7 @@ class SendCommandUsecase:
         settle(
             self.device_command_repository,
             command.id,
-            lambda row: row.mark_sent(now=now, mqtt_cmd_id=wire_command.cmd_id),
+            lambda row: row.mark_sent(now=now),
         )
 
 

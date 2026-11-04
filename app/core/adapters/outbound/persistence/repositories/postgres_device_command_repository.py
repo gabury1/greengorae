@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
-from sqlalchemy import Text, literal, literal_column, true, tuple_, exists, func, insert, select, update
+from sqlalchemy import literal, tuple_, exists, func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -20,7 +20,7 @@ from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.device.device_command import DeviceCommand
-from app.core.ports.repositories.store_scope import UNSET, Unset
+from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 
@@ -28,10 +28,10 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        command_ack_ttl_seconds: int = 30,
+        command_ttl_seconds: int = 600,
     ):
         self.session_factory = session_factory
-        self.command_ack_ttl_seconds = command_ack_ttl_seconds
+        self.command_ttl_seconds = command_ttl_seconds
 
     def find(self, command_id: UUID, *, for_update: bool = False) -> Optional[DeviceCommand]:
         """id 한 칸 조건으로 행 하나. 없으면 `None`. `for_update` 계약은 포트 docstring 이 진다."""
@@ -60,10 +60,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         with self.session_factory() as session:
             return bool(session.execute(statement).scalar_one())
 
-    def find_latest(
-        self, *, hub_mac: str, mqtt_cmd_id: int, for_update: bool = False
-    ) -> Optional[DeviceCommand]:
-        """(허브 MAC, 브로커 발행번호) → 살아 있는 명령 하나. 없으면 `None`.
+    def find_latest(self, *, hub_mac: str, cmd_id: int, for_update: bool = False) -> Optional[DeviceCommand]:
+        """(허브 MAC, 명령 번호) → 살아 있는 명령 하나. 없으면 `None`. 인덱스 `ix_device_commands_hub_cmd_id`.
 
         `mqtt_cmd_id` 가 1~65535 순환이라 같은 짝의 옛 행이 남아 있다 — `.one_or_none()` 이
         아니라 **최신순 첫 행**을 준다. "끝난 명령은 못 바꾼다"를 여기 술어로 만들지
@@ -79,12 +77,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             .where(
                 device_commands.c.hub_id
                 == select(hubs.c.id).where(hubs.c.mac_address == hub_mac).scalar_subquery(),
-                # 키를 바인드 파라미터가 아니라 SQL 리터럴로 내보낸다 — 인덱스
-                # `ix_device_commands_hub_mqtt_cmd_id` 의 식이 `payload ->> 'mqtt_cmd_id'` 다.
-                # 준비 문장의 제네릭 플랜에서 `payload ->> $2` 는 그 식과 달라 키 비교가
-                # 인덱스 조건이 못 되고, 그 허브의 명령을 전부 읽어 필터로 거른다.
-                device_commands.c.payload.op("->>", return_type=Text)(literal_column("'mqtt_cmd_id'"))
-                == str(mqtt_cmd_id),
+                device_commands.c.cmd_id == cmd_id,
             )
             .order_by(device_commands.c.created_at.desc())
             .limit(1)
@@ -102,11 +95,12 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def find_all(
         self,
         *,
-        store_id: str,
+        store_id: str | AnyStore,
+        hub_id: UUID | Unset = UNSET,
         limit: int = 50,
         after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[DeviceCommand]:
-        """매장의 명령을 최신순으로. **저장값 그대로** — 만료 표시 판정은 엔티티가 진다.
+        """명령을 최신순으로. **저장값 그대로** — 만료 표시 판정은 엔티티가 진다.
 
         SQL 은 행만 뽑는다. 여기서 `case(… expires_at < now() → 'EXPIRED')` 로 표시 상태를
         만들면 만료 경계가 `DeviceCommand.effective_status` 와 이 문장 두 곳에 생긴다.
@@ -115,37 +109,60 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         device_commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
 
-        with self.session_factory() as session:
-            store_exists = session.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
-            if not store_exists:
-                raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-
-            rows = (
-                session.execute(
-                    # 매장 경계는 조인으로 진다 — `store_id` 칸은 기록 순간의 사실이고 옛 행은 비어 있다.
-                    # 「매장 → 에어컨 → 명령」으로 `ix_device_commands_aircon_created_at` 을 타
-                    # 그 매장 에어컨들의 명령만 읽는다. 명령을 만드는 곳(틱 · 수동 제어)은
-                    # 둘 다 IR_SEND 로 `aircon_id` 를 채운다 — 노드 · 허브를 거쳐 매장에 닿는
-                    # 경로는 그래서 따로 두지 않는다.
-                    select(device_commands)
-                    .select_from(aircons.join(device_commands, device_commands.c.aircon_id == aircons.c.id))
-                    .where(aircons.c.store_id == store_id)
-                    # keyset — 지점보다 **과거**인 행만. 정렬이 둘 다 DESC 라 단일 튜플
-                    # 비교로 성립한다(방향이 섞이면 OR 로 풀어야 한다).
-                    .where(
-                        tuple_(device_commands.c.created_at, device_commands.c.id)
-                        < tuple_(literal(after[0]), literal(UUID(after[1])))
-                        if after is not UNSET
-                        else true()
-                    )
-                    .order_by(device_commands.c.created_at.desc(), device_commands.c.id.desc())
-                    .limit(limit)
-                )
-                .mappings()
-                .all()
+        if store_id is ANY_STORE:
+            # 매장 경계 없이 고른다(허브 명령 로그). 에어컨이 없는 설정 명령도 담긴다.
+            statement = select(device_commands)
+        else:
+            # 매장 경계는 조인으로 진다 — `store_id` 칸은 기록 순간의 사실이고 옛 행은 비어 있다.
+            # 「매장 → 에어컨 → 명령」으로 `ix_device_commands_aircon_created_at` 을 타 그 매장
+            # 에어컨들의 명령만 읽는다. 설정 · 화이트리스트 명령은 `aircon_id` 가 없어 일부러
+            # 안 잡힌다 — 그 명령은 허브 명령 로그(`store_id=ANY_STORE, hub_id=`)로 본다.
+            statement = (
+                select(device_commands)
+                .select_from(aircons.join(device_commands, device_commands.c.aircon_id == aircons.c.id))
+                .where(aircons.c.store_id == store_id)
             )
+        if hub_id is not UNSET:
+            statement = statement.where(device_commands.c.hub_id == hub_id)
+        if after is not UNSET:
+            # keyset — 지점보다 **과거**인 행만. 정렬이 둘 다 DESC 라 단일 튜플 비교로 성립한다.
+            statement = statement.where(
+                tuple_(device_commands.c.created_at, device_commands.c.id)
+                < tuple_(literal(after[0]), literal(UUID(after[1])))
+            )
+        statement = statement.order_by(
+            device_commands.c.created_at.desc(), device_commands.c.id.desc()
+        ).limit(limit)
 
+        with self.session_factory() as session:
+            if store_id is not ANY_STORE:
+                store_exists = session.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
+                if not store_exists:
+                    raise AppException(StoreErrorCode.STORE_NOT_FOUND)
+            rows = session.execute(statement).mappings().all()
         return [self._command(row) for row in rows]
+
+    def latest_cmd_ids(self, hub_macs: Sequence[str]) -> dict[str, int]:
+        """허브마다 가장 최근 행의 번호. `DISTINCT ON (hub_id) … ORDER BY hub_id, created_at DESC` 한 문장.
+
+        번호 칸이 빈 행(① 채우기 전에 번호가 없던 옛 행)은 뺀다. 키가 없을 때만 도는 조회라
+        인덱스를 더하지 않는다.
+        """
+        if not hub_macs:
+            return {}
+        device_commands = DeviceCommandRow.__table__
+        hubs = HubRow.__table__
+        statement = (
+            select(hubs.c.mac_address, device_commands.c.cmd_id)
+            .select_from(device_commands.join(hubs, device_commands.c.hub_id == hubs.c.id))
+            .where(hubs.c.mac_address.in_(list(hub_macs)), device_commands.c.cmd_id.is_not(None))
+            .distinct(device_commands.c.hub_id)
+            .order_by(
+                device_commands.c.hub_id, device_commands.c.created_at.desc(), device_commands.c.id.desc()
+            )
+        )
+        with self.session_factory() as session:
+            return {mac: cmd_id for mac, cmd_id in session.execute(statement).all()}
 
     def create(self, command: DeviceCommand) -> DeviceCommand:
         """명령 한 행을 만든다 — **엔티티가 정한 값을 그대로 넣는다.**
@@ -194,7 +211,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                         # `tests/integration/test_dashboard_command_expiry_db.py` 가
                         # |expires_at - (created_at + TTL)| < 2s 로 그 관계를 잰다.
                         expires_at=func.now()
-                        + func.make_interval(0, 0, 0, 0, 0, 0, self.command_ack_ttl_seconds),
+                        + func.make_interval(0, 0, 0, 0, 0, 0, self.command_ttl_seconds),
                     )
                     .returning(*device_commands.c)
                 )

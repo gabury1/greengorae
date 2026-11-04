@@ -9,7 +9,6 @@ from app.core.domain.models.store.values.schedule import (
     TemperatureSchedule,
 )
 from app.core.domain.models.control.control_override import ControlOverride
-from app.core.domain.models.record import CommandLog
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.auth.refresh_token import RefreshToken
@@ -35,7 +34,6 @@ __all__ = [
     "SpecialDay",
     "StoreSchedule",
     "TemperatureSchedule",
-    "CommandLog",
     "Member",
     "Membership",
     "RefreshToken",

@@ -123,6 +123,23 @@ class HubService:
         # 그 위(라우터·usecase)에서 이미 끝나 있다.
         return self.hub_repository.find(store_id=ANY_STORE, hub_id=hub_id)
 
+    def resolve(self, hub_id: str) -> Hub:
+        """허브 식별자로 허브를 찾는다. UUID 면 id 로, 아니면 MAC 으로 찾는다.
+
+        매장 할당은 보지 않는다. 설정 명령(허브 재시작 · 상태 요청 등)은 매장에서 뗀 허브에도
+        보낼 수 있어야 한다. UUID 판별은 `resolve_mac` · `NodeService._find_hub` 와 같은 규칙이다.
+
+        Raises:
+            AppException: 그 허브가 없으면 HUB_NOT_FOUND.
+        """
+        try:
+            hub = self.get_by_id(UUID(hub_id))
+        except ValueError:
+            hub = self.hub_repository.find_by(mac_address=hub_id)
+        if hub is None:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        return hub
+
     def resolve_mac(self, hub_id: str) -> str:
         """허브 식별자를 MAC으로 해석한다 — UUID면 매핑을 조회하고, 아니면 이미 MAC으로 본다.
 

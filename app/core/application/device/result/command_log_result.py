@@ -21,6 +21,8 @@ class CommandLogResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str
+    # 허브로 나간 명령 번호. 설정 명령 응답의 `cmd_id` · ACK 와 이 값으로 맞춘다. 번호가 없던 옛 행은 None
+    cmd_id: int | None = None
     command_type: str
     source: str
     status: str  # 표시용 판정(위 NOTE). 저장된 `device_commands.status` 와 다를 수 있다
@@ -44,6 +46,7 @@ class CommandLogResult(BaseModel):
         """
         return cls(
             id=str(command.id),
+            cmd_id=command.cmd_id,
             command_type=command.command_type.value,
             source=command.source.value,
             status=command.effective_status(now).value,

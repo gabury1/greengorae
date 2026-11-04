@@ -26,6 +26,9 @@ from app.core.adapters.outbound.persistence.repositories.postgres_device_command
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
+from app.core.domain.models.device.enums.command_status import CommandStatus
+from app.core.domain.services.device.command_ack_service import CommandAckService
+from app.core.ports.repositories.store_scope import ANY_STORE
 
 from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
@@ -184,7 +187,7 @@ def _issue_manual_command(*, now: datetime | None = None, ttl: timedelta | None 
     """포트 입력 엔티티 — 생성 정본은 이 팩토리 하나다.
 
     `ttl` 은 기본으로 **주지 않는다**: `expires_at` 은 DB 시계 기준 TTL 이라 저장소가
-    `now() + command_ack_ttl_seconds` 로 찍고 엔티티 값을 안 쓴다(clock 규약 §6).
+    `now() + command_ttl_seconds` 로 찍고 엔티티 값을 안 쓴다(clock 규약 §6).
     아래 회귀 그물만 일부러 값을 실어 그 비대칭을 잰다.
     """
     return DeviceCommand.issue(
@@ -197,11 +200,12 @@ def _issue_manual_command(*, now: datetime | None = None, ttl: timedelta | None 
         node_id=IR_NODE_ID,
         hub_id=HUB_ID,
         member_id=MEMBER_ID,
+        cmd_id=1,
     )
 
 
 def test_manual_control_insert_records_expires_at_as_created_at_plus_ttl(engine):
-    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=ACK_TTL_SECONDS)
 
     command = _issue_manual_command()
     stored = repo.create(command)
@@ -236,7 +240,7 @@ def test_manual_control_insert_stores_the_entity_and_ignores_its_clock(engine):
     `expires_at` 은 조회의 lazy EXPIRED 표시가 DB `now()` 와 직접 비교하고,
     `created_at` 은 `comfort_feedback` 과의 union_all 커서에 섞인다.
     """
-    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=ACK_TTL_SECONDS)
 
     stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값
     command = _issue_manual_command(now=stale, ttl=timedelta(days=3650))
@@ -284,7 +288,7 @@ def test_a_stale_target_is_refused_instead_of_being_silently_rerouted(engine):
     지금은 엔티티 값을 그대로 넣고, 대상이 없으면 FK 가 걸려 도메인 예외가 된다.
     **조용한 재라우팅이 시끄러운 거절로 바뀌었다.**
     """
-    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=ACK_TTL_SECONDS)
 
     command = _issue_manual_command()
     stale = command.model_copy(update={"node_id": uuid4(), "hub_id": uuid4()})
@@ -301,7 +305,7 @@ def test_a_stale_target_is_refused_instead_of_being_silently_rerouted(engine):
 
 
 def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
-    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=ACK_TTL_SECONDS)
     stale_pending = _insert_command(engine, status="PENDING", expires_offset_seconds=-60)
     stale_sent = _insert_command(engine, status="SENT", expires_offset_seconds=-60)
     fresh_sent = _insert_command(engine, status="SENT", expires_offset_seconds=60)
@@ -322,7 +326,7 @@ def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
 
 def test_command_list_keeps_acked_even_after_expires_at(engine):
     """늦은 ACK 도착으로 ACKED가 된 행은 expires_at이 지나도 ACKED 유지."""
-    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=ACK_TTL_SECONDS)
     late_acked = _insert_command(
         engine,
         status="ACKED",
@@ -333,3 +337,43 @@ def test_command_list_keeps_acked_even_after_expires_at(engine):
     logs = repo.find_all(store_id=str(STORE_ID))
 
     assert _status_by_id(logs, late_acked) == "ACKED"
+
+
+def _record_setting(repo: PostgresDeviceCommandRepository, *, cmd_id: int) -> DeviceCommand:
+    """관리자가 그 노드의 보고 주기를 바꿨다 — 에어컨이 없는 설정 명령이다."""
+    return repo.create(
+        DeviceCommand.issue(
+            command_type=CommandType.SET_INTERVAL,
+            payload={"interval_sec": 60},
+            source=CommandSource.MANUAL,
+            now=datetime.now(timezone.utc),
+            node_id=IR_NODE_ID,
+            hub_id=HUB_ID,
+            member_id=MEMBER_ID,
+            store_id=STORE_ID,
+            cmd_id=cmd_id,
+        )
+    )
+
+
+def test_a_settings_command_shows_in_the_hub_log_but_not_in_the_store_log(engine):
+    """매장 명령 로그는 에어컨으로 매장에 닿는다. 설정 명령은 에어컨이 없어 허브 명령 로그에서 본다."""
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=ACK_TTL_SECONDS)
+    setting = _record_setting(repo, cmd_id=501)
+
+    store_log = repo.find_all(store_id=str(STORE_ID))
+    hub_log = repo.find_all(store_id=ANY_STORE, hub_id=HUB_ID)
+
+    assert setting.id not in {command.id for command in store_log}
+    assert [command.id for command in hub_log] == [setting.id]
+
+
+def test_an_ack_settles_a_settings_command_by_its_number(engine):
+    """설정 명령도 번호와 함께 같은 장부에 남으므로 ACK 가 그 행을 끝낸다. 전에는 이력 표만 정착했다."""
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=ACK_TTL_SECONDS)
+    setting = _record_setting(repo, cmd_id=502)
+    repo.update(setting.id, lambda command: command.mark_sent(now=datetime.now(timezone.utc)))
+
+    CommandAckService(device_command_repository=repo).process_ack(f"B3:{str(HUB_ID)[-8:]}", 502, True)
+
+    assert repo.find(setting.id).status is CommandStatus.ACKED

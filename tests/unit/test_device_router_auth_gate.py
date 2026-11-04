@@ -45,7 +45,6 @@ SESSION = DashboardSession(member_id="admin-1", email="admin@example.com", is_pl
 # 본문·쿼리를 채워 두는 이유: 게이트가 그것들보다 **먼저** 걸리는지까지 함께 재려고.
 ROUTES: list[tuple[str, str, dict]] = [
     ("get", "/api/v1/devices/protocols", {}),
-    ("post", f"/api/v1/devices/hubs/{HUB}/command", {"json": []}),
     ("post", f"/api/v1/devices/hubs/{HUB}/status", {}),
     ("get", f"/api/v1/devices/hubs/{HUB}/commands", {}),
     ("post", f"/api/v1/devices/hubs/{HUB}/test", {"params": {"target": NODE}}),

@@ -17,8 +17,12 @@ class Settings(BaseSettings):
     enable_dev_auth_token: bool = False
     enable_dev_dashboard_auth: bool = False
     invite_code_hash_secret: str = ""
-    # 수동 제어 명령 ACK 대기 TTL — 초과 시 조회에서 EXPIRED로 표시 (DB 불변)
-    dashboard_command_ack_ttl_seconds: int = 30
+    # 명령 유효 시간. 행을 넣을 때 `expires_at = DB now + 이 값` 을 건다. 지나면 보내지 않고, 화면에는
+    # EXPIRED 로 보인다. 지금 노드는 허브 → 노드가 최대 5분이라 10분, 새 노드로 바뀐 뒤 재서 낮춘다.
+    command_ttl_seconds: int = 600  # TEMPIO_COMMAND_TTL_SECONDS
+    # 명령 번호 카운터를 둔 캐시. 운영 · 발표는 ElastiCache 서버리스(Valkey, `rediss://`), 로컬 · CI 는
+    # compose 의 valkey. 비어 있으면 앱 프로세스 안 카운터를 쓴다(앱 하나일 때만 맞다).
+    cache_url: str = ""  # TEMPIO_CACHE_URL
     # 노드 오프라인 판정 임계 — 실펌웨어 센서 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
     # 짝 — `Node.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(정본은 도메인).
     # `common` 은 `core` 보다 아래 층이라 참조할 수 없어 합칠 수 없다.

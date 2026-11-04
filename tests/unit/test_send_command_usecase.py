@@ -69,7 +69,7 @@ class _Nodes:
 
 
 class _Sender:
-    """`CommandService.send_command` 대역. 번호를 매기고 보낸 봉투를 적어 둔다."""
+    """`CommandService.send_command` 대역. 보낸 봉투를 적어 둔다. 번호는 매기지 않는다(행의 것이다)."""
 
     def __init__(self, fail: Exception | None = None) -> None:
         self.sent: list[CommandEnvelope] = []
@@ -78,12 +78,11 @@ class _Sender:
     async def send_command(self, hub_id: str, commands: list[Command]) -> None:
         if self.fail is not None:
             raise self.fail
-        for command in commands:
-            command.cmd_id = 7
         self.sent.append(CommandEnvelope(hub_id=hub_id, commands=commands))
 
 
 AIRCON_ID = UUID("019701ce-0000-7000-8000-000000000053")
+STORE_ID = UUID("019701ce-0000-7000-8000-000000000054")
 
 
 def _row(command_type=CommandType.IR_SEND, *, ttl=timedelta(minutes=3), **targets) -> DeviceCommand:
@@ -95,6 +94,8 @@ def _row(command_type=CommandType.IR_SEND, *, ttl=timedelta(minutes=3), **target
         member_id=uuid4(),
         now=NOW,
         ttl=ttl,
+        store_id=STORE_ID,
+        cmd_id=7,
         **targets,
     )
 
@@ -120,8 +121,9 @@ async def test_a_pending_command_goes_to_its_hub_and_is_marked_sent() -> None:
 
     [envelope] = sender.sent
     assert envelope.hub_id == HUB_MAC
-    assert [(c.type, c.target, c.payload) for c in envelope.commands] == [
-        ("IR_SEND", NODE_MAC, {"power": True})
+    # 허브로 나가는 번호는 기록할 때 정해진 행의 번호다.
+    assert [(c.type, c.target, c.payload, c.cmd_id) for c in envelope.commands] == [
+        ("IR_SEND", NODE_MAC, {"power": True}, 7)
     ]
     assert (row.status, row.sent_at, row.cmd_id) == (CommandStatus.SENT, NOW, 7)
 
@@ -158,7 +160,7 @@ async def test_an_unknown_id_sends_nothing() -> None:
 @pytest.mark.asyncio
 async def test_a_command_that_already_left_is_not_sent_again() -> None:
     row = _row()
-    row.mark_sent(now=NOW, mqtt_cmd_id=3)
+    row.mark_sent(now=NOW)
     sender = _Sender()
 
     await _usecase(_Commands(row), sender).execute(row.id)
@@ -196,6 +198,20 @@ async def test_a_broker_failure_leaves_the_command_pending_and_raises() -> None:
         await _usecase(_Commands(row), _Sender(fail=ConnectionError("broker down"))).execute(row.id)
 
     assert row.status is CommandStatus.PENDING
+
+
+@pytest.mark.asyncio
+async def test_a_command_sent_again_after_a_broker_failure_keeps_its_number() -> None:
+    # 와치독이 다시 넣은 작업이다. 번호가 바뀌면 첫 시도가 사실 나갔을 때 허브가 같은 명령을 두 번 받는다.
+    row = _row()
+    with pytest.raises(ConnectionError):
+        await _usecase(_Commands(row), _Sender(fail=ConnectionError("broker down"))).execute(row.id)
+    sender = _Sender()
+
+    await _usecase(_Commands(row), sender).execute(row.id)
+
+    assert [c.cmd_id for c in sender.sent[0].commands] == [7]
+    assert (row.status, row.cmd_id) == (CommandStatus.SENT, 7)
 
 
 @pytest.mark.asyncio

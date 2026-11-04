@@ -10,13 +10,22 @@ NOTE 위치가 `tests/unit/` 밖 루트다. 갈래 구조에서 벗어나 있어
 """
 
 import pytest
-from datetime import datetime, timezone
+
+from app.core.domain.models.device.enums import CommandStatus, CommandType
+from app.core.domain.models.device.values.device_setting import (
+    HubStatus,
+    NodeTest,
+    ResetHub,
+    ResetNode,
+    SetInterval,
+    SetProtocol,
+)
+from app.core.ports.contracts.control_job import ManualControlJob
 from uuid import uuid4
 from decimal import Decimal
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.auth.values.session import DashboardSession
-from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.values.node_pairing import NodePairing
 from tests.conftest import make_hub, make_node, make_aircon
 
@@ -413,7 +422,7 @@ class TestListUnassignedHubsUsecase:
 # 그 감사가 실제로 남는지는 `tests/unit/test_device_command_audit.py` 가 잰다 —
 # 여기서는 명령이 나가는 것만 보고, 인자는 자리를 맞추는 용도다.
 DEVICE_ADMIN = DashboardSession(
-    member_id="admin-usecase-test", email="admin@example.com", is_platform_admin=True
+    member_id="019701ce-0000-7000-8000-00000000a001", email="admin@example.com", is_platform_admin=True
 )
 
 # `set-interval`·`set-protocol` 은 2026-08-04 부터 보내기 전에 대상을 확인한다
@@ -434,142 +443,61 @@ def seeded_hub(fake_repo):
     return hub
 
 
-class TestSetProtocolUsecase:
+class TestSendDeviceSettingUsecase:
+    """설정 여섯이 한 유스케이스로 간다 — 행이 PENDING 으로 기록되고 작업 큐에 그 id 가 들어간다.
+
+    허브로 실제로 나가는 모양(wire 명령)은 제어 워커가 행에서 만든다(`tests/unit/test_send_command_usecase.py`).
+    """
+
     @pytest.mark.asyncio
-    async def test_set_protocol_usecase_success(
+    @pytest.mark.parametrize(
+        ("setting", "command_type", "payload"),
+        [
+            (SetProtocol(node_mac=_SEED_NODE_MAC, protocol="TCL112AC"), CommandType.SET_PROTOCOL, None),
+            (
+                SetInterval(node_mac=_SEED_NODE_MAC, interval_sec=30),
+                CommandType.SET_INTERVAL,
+                {"interval_sec": 30},
+            ),
+            (ResetNode(node_mac=_SEED_NODE_MAC), CommandType.RESET_NODE, {}),
+            (NodeTest(node_mac=_SEED_NODE_MAC, led=True), CommandType.TEST, {"led": True}),
+            (ResetHub(), CommandType.RESET_HUB, {}),
+            (HubStatus(), CommandType.HUB_STATUS, {}),
+        ],
+    )
+    async def test_each_setting_is_recorded_and_handed_to_the_control_worker(
         self,
-        set_protocol_usecase,
-        fake_command_service,
+        send_device_setting_usecase,
+        fake_device_command_repo,
+        fake_job_queue,
         seeded_hub,
+        setting,
+        command_type,
+        payload,
     ):
-        """SET_PROTOCOL 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await set_protocol_usecase.execute(DEVICE_ADMIN, _SEED_HUB_MAC, _SEED_NODE_MAC, "TCL112AC")
+        result = await send_device_setting_usecase.execute(DEVICE_ADMIN, _SEED_HUB_MAC, setting)
 
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        assert envelope.hub_id == _SEED_HUB_MAC
-        assert any(cmd.type == "SET_PROTOCOL" for cmd in envelope.commands)
-
-
-class TestSetIntervalUsecase:
-    @pytest.mark.asyncio
-    async def test_set_interval_usecase_success(
-        self,
-        set_interval_usecase,
-        fake_command_service,
-        seeded_hub,
-    ):
-        """SET_INTERVAL 명령이 전송되고 payload에 interval_sec이 포함되어야 한다."""
-        await set_interval_usecase.execute(DEVICE_ADMIN, _SEED_HUB_MAC, _SEED_NODE_MAC, 30)
-
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        interval_cmds = [cmd for cmd in envelope.commands if cmd.type == "SET_INTERVAL"]
-        assert len(interval_cmds) == 1
-        assert interval_cmds[0].payload.get("interval_sec") == 30
-
-
-class TestResetNodeUsecase:
-    @pytest.mark.asyncio
-    async def test_reset_node_usecase_success(
-        self,
-        reset_node_usecase,
-        fake_command_service,
-    ):
-        """RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await reset_node_usecase.execute(DEVICE_ADMIN, "hub-001", "AA:BB:CC:DD:EE:01")
-
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        assert any(cmd.type == "RESET" for cmd in envelope.commands)
-
-
-class TestResetHubUsecase:
-    @pytest.mark.asyncio
-    async def test_reset_hub_usecase_success(
-        self,
-        reset_hub_usecase,
-        fake_command_service,
-    ):
-        """HUB_RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await reset_hub_usecase.execute(DEVICE_ADMIN, "hub-001")
-
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        assert any(cmd.type == "HUB_RESET" for cmd in envelope.commands)
-
-
-class TestHubStatusUsecase:
-    @pytest.mark.asyncio
-    async def test_hub_status_usecase_success(
-        self,
-        hub_status_usecase,
-        fake_command_service,
-    ):
-        """HUB_STATUS 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await hub_status_usecase.execute(DEVICE_ADMIN, "AA:BB:CC:DD:EE:00")
-
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        assert any(cmd.type == "HUB_STATUS" for cmd in envelope.commands)
+        [command] = fake_device_command_repo.created
+        assert command.command_type is command_type
+        assert command.status is CommandStatus.PENDING
+        assert command.hub_id == seeded_hub.id
+        assert result.cmd_id == command.cmd_id
+        if payload is not None:
+            assert {key: command.payload[key] for key in payload} == payload
+        assert fake_job_queue.jobs == [ManualControlJob(command_id=command.id)]
 
     @pytest.mark.asyncio
-    async def test_hub_status_usecase_resolves_uuid_to_mac(
-        self,
-        hub_status_usecase,
-        fake_command_service,
-        fake_hub_repo,
+    async def test_a_hub_id_given_as_uuid_resolves_to_the_same_hub(
+        self, send_device_setting_usecase, fake_device_command_repo, seeded_hub
     ):
-        """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
+        await send_device_setting_usecase.execute(DEVICE_ADMIN, str(seeded_hub.id), HubStatus())
 
-        허브는 자기 MAC 토픽만 구독하므로 UUID로 발행하면 명령이 유실된다.
-        UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
-        """
-        hub = fake_hub_repo.announce(
-            Hub.provision(mac_address="AA:BB:CC:DD:EE:00", now=datetime.now(timezone.utc))
-        )
-
-        await hub_status_usecase.execute(DEVICE_ADMIN, str(hub.id))
-
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        # 버그가 있으면 envelope.hub_id == str(hub.id) (UUID) → 이 단언에서 실패
-        assert envelope.hub_id == hub.mac_address
-        assert envelope.hub_id != str(hub.id)
-
-
-class TestTestUsecase:
-    @pytest.mark.asyncio
-    async def test_test_usecase_success(self, test_usecase, fake_command_service):
-        """TEST 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await test_usecase.execute(DEVICE_ADMIN, "AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01", led=True)
-
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        test_cmds = [cmd for cmd in envelope.commands if cmd.type == "TEST"]
-        assert len(test_cmds) == 1
-        assert test_cmds[0].payload.get("led") is True
+        assert fake_device_command_repo.created[0].hub_id == seeded_hub.id
 
     @pytest.mark.asyncio
-    async def test_test_usecase_resolves_uuid_to_mac(
-        self,
-        test_usecase,
-        fake_command_service,
-        fake_hub_repo,
-    ):
-        """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
+    async def test_an_unknown_hub_is_refused(self, send_device_setting_usecase, fake_device_command_repo):
+        with pytest.raises(AppException) as exc:
+            await send_device_setting_usecase.execute(DEVICE_ADMIN, "hub-001", ResetHub())
 
-        허브는 자기 MAC 토픽만 구독하므로 UUID로 발행하면 명령이 유실된다.
-        UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
-        """
-        hub = fake_hub_repo.announce(
-            Hub.provision(mac_address="AA:BB:CC:DD:EE:00", now=datetime.now(timezone.utc))
-        )
-
-        await test_usecase.execute(DEVICE_ADMIN, str(hub.id), "AA:BB:CC:DD:EE:01")
-
-        assert len(fake_command_service.sent_commands) == 1
-        envelope = fake_command_service.sent_commands[0]
-        # 버그가 있으면 envelope.hub_id == str(hub.id) (UUID) → 이 단언에서 실패
-        assert envelope.hub_id == hub.mac_address
-        assert envelope.hub_id != str(hub.id)
+        assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
+        assert fake_device_command_repo.created == []

@@ -42,6 +42,15 @@ services:
     volumes:
       - ./infra/elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
 
+  # 명령 번호 카운터 — 로컬에서 ElastiCache 서버리스(Valkey)를 대신한다. 주소는 redis://localhost:6379/0
+  valkey:
+    profiles: ["workers"]
+    image: valkey/valkey:8.1.4
+    container_name: tempio-valkey
+    restart: unless-stopped
+    ports:
+      - "${VALKEY_HOST_PORT:-6379}:6379"
+
   server:
     build:
       context: .
@@ -59,7 +68,7 @@ services:
       TEMPIO_MQTT_BROKER_PORT: 1883
       TEMPIO_DATABASE_URL: ${TEMPIO_DATABASE_URL:-postgresql+psycopg://tempio:tempio@postgres:5432/tempio}
       TEMPIO_ENABLE_DEV_DASHBOARD_AUTH: ${TEMPIO_ENABLE_DEV_DASHBOARD_AUTH:-false}
-      TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS: ${TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS:-30}
+      TEMPIO_COMMAND_TTL_SECONDS: ${TEMPIO_COMMAND_TTL_SECONDS:-600}
       TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS:-90}
       TEMPIO_ZONE_SCHEDULE_TICK_SECONDS: ${TEMPIO_ZONE_SCHEDULE_TICK_SECONDS:-300}
       TZ: Asia/Seoul  # 로그 타임스탬프 가독용 — 연산은 전부 tz-aware(UTC)라 무영향
@@ -136,7 +145,7 @@ services:
       TEMPIO_REPORT_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-report
       TEMPIO_AWS_REGION: elasticmq
       # 기기 상태 판정은 server 와 같은 값을 써야 두 길의 결과가 갈리지 않는다.
-      TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS: ${TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS:-30}
+      TEMPIO_COMMAND_TTL_SECONDS: ${TEMPIO_COMMAND_TTL_SECONDS:-600}
       TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS:-90}
       TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}
       TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}

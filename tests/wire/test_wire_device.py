@@ -1,112 +1,88 @@
-"""device_router 9개 엔드포인트의 wire 스냅샷.
+"""device_router 8개 엔드포인트의 wire 스냅샷.
 
-device 라우터는 `response_model` 선언이 **0개**다(9개 전부). 즉 이 9개 응답 형태를
-붙잡아 두는 타입 계약이 코드 어디에도 없고, 여기 스냅샷이 유일한 그물이다.
+device 라우터는 `response_model` 선언이 **0개**다. 즉 이 응답 형태를 붙잡아 두는 타입 계약이
+코드 어디에도 없고, 여기 스냅샷이 유일한 그물이다. 설정 경로 여섯은 모두
+`SendDeviceSettingUsecase` 하나를 부르고, 경로마다 다른 것은 세우는 설정 Vo 뿐이다.
 """
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from app.common.dependencies import (
-    get_command_service,
-    get_hub_status_usecase,
-    get_reset_hub_usecase,
-    get_reset_node_usecase,
-    get_set_interval_usecase,
-    get_set_protocol_usecase,
-    get_test_usecase,
+    get_hub_command_logs_usecase,
+    get_send_device_setting_usecase,
 )
 from app.core.application.device.result.command_issued_result import CommandIssuedResult
-from app.core.application.device.result.command_test_result import CommandTestResult
-from app.core.domain.models.record import CommandLog
+from app.core.application.device.result.command_log_result import CommandLogResult
+from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums import CommandSource, CommandStatus, CommandType
+from app.core.domain.models.device.values.device_setting import (
+    HubStatus,
+    NodeTest,
+    ResetHub,
+    ResetNode,
+    SetInterval,
+    SetProtocol,
+)
 
 from tests.wire.conftest import (
-    DT_ISO,
+    DT,
     HUB_ID,
+    MEMBER_ID,
     SENSOR_NODE_ID,
     assert_wire,
     astub,
-    bind,
+    stub,
 )
 
 HUB_MAC = "AA:BB:CC:DD:EE:01"
 NODE_MAC = "AA:BB:CC:DD:EE:11"
 
 
-class StubCommandService:
-    """send_command(async)와 get_command_logs(sync)를 함께 갖는 서비스 대역."""
-
-    def __init__(self, logs=None):
-        self.logs = logs or []
-        self.sent: list[tuple] = []
-
-    async def send_command(self, hub_id: str, commands: list):
-        self.sent.append((hub_id, commands))
-        return 1
-
-    def get_command_logs(self, hub_id: str, limit: int = 50):
-        return self.logs
-
-
-def test_wire_device_send_command_json_is_rejected(wire_app, client):
-    """이 엔드포인트는 **성공 응답에 도달할 수 없다** — 스냅샷할 수 있는 건 실패뿐이다.
-
-    라우터 시그니처가 `commands: list`(bare list, BaseModel 아님)라서 FastAPI가 이걸
-    JSON body가 아니라 **multipart/form-data 필드**로 해석한다(openapi.json의
-    requestBody가 multipart/form-data 단독인 것으로 확인). 그래서:
-      - JSON을 보내면 폼 파싱에 실패해 422 "body.commands: Field required"
-      - 폼으로 보내면 FastAPI 내부가 값을 UploadFile로 가정해 500
-    고치려면 `commands: list[Command]`처럼 pydantic 타입을 주거나 Body(...)를 붙여야
-    한다. 지금 상태를 있는 그대로 박제해둔다.
-    """
-    bind(wire_app, get_command_service, StubCommandService())
-
-    response = client.post(
-        f"/api/v1/devices/hubs/{HUB_MAC}/command",
-        json={"commands": [{"target": NODE_MAC, "type": "IR_SEND", "payload": {"power": True}}]},
-    )
-
-    assert_wire("device_send_command_json_rejected", response, status_code=422)
-
-
-def test_wire_device_send_command_form_crashes(wire_app, client):
-    """위 docstring의 나머지 절반 — 폼으로 보내면 500 envelope이 나간다."""
-    bind(wire_app, get_command_service, StubCommandService())
-
-    response = client.post(
-        f"/api/v1/devices/hubs/{HUB_MAC}/command",
-        data={"commands": ['{"target": "AA:BB:CC:DD:EE:11", "type": "IR_SEND"}']},
-    )
-
-    assert_wire("device_send_command_form_crashes", response, status_code=500)
+def setting_sent(usecase) -> object:
+    """대역이 받은 설정 Vo. 라우터가 경로를 맞는 Vo 로 옮겼는지 본다."""
+    [(args, _kwargs)] = usecase.calls
+    _admin, hub_id, setting = args
+    assert hub_id == HUB_MAC
+    return setting
 
 
 def test_wire_device_request_hub_status(wire_app, client):
-    astub(wire_app, get_hub_status_usecase, None)
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=41))
 
     response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/status")
 
+    # 상태는 MQTT 보고로 따로 온다 — 응답 본문은 비어 있다.
     assert_wire("device_request_hub_status", response)
+    assert setting_sent(usecase) == HubStatus()
 
 
 def test_wire_device_command_history(wire_app, client):
-    bind(
+    # 허브 명령 로그는 매장 명령 로그와 같은 Result 모양이다. 설정 명령은 에어컨이 없어 매장 로그에
+    # 안 잡히므로, 스냅샷도 설정 명령 한 건으로 박는다.
+    stub(
         wire_app,
-        get_command_service,
-        StubCommandService(
-            logs=[
-                CommandLog(
-                    id=7,
+        get_hub_command_logs_usecase,
+        [
+            CommandLogResult.of(
+                DeviceCommand(
+                    id=UUID("019700aa-0000-7000-8000-0000000000c1"),
+                    node_id=UUID(SENSOR_NODE_ID),
+                    hub_id=UUID(HUB_ID),
+                    member_id=UUID(MEMBER_ID),
+                    command_type=CommandType.SET_INTERVAL,
+                    payload={"interval_sec": 60},
+                    source=CommandSource.MANUAL,
+                    status=CommandStatus.ACKED,
+                    sent_at=DT,
+                    acked_at=DT,
+                    created_at=DT,
                     cmd_id=42,
-                    hub_id=HUB_MAC,
-                    target=NODE_MAC,
-                    type="IR_SEND",
-                    payload='{"power": true, "temp": 24}',
-                    status="acked",
-                    created_at=DT_ISO,
-                    acked_at=DT_ISO,
-                )
-            ]
-        ),
+                ),
+                now=DT,
+            )
+        ],
     )
 
     response = client.get(f"/api/v1/devices/hubs/{HUB_MAC}/commands")
@@ -115,17 +91,17 @@ def test_wire_device_command_history(wire_app, client):
 
 
 def test_wire_device_send_test(wire_app, client):
-    astub(wire_app, get_test_usecase, CommandTestResult(cmd_id=42, target=NODE_MAC, led=True))
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=42))
 
     response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/test?target={NODE_MAC}&led=true")
 
-    # 유즈케이스가 조립한 세 키를 라우터가 그대로 통과시킨다 — 전에는 라우터가
-    # 손으로 dict 를 만들었고 대역은 `Command` 엔티티를 돌려줬다(2026-08-05).
+    # 요청이 쿼리 파라미터라 라우터가 겨냥한 값을 응답에 되돌려 준다. 세 키가 외부 계약이다.
     assert_wire("device_send_test", response)
+    assert setting_sent(usecase) == NodeTest(node_mac=NODE_MAC, led=True)
 
 
 def test_wire_device_set_protocol(wire_app, client):
-    astub(wire_app, get_set_protocol_usecase, CommandIssuedResult(cmd_id=42))
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=42))
 
     response = client.post(
         f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/set-protocol",
@@ -133,10 +109,11 @@ def test_wire_device_set_protocol(wire_app, client):
     )
 
     assert_wire("device_set_protocol", response)
+    assert setting_sent(usecase) == SetProtocol(node_mac=NODE_MAC, protocol="TCL112AC")
 
 
 def test_wire_device_set_interval(wire_app, client):
-    astub(wire_app, get_set_interval_usecase, CommandIssuedResult(cmd_id=43))
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=43))
 
     response = client.post(
         f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/set-interval",
@@ -144,22 +121,25 @@ def test_wire_device_set_interval(wire_app, client):
     )
 
     assert_wire("device_set_interval", response)
+    assert setting_sent(usecase) == SetInterval(node_mac=NODE_MAC, interval_sec=60)
 
 
 def test_wire_device_reset_node(wire_app, client):
-    astub(wire_app, get_reset_node_usecase, CommandIssuedResult(cmd_id=44))
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=44))
 
     response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/reset")
 
     assert_wire("device_reset_node", response)
+    assert setting_sent(usecase) == ResetNode(node_mac=NODE_MAC)
 
 
 def test_wire_device_reset_hub(wire_app, client):
-    astub(wire_app, get_reset_hub_usecase, CommandIssuedResult(cmd_id=45))
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=45))
 
     response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/reset")
 
     assert_wire("device_reset_hub", response)
+    assert setting_sent(usecase) == ResetHub()
 
 
 # ── 에러 응답 ────────────────────────────────────────────────────────────────
@@ -167,7 +147,7 @@ def test_wire_device_reset_hub(wire_app, client):
 
 def test_wire_device_set_interval_validation_error(wire_app, client):
     # interval_sec은 5~3600 — 범위 밖은 422 envelope으로 떨어진다.
-    astub(wire_app, get_set_interval_usecase, CommandIssuedResult(cmd_id=46))
+    usecase = astub(wire_app, get_send_device_setting_usecase, CommandIssuedResult(cmd_id=46))
 
     response = client.post(
         f"/api/v1/devices/hubs/{HUB_ID}/nodes/{SENSOR_NODE_ID}/set-interval",
@@ -175,6 +155,14 @@ def test_wire_device_set_interval_validation_error(wire_app, client):
     )
 
     assert_wire("device_set_interval_validation_error", response, status_code=422)
+    assert usecase.calls == []
+
+
+def test_wire_device_raw_command_route_is_gone(wire_app, client):
+    # 날 명령을 그대로 허브로 쏘던 경로는 없앴다. 명령은 전부 기록된 행에서 나간다.
+    response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/command", json={"commands": []})
+
+    assert response.status_code in (404, 405)
 
 
 def test_wire_device_supported_protocols(wire_app, client):

@@ -28,7 +28,7 @@ class _Stopping(Protocol):
 async def serve(consumer: JobConsumer, stopping: _Stopping) -> None:
     """`stopping` 이 설 때까지 한 바퀴씩 돈다. 한 바퀴의 실패는 로그만 남기고 다음 바퀴로 간다.
 
-    바퀴 중간에는 멈추지 않는다. 시그널은 멈춤 표시만 세우고, 지금 바퀴가 끝난 뒤 여기서 나간다.
+    바퀴 중간에는 멈추지 않는다. 시그널은 멈춤 표시만 켜고, 지금 바퀴가 끝난 뒤 여기서 나간다.
     한 바퀴는 길어야 `control_worker_wait_seconds` 다(쉬는 동안의 long poll).
     """
     while not stopping.is_set():
@@ -109,7 +109,7 @@ def main() -> int:
             auto_command=SqsMessageQueue(client=client, queue_url=settings.auto_command_queue_url),
             publisher=publisher,
         )
-        # 시그널 처리기는 메인 스레드에서 돈다. 루프 밖에서 세워도 안전하게 threading 쪽을 쓴다.
+        # 시그널 처리기는 이벤트 루프 밖(메인 스레드)에서 불린다. 거기서 켜도 안전한 threading.Event 를 쓴다.
         stopping = threading.Event()
 
         def on_signal(signum: int, frame: Any) -> None:

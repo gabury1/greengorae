@@ -108,7 +108,7 @@ async def test_a_manual_job_is_published_to_the_hub_and_marked_sent(engine, queu
     host = _required("TEMPIO_TEST_MQTT_HOST", "TEMPIO_REQUIRE_MQTT", "제어 워커 끝까지 테스트")
     port = int(os.environ.get("TEMPIO_TEST_MQTT_PORT", "1883"))
     manual, auto = queues
-    commands = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=180)
+    commands = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=180)
     row = commands.create(
         DeviceCommand.issue(
             command_type=CommandType.TEST,
@@ -117,6 +117,7 @@ async def test_a_manual_job_is_published_to_the_hub_and_marked_sent(engine, queu
             now=datetime.now(timezone.utc),
             node_id=NODE_ID,
             hub_id=HUB_ID,
+            cmd_id=321,
         )
     )
     await SqsJobQueue(manual_command=manual, auto_command=auto).enqueue(ManualControlJob(command_id=row.id))
@@ -142,5 +143,6 @@ async def test_a_manual_job_is_published_to_the_hub_and_marked_sent(engine, queu
     assert (sent["type"], sent["target"], sent["payload"]) == ("TEST", NODE_MAC, {"led": True})
     stored = commands.find(row.id)
     assert stored.status is CommandStatus.SENT
-    assert stored.cmd_id == sent["cmd_id"]
+    # 허브로 나간 번호는 기록할 때 정한 행의 번호 그대로다.
+    assert stored.cmd_id == sent["cmd_id"] == 321
     assert manual.dequeue(10, 0) == []

@@ -74,6 +74,7 @@ def _put(repo_pair, command_type: CommandType, *, node_id: UUID, at: datetime) -
             now=at,
             node_id=node_id,
             hub_id=HUB_ID,
+            cmd_id=1,
         )
     )
     # 만든 시각은 DB 시계가 정한다. 순서를 재려고 테스트가 시각을 맞춰 둔다.

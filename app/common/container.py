@@ -14,7 +14,10 @@ from app.common.config import Settings
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.inbound.zone_schedule_tick import ZoneScheduleTick
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
+from app.core.adapters.outbound.cache.in_memory_command_number_counter import InMemoryCommandNumberCounter
+from app.core.adapters.outbound.cache.valkey_command_number_counter import ValkeyCommandNumberCounter
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
+from app.core.adapters.outbound.queue.in_process_job_queue import InProcessJobQueue
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWork,
@@ -126,6 +129,11 @@ from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier imp
     NotConfiguredAdminTokenVerifier,
 )
 from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import SupabaseAdminTokenVerifier
+from app.core.application.control.send_command_usecase import SendCommandUsecase
+from app.core.application.device.commands.send_device_setting_usecase import SendDeviceSettingUsecase
+from app.core.application.device.queries.get_hub_command_logs_usecase import GetHubCommandLogsUsecase
+from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
+from app.entrypoints.control_worker.router import ControlJobRouter
 from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
@@ -146,7 +154,6 @@ from app.core.application import (
     GetHubDetailUsecase,
     GetSensorReadingLogsUsecase,
     GetRecentEventsUsecase,
-    HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
     DeleteDeviceUsecase,
@@ -169,7 +176,6 @@ from app.core.application import (
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
-    TestUsecase,
     TransferStoreOwnerUsecase,
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
@@ -208,12 +214,6 @@ from app.core.application.store import (
     UpdateStoreBusinessHoursUsecase,
     UpdateStoreTemperatureRangeUsecase,
 )
-from app.core.application.device import (
-    ResetHubUsecase,
-    ResetNodeUsecase,
-    SetIntervalUsecase,
-    SetProtocolUsecase,
-)
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.registry_gate_service import RegistryGateService
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
@@ -227,7 +227,6 @@ from app.core.domain.services import (
     DeviceAssignmentService,
     DeviceRegistrationService,
     HubService,
-    NodeConfigService,
     NodeService,
     ReportService,
     SavingsEstimateService,
@@ -279,8 +278,6 @@ class AppContainer:
     # 라우터가 안 부르므로 별도 필드로 안 올린다(`zone_schedule_tick.usecase` 로 닿는다).
     zone_schedule_tick: ZoneScheduleTick
     report_service: ReportService
-    command_service: CommandService
-    hub_status_usecase: HubStatusUsecase
     social_login_usecase: SocialLoginUsecase
     dev_auth_token_usecase: DevAuthTokenUsecase
     join_store_usecase: JoinStoreUsecase
@@ -352,11 +349,8 @@ class AppContainer:
     get_work_order_detail_usecase: GetWorkOrderDetailUsecase
     complete_work_order_usecase: CompleteWorkOrderUsecase
     cancel_work_order_usecase: CancelWorkOrderUsecase
-    set_protocol_usecase: SetProtocolUsecase
-    set_interval_usecase: SetIntervalUsecase
-    reset_node_usecase: ResetNodeUsecase
-    reset_hub_usecase: ResetHubUsecase
-    test_usecase: TestUsecase
+    send_device_setting_usecase: SendDeviceSettingUsecase
+    get_hub_command_logs_usecase: GetHubCommandLogsUsecase
     api_key: str | None
     get_store_schedule_usecase: GetStoreScheduleUsecase
     save_store_schedule_usecase: SaveStoreScheduleUsecase
@@ -383,10 +377,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             },
         )
         raise
-    # telemetry(public.sensor_readings·runtime.command_logs) 전용 저장소 —
+    # telemetry(public.sensor_readings) 전용 저장소 —
     # 같은 프로세스 단일 엔진을 재사용한다(위 schema_readiness와 별개 자원 아님).
-    # 리딩 저장(`create`)은 보고 한 건의 트랜잭션(`ReportService` 의 UnitOfWork)에 합류하고,
-    # 명령 로그 슬롯은 엔진으로 단문을 그대로 낸다.
+    # 리딩 저장(`create`)은 보고 한 건의 트랜잭션(`ReportService` 의 UnitOfWork)에 합류한다.
     telemetry_repository = PostgresTelemetryRepository(engine)
     # ORM(Session) 기반 저장소는 sessionmaker 를 주입받는다. 별도 엔진을 또 만들지
     # 않고 위에서 만든 프로세스 단일 엔진을 재사용해 sessionmaker 하나를 만든다 —
@@ -395,11 +388,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 같은 sessionmaker 를 쓴다 — UnitOfWork 가 여는 세션과 저장소가 여는 세션이
     # 같은 종류여야 합류가 성립한다.
     unit_of_work = SqlAlchemyUnitOfWork(session_factory)
-    # device_commands(수동 제어 기록·ACK 갱신·명령 로그 조회) 전용 저장소 — 원자적
+    # device_commands(수동 · 틱 · 설정 명령 기록·ACK 갱신·명령 로그 조회) 전용 저장소 — 원자적
     # 트랜잭션 경계가 필요한 CRUD라 다른 session_factory 저장소와 동형이다.
     device_command_repo = PostgresDeviceCommandRepository(
         session_factory,
-        command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+        command_ttl_seconds=settings.command_ttl_seconds,
     )
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
@@ -484,7 +477,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 존의 저장소·도메인 서비스는 `AppContainer` 필드가 아니다 — 지역변수로만 살고
     # 유즈케이스에 주입된 뒤 사라진다. (컨테이너가 도메인 서비스를 필드로 드는 자리도 있다 —
     # `report_service` 는 MQTT 구독자가 유즈케이스 밖에서 직접 부르고(`subscriber.on_report`),
-    # `command_service` 는 `dependencies.get_command_service` 가 컨테이너에서 꺼내 쓴다. 존은
+    # 존은
     # 그 둘 중 어느 소비자도 없어 필드로 둘 이유가 없다.) 이 서비스를 받는 창구는 둘뿐이다
     # (생성·수정) — 나머지는 포트를 직접 받는다(`ZoneService` 모듈 docstring).
     zone_service = ZoneService(zone_repo, store_queries)
@@ -555,19 +548,31 @@ def build_app_container(settings: Settings) -> AppContainer:
         store_queries=store_queries,
         unit_of_work=unit_of_work,
     )
-    command_service = CommandService(
-        telemetry_repository=telemetry_repository,
-        publisher=publisher,
-        hub_service=hub_service,
+    # 발행만 한다. 부르는 곳은 아래 작업 라우터 안의 `SendCommandUsecase` 와 틱 `_fire` 다.
+    command_service = CommandService(publisher=publisher, hub_service=hub_service)
+    # 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
+    command_ack_service = CommandAckService(device_command_repository=device_command_repo)
+    # 명령 번호는 행을 넣을 때 허브별로 매긴다. 캐시 주소가 없으면(로컬 · 개발) 앱 프로세스 안
+    # 카운터를 쓴다 — 앱을 여럿 띄우면 번호가 겹치므로 운영 · 발표에는 캐시 주소를 반드시 둔다.
+    command_number_counter = (
+        ValkeyCommandNumberCounter.from_url(settings.cache_url, device_command_repo)
+        if settings.cache_url
+        else InMemoryCommandNumberCounter(device_command_repo)
     )
-    # 저장소 둘만 받는다. 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
-    command_ack_service = CommandAckService(
+    # 앱은 명령을 직접 내보내지 않는다. 기록 → 커밋 → 작업 큐에 넣고, 보내는 일은 제어 워커의
+    # 라우터가 한다. 앱이 SQS 작업 큐로 넘어가기 전까지는 같은 프로세스 안에서 그 라우터를 바로 부른다.
+    control_job_router = ControlJobRouter(
+        send_command_usecase=SendCommandUsecase(
+            device_command_repository=device_command_repo,
+            hub_repository=hub_repo,
+            node_repository=node_repo,
+            command_service=command_service,
+        )
+    )
+    command_dispatch_service = CommandDispatchService(
         device_command_repository=device_command_repo,
-        telemetry_repository=telemetry_repository,
+        job_queue=InProcessJobQueue(control_job_router.handle),
     )
-    # 설정 변경 명령의 어휘. 포트를 안 든다 — 재료가 전부 경로 파라미터고, 발행은
-    # `CommandService` 가 진다. 창구 넷이 공유한다.
-    node_config_service = NodeConfigService()
     # 소속 판정("마지막 owner"·"연결 가능")의 정본. 포트를 안 든다 — 재료인 bool 은 어댑터의
     # SQL 이 `FOR UPDATE` 로 잠근 채 세어 넘긴다(그 서비스 docstring). 저장소 둘(회원·소속)이
     # 같은 인스턴스를 나눠 쥐고, `membership_helpers` 의 함수에는 그 인스턴스를 인자로 넘긴다.
@@ -662,6 +667,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_temperature_service,
             zone_schedule_rule_judgement_service,
             StoreBusinessHoursService(),
+            command_number_counter=command_number_counter,
         ),
         settings.zone_schedule_tick_seconds,
     )
@@ -681,8 +687,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         subscriber=subscriber,
         zone_schedule_tick=zone_schedule_tick,
         report_service=report_service,
-        command_service=command_service,
-        hub_status_usecase=HubStatusUsecase(command_service),
         social_login_usecase=SocialLoginUsecase(
             member_repository,
             session_queries,
@@ -748,7 +752,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repository),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
         manual_control_usecase=ManualControlUsecase(
-            device_command_repo, device_command_queries, command_service
+            device_command_queries, command_number_counter, command_dispatch_service
         ),
         resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(
             dashboard_token_verifier,
@@ -891,26 +895,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         sync_hub_whitelist_usecase=SyncHubWhitelistUsecase(hub_repo, hub_whitelist_service),
         get_hub_whitelist_usecase=GetHubWhitelistUsecase(hub_repo, node_repo, hub_whitelist_service),
-        set_protocol_usecase=SetProtocolUsecase(
-            command_service,
-            node_service,
-            node_config_service,
+        send_device_setting_usecase=SendDeviceSettingUsecase(
+            hub_service=hub_service,
+            node_service=node_service,
+            command_number_counter=command_number_counter,
+            command_dispatch_service=command_dispatch_service,
         ),
-        set_interval_usecase=SetIntervalUsecase(
-            command_service,
-            node_service,
-            node_config_service,
-        ),
-        reset_node_usecase=ResetNodeUsecase(
-            command_service,
-            node_config_service,
-        ),
-        reset_hub_usecase=ResetHubUsecase(
-            command_service,
-            hub_service,
-            node_config_service,
-        ),
-        test_usecase=TestUsecase(command_service),
+        get_hub_command_logs_usecase=GetHubCommandLogsUsecase(hub_service, device_command_repo),
         api_key=settings.api_key or None,
         get_store_schedule_usecase=GetStoreScheduleUsecase(store_queries),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
