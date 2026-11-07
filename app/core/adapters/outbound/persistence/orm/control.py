@@ -87,7 +87,7 @@ class DeviceCommandRow(Base):
         PrimaryKeyConstraint("id", "created_at", name="pk_device_commands"),
         CheckConstraint(
             "command_type IN ('IR_SEND', 'IR_TIMING', 'SET_INTERVAL', 'NODE_RESET', 'TEST', 'HUB_STATUS',"
-            " 'SET_PROTOCOL', 'HUB_RESTART')",
+            " 'SET_PROTOCOL', 'HUB_RESTART', 'SET_WHITELIST')",
             name="ck_device_commands_command_type",
         ),
         CheckConstraint(
@@ -115,7 +115,7 @@ class DeviceCommandRow(Base):
             name="ck_device_commands_node_target",
         ),
         CheckConstraint(
-            "command_type not in ('HUB_STATUS', 'HUB_RESTART') or hub_id is not null",
+            "command_type not in ('HUB_STATUS', 'HUB_RESTART', 'SET_WHITELIST') or hub_id is not null",
             name="ck_device_commands_hub_target",
         ),
     )

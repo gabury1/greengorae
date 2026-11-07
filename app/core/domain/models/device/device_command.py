@@ -45,6 +45,7 @@ class DeviceCommand(BaseModel):
         CommandType.SET_PROTOCOL: "node_id",
         CommandType.HUB_STATUS: "hub_id",
         CommandType.HUB_RESTART: "hub_id",
+        CommandType.SET_WHITELIST: "hub_id",
     }
 
     id: UUID

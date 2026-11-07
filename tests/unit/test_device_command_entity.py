@@ -234,7 +234,7 @@ class TestTargetRules:
             assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
 
     def test_허브_명령은_허브가_필요하다(self):
-        for t in (CommandType.HUB_STATUS, CommandType.HUB_RESTART):
+        for t in (CommandType.HUB_STATUS, CommandType.HUB_RESTART, CommandType.SET_WHITELIST):
             with pytest.raises(AppException) as exc:
                 DeviceCommand.issue(
                     command_type=t,

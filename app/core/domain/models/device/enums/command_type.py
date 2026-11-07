@@ -15,3 +15,5 @@ class CommandType(StrEnum):
     HUB_STATUS = "HUB_STATUS"  # 허브 상태 조회 — 타겟: 허브
     SET_PROTOCOL = "SET_PROTOCOL"  # 노드 IR 프로토콜 변경 — 타겟: 노드
     HUB_RESTART = "HUB_RESTART"  # 허브 재부팅(지우는 것 없음) — 타겟: 허브
+    # 허브 화이트리스트 교체 — 타겟: 허브. 펌웨어로는 명령 묶음이 아니라 화이트리스트 메시지로 나간다
+    SET_WHITELIST = "SET_WHITELIST"
