@@ -20,6 +20,7 @@ from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
@@ -316,6 +317,23 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         statement = select(device_commands).where(
             device_commands.c.aircon_id.in_(list(aircon_ids)),
             device_commands.c.tick_at >= tick_at,
+        )
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._command(row) for row in rows]
+
+    def find_unsent(self, *, created_after: datetime, created_before: datetime) -> list[DeviceCommand]:
+        """PENDING 부분 인덱스(`ix_device_commands_pending_created_at`)를 타는 한 문장. 포트 docstring 참조.
+
+        `status = 'PENDING'` 은 바인드 파라미터가 아니라 문장에 값으로 적는다. 제네릭 플랜은 값을
+        모른 채 세워지므로, 파라미터로 내보내면 부분 인덱스의 조건과 맞는지 못 가려 인덱스를 못 탄다.
+        """
+        device_commands = DeviceCommandRow.__table__
+        statement = select(device_commands).where(
+            device_commands.c.status == literal(CommandStatus.PENDING.value, literal_execute=True),
+            device_commands.c.source != CommandSource.AUTO,
+            device_commands.c.created_at >= created_after,
+            device_commands.c.created_at < created_before,
         )
         with self.session_factory() as session:
             rows = session.execute(statement).mappings().all()

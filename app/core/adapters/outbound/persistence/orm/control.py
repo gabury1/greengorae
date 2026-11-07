@@ -83,6 +83,13 @@ class DeviceCommandRow(Base):
         # 바인드 파라미터로 내보내면 식이 달라져 못 탄다. 표현식엔 라벨이 없어 이름을 손으로 적는다.
         Index("ix_device_commands_hub_mqtt_cmd_id", "hub_id", text("(payload ->> 'mqtt_cmd_id')")),
         Index("ix_device_commands_hub_cmd_id", "hub_id", "cmd_id"),
+        # 와치독이 1분마다 안 나간 명령을 고른다(`find_unsent`, 20261107_0001). PENDING 은 금방 빠지는
+        # 상태라 인덱스가 작다. 쿼리도 조건을 값으로 적어야 탄다.
+        Index(
+            "ix_device_commands_pending_created_at",
+            "created_at",
+            postgresql_where=text("status = 'PENDING'"),
+        ),
         # 시간 칸이 기본 키에 있어야 하이퍼테이블이 된다(20261103_0001).
         PrimaryKeyConstraint("id", "created_at", name="pk_device_commands"),
         CheckConstraint(

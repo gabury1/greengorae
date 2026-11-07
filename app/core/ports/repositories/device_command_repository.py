@@ -194,6 +194,15 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
+    def find_unsent(self, *, created_after: datetime, created_before: datetime) -> list[DeviceCommand]:
+        """`created_after` 부터 `created_before` 앞까지 기록된 PENDING 명령 중 자동이 아닌 것. 저장값 그대로다.
+
+        와치독이 기록만 되고 안 나간 명령을 다시 넣으려고 묻는다. 자동 명령(`source=AUTO`)은 담지
+        않는다 — 그 PENDING 은 묶음 메시지가 다시 와서 보낸다. 만료는 거르지 않는다(엔티티의
+        `is_expired` 가 판정한다). 순서는 약속하지 않는다.
+        """
+        ...
+
     def update(self, command_id: UUID, mutate: Callable[[DeviceCommand], None]) -> DeviceCommand:
         """정본 U — 비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다.
 

@@ -48,6 +48,11 @@ class DeviceCommand(BaseModel):
         CommandType.SET_WHITELIST: "hub_id",
     }
 
+    # 허브에 두 번 닿으면 두 번 일어나는 종류. 나머지는 같은 명령이 두 번 닿아도 결과가 같다.
+    ONE_SHOT_TYPES: ClassVar[frozenset[CommandType]] = frozenset(
+        {CommandType.HUB_RESTART, CommandType.NODE_RESET}
+    )
+
     id: UUID
     decision_id: Optional[UUID] = None
     aircon_id: Optional[UUID] = None
@@ -175,6 +180,17 @@ class DeviceCommand(BaseModel):
             유효 시간이 있고 그것을 지났으면 True.
         """
         return self.expires_at is not None and self.expires_at <= now
+
+    def is_safe_to_repeat(self) -> bool:
+        """같은 명령이 허브에 두 번 닿아도 괜찮은가.
+
+        보냈는지 확신할 수 없는 명령을 다시 보낼지 정할 때 묻는다. 재부팅 · 리셋은 두 번 닿으면
+        두 번 재부팅한다.
+
+        Returns:
+            두 번 닿아도 결과가 같으면 True.
+        """
+        return self.command_type not in self.ONE_SHOT_TYPES
 
     @staticmethod
     def why_unreachable(

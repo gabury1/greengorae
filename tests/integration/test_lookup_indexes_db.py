@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -138,6 +139,30 @@ def test_find_latest_matches_ack_by_hub_and_cmd_id_index(engine, plan_mode):
         (cond for name, cond in indexes.items() if name.endswith("ix_device_commands_hub_cmd_id")), ""
     )
     assert "hub_id" in cond and "cmd_id" in cond, indexes
+
+
+@pytest.mark.parametrize("plan_mode", _PLAN_MODES)
+def test_find_unsent_reads_the_pending_partial_index(engine, plan_mode):
+    """와치독의 안 나간 명령 고르기가 PENDING 부분 인덱스를 `created_at` 범위로 탄다 — 제네릭 플랜에서도.
+
+    부분 인덱스는 문장의 조건이 인덱스 조건(`status = 'PENDING'`)을 담는다고 플래너가 가릴 수 있을
+    때만 탄다. 상태를 바인드 파라미터로 내보내면 제네릭 플랜에서 그 값을 몰라 못 탄다.
+    """
+    at = datetime(2026, 11, 7, 3, 4, tzinfo=timezone.utc)
+    statement, parameters = _emitted_select(
+        engine,
+        lambda factory: PostgresDeviceCommandRepository(factory).find_unsent(
+            created_after=at - timedelta(seconds=600), created_before=at - timedelta(seconds=60)
+        ),
+    )
+
+    indexes = _plan_indexes(engine, statement, parameters, plan_mode)
+
+    cond = next(
+        (cond for name, cond in indexes.items() if name.endswith("ix_device_commands_pending_created_at")),
+        "",
+    )
+    assert "created_at" in cond, indexes
 
 
 @pytest.mark.parametrize("plan_mode", _PLAN_MODES)

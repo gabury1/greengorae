@@ -185,6 +185,47 @@ class TestIsExpired:
         assert _issued().is_expired(NOW + timedelta(days=365)) is False
 
 
+class TestSafeToRepeat:
+    @pytest.mark.parametrize(
+        ("command_type", "targets"),
+        [
+            (CommandType.HUB_RESTART, {"hub_id": uuid4()}),
+            (CommandType.NODE_RESET, {"node_id": uuid4()}),
+        ],
+    )
+    def test_재부팅_리셋은_두_번_닿으면_안_된다(self, command_type, targets):
+        cmd = DeviceCommand.issue(
+            command_type=command_type,
+            payload={},
+            source=CommandSource.MANUAL,
+            member_id=uuid4(),
+            now=NOW,
+            cmd_id=41,
+            hub_id=targets.get("hub_id"),
+            node_id=targets.get("node_id"),
+        )
+        assert cmd.is_safe_to_repeat() is False
+
+    @pytest.mark.parametrize(
+        "command_type",
+        [t for t in CommandType if t not in (CommandType.HUB_RESTART, CommandType.NODE_RESET)],
+    )
+    def test_나머지_종류는_두_번_닿아도_결과가_같다(self, command_type):
+        target = DeviceCommand.TARGET_BY_TYPE[command_type]
+        cmd = DeviceCommand.issue(
+            command_type=command_type,
+            payload={},
+            source=CommandSource.MANUAL,
+            member_id=uuid4(),
+            now=NOW,
+            cmd_id=41,
+            aircon_id=uuid4() if target == "aircon_id" else None,
+            node_id=uuid4() if target == "node_id" else None,
+            hub_id=uuid4() if target == "hub_id" else None,
+        )
+        assert cmd.is_safe_to_repeat() is True
+
+
 class TestSettled:
     def test_종착_상태를_구분한다(self):
         assert _issued().is_settled() is False
