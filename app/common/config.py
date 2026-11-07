@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     # 앱 안 MQTT 구독기(보고 · ACK 수신)와 발행기를 띄우나. 끄면 보고는 수신 워커가 받고, 앱은 브로커에
     # 붙지 않으며 브로커가 없어도 기동한다. 명령을 앱이 보내는 in_process 와는 같이 끌 수 없다.
     app_mqtt_enabled: bool = True  # TEMPIO_APP_MQTT_ENABLED
+    # 앱 컨테이너가 시작할 때 `alembic upgrade head` 를 돌리나(`python -m app.entrypoints.migrate --on-start`).
+    # 여러 대를 한 대씩 바꿔 올릴 때는 끄고, 배포 앞에 `python -m app.entrypoints.migrate` 를 한 번 부른다.
+    migrate_on_start: bool = True  # TEMPIO_MIGRATE_ON_START
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""

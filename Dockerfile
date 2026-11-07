@@ -21,4 +21,6 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uv run --no-sync alembic upgrade head && exec uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port 8000 --access-log"]
+# 스키마 올리기는 `TEMPIO_MIGRATE_ON_START=false` 로 끈다(기본은 돈다). 끄면 배포가 앱을 올리기 전에
+# `uv run --no-sync python -m app.entrypoints.migrate` 를 한 번 부른다.
+CMD ["sh", "-c", "uv run --no-sync python -m app.entrypoints.migrate --on-start && exec uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port 8000 --access-log"]
