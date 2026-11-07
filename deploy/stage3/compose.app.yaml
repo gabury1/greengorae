@@ -1,0 +1,153 @@
+name: tempio
+
+# 3단계 앱 EC2 스택 (stage3-app-1 · stage3-app-2, t4g.small arm64). 두 대가 같은 파일을 쓰고
+# 다른 것은 배포 디렉터리의 .env 뿐이다(app-1.env.example · app-2.env.example).
+#
+#   postgres      1번은 주 DB, 2번은 복제본(PG_ROLE). 롤링 배포가 건드리지 않는다
+#   server        앱(FastAPI). ALB 대상 그룹 stage3-app 이 8000 으로 들어온다
+#   receiver      수신 모듈 — 브로커 공유 구독으로 보고를 받아 SQS stage3-report 에 넣는다
+#   store-worker  저장 모듈 — stage3-report 에서 꺼내 DB 에 쓴다
+#
+# 스케줄러 · 제어 · 와치독은 람다라 여기 없다(크기 C).
+#
+# 배포는 앱 셋만 이름으로 집어서 올린다 — postgres 를 다시 만들지 않게:
+#   docker compose -f compose.app.yaml up -d --no-deps --wait server receiver store-worker
+#
+# 네 서비스 모두 호스트 네트워크다.
+#   - 8000 을 ALB 가 바로 본다(포트 게시 · docker-proxy 없음).
+#   - DB 는 같은 기계에 있어도 db.stage3.internal(사설 IP)로 붙는다. 호스트 네트워크면 PG 가 보는 출발지가
+#     VPC 주소라 pg_hba 를 VPC 대역 한 줄로 쓸 수 있다(브리지면 도커 대역이 섞인다).
+#   - 컨테이너가 인스턴스 역할 자격 증명(IMDSv2)을 받는다. 브리지 네트워크는 홉이 하나 늘어
+#     토큰 응답 홉 제한(기본 1)에 막힌다.
+services:
+  postgres:
+    # 판 번호까지 고정한다. 주와 복제본이 같은 판이어야 하고, 떠다니는 태그는 다시 받을 때 판이 바뀐다.
+    image: postgres:17.11-alpine3.23
+    container_name: tempio-postgres
+    restart: unless-stopped
+    network_mode: host
+    # 복제본이면 데이터 폴더가 비었을 때 주에서 pg_basebackup -R 로 받은 뒤 공식 진입점으로 넘긴다
+    # (postgres/entrypoint.sh). 주는 그대로 넘기고, 첫 초기화 때 postgres/initdb/ 가 복제 계정을 만든다.
+    entrypoint: ["bash", "/stage3/entrypoint.sh"]
+    # 주와 복제본이 같은 값을 쓴다. max_connections · max_wal_senders · max_worker_processes ·
+    # max_locks_per_transaction · max_prepared_transactions 는 복제본이 주보다 작으면 hot standby 가 안 뜬다.
+    # 연결 수: 두 대 × (server 15 + store-worker 15) + 람다 매핑 다섯 × 동시 2 × 15 = 210 < 300.
+    # 메모리: 기계 2GB 에 앱 셋이 같이 산다. shared_buffers 256MB.
+    command:
+      - postgres
+      - -c
+      - listen_addresses=*
+      - -c
+      - hba_file=/etc/postgresql/stage3/pg_hba.conf
+      - -c
+      - max_connections=300
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - random_page_cost=1.2
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      # 복제본이 오래 끊겨도 슬롯이 WAL 을 이만큼까지만 붙든다. 넘으면 슬롯이 무효가 되고 복제본은 다시 받아야 한다.
+      # 디스크 30GB 에서 2GB.
+      - -c
+      - max_slot_wal_keep_size=2GB
+      - -c
+      - hot_standby=on
+      - -c
+      - hot_standby_feedback=on
+      # 승격 뒤 옛 주를 pg_rewind 로 되돌려 붙일 수 있게 둔다(지금 절차는 비우고 다시 받기).
+      - -c
+      - wal_log_hints=on
+    environment:
+      POSTGRES_DB: tempio
+      POSTGRES_USER: tempio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 .env 에 있어야 한다(terraform output -raw stage3_db_password)}
+      # primary · replica. 데이터 폴더가 빌 때만 뜻이 있다 — 이미 데이터가 있으면 그 데이터의 상태대로 뜬다
+      # (승격된 복제본은 standby.signal 이 없어 주로 뜬다).
+      PG_ROLE: ${PG_ROLE:?PG_ROLE(primary|replica) 가 .env 에 있어야 한다}
+      # 복제본이 받아 올 주. 승격 뒤에도 이 이름이 새 주를 가리키므로 다시 붙일 때 고칠 것이 없다.
+      PG_PRIMARY_HOST: ${PG_PRIMARY_HOST:-db.stage3.internal}
+      # 이 기계가 복제본일 때 주에 만들 슬롯 이름(stage3_app_<자리>).
+      PG_SLOT_NAME: ${PG_SLOT_NAME:?PG_SLOT_NAME 이 .env 에 있어야 한다}
+      PG_REPLICATION_USER: replicator
+      PG_REPLICATION_PASSWORD: ${PG_REPLICATION_PASSWORD:?PG_REPLICATION_PASSWORD 가 .env 에 있어야 한다}
+      # pg_hba: 복제 연결을 받을 사설 IP(공백 구분, 두 대 다)와 앱 · 람다 연결을 받을 대역.
+      PG_REPLICATION_PEERS: ${PG_REPLICATION_PEERS:?PG_REPLICATION_PEERS(앱 EC2 두 대의 사설 IP)가 .env 에 있어야 한다}
+      PG_CLIENT_CIDR: ${PG_CLIENT_CIDR:?PG_CLIENT_CIDR(VPC 대역)가 .env 에 있어야 한다}
+      TZ: Asia/Seoul
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres:/stage3:ro
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    # 정상 종료(체크포인트)를 기다린다. 기본 10초면 큰 체크포인트 도중 SIGKILL 을 맞는다.
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tempio -d tempio"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      # 복제본의 첫 기동은 pg_basebackup 시간만큼 걸린다.
+      start_period: 600s
+
+  server:
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
+    container_name: tempio-server
+    restart: unless-stopped
+    network_mode: host
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    env_file:
+      - ./.env
+    environment:
+      TEMPIO_SERVICE_NAME: tempio-server
+      TZ: Asia/Seoul
+    # 스키마는 배포 앞 단계가 한 번 올린다(TEMPIO_MIGRATE_ON_START=false). 그래서 운영보다 짧게 기다린다.
+    # 경로는 ALB 대상 그룹 헬스 경로와 같다. 서버에 DB 확인 경로가 생기면 둘을 같이 바꾼다.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000${STAGE3_HEALTH_PATH:-/openapi.json}', timeout=3).status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 30s
+
+  receiver:
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
+    container_name: tempio-receiver
+    restart: unless-stopped
+    network_mode: host
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.receiver"]
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    env_file:
+      - ./.env
+    environment:
+      TEMPIO_SERVICE_NAME: tempio-receiver
+      TZ: Asia/Seoul
+    # 종료는 SIGTERM → 마지막 flush · ACK → 끊기. 큐가 흔들리면 재시도로 몇 초 더 걸린다.
+    stop_grace_period: 30s
+
+  store-worker:
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
+    container_name: tempio-store-worker
+    restart: unless-stopped
+    network_mode: host
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.store_worker"]
+    env_file:
+      - ./.env
+    environment:
+      TEMPIO_SERVICE_NAME: tempio-store-worker
+      TZ: Asia/Seoul
+    # 종료는 SIGTERM → 지금 바퀴(꺼내기 · 저장 · 지우기)를 끝내고 나간다. long poll 20초를 넘게 준다.
+    stop_grace_period: 30s
+
+volumes:
+  postgres-data:
