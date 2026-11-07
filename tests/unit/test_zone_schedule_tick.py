@@ -6,12 +6,14 @@
    매번 다른 만큼 늦는다.
 2. **경계 정각에 0 을 안 낸다.** 0 을 내면 같은 창을 두 번 보고, 시계가 그 초에 머무는 동안
    루프가 안 쉰다.
-3. **한 번 도는 것과 루프가 갈려 있다** — `_tick` 이 타이머 없이 위임만 한다.
+3. **한 번 도는 것과 루프가 갈려 있다** — `_tick` 이 타이머 없이 계산 시작 신호 한 통만 넣는다.
+   신호는 깨어난 시각이 속한 경계를 든다.
 4. **자고 나서 일한다** — 기동하자마자 돌지 않는다. 첫 틱이 다음 경계에 서야 기동 시각이
    발사 시각을 안 흔든다.
 5. **한 번이 터져도 루프가 산다.**
 
-여기서 **안 재는 것**: 무엇을 쏘는가(`test_dispatch_zone_schedule.py`) · 실제 sleep 시간
+여기서 **안 재는 것**: 신호를 받아 무엇을 계산하는가(`test_fan_out_buckets_usecase.py` ·
+`test_dispatch_zone_schedule.py`) · 실제 sleep 시간
 (테스트가 5분을 기다릴 수는 없어 계산만 잰다).
 """
 
@@ -22,48 +24,33 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.adapters.inbound.zone_schedule_tick import ZoneScheduleTick
-from app.core.application.control.dispatch_zone_schedule_usecase import (
-    ZoneScheduleDispatchResult,
-)
+from app.core.ports.contracts.schedule_job import ScheduleTriggerJob
 
 
 TICK_SECONDS = 300
-TICK_AT = datetime(2026, 8, 25, 7, 5, 3, tzinfo=timezone(timedelta(hours=9)))
+BUCKETS = 3
+# 경계에 깨어나도 시계는 그 경계를 조금 넘어 있다.
+WOKE_AT = datetime(2026, 8, 24, 22, 5, 0, 400000, tzinfo=timezone.utc)
+BOUNDARY = datetime(2026, 8, 24, 22, 5, 0, tzinfo=timezone.utc)
 
 
-def _result() -> ZoneScheduleDispatchResult:
-    return ZoneScheduleDispatchResult(
-        tick_at=TICK_AT,
-        zones_examined=1,
-        zones_dispatched=1,
-        zones_skipped_manual=0,
-        # 0이 아닌 값을 먹여 이 칸이 로그 payload 로 실제로 실리는지 잰다.
-        stores_skipped_closed=3,
-        # 0이 아닌 값을 먹인다 — 기본값(옛 `= 0`)이 있던 시절에는 이 칸을 안 채워도 통과했고,
-        # 그래서 이 칸이 로그 payload 로 실제로 실리는지를 못 잤다(2번 검수).
-        rule_no_reading=2,
-        commands_recorded=1,
-        commands_requeued=0,
-        commands_skipped_existing=0,
-        commands_record_failed=0,
-        aircons_unreachable=0,
-    )
-
-
-class RecordingUsecase:
+class RecordingJobQueue:
     def __init__(self, *, raises: bool = False):
         self.raises = raises
-        self.calls = 0
+        self.jobs: list = []
 
-    async def execute(self) -> ZoneScheduleDispatchResult:
-        self.calls += 1
+    @property
+    def calls(self) -> int:
+        return len(self.jobs)
+
+    async def enqueue(self, job) -> None:
+        self.jobs.append(job)
         if self.raises:
-            raise RuntimeError("틱이 통째로 터졌다")
-        return _result()
+            raise RuntimeError("신호를 못 넣었다")
 
 
-def _tick(usecase=None) -> ZoneScheduleTick:
-    return ZoneScheduleTick(usecase or RecordingUsecase(), TICK_SECONDS)
+def _tick(job_queue=None) -> ZoneScheduleTick:
+    return ZoneScheduleTick(job_queue or RecordingJobQueue(), TICK_SECONDS, buckets=BUCKETS)
 
 
 class TestBoundaryAlignment:
@@ -91,22 +78,24 @@ class TestBoundaryAlignment:
 
 class TestDelegation:
     @pytest.mark.asyncio
-    async def test_한_번_돌면_유즈케이스를_한_번_부른다(self):
-        usecase = RecordingUsecase()
-        await _tick(usecase)._tick()
-        assert usecase.calls == 1
+    async def test_한_번_돌면_계산_시작_신호를_한_통_넣는다(self):
+        job_queue = RecordingJobQueue()
+        await _tick(job_queue)._tick(WOKE_AT)
+        assert job_queue.jobs == [ScheduleTriggerJob(tick_at=BOUNDARY, buckets=BUCKETS)]
 
     @pytest.mark.asyncio
-    async def test_결과를_관측_로그에_싣는다(self, caplog):
+    async def test_신호는_깨어난_시각이_속한_경계를_든다(self):
+        # 신호의 시각이 곧 그 틱이다. 깨어난 시각을 그대로 실으면 같은 경계가 매번 다른 틱이 된다.
+        job_queue = RecordingJobQueue()
+        await _tick(job_queue)._tick(WOKE_AT)
+        assert job_queue.jobs[0].tick_at == BOUNDARY
+
+    @pytest.mark.asyncio
+    async def test_넣은_신호를_관측_로그에_싣는다(self, caplog):
         with caplog.at_level(logging.INFO):
-            await _tick()._tick()
+            await _tick()._tick(WOKE_AT)
         payloads = [r._obs["payload"] for r in caplog.records if hasattr(r, "_obs")]
-        assert payloads[-1]["commands_recorded"] == 1
-        assert payloads[-1]["tick_at"] == TICK_AT.isoformat()
-        # `rule_no_reading` 을 지키는 그물 — 기본값이 없어진 뒤에도 이 칸이 실제로 로그
-        # payload 까지 실리는지 잰다(2번 검수, `_result()` 의 NOTE).
-        assert payloads[-1]["rule_no_reading"] == 2
-        assert payloads[-1]["stores_skipped_closed"] == 3
+        assert payloads[-1] == {"tick_at": BOUNDARY.isoformat(), "buckets": BUCKETS}
 
 
 class TestLoopSurvives:
@@ -114,7 +103,7 @@ class TestLoopSurvives:
     async def test_한_번이_터져도_다음_경계를_기다린다(self, monkeypatch):
         # sleep 을 가로채 두 번째 깨어남까지만 돌린다 — 틱이 터진 뒤에도 루프가 살아 있어야
         # 그 다음 경계에 다시 돈다. 죽으면 그 매장의 시간표가 통째로 멈춘다.
-        usecase = RecordingUsecase(raises=True)
+        usecase = RecordingJobQueue(raises=True)
         slept: list[float] = []
 
         async def _fake_sleep(seconds: float) -> None:
@@ -130,10 +119,10 @@ class TestLoopSurvives:
 
 class TestSleepsBeforeWorking:
     @pytest.mark.asyncio
-    async def test_첫_경계_전에는_유즈케이스를_안_부른다(self, monkeypatch):
+    async def test_첫_경계_전에는_신호를_안_넣는다(self, monkeypatch):
         # 기동하자마자 한 번 돌면 발사 시각이 기동 시각에 끌려가, 재기동할 때마다 달라진다.
         # 자고 나서 일해야 틱이 언제나 경계에 선다.
-        usecase = RecordingUsecase()
+        usecase = RecordingJobQueue()
         calls_at_each_sleep: list[int] = []
 
         async def _fake_sleep(seconds: float) -> None:
@@ -147,3 +136,32 @@ class TestSleepsBeforeWorking:
 
         # 첫 잠 앞에서 0 — 이 자리가 1 이면 기동 즉시 돈 것이다.
         assert calls_at_each_sleep == [0, 1]
+
+
+class TestStart:
+    """앱 안 틱은 플래그가 켜져 있을 때만 뜬다. 둘 다 돌면 신호가 두 통이고, 둘 다 꺼지면 시간표 명령이 안 나간다."""
+
+    @pytest.mark.asyncio
+    async def test_켜져_있으면_루프를_태스크로_띄운다(self, monkeypatch):
+        tick = _tick()
+        ran: list[int] = []
+
+        async def _run() -> None:
+            ran.append(1)
+
+        monkeypatch.setattr(tick, "run", _run)
+        await tick.start(enabled=True)
+        assert ran == [1]
+
+    @pytest.mark.asyncio
+    async def test_꺼져_있으면_띄우지_않는다(self, monkeypatch):
+        tick = _tick()
+        ran: list[int] = []
+
+        async def _run() -> None:
+            ran.append(1)
+
+        monkeypatch.setattr(tick, "run", _run)
+        assert tick.start(enabled=False) is None
+        await asyncio.sleep(0)
+        assert ran == []

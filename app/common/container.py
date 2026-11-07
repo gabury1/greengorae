@@ -136,6 +136,10 @@ from app.core.application.device.queries.get_hub_command_logs_usecase import Get
 from app.core.domain.services.device.command_number_service import CommandNumberService
 from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
 from app.entrypoints.control_worker.router import ControlJobRouter
+from app.entrypoints.scheduler.router import ScheduleJobRouter
+from app.core.application.control.fan_out_buckets_usecase import FanOutBucketsUsecase
+from app.core.ports.contracts.queue_job import QueueJob
+from app.core.ports.contracts.schedule_job import ScheduleJob
 from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
@@ -284,10 +288,11 @@ class AppContainer:
     unit_of_work: SqlAlchemyUnitOfWork
     publisher: MqttPublisher
     subscriber: MqttSubscriber
-    # 벽시계 경계마다 존 시간표 발사를 깨우는 구동 어댑터. `subscriber` 와 같은 이유로
-    # 필드다 — lifespan 이 컨테이너 밖에서 `run()` 을 태스크로 띄운다. 그 안의 유즈케이스는
-    # 라우터가 안 부르므로 별도 필드로 안 올린다(`zone_schedule_tick.usecase` 로 닿는다).
+    # 벽시계 경계마다 계산 시작 신호를 넣는 구동 어댑터. `subscriber` 와 같은 이유로
+    # 필드다 — lifespan 이 컨테이너 밖에서 `run()` 을 태스크로 띄운다.
     zone_schedule_tick: ZoneScheduleTick
+    # 앱 안 작업 큐가 스케줄 작업(신호 · 버킷)을 넘기는 곳. 스케줄러 워커와 같은 라우터다.
+    schedule_job_router: ScheduleJobRouter
     report_service: ReportService
     social_login_usecase: SocialLoginUsecase
     dev_auth_token_usecase: DevAuthTokenUsecase
@@ -579,7 +584,17 @@ def build_app_container(settings: Settings) -> AppContainer:
             command_service=command_service,
         ),
     )
-    job_queue = InProcessJobQueue(control_job_router.handle)
+
+    async def route_in_process(job: QueueJob) -> None:
+        # 앱 안 작업 큐는 큐를 가르지 않는다. 스케줄 작업은 스케줄러 라우터로, 나머지는 제어 워커
+        # 라우터로 보낸다. 스케줄러 라우터는 아래 존 시간표 조립에서 만든다.
+        match job:
+            case ScheduleJob():
+                await schedule_job_router.handle(job)
+            case _:
+                await control_job_router.handle(job)
+
+    job_queue = InProcessJobQueue(route_in_process)
     command_dispatch_service = CommandDispatchService(
         device_command_repository=device_command_repo,
         job_queue=job_queue,
@@ -672,11 +687,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         )
     )
 
-    # 존 시간표 계산 — 5분 틱. 유즈케이스는 한 주기보다 오래된 버킷을 버리려고 주기를 받는다.
-    # 기록한 명령은 앱 안 작업 큐를 거쳐 제어 워커의 라우터로 간다. 여기가
+    # 존 시간표 계산 — 앱 안 틱이 경계마다 계산 시작 신호를 앱 안 작업 큐에 넣으면, 스케줄러
+    # 라우터가 버킷으로 펼치고 버킷마다 계산한다. 기록한 명령은 같은 큐를 거쳐 제어 워커의 라우터로
+    # 간다. 둘 다 한 주기보다 오래된 신호 · 버킷을 버리려고 주기를 받는다. 여기가
     # `ZoneOperationModeRepository.find_effective_for_zones` 의 프로덕션 호출자다.
-    zone_schedule_tick = ZoneScheduleTick(
-        DispatchZoneScheduleUsecase(
+    tick_period = timedelta(seconds=settings.zone_schedule_tick_seconds)
+    schedule_job_router = ScheduleJobRouter(
+        fan_out_buckets_usecase=FanOutBucketsUsecase(job_queue, max_age=tick_period),
+        dispatch_zone_schedule_usecase=DispatchZoneScheduleUsecase(
             store_repo,
             zone_queries,
             zone_operation_mode_repo,
@@ -690,9 +708,11 @@ def build_app_container(settings: Settings) -> AppContainer:
             StoreBusinessHoursService(),
             command_number_service=command_number_service,
             job_queue=job_queue,
-            period=timedelta(seconds=settings.zone_schedule_tick_seconds),
+            period=tick_period,
         ),
-        settings.zone_schedule_tick_seconds,
+    )
+    zone_schedule_tick = ZoneScheduleTick(
+        job_queue, settings.zone_schedule_tick_seconds, buckets=settings.tick_buckets
     )
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
@@ -709,6 +729,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         publisher=publisher,
         subscriber=subscriber,
         zone_schedule_tick=zone_schedule_tick,
+        schedule_job_router=schedule_job_router,
         report_service=report_service,
         social_login_usecase=SocialLoginUsecase(
             member_repository,

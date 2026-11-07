@@ -23,7 +23,6 @@ from app.common.config import Settings
 from app.common.tracing import setup_tracing, span
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.inbound.zone_schedule_tick import ZoneScheduleTick
-from app.core.application.control.dispatch_zone_schedule_usecase import ZoneScheduleDispatchResult
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -68,20 +67,7 @@ def _db_listeners_attached(engine) -> bool:
     )
 
 
-def _dispatch_result() -> ZoneScheduleDispatchResult:
-    return ZoneScheduleDispatchResult(
-        tick_at=datetime(2026, 8, 25, 7, 5, tzinfo=UTC),
-        zones_examined=0,
-        zones_dispatched=0,
-        zones_skipped_manual=0,
-        stores_skipped_closed=0,
-        rule_no_reading=0,
-        commands_recorded=0,
-        commands_requeued=0,
-        commands_skipped_existing=0,
-        commands_record_failed=0,
-        aircons_unreachable=0,
-    )
+TICK_AT = datetime(2026, 8, 25, 7, 5, tzinfo=UTC)
 
 
 def _message(payload: dict) -> SimpleNamespace:
@@ -171,12 +157,12 @@ def test_tick_runs_its_sql_under_zone_schedule_tick_span(traced):
     engine = create_engine("sqlite://")
     handle, exporter = traced(engine)
 
-    class QueryingUsecase:
-        async def execute(self) -> ZoneScheduleDispatchResult:
+    class QueryingJobQueue:
+        # 앱 안 작업 큐는 신호를 받은 그 자리에서 펼치기 · 버킷 계산을 끝까지 돌린다.
+        async def enqueue(self, job) -> None:
             _select_one(engine)
-            return _dispatch_result()
 
-    asyncio.run(ZoneScheduleTick(QueryingUsecase(), interval_seconds=300)._tick())
+    asyncio.run(ZoneScheduleTick(QueryingJobQueue(), 300, buckets=1)._tick(TICK_AT))
 
     spans = {s.name: s for s in _finished(handle, exporter)}
     tick = spans["zone_schedule_tick"]
@@ -246,16 +232,15 @@ def test_tick_span_sums_query_count_and_db_time_across_worker_threads(traced):
     engine = create_engine("sqlite://")
     handle, exporter = traced(engine)
 
-    class QueryingUsecase:
-        async def execute(self) -> ZoneScheduleDispatchResult:
+    class QueryingJobQueue:
+        async def enqueue(self, job) -> None:
             _select_one(engine)
             await asyncio.gather(
                 asyncio.to_thread(_select_one, engine), asyncio.to_thread(_select_one, engine)
             )
-            return _dispatch_result()
 
     _select_one(engine)
-    asyncio.run(ZoneScheduleTick(QueryingUsecase(), interval_seconds=300)._tick())
+    asyncio.run(ZoneScheduleTick(QueryingJobQueue(), 300, buckets=1)._tick(TICK_AT))
     sub = MqttSubscriber()
     sub.on_hub_status(lambda hub_id: _select_one(engine))
     asyncio.run(sub._handle_message(_message({"type": "hub_status"})))
@@ -276,11 +261,11 @@ def test_tick_span_sums_query_count_and_db_time_across_worker_threads(traced):
 def test_tick_span_without_sql_records_zero(traced):
     handle, exporter = traced(create_engine("sqlite://"))
 
-    class QuietUsecase:
-        async def execute(self) -> ZoneScheduleDispatchResult:
-            return _dispatch_result()
+    class QuietJobQueue:
+        async def enqueue(self, job) -> None:
+            pass
 
-    asyncio.run(ZoneScheduleTick(QuietUsecase(), interval_seconds=300)._tick())
+    asyncio.run(ZoneScheduleTick(QuietJobQueue(), 300, buckets=1)._tick(TICK_AT))
 
     (tick,) = [s for s in _finished(handle, exporter) if s.name == "zone_schedule_tick"]
     assert tick.attributes["tempio.db.query_count"] == 0
@@ -292,13 +277,13 @@ def test_failed_tick_still_records_db_summary(traced):
     engine = create_engine("sqlite://")
     handle, exporter = traced(engine)
 
-    class FailingUsecase:
-        async def execute(self) -> ZoneScheduleDispatchResult:
+    class FailingJobQueue:
+        async def enqueue(self, job) -> None:
             await asyncio.to_thread(_select_one, engine)
             raise RuntimeError("boom")
 
     with pytest.raises(RuntimeError):
-        asyncio.run(ZoneScheduleTick(FailingUsecase(), interval_seconds=300)._tick())
+        asyncio.run(ZoneScheduleTick(FailingJobQueue(), 300, buckets=1)._tick(TICK_AT))
 
     (tick,) = [s for s in _finished(handle, exporter) if s.name == "zone_schedule_tick"]
     assert tick.attributes["tempio.db.query_count"] == 1
@@ -330,12 +315,11 @@ def test_sampler_keeps_every_tick_and_samples_other_roots_by_ratio(traced, monke
 
     handle, exporter = traced(engine, app)
 
-    class QueryingUsecase:
-        async def execute(self) -> ZoneScheduleDispatchResult:
+    class QueryingJobQueue:
+        async def enqueue(self, job) -> None:
             await asyncio.to_thread(_select_one, engine)
-            return _dispatch_result()
 
-    asyncio.run(ZoneScheduleTick(QueryingUsecase(), interval_seconds=300)._tick())
+    asyncio.run(ZoneScheduleTick(QueryingJobQueue(), 300, buckets=1)._tick(TICK_AT))
     sub = MqttSubscriber()
     sub.on_hub_status(lambda hub_id: _select_one(engine))
     asyncio.run(sub._handle_message(_message({"type": "hub_status"})))

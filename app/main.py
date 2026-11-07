@@ -76,12 +76,13 @@ async def lifespan(app: FastAPI):
         #   이 task는 lifespan 컨텍스트에서 생성되므로 request_id contextvar가 None이다
         #   (라우터 핸들러 안에서 create_task하면 request_id가 누출될 수 있음 — 그건 피할 것).
         sub_task = asyncio.create_task(container.subscriber.run())
-        # 존 시간표 발사 틱. 2026-07-14 에 없앤 자동제어 스케줄러와 **같은 자리이지 같은
+        # 존 시간표 틱. 2026-07-14 에 없앤 자동제어 스케줄러와 **같은 자리이지 같은
         # 물건이 아니다** — 그때 지운 것은 센서를 읽어 스스로 판단하던 루프이고, 이것은
-        # 시간표에 적힌 값을 전환점에서 그대로 내보내는 발사기다(판단 0).
-        # 게이트 환경변수를 다시 두지 않는다: 킬스위치 잔재는 2026-08-26 에 걷었고,
-        # 자동을 끄는 창구는 env 가 아니라 `zone_operation_modes`(존별 AUTO/MANUAL)다.
-        tick_task = asyncio.create_task(container.zone_schedule_tick.run())
+        # 경계마다 계산 시작 신호를 넣는 타이머다.
+        # `embedded_tick_scheduler` 는 배치 플래그이지 자동 끄기가 아니다. 운영에서 EventBridge 가
+        # 신호를 넣기 시작하면 끈다. 자동을 끄는 창구는 env 가 아니라 `zone_operation_modes`(존별
+        # AUTO/MANUAL)다.
+        tick_task = container.zone_schedule_tick.start(enabled=settings.embedded_tick_scheduler)
 
         def _on_task_done(task: asyncio.Task, *, name: str) -> None:
             # 관측 전용: 취소가 아닌 조기 종료(정상/예외)면 시스템 크리티컬로 기록.
@@ -118,7 +119,8 @@ async def lifespan(app: FastAPI):
                 )
 
         sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
-        tick_task.add_done_callback(lambda t: _on_task_done(t, name="zone_schedule_tick"))
+        if tick_task is not None:
+            tick_task.add_done_callback(lambda t: _on_task_done(t, name="zone_schedule_tick"))
         logger.info(
             "MQTT connected: %s:%d",
             settings.mqtt_broker_host,
@@ -129,11 +131,12 @@ async def lifespan(app: FastAPI):
         finally:
             # --- 종료 정리 --- (기동 역순: task 먼저 멈추고, MQTT 연결을 닫고, 마지막으로 DB 엔진을 정리)
             # 기동 역순 — 나중에 띄운 틱을 먼저 세운다.
-            tick_task.cancel()  # 시간표 틱 중단 요청
-            try:
-                await tick_task  # 취소 완료 대기
-            except asyncio.CancelledError:
-                pass  # 정상 취소 — 무시
+            if tick_task is not None:
+                tick_task.cancel()  # 시간표 틱 중단 요청
+                try:
+                    await tick_task  # 취소 완료 대기
+                except asyncio.CancelledError:
+                    pass  # 정상 취소 — 무시
             sub_task.cancel()  # 구독 task 중단 요청
             try:
                 await sub_task  # 취소 완료 대기

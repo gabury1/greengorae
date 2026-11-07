@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Callable
 from uuid import UUID
 
@@ -222,10 +222,6 @@ class DispatchZoneScheduleUsecase:
         self.store_business_hours_service = store_business_hours_service
         self.clock = clock
         self.period = period
-
-    async def execute(self) -> ZoneScheduleDispatchResult:
-        """앱 안 틱 — 지금이 속한 경계를 버킷 하나(`k=0`, `buckets=1`)로 계산한다."""
-        return await self.execute_bucket(k=0, buckets=1, tick_at=_boundary_of(self.clock(), self.period))
 
     async def execute_bucket(self, *, k: int, buckets: int, tick_at: datetime) -> ZoneScheduleDispatchResult:
         """버킷 하나 — 그 몫의 매장마다 경계 시각의 설정값을 존마다 다시 정해 기록하고 자동 큐에 싣는다.
@@ -713,9 +709,3 @@ class DispatchZoneScheduleUsecase:
     def _observe(event: str, message: str, **payload) -> None:
         """관측 로그를 한 모양으로 남긴다."""
         logger.info(message, extra={"_obs": {"event": event, "log_group": "control", "payload": payload}})
-
-
-def _boundary_of(now: datetime, period: timedelta) -> datetime:
-    """`now` 가 속한 경계 — 에포크부터 `period` 단위로 내린 UTC 시각."""
-    seconds = period.total_seconds()
-    return datetime.fromtimestamp(now.timestamp() // seconds * seconds, tz=UTC)

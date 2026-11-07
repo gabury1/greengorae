@@ -125,7 +125,7 @@ class TestDispatch:
         bench = dispatch_bench._Bench(
             schedules=[_manual(time(7, 0), iso_weekday=_TUESDAY, zone_id=dispatch_bench.ZONE_ID)]
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert bench.payloads == []
         assert bench.command_repository.created == []
         assert result.zones_examined == 1
@@ -144,7 +144,7 @@ class TestDispatch:
                 _manual(time(7, 0), iso_weekday=_TUESDAY, zone_id=dispatch_bench.ZONE_ID),
             ]
         )
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.payloads == []
         assert bench.command_repository.created == []
 
@@ -154,7 +154,7 @@ class TestDispatch:
             schedules=[_manual(time(7, 0), iso_weekday=_TUESDAY, zone_id=dispatch_bench.ZONE_ID)]
         )
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
         skipped = _obs(caplog, "zone_schedule_dispatch_manual_run")
         assert len(skipped) == 1
         assert skipped[0]["log_group"] == "control"
@@ -184,7 +184,7 @@ class TestDispatch:
             ZoneWithAirconsView(zone=dispatch_bench._zone(zone_id=paused_zone_id), aircons=[paused]),
         ]
 
-        result = await bench.usecase.execute()
+        result = await bench.run()
 
         assert result.zones_examined == 2
         assert result.zones_dispatched == 1
@@ -202,7 +202,7 @@ class TestDispatch:
                 dispatch_bench._switch(time(7, 0), 24),
             ]
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": True, "temp": 24, "mode": 1}
 
@@ -214,7 +214,7 @@ class TestDispatch:
                 dispatch_bench._switch(time(7, 0), None),
             ]
         )
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
@@ -223,7 +223,7 @@ class TestDispatch:
             schedules=[_manual(time(7, 0), iso_weekday=_TUESDAY, zone_id=dispatch_bench.ZONE_ID)],
             readings={dispatch_bench.STORE_ID: [dispatch_bench._reading(dispatch_bench.ZONE_ID, 27.0)]},
         )
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.reading_queries.asked == []
 
     @pytest.mark.asyncio
@@ -233,7 +233,7 @@ class TestDispatch:
             schedules=[_manual(time(7, 0), iso_weekday=_TUESDAY, zone_id=dispatch_bench.ZONE_ID)],
             mode_rows={dispatch_bench.ZONE_ID: dispatch_bench._mode_row(OperationMode.MANUAL)},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_skipped_manual == 1
         assert bench.payloads == []
 

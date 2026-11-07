@@ -32,12 +32,18 @@ class Settings(BaseSettings):
     # OFFLINE 깜빡임이 없다. (조회 시 표시만, DB 불변)
     # 짝 — `Hub.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(위와 같은 이유).
     hub_offline_threshold_seconds: int = 900
-    # 존 시간표 발사 틱의 주기(초). 벽시계 경계 정렬의 눈금이자 **판정 창의 길이**라,
-    # 어댑터(언제 깨나)와 유즈케이스(어느 창을 보나)가 같은 값을 받아야 한다 — 갈리면
-    # 창 사이에 틈이나 겹침이 생겨 전환점을 놓치거나 두 번 쏜다.
+    # 존 시간표 틱의 주기(초). 벽시계 경계 정렬의 눈금이자 **한 주기의 길이**라, 앱 안 틱
+    # (언제 깨나) · 펼치기와 버킷 계산(얼마나 오래된 신호를 버리나)이 같은 값을 받아야 한다 —
+    # 갈리면 제 경계의 신호를 오래된 것으로 보고 버린다.
     # 5분인 근거는 전환점이 분 단위 벽시계 값이라는 것뿐이다(1분이면 조회가 5배, 10분이면
     # 최대 지연이 10분). 값을 줄이면 그만큼 조회가 는다.
     zone_schedule_tick_seconds: int = 300
+    # 앱 안 틱을 띄우나. 운영에서 EventBridge 가 계산 시작 신호를 넣기 시작하면 끈다
+    # (`deploy/aws/eventbridge-schedules.md`). 배치 플래그이지 자동 끄기가 아니다 — 자동을 끄는
+    # 창구는 `zone_operation_modes` 하나다.
+    embedded_tick_scheduler: bool = True  # TEMPIO_EMBEDDED_TICK_SCHEDULER
+    # 앱 안 틱이 신호에 싣는 버킷 수. EventBridge 는 같은 값을 그 입력에 싣는다.
+    tick_buckets: int = 1  # TEMPIO_TICK_BUCKETS
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""

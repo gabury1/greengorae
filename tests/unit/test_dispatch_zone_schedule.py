@@ -451,6 +451,13 @@ class _Bench:
             period=PERIOD,
         )
 
+    async def run(self):
+        """앱 안 틱 한 번과 같다 — 지금이 속한 경계를 버킷 하나(`k=0`, `buckets=1`)로 계산한다."""
+        now = self.usecase.clock()
+        seconds = PERIOD.total_seconds()
+        boundary = datetime.fromtimestamp(now.timestamp() // seconds * seconds, tz=timezone.utc)
+        return await self.usecase.execute_bucket(k=0, buckets=1, tick_at=boundary)
+
     @property
     def sent(self) -> list[DeviceCommand]:
         """자동 큐에 실린 명령 — 작업 순서 · 작업 안 순서 그대로."""
@@ -471,7 +478,7 @@ class TestTickMoment:
         # NOW 는 UTC 월 22:05 = KST 화 07:05. 화요일 07:00 전환점이 지금을 지배해야 한다 —
         # UTC 요일을 그대로 쓰면 화요일을 못 뒤져 23도 대신 끄기가 나간다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
@@ -480,17 +487,9 @@ class TestTickMoment:
         # 같은 07:00 이라도 월요일에 적힌 것은 화요일의 지금을 지배하지 않는다. 화요일에
         # 앞선 전환점이 없으므로 그 요일은 꺼진 채 시작한 것이고, 끄기가 재단언된다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23, iso_weekday=MONDAY)])
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": False}
-
-    @pytest.mark.asyncio
-    async def test_execute_는_지금이_속한_경계를_버킷_하나로_돈다(self):
-        # 22:05:03 은 22:05 경계에 속한다. 틱 시각은 그 경계를 KST 로 접은 07:05 다.
-        bench = _Bench()
-        result = await bench.usecase.execute()
-        assert result.tick_at == to_kst(BOUNDARY)
-        assert bench.store_repository.buckets == [Bucket(k=0, buckets=1)]
 
 
 class TestBucket:
@@ -547,7 +546,7 @@ class TestReassert:
         # 전환점은 06:30 에 하나뿐이고 지금은 07:05 다 — 옛 발사기는 이 틱에 아무것도 안
         # 쐈고, 재단언은 그 존이 지금 23도로 돌아야 한다는 사실을 다시 말한다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 6, 30).time(), 23)])
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_examined == 1
         assert result.zones_dispatched == 1
         assert result.commands_recorded == 1
@@ -558,7 +557,7 @@ class TestReassert:
         # 06:00 에 끄기로 넘어간 존이다. 시간표가 있는 한 "지금은 꺼짐" 도 쏠 값이다 —
         # 빈 시간표와 갈리는 자리가 여기다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 6, 0).time(), None)])
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": False}
 
@@ -569,7 +568,7 @@ class TestReassert:
         존**이 됐고, 5분 틱이 매 틱 다시 쏘므로 답이 없는 쪽보다 꺼지는 쪽이 안전하다.
         """
         bench = _Bench(schedules=[])
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_examined == 1
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": False}
@@ -579,7 +578,7 @@ class TestReassert:
         # 쏠 값이 있는 존이므로 `AUTO` 인지 물어야 한다 — 안 물으면 수동으로 돌린 존까지
         # 5분마다 꺼진다.
         bench = _Bench(schedules=[])
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.mode_repository.asked == [(ZONE_ID, NOW)]
 
 
@@ -599,7 +598,7 @@ class TestDayStart:
             schedules=[_switch(MIDNIGHT, None), _switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
             now=JUST_AFTER_MIDNIGHT,
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": False}
 
@@ -607,7 +606,7 @@ class TestDayStart:
     async def test_자정_칸을_켜기로_바꿔_두면_켜기가_나간다(self):
         """**24시간 영업 매장이 이것으로 담긴다.** 값을 못 바꾸면 이 갈래가 없다."""
         bench = _Bench(schedules=[_switch(MIDNIGHT, 24)], now=JUST_AFTER_MIDNIGHT)
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": True, "temp": 24, "mode": 1}
 
@@ -618,7 +617,7 @@ class TestDayStart:
         bench = _Bench(schedules=[], now=JUST_AFTER_MIDNIGHT)
 
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
 
         missing = [
             record._obs
@@ -636,7 +635,7 @@ class TestDayStart:
         bench = _Bench(schedules=[_switch(MIDNIGHT, None)], now=JUST_AFTER_MIDNIGHT)
 
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
 
         events = [getattr(record, "_obs", {}).get("event") for record in caplog.records]
         assert "zone_schedule_dispatch_run_missing" not in events
@@ -651,7 +650,7 @@ class TestDayStart:
             ],
             now=JUST_AFTER_MIDNIGHT,
         )
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.payloads[0] == {"power": False}
 
 
@@ -662,7 +661,7 @@ class TestOperationMode:
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
             mode_rows={ZONE_ID: _mode_row(OperationMode.MANUAL)},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 0
         assert result.zones_skipped_manual == 1
         assert result.commands_recorded == 0
@@ -671,13 +670,13 @@ class TestOperationMode:
     @pytest.mark.asyncio
     async def test_지시가_하나도_없는_존은_자동이다(self):
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)], mode_rows={})
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.commands_recorded == 1
 
     @pytest.mark.asyncio
     async def test_모드를_묻는_시각이_틱의_시각이다(self):
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.mode_repository.asked == [(ZONE_ID, NOW)]
 
     @pytest.mark.asyncio
@@ -735,7 +734,7 @@ class TestOperationMode:
             period=PERIOD,
         )
 
-        result = await usecase.execute()
+        result = await usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert result.zones_examined == 2
         # AUTO 존만 발사되고 MANUAL 존은 건너뛴다 — 한쪽 게이트 판정이 다른 존으로 안 샌다.
@@ -760,7 +759,7 @@ class TestScope:
             stores=[_store(StoreStatus.ARCHIVED)],
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert bench.zone_queries.asked == []
         assert result.zones_examined == 0
 
@@ -770,7 +769,7 @@ class TestScope:
             stores=[_store(StoreStatus.ONBOARDING)],
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_examined == 0
 
     @pytest.mark.asyncio
@@ -779,14 +778,14 @@ class TestScope:
             zones=[_zone(ZoneStatus.INACTIVE)],
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_examined == 0
         assert bench.payloads == []
 
     @pytest.mark.asyncio
     async def test_배정된_에어컨이_없는_존은_쏠_곳이_없다(self):
         bench = _Bench(aircons=[], schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert result.commands_recorded == 0
 
@@ -801,7 +800,7 @@ class TestDispatch:
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
             targets={str(aircon.id): target},
         )
-        await bench.usecase.execute()
+        await bench.run()
         (command,) = bench.sent
         # 보내는 쪽(제어 워커)은 행의 노드 · 허브로 길을 잡는다. 발사 대상이 정한 그 둘이 행에 남아야 한다.
         assert command.node_id == UUID(target.ir_node_id)
@@ -813,28 +812,28 @@ class TestDispatch:
         """모드를 안 실으면 펌웨어가 지금 모드를 유지해, 송풍으로 켜 둔 존이 온도만 바뀐 채
         계속 송풍이 된다. 시간표의 *"이 시각에 24도"* 는 냉방으로 24도라는 뜻이다."""
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 24)])
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.payloads[0]["mode"] == 1  # COOL
 
     @pytest.mark.asyncio
     async def test_끄기는_운전_모드를_안_싣는다(self):
         """끌 때 모드를 실으면 꺼진 에어컨의 모드를 바꾸는 뜻 없는 명령이 된다."""
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), None)])
-        await bench.usecase.execute()
+        await bench.run()
         assert "mode" not in bench.payloads[0]
 
     @pytest.mark.asyncio
     async def test_끄기는_전원_끄기_하나로_나간다(self):
         # 시간표가 `None` 으로 적은 것은 끄기다 — 그때 온도를 실으면 켜라는 말이 된다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), None)])
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_존의_에어컨_전부에_같은_값을_쏜다(self):
         aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(2)]
         bench = _Bench(aircons=aircons, schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.commands_recorded == 2
         assert len(bench.payloads) == 2
 
@@ -842,7 +841,7 @@ class TestDispatch:
     async def test_원장에_자동_출처로_남는다(self):
         # 감사의 정본은 로그가 아니라 이 표다. 누른 사람이 없으므로 `member_id` 가 빈다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
-        await bench.usecase.execute()
+        await bench.run()
         recorded = bench.command_repository.created[0]
         assert recorded.source is CommandSource.AUTO
         assert recorded.member_id is None
@@ -854,7 +853,7 @@ class TestDispatch:
     async def test_보내지_않고_대기로_기록한다(self):
         # 버킷 계산은 브로커를 모른다. 보내는 일은 자동 큐 뒤의 제어 워커가 한다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
-        await bench.usecase.execute()
+        await bench.run()
         recorded = bench.command_repository.created[0]
         assert recorded.status is CommandStatus.PENDING
         assert recorded.sent_at is None
@@ -868,7 +867,7 @@ class TestDispatch:
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
             targets={str(aircon.id): _target(aircon.id, hub_status="OFFLINE")},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.aircons_unreachable == 1
         assert bench.payloads == []
         assert bench.command_repository.created == []
@@ -882,7 +881,7 @@ class TestDispatch:
             targets={str(aircon.id): _target(aircon.id, ir_node_mac=None, ir_node_status=None)},
         )
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
         events = [record._obs["event"] for record in caplog.records if hasattr(record, "_obs")]
         assert "zone_schedule_dispatch_unreachable" in events
 
@@ -917,7 +916,7 @@ class TestIsolation:
         # 읽기는 매장 묶음으로 한 번이라 존 하나만 터뜨릴 수 없다 — 그 존의 원장 기록에서 터뜨린다.
         exploding_aircon_id = bench.zone_queries.views_by_store[STORE_ID][0].aircons[0].id
         bench.command_repository.fails_for = {exploding_aircon_id}
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.commands_recorded == 1
         assert bench.payloads[0] == {"power": True, "temp": 26, "mode": 1}
 
@@ -925,7 +924,7 @@ class TestIsolation:
     async def test_매장_목록이_터지면_빈_결과로_접는다(self):
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
         bench.store_repository.raises = True
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_examined == 0
         assert bench.payloads == []
 
@@ -944,7 +943,7 @@ class TestRule:
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_dispatched == 1
         assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
@@ -954,7 +953,7 @@ class TestRule:
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 29.0)]},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
         assert result.zones_dispatched == 1
 
@@ -964,7 +963,7 @@ class TestRule:
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 22.0)]},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert bench.payloads[0] == {"power": True, "temp": 26, "mode": 1}
         assert result.zones_dispatched == 1
 
@@ -974,7 +973,7 @@ class TestRule:
             schedules=[_rule_switch(RULE_TIME, RULE_LOW_OFF)],
             readings={STORE_ID: [_reading(ZONE_ID, 20.0)]},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert bench.payloads[0] == {"power": False}
         assert result.zones_dispatched == 1
 
@@ -985,7 +984,7 @@ class TestRule:
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 23.5)]},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert bench.payloads[0] == {"power": False}
         assert result.zones_dispatched == 1
         assert result.zones_examined == 1
@@ -1000,7 +999,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 23.5)]},
         )
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
         idle = [
             record._obs
             for record in caplog.records
@@ -1014,7 +1013,7 @@ class TestRule:
     @pytest.mark.asyncio
     async def test_센서가_없으면_NO_READING이고_안_쏜다(self):
         bench = _Bench(schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)], readings={})
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.rule_no_reading == 1
         assert result.zones_dispatched == 0
         assert bench.payloads == []
@@ -1025,7 +1024,7 @@ class TestRule:
         그 빈자리를 존 축으로 채운다."""
         bench = _Bench(schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)], readings={})
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
         no_reading = [
             record._obs
             for record in caplog.records
@@ -1042,7 +1041,7 @@ class TestRule:
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 25.0, seen_at=stale)]},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.rule_no_reading == 1
         assert bench.payloads == []
 
@@ -1053,7 +1052,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
             mode_rows={ZONE_ID: _mode_row(OperationMode.MANUAL)},
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert result.zones_skipped_manual == 1
         assert result.zones_dispatched == 0
         assert result.rule_no_reading == 0
@@ -1068,7 +1067,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
             now=JUST_AFTER_MIDNIGHT,
         )
-        result = await bench.usecase.execute()
+        result = await bench.run()
         assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
         assert result.zones_dispatched == 1
 
@@ -1079,7 +1078,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
         )
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
         fired = [
             record._obs
             for record in caplog.records
@@ -1097,9 +1096,9 @@ class TestRule:
             schedules=[_rule_switch(RULE_TIME, RULE_HIGH_LOW)],
             readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
         )
-        await bench.usecase.execute()
+        await bench.run()
         bench.usecase.clock = lambda: NOW + PERIOD
-        await bench.usecase.execute()
+        await bench.run()
         assert len(bench.payloads) == 2
         assert bench.payloads[0] == bench.payloads[1]
 
@@ -1118,7 +1117,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 25.0), _reading(other_zone_id, 22.0)]},
         )
         bench.command_queries.targets[str(aircons[1].id)] = _target(aircons[1].id)
-        await bench.usecase.execute()
+        await bench.run()
         assert bench.reading_queries.asked == [STORE_ID]
 
 
@@ -1140,7 +1139,7 @@ class TestStoreClosed:
         )
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         assert bench.payloads == []
         assert bench.command_repository.created == []
@@ -1167,7 +1166,7 @@ class TestStoreClosed:
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
         )
 
-        result = await bench.usecase.execute()
+        result = await bench.run()
 
         assert result.stores_skipped_closed == 0
         assert result.zones_examined == 1
@@ -1187,7 +1186,7 @@ class TestStoreClosed:
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
         )
 
-        result = await bench.usecase.execute()
+        result = await bench.run()
 
         assert result.stores_skipped_closed == 0
         assert result.zones_dispatched == 1
@@ -1207,7 +1206,7 @@ class TestStoreClosed:
             schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
         )
 
-        result = await bench.usecase.execute()
+        result = await bench.run()
 
         assert result.stores_skipped_closed == 1
         assert bench.zone_queries.asked == []
@@ -1236,7 +1235,7 @@ class TestStoreClosed:
         ]
         bench.command_queries.targets[str(open_aircon.id)] = _target(open_aircon.id)
 
-        result = await bench.usecase.execute()
+        result = await bench.run()
 
         assert result.stores_skipped_closed == 1
         assert bench.zone_queries.asked == [open_store_id]
@@ -1352,8 +1351,8 @@ class TestBatchReads:
         one = _many_stores_bench(1)
         many = _many_stores_bench(30)
 
-        await one.usecase.execute()
-        result = await many.usecase.execute()
+        await one.run()
+        result = await many.run()
 
         assert result.commands_recorded == 30
         assert _read_calls(many) == _read_calls(one)
@@ -1362,7 +1361,7 @@ class TestBatchReads:
     async def test_매장_200곳이_한_묶음이다(self):
         bench = _many_stores_bench(201)
 
-        result = await bench.usecase.execute()
+        result = await bench.run()
 
         assert result.zones_examined == 201
         assert result.commands_recorded == 201
@@ -1379,7 +1378,7 @@ class TestBatchReads:
         bench.zone_queries.find_zones_with_aircons = _explode
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
         assert [(p["phase"], p["store_id"]) for p in failures] == [
@@ -1399,7 +1398,7 @@ class TestBatchReads:
         bench.command_queries.get_manual_control_target = _explode
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
         assert [(p["phase"], p["store_id"]) for p in failures] == [
@@ -1423,7 +1422,7 @@ class TestBatchReads:
         bench.reading_queries.list_store_aircon_snapshots = _explode
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
         assert [p["phase"] for p in failures] == ["zone_cycle", "zone_cycle"]
@@ -1443,7 +1442,7 @@ class TestBatchReads:
         _poison(bench, read, store_id=bad.id, zone_id=bad_zone_id, aircon_id=bad_aircon_id)
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         events = _events(caplog)
         failures = [
@@ -1473,7 +1472,7 @@ class TestBatchReads:
         bench.reading_queries.list_store_aircon_snapshots = _forbidden
         bench.command_queries.get_manual_control_target = _forbidden
 
-        result = await bench.usecase.execute()
+        result = await bench.run()
 
         assert result.commands_recorded == 3
 
@@ -1510,7 +1509,7 @@ class TestBatchReads:
         ]
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         assert [(e, p.get("store_id"), p.get("zone_id")) for e, p in _events(caplog)] == [
             ("zone_schedule_dispatch_store_closed", str(closed_store.id), None),
@@ -1546,7 +1545,7 @@ class TestStoreIsolation:
         bench = _Bench(stores=[bad, good], business_hours_service=_Exploding())
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
         assert [(p["phase"], p["store_id"]) for p in failures] == [("business_hours", str(bad.id))]
@@ -1596,7 +1595,7 @@ class TestRecordAndQueue:
         aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(3)]
         bench = _Bench(aircons=aircons)
 
-        await bench.usecase.execute()
+        await bench.run()
 
         assert bench.command_repository.many_calls == 1
         assert len(bench.command_repository.created) == 3
@@ -1606,7 +1605,7 @@ class TestRecordAndQueue:
         aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(2)]
         bench = _Bench(aircons=aircons)
 
-        await bench.usecase.execute()
+        await bench.run()
 
         assert [command.cmd_id for command in bench.command_repository.created] == [1, 2]
 
@@ -1677,7 +1676,7 @@ class TestRecordAndQueue:
         aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
         bench = _Bench(aircons=[aircon], targets={str(aircon.id): _target(aircon.id, hub_status="OFFLINE")})
 
-        await bench.usecase.execute()
+        await bench.run()
 
         assert bench.job_queue.jobs == []
 
@@ -1713,7 +1712,7 @@ class TestRecordAndQueue:
         bench.command_repository.fails_for = {bad.id}
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute()
+            result = await bench.run()
 
         assert [command.aircon_id for command in bench.sent] == [good.id]
         assert (result.commands_recorded, result.commands_record_failed) == (1, 1)
@@ -1727,7 +1726,7 @@ class TestRecordAndQueue:
         bench.command_repository.find_fails = True
 
         with caplog.at_level("INFO"):
-            await bench.usecase.execute()
+            await bench.run()
 
         assert bench.command_repository.created == []
         assert bench.job_queue.jobs == []
