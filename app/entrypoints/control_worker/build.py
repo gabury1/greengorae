@@ -1,5 +1,8 @@
 """제어 워커 조립. 저장소 · 명령 서비스 · 보내는 usecase · 작업 라우터 · consumer 를 잇는다.
 
+`build_router` 는 작업 라우터까지, `build` 는 그 라우터에 consumer 루프를 붙인다. 람다
+(`lambda_handler.py`)는 꺼내기를 SQS 이벤트 소스 매핑이 하므로 라우터만 받는다.
+
 앱의 조립기(container)를 거치지 않는다. 제어 워커가 쓰는 것은 저장소 몇 개와 발행기 하나뿐이라
 앱의 객체 그래프를 통째로 올릴 까닭이 없다. 저장소의 생성 인자(임계 설정)는 앱 조립과 같다.
 """
@@ -43,6 +46,23 @@ def build(
         auto_command: 자동 명령 큐.
         publisher: MQTT 발행기. 연결은 부르는 쪽(`__main__`)이 루프를 도는 동안 열어 둔다.
     """
+    router = build_router(settings, publisher=publisher)
+    return ControlJobConsumer(
+        manual_command=manual_command,
+        auto_command=auto_command,
+        handle=router.handle,
+        receive_max=settings.control_worker_receive_max,
+        wait_seconds=settings.control_worker_wait_seconds,
+    )
+
+
+def build_router(settings: Settings, *, publisher: CommandPublisher) -> ControlJobRouter:
+    """작업 라우터까지 조립한다. DB 에는 아직 붙지 않는다(엔진은 첫 쿼리 때 연결한다).
+
+    Args:
+        settings: 프로세스 설정.
+        publisher: MQTT 발행기. 연결되어 있지 않으면 첫 발행 때 붙는다(`MqttPublisher`).
+    """
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     session_factory = sessionmaker(engine)
 
@@ -76,7 +96,7 @@ def build(
         session_factory,
         command_ttl_seconds=settings.command_ttl_seconds,
     )
-    router = ControlJobRouter(
+    return ControlJobRouter(
         send_command_usecase=SendCommandUsecase(
             device_command_repository=device_command_repo,
             hub_repository=hub_repo,
@@ -89,11 +109,4 @@ def build(
             node_repository=node_repo,
             command_service=command_service,
         ),
-    )
-    return ControlJobConsumer(
-        manual_command=manual_command,
-        auto_command=auto_command,
-        handle=router.handle,
-        receive_max=settings.control_worker_receive_max,
-        wait_seconds=settings.control_worker_wait_seconds,
     )

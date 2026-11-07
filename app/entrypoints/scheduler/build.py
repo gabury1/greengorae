@@ -1,5 +1,8 @@
 """스케줄러 조립 — 큐 셋 · 저장소 · 서비스 · usecase · 작업 라우터 · consumer 를 잇는다.
 
+`build_router` 는 작업 라우터까지, `build` 는 그 라우터에 consumer 루프를 붙인다. 람다
+(`lambda_handler.py`)는 꺼내기를 SQS 이벤트 소스 매핑이 하므로 라우터만 받는다.
+
 앱의 조립기(container)를 거치지 않는다. 스케줄러는 버킷 계산에 드는 저장소 · 서비스와 큐 셋만
 쓰므로 앱의 객체 그래프를 통째로 올릴 까닭이 없다. 발행기는 없다 — 보내는 것은 제어 워커다.
 저장소 · 서비스의 생성 인자는 앱 조립과 같다.
@@ -62,6 +65,29 @@ def build(
         schedule_bucket: 버킷 작업 큐.
         auto_command: 자동 명령 큐. 버킷 하나가 기록한 명령 id 를 묶어 넣는다.
     """
+    router = build_router(settings, schedule_bucket=schedule_bucket, auto_command=auto_command)
+    return ScheduleJobConsumer(
+        schedule_trigger=schedule_trigger,
+        schedule_bucket=schedule_bucket,
+        handle=router.handle,
+        receive_max=settings.scheduler_receive_max,
+        wait_seconds=settings.scheduler_wait_seconds,
+    )
+
+
+def build_router(
+    settings: Settings,
+    *,
+    schedule_bucket: MessageQueue,
+    auto_command: MessageQueue,
+) -> ScheduleJobRouter:
+    """작업 라우터까지 조립한다. DB 에는 아직 붙지 않는다(엔진은 첫 쿼리 때 연결한다).
+
+    Args:
+        settings: 프로세스 설정.
+        schedule_bucket: 버킷 작업 큐. 계산 시작 신호를 펼친 작업을 넣는다.
+        auto_command: 자동 명령 큐. 버킷 하나가 기록한 명령 id 를 묶어 넣는다.
+    """
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     session_factory = sessionmaker(engine)
     # 한 주기가 지난 신호 · 버킷은 다음 신호가 이미 와 있다.
@@ -98,14 +124,7 @@ def build(
     fan_out_buckets_usecase = FanOutBucketsUsecase(
         SqsJobQueue(schedule_bucket=schedule_bucket), max_age=period
     )
-    router = ScheduleJobRouter(
+    return ScheduleJobRouter(
         fan_out_buckets_usecase=fan_out_buckets_usecase,
         dispatch_zone_schedule_usecase=dispatch_zone_schedule_usecase,
-    )
-    return ScheduleJobConsumer(
-        schedule_trigger=schedule_trigger,
-        schedule_bucket=schedule_bucket,
-        handle=router.handle,
-        receive_max=settings.scheduler_receive_max,
-        wait_seconds=settings.scheduler_wait_seconds,
     )
