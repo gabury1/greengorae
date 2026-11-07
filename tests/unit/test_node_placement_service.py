@@ -47,7 +47,9 @@ def ledger() -> FakeDeviceLedgerRepository:
 @pytest.fixture()
 def service(node_repository, ledger) -> NodePlacementService:
     return NodePlacementService(
-        node_repository, RegistryGateService(ledger), HubWhitelistService(None, None, None)
+        node_repository,
+        RegistryGateService(ledger),
+        HubWhitelistService(None, None, command_number_service=None, command_dispatch_service=None),
     )
 
 

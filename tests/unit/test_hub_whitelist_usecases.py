@@ -2,8 +2,8 @@
 
 `PlaceNodeOnHubUsecase`·`UnplaceNodeFromHubUsecase`·`SyncHubWhitelistUsecase`·
 `GetHubWhitelistUsecase`. 라우터·DB 없이 가짜 저장소로 순서(매장 경계 → 한도/원자 →
-발행 → 감사)와, 같은 허브 재배치도 항상 발행한다는 것·발행 실패는 배치를 되돌리지
-않는다는 것을 잰다.
+화이트리스트 명령 기록 → 감사)와, 같은 허브 재배치도 항상 기록한다는 것·큐에 못 넣어도
+배치를 되돌리지 않는다는 것을 잰다.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -20,12 +20,16 @@ from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.hub_whitelist_service import HubWhitelistService
 from app.core.domain.services.device.node_placement_service import NodePlacementService
 from app.core.domain.services.device.registry_gate_service import RegistryGateService
-from app.core.ports.contracts.hub_whitelist import HubWhitelistCommand
+from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
+from app.core.ports.repositories.store_scope import ANY_STORE
 from tests.conftest import (
+    FakeDeviceCommandRepository,
     FakeDeviceLedgerRepository,
     FakeDeviceRepository,
     FakeHubRepository,
+    FakeJobQueue,
     FakeNodeRepository,
+    make_command_number_service,
     make_device,
     make_hub,
     make_node,
@@ -35,18 +39,37 @@ _NOW = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
 STORE_ID = uuid4()
 HUB_MAC = "AA:BB:CC:DD:EE:00"
 NODE_MAC = "11:22:33:44:55:01"
-ADMIN = DashboardSession(member_id="admin-whitelist-test", email="admin@example.com", is_platform_admin=True)
+ADMIN = DashboardSession(member_id=str(uuid4()), email="admin@example.com", is_platform_admin=True)
 
 
-class _FakePublisher:
-    def __init__(self, *, fail: bool = False):
-        self.fail = fail
-        self.published: list[tuple[str, HubWhitelistCommand]] = []
+class _Recorded:
+    """기록된 화이트리스트 명령을 (허브 MAC, 주소 목록) 으로 읽는다. 보내는 일은 제어 워커 몫이다."""
 
-    async def publish_hub_whitelist(self, *, hub_mac: str, command: HubWhitelistCommand) -> None:
-        if self.fail:
-            raise ConnectionError("broker down")
-        self.published.append((hub_mac, command))
+    def __init__(self, commands: FakeDeviceCommandRepository, hub_repository) -> None:
+        self.commands = commands
+        self.hub_repository = hub_repository
+
+    @property
+    def whitelists(self) -> list[tuple[str, tuple[str, ...]]]:
+        return [
+            (
+                self.hub_repository.find(store_id=ANY_STORE, hub_id=row.hub_id).mac_address,
+                tuple(row.payload["addresses"]),
+            )
+            for row in self.commands.created
+        ]
+
+
+def _service(node_repository, hub_repository, *, commands=None, queue=None) -> HubWhitelistService:
+    return HubWhitelistService(
+        node_repository,
+        hub_repository,
+        command_number_service=make_command_number_service(),
+        command_dispatch_service=CommandDispatchService(
+            device_command_repository=commands if commands is not None else FakeDeviceCommandRepository(),
+            job_queue=queue if queue is not None else FakeJobQueue(),
+        ),
+    )
 
 
 @pytest.fixture()
@@ -70,13 +93,18 @@ def ledger() -> FakeDeviceLedgerRepository:
 
 
 @pytest.fixture()
-def publisher() -> _FakePublisher:
-    return _FakePublisher()
+def commands() -> FakeDeviceCommandRepository:
+    return FakeDeviceCommandRepository()
 
 
 @pytest.fixture()
-def hub_whitelist_service(node_repository, hub_repository, publisher) -> HubWhitelistService:
-    return HubWhitelistService(node_repository, hub_repository, publisher)
+def recorded(commands, hub_repository) -> _Recorded:
+    return _Recorded(commands, hub_repository)
+
+
+@pytest.fixture()
+def hub_whitelist_service(node_repository, hub_repository, commands) -> HubWhitelistService:
+    return _service(node_repository, hub_repository, commands=commands)
 
 
 @pytest.fixture()
@@ -121,7 +149,7 @@ def _register_node_device(ledger, mac=NODE_MAC, **overrides):
 
 class TestPlaceNodeOnHubUsecase:
     @pytest.mark.asyncio
-    async def test_places_and_publishes(self, place_usecase, hub_repository, ledger, publisher):
+    async def test_places_and_publishes(self, place_usecase, hub_repository, ledger, recorded):
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
 
@@ -132,9 +160,9 @@ class TestPlaceNodeOnHubUsecase:
         assert result.node.hub_id == hub.id
         assert result.node.mac_address == NODE_MAC
         assert result.whitelist.published is True
-        assert len(publisher.published) == 1
-        _, sent_message = publisher.published[0]
-        assert sent_message.addresses == (NODE_MAC.lower(),)
+        assert len(recorded.whitelists) == 1
+        _, sent_addresses = recorded.whitelists[0]
+        assert sent_addresses == (NODE_MAC.lower(),)
 
     @pytest.mark.asyncio
     async def test_publish_re_reads_the_clock_after_attach(
@@ -220,7 +248,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_a_node_on_the_same_stores_other_hub_is_moved_and_both_hubs_are_published(
-        self, place_usecase, hub_repository, node_repository, ledger, publisher
+        self, place_usecase, hub_repository, node_repository, ledger, recorded
     ):
         """같은 매장이면 409 대신 옮기고, 옛 허브에도 발행한다."""
         hub_a = _seeded_hub(hub_repository)  # 같은 매장(STORE_ID)
@@ -238,10 +266,10 @@ class TestPlaceNodeOnHubUsecase:
         assert result.node.id == existing.id
         assert result.whitelist.published is True
         # 두 허브 모두에 발행했다 — 새 허브(target)와 옛 허브(hub_a) 각각 한 번씩.
-        published_hub_macs = {mac for mac, _ in publisher.published}
+        published_hub_macs = {mac for mac, _ in recorded.whitelists}
         assert published_hub_macs == {hub_a.mac_address, hub_b.mac_address}
         # 옮긴 노드는 새 허브(hub_b) 발행 목록엔 있고 옛 허브(hub_a) 발행 목록엔 없다.
-        published_by_hub = {mac: message.addresses for mac, message in publisher.published}
+        published_by_hub = dict(recorded.whitelists)
         assert NODE_MAC.lower() in published_by_hub[hub_b.mac_address]
         assert NODE_MAC.lower() not in published_by_hub[hub_a.mac_address]
         # 이동이면 응답에 옛 허브의 발행 접수증도 실린다.
@@ -250,7 +278,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_a_node_on_an_unassigned_hub_is_moved_and_both_hubs_are_published(
-        self, place_usecase, hub_repository, node_repository, ledger, publisher
+        self, place_usecase, hub_repository, node_repository, ledger, recorded
     ):
         """매장에서 뗀 허브(store_id IS NULL)의 노드도 옮긴다.
 
@@ -271,53 +299,10 @@ class TestPlaceNodeOnHubUsecase:
 
         assert result.moved_from_hub_id == hub_a.id
         assert result.node.hub_id == hub_b.id
-        published_hub_macs = {mac for mac, _ in publisher.published}
+        published_hub_macs = {mac for mac, _ in recorded.whitelists}
         assert published_hub_macs == {hub_a.mac_address, hub_b.mac_address}
         assert result.moved_from_whitelist is not None
         assert result.moved_from_whitelist.published is True
-
-    @pytest.mark.asyncio
-    async def test_old_hub_publish_failure_is_visible_via_moved_from_whitelist(
-        self, hub_repository, node_repository, ledger, node_placement_service
-    ):
-        """새 허브 성공 + 옛 허브 실패가 응답에서 안 사라진다."""
-        hub_a = _seeded_hub(hub_repository)
-        hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
-        _register_node_device(ledger)
-        existing = make_node(hub_a.id, mac_address=NODE_MAC)
-        node_repository.nodes[existing.id] = existing
-        publisher = _SelectiveFailurePublisher(fail_for={hub_a.mac_address})
-        service = HubWhitelistService(node_repository, hub_repository, publisher)
-        usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
-
-        result = await usecase.execute(
-            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
-        )
-
-        assert result.whitelist.published is True  # 새 허브는 성공
-        assert result.moved_from_whitelist is not None
-        assert result.moved_from_whitelist.published is False  # 옛 허브는 실패 — 안 숨는다
-
-    @pytest.mark.asyncio
-    async def test_new_hub_publish_failure_is_visible_while_old_hub_still_succeeds(
-        self, hub_repository, node_repository, ledger, node_placement_service
-    ):
-        hub_a = _seeded_hub(hub_repository)
-        hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
-        _register_node_device(ledger)
-        existing = make_node(hub_a.id, mac_address=NODE_MAC)
-        node_repository.nodes[existing.id] = existing
-        publisher = _SelectiveFailurePublisher(fail_for={hub_b.mac_address})
-        service = HubWhitelistService(node_repository, hub_repository, publisher)
-        usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
-
-        result = await usecase.execute(
-            actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub_b.id, mac_address=NODE_MAC
-        )
-
-        assert result.whitelist.published is False  # 새 허브가 실패
-        assert result.moved_from_whitelist is not None
-        assert result.moved_from_whitelist.published is True  # 옛 허브는 성공 — 안 가려진다
 
     @pytest.mark.asyncio
     async def test_old_hub_limit_exceeded_after_commit_is_visible_via_moved_from_whitelist(
@@ -338,7 +323,7 @@ class TestPlaceNodeOnHubUsecase:
         staying = make_node(hub_a.id, mac_address="11:22:33:44:55:02")
         node_repository.nodes[staying.id] = staying
         capacity_zero_for_hub_a = _CapacityZeroForOneHub(hub_repository, zero_capacity_hub_id=hub_a.id)
-        service = HubWhitelistService(node_repository, capacity_zero_for_hub_a, _FakePublisher())
+        service = _service(node_repository, capacity_zero_for_hub_a)
         usecase = PlaceNodeOnHubUsecase(
             capacity_zero_for_hub_a, service, node_placement_service, clock=lambda: _NOW
         )
@@ -353,7 +338,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_moving_from_a_hub_the_repository_cannot_find_skips_publish_without_raising(
-        self, place_usecase, hub_repository, node_repository, ledger, publisher
+        self, place_usecase, hub_repository, node_repository, ledger, recorded
     ):
         """옛 허브를 재조회에서 못 찾아도(사라졌거나 경계 밖) 예외로 안 새고 접힌다."""
         hub_b = _seeded_hub(hub_repository, mac_address="AA:BB:CC:DD:EE:99")
@@ -385,7 +370,7 @@ class TestPlaceNodeOnHubUsecase:
 
     @pytest.mark.asyncio
     async def test_placing_the_same_node_on_the_same_hub_again_still_publishes(
-        self, place_usecase, hub_repository, ledger, publisher
+        self, place_usecase, hub_repository, ledger, recorded
     ):
         """같은 허브 재배치는 멱등(행 안 바뀜)이어도 항상 발행한다."""
         hub = _seeded_hub(hub_repository)
@@ -399,25 +384,26 @@ class TestPlaceNodeOnHubUsecase:
         )
 
         assert second.node.id == first.node.id  # 멱등 — 같은 행
-        assert len(publisher.published) == 2  # 그래도 두 번 다 발행했다
+        assert len(recorded.whitelists) == 2  # 그래도 두 번 다 발행했다
         assert second.whitelist.published is True
 
     @pytest.mark.asyncio
-    async def test_publish_failure_does_not_undo_the_placement(
+    async def test_a_queue_failure_does_not_undo_the_placement(
         self, hub_repository, ledger, node_repository, node_placement_service
     ):
-        """발행 실패(브로커 다운)는 200 · published=false 이고 배치는 커밋된 채 남는다."""
+        """작업 큐가 죽어도 200 · 「접수됨」이고, 배치와 명령 행은 남는다. 안 나간 행은 와치독이 다시 넣는다."""
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
-        failing_publisher = _FakePublisher(fail=True)
-        service = HubWhitelistService(node_repository, hub_repository, failing_publisher)
+        commands = FakeDeviceCommandRepository()
+        service = _service(node_repository, hub_repository, commands=commands, queue=FakeJobQueue(fail=True))
         usecase = PlaceNodeOnHubUsecase(hub_repository, service, node_placement_service, clock=lambda: _NOW)
 
         result = await usecase.execute(
             actor_member_id=ADMIN.member_id, store_id=STORE_ID, hub_id=hub.id, mac_address=NODE_MAC
         )
 
-        assert result.whitelist.published is False
+        assert result.whitelist.published is True
+        assert len(commands.created) == 1
         assert node_repository.nodes  # 배치는 그대로 남았다
         stored = next(iter(node_repository.nodes.values()))
         assert stored.hub_id == hub.id
@@ -437,7 +423,7 @@ class TestPlaceNodeOnHubUsecase:
         hub = _seeded_hub(hub_repository)
         _register_node_device(ledger)
         shrinking_repo = _ShrinkingCapacityHubRepository(hub_repository, first_capacity=None, then_capacity=0)
-        service = HubWhitelistService(node_repository, shrinking_repo, _FakePublisher())
+        service = _service(node_repository, shrinking_repo)
         usecase = PlaceNodeOnHubUsecase(shrinking_repo, service, node_placement_service, clock=lambda: _NOW)
 
         result = await usecase.execute(
@@ -446,23 +432,6 @@ class TestPlaceNodeOnHubUsecase:
 
         assert result.whitelist.published is False
         assert node_repository.nodes  # 배치는 그대로 남았다 — 발행 실패가 되돌리지 않는다
-
-
-class _SelectiveFailurePublisher:
-    """지정한 허브 MAC 으로의 발행만 브로커 장애처럼 실패시킨다.
-
-    이동 시 새 허브·옛 허브 발행이 서로 독립적으로 성공/실패할 수 있다는 것을
-    재현한다. `_FakePublisher(fail=True)` 는 전부 아니면 전무라 이 갈래를 못 잰다.
-    """
-
-    def __init__(self, *, fail_for: set[str]):
-        self.fail_for = fail_for
-        self.published: list[tuple[str, HubWhitelistCommand]] = []
-
-    async def publish_hub_whitelist(self, *, hub_mac: str, command: HubWhitelistCommand) -> None:
-        if hub_mac in self.fail_for:
-            raise ConnectionError("broker down")
-        self.published.append((hub_mac, command))
 
 
 class _CapacityZeroForOneHub:
@@ -512,7 +481,7 @@ class _ShrinkingCapacityHubRepository:
 
 class TestUnplaceNodeFromHubUsecase:
     @pytest.mark.asyncio
-    async def test_unplaces_and_publishes(self, unplace_usecase, hub_repository, node_repository, publisher):
+    async def test_unplaces_and_publishes(self, unplace_usecase, hub_repository, node_repository, recorded):
         hub = _seeded_hub(hub_repository)
         node = make_node(hub.id, mac_address=NODE_MAC, last_seen_at=None)
         node_repository.nodes[node.id] = node
@@ -524,8 +493,8 @@ class TestUnplaceNodeFromHubUsecase:
         assert result.node_id == node.id
         assert node_repository.nodes[node.id].hub_id is None
         assert result.whitelist.published is True
-        _, sent_message = publisher.published[0]
-        assert NODE_MAC.lower() not in sent_message.addresses
+        _, sent_addresses = recorded.whitelists[0]
+        assert NODE_MAC.lower() not in sent_addresses
 
     @pytest.mark.asyncio
     async def test_unplacing_a_node_not_on_that_hub_is_404(
@@ -605,7 +574,7 @@ class TestUnplaceNodeFromHubUsecase:
 class TestSyncHubWhitelistUsecase:
     @pytest.mark.asyncio
     async def test_sync_publishes_even_when_the_list_is_unchanged(
-        self, sync_usecase, hub_repository, node_repository, publisher
+        self, sync_usecase, hub_repository, node_repository, recorded
     ):
         hub = _seeded_hub(hub_repository)
         node = make_node(hub.id, mac_address=NODE_MAC)
@@ -616,7 +585,7 @@ class TestSyncHubWhitelistUsecase:
 
         assert first.whitelist.published is True
         assert second.whitelist.published is True
-        assert len(publisher.published) == 2
+        assert len(recorded.whitelists) == 2
 
     @pytest.mark.asyncio
     async def test_a_hub_outside_the_store_boundary_is_404(self, sync_usecase, hub_repository):

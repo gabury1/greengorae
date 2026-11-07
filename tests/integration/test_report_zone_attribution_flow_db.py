@@ -183,7 +183,11 @@ class _Flow:
             unit_of_work=SqlAlchemyUnitOfWork(session_factory),
         )
         # 한도 판정(`addresses_of`)만 쓰고 발행은 안 한다 — 발행은 유즈케이스의 몫이다.
-        self.placement = NodePlacementService(node_repo, registry_gate, HubWhitelistService(None, None, None))
+        self.placement = NodePlacementService(
+            node_repo,
+            registry_gate,
+            HubWhitelistService(None, None, command_number_service=None, command_dispatch_service=None),
+        )
         self.pair = PairNodesWithAirconUsecase(
             NodeService(node_repo, aircon_repo, hub_repo, pairing_service), pairing_service
         )

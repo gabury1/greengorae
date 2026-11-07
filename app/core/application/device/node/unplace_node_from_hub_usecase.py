@@ -77,8 +77,10 @@ class UnplaceNodeFromHubUsecase:
             store_id=store_id, hub_id=hub.id, node_id=node_id, now=now
         )
 
-        # 3 커밋 뒤 발행 — 시계를 다시 읽는다(배치와 같은 이유)
-        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
+        # 3 커밋 뒤 화이트리스트 명령 기록 — 시계를 다시 읽는다(배치와 같은 이유)
+        whitelist = await self.hub_whitelist_service.publish(
+            hub=hub, now=self.clock(), actor_member_id=actor_member_id, after_commit=True
+        )
 
         # 4 감사
         emit_node_placement_audit(

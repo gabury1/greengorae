@@ -73,8 +73,10 @@ class PlaceNodeOnHubUsecase:
         )
         node = outcome.node
 
-        # 4 커밋 뒤 발행 — 시계를 다시 읽는다. 락 대기 전 시각이면 revision 이 낡아 허브가 버린다.
-        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock(), after_commit=True)
+        # 4 커밋 뒤 화이트리스트 명령 기록 — 시계를 다시 읽는다. 락 대기 전 시각이면 revision 이 낡아 허브가 버린다.
+        whitelist = await self.hub_whitelist_service.publish(
+            hub=hub, now=self.clock(), actor_member_id=actor_member_id, after_commit=True
+        )
 
         moved_from_whitelist: Optional[HubWhitelistPublication] = None
         moved_from_hub_mac: Optional[str] = None
@@ -84,7 +86,7 @@ class PlaceNodeOnHubUsecase:
             if old_hub is not None:
                 moved_from_hub_mac = old_hub.mac_address
                 moved_from_whitelist = await self.hub_whitelist_service.publish(
-                    hub=old_hub, now=self.clock(), after_commit=True
+                    hub=old_hub, now=self.clock(), actor_member_id=actor_member_id, after_commit=True
                 )
             else:
                 moved_from_whitelist = self.hub_whitelist_service.skip_publish(

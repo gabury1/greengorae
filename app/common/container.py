@@ -453,14 +453,6 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 막으려는 게이트 자체의 존재 이유다.
     registry_gate = RegistryGateService(device_repo)
     device_assignment = DeviceAssignmentService(hub_repo, node_repo, registry_gate)
-    # 허브 화이트리스트(사람이 노드를 허브에 배치하는 창구). 위 `registry_gate` 를
-    # `device_assignment`(기기가 스스로 보고할 때)와 함께 나눠 쓴다 — 대장 판정이
-    # 창구마다 갈리지 않게 하려는 그 게이트 자신의 존재 이유다. 발행자는 기존
-    # `publisher` 인스턴스를 그대로 `HubWhitelistPublisher` 로도 넘긴다 —
-    # `MqttPublisher` 가 두 Protocol(`CommandPublisher`·`HubWhitelistPublisher`)을 함께
-    # 구현하므로 새 연결을 열지 않는다.
-    hub_whitelist_service = HubWhitelistService(node_repo, hub_repo, publisher)
-    node_placement_service = NodePlacementService(node_repo, registry_gate, hub_whitelist_service)
     # 대장 등록 서비스. 이름이 배치 서비스에서 넘어온 자리다(설계 결정 D5) —
     # `register`(대장) / `assign`(배치) 를 가르면서 위 줄이 전 이름을 내줬다.
     device_registration = DeviceRegistrationService(device_repo)
@@ -574,6 +566,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         device_command_repository=device_command_repo,
         job_queue=InProcessJobQueue(control_job_router.handle),
     )
+    # 허브 화이트리스트(사람이 노드를 허브에 배치하는 창구). 위 `registry_gate` 를
+    # `device_assignment`(기기가 스스로 보고할 때)와 함께 나눠 쓴다 — 대장 판정이
+    # 창구마다 갈리지 않게 하려는 그 게이트 자신의 존재 이유다. 화이트리스트도 다른 수동
+    # 명령처럼 행으로 기록하고 위 `command_dispatch_service` 로 넘긴다.
+    hub_whitelist_service = HubWhitelistService(
+        node_repo,
+        hub_repo,
+        command_number_service=command_number_service,
+        command_dispatch_service=command_dispatch_service,
+    )
+    node_placement_service = NodePlacementService(node_repo, registry_gate, hub_whitelist_service)
     # 소속 판정("마지막 owner"·"연결 가능")의 정본. 포트를 안 든다 — 재료인 bool 은 어댑터의
     # SQL 이 `FOR UPDATE` 로 잠근 채 세어 넘긴다(그 서비스 docstring). 저장소 둘(회원·소속)이
     # 같은 인스턴스를 나눠 쥐고, `membership_helpers` 의 함수에는 그 인스턴스를 인자로 넘긴다.

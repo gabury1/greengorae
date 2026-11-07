@@ -14,7 +14,7 @@ from app.core.ports.contracts.hub_whitelist import UINT32_MAX, NodeMacView
 
 @pytest.fixture()
 def service() -> HubWhitelistService:
-    return HubWhitelistService(None, None, None)
+    return HubWhitelistService(None, None, command_number_service=None, command_dispatch_service=None)
 
 
 class TestAddressesOf:

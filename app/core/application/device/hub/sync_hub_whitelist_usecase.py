@@ -66,10 +66,12 @@ class SyncHubWhitelistUsecase:
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
-        # 2 무조건 발행 — 목록이 그대로여도 보낸다.
-        whitelist = await self.hub_whitelist_service.publish(hub=hub, now=self.clock())
+        # 2 무조건 기록 — 목록이 그대로여도 보낸다.
+        whitelist = await self.hub_whitelist_service.publish(
+            hub=hub, now=self.clock(), actor_member_id=actor_member_id
+        )
 
-        # 3 감사 — 브로커 실패로 published=false 가 돼도 "눌렀다"는 남긴다. 한도
+        # 3 감사 — 「접수됨」이면 남긴다. 한도
         #   초과(409)는 위 publish 가 예외로 올려 여기 도달하지 않으므로 감사가 안 남는다.
         emit_hub_audit(
             event="hub_whitelist_sync_requested",

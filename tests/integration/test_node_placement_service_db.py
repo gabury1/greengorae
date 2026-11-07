@@ -119,7 +119,9 @@ def _service(engine) -> NodePlacementService:
     node_repo = PostgresNodeRepository(session_factory)
     device_repo = PostgresDeviceRepository(session_factory)
     return NodePlacementService(
-        node_repo, RegistryGateService(device_repo), HubWhitelistService(None, None, None)
+        node_repo,
+        RegistryGateService(device_repo),
+        HubWhitelistService(None, None, command_number_service=None, command_dispatch_service=None),
     )
 
 

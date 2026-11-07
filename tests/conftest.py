@@ -1183,16 +1183,19 @@ def device_assignment_service(fake_node_repo, fake_hub_repo, registry_gate) -> D
     )
 
 
-class _NoOpHubWhitelistPublisher:
-    """`HubWhitelistPublisher` 포트의 대역 — 발행을 그냥 삼킨다(호출 여부만 필요할 때)."""
-
-    async def publish_hub_whitelist(self, *, hub_mac: str, command) -> None:
-        pass
-
-
 @pytest.fixture
 def hub_whitelist_service(fake_node_repo, fake_hub_repo) -> HubWhitelistService:
-    return HubWhitelistService(fake_node_repo, fake_hub_repo, _NoOpHubWhitelistPublisher())
+    from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
+
+    # 기록은 버려지는 장부와 큐에 남는다(호출 여부만 필요할 때).
+    return HubWhitelistService(
+        fake_node_repo,
+        fake_hub_repo,
+        command_number_service=make_command_number_service(),
+        command_dispatch_service=CommandDispatchService(
+            device_command_repository=FakeDeviceCommandRepository(), job_queue=FakeJobQueue()
+        ),
+    )
 
 
 @pytest.fixture
