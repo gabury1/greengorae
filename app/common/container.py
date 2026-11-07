@@ -19,6 +19,8 @@ from app.core.adapters.outbound.cache.in_memory_cache import InMemoryCache
 from app.core.adapters.outbound.cache.valkey_cache import ValkeyCache
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.queue.in_process_job_queue import InProcessJobQueue
+from app.core.adapters.outbound.queue.sqs_job_queue import SqsJobQueue
+from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, make_sqs_client
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWork,
@@ -144,6 +146,7 @@ from app.core.application.control.requeue_unsent_commands_usecase import Requeue
 from app.core.ports.contracts.queue_job import QueueJob
 from app.core.ports.contracts.schedule_job import ScheduleJob
 from app.core.ports.contracts.watchdog_job import WatchdogJob
+from app.core.ports.external.job_queue import JobQueue
 from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
@@ -290,15 +293,17 @@ class AppContainer:
     # 주입받는다 — 블록 안의 저장소는 `write_tx` 를 거쳐 이 세션에 합류한다.
     # NOTE `PostgresTelemetryRepository` 는 `engine.begin()`(Core) 이라 합류하지 않는다.
     unit_of_work: SqlAlchemyUnitOfWork
-    publisher: MqttPublisher
-    subscriber: MqttSubscriber
+    # 앱 안 MQTT 를 끄면(`app_mqtt_enabled`) 둘 다 None 이다. 보고는 수신 워커가 받는다.
+    publisher: MqttPublisher | None
+    subscriber: MqttSubscriber | None
     # 벽시계 경계마다 계산 시작 신호를 넣는 구동 어댑터. `subscriber` 와 같은 이유로
     # 필드다 — lifespan 이 컨테이너 밖에서 `run()` 을 태스크로 띄운다.
     zone_schedule_tick: ZoneScheduleTick
     # 앱 안 작업 큐가 스케줄 작업(신호 · 버킷)을 넘기는 곳. 스케줄러 워커와 같은 라우터다.
-    schedule_job_router: ScheduleJobRouter
+    # SQS 작업 큐(`app_job_queue="sqs"`)면 None 이다 — 스케줄 · 와치독 작업은 워커가 처리한다.
+    schedule_job_router: ScheduleJobRouter | None
     watchdog_tick: WatchdogTick
-    watchdog_job_router: WatchdogJobRouter
+    watchdog_job_router: WatchdogJobRouter | None
     report_service: ReportService
     social_login_usecase: SocialLoginUsecase
     dev_auth_token_usecase: DevAuthTokenUsecase
@@ -380,7 +385,48 @@ class AppContainer:
     create_store_usecase: CreateStoreUsecase
 
 
+def _check_job_queue_settings(settings: Settings) -> None:
+    """작업 큐 · 앱 안 MQTT 설정의 조합을 조립 전에 잰다. 맞지 않으면 무엇이 빠졌는지 담아 ValueError."""
+    if settings.app_job_queue == "in_process":
+        if not settings.app_mqtt_enabled:
+            # 같은 프로세스 큐는 앱이 명령을 직접 보낸다. 발행기가 없으면 기록한 명령이 나갈 길이 없다.
+            raise ValueError(
+                "TEMPIO_APP_JOB_QUEUE=in_process 는 앱이 명령을 직접 보내므로 "
+                "TEMPIO_APP_MQTT_ENABLED=false 와 같이 쓸 수 없다"
+            )
+        return
+    required = [("TEMPIO_MANUAL_COMMAND_QUEUE_URL", settings.manual_command_queue_url)]
+    if settings.embedded_tick_scheduler:
+        required += [
+            ("TEMPIO_SCHEDULE_TRIGGER_QUEUE_URL", settings.schedule_trigger_queue_url),
+            ("TEMPIO_WATCHDOG_CHECK_QUEUE_URL", settings.watchdog_check_queue_url),
+        ]
+    missing = [name for name, url in required if not url]
+    if missing:
+        raise ValueError(f"TEMPIO_APP_JOB_QUEUE=sqs 인데 큐 URL 이 비어 있다: {', '.join(missing)}")
+
+
+def _build_sqs_job_queue(settings: Settings) -> SqsJobQueue:
+    """앱이 넣는 큐만 쥔 SQS 작업 큐. 수동 명령 큐는 늘, 신호 · 점검 큐는 앱 안 틱이 켜졌을 때만.
+
+    자동 명령 · 버킷 큐는 쥐지 않는다. 그 둘은 스케줄러가 넣는다.
+    """
+    # 넣기만 하므로 읽기 상한은 기본(짧게 실패)이다.
+    client = make_sqs_client(endpoint_url=settings.sqs_endpoint_url, region=settings.aws_region)
+
+    def queue(url: str) -> SqsMessageQueue:
+        return SqsMessageQueue(client=client, queue_url=url)
+
+    ticks = settings.embedded_tick_scheduler
+    return SqsJobQueue(
+        manual_command=queue(settings.manual_command_queue_url),
+        schedule_trigger=queue(settings.schedule_trigger_queue_url) if ticks else None,
+        watchdog_check=queue(settings.watchdog_check_queue_url) if ticks else None,
+    )
+
+
 def build_app_container(settings: Settings) -> AppContainer:
+    _check_job_queue_settings(settings)
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     schema_readiness = PostgresSchemaReadiness(engine)
     try:
@@ -416,8 +462,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         session_factory,
         command_ttl_seconds=settings.command_ttl_seconds,
     )
-    publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
-    subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
+    publisher: MqttPublisher | None = None
+    subscriber: MqttSubscriber | None = None
+    if settings.app_mqtt_enabled:
+        publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
+        subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
     # 오프라인 임계는 실제로 그 엔티티를 세우는 저장소에만 넘긴다 — 허브는 허브 임계,
     # 노드는 노드 임계, 에어컨은 둘 다 안 쓴다(`to_aircon` 에 임계 인자가 없다).
     # 안 쓰는 인자를 넘기면 여기서 TypeError 로 터진다(PostgresStoreRepository 때 실제로 겪었다).
@@ -562,10 +611,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         store_queries=store_queries,
         unit_of_work=unit_of_work,
     )
-    # 발행만 한다. 부르는 곳은 아래 작업 라우터 안의 보내는 usecase(수동 · 자동 묶음)다.
-    command_service = CommandService(
-        publisher=publisher, hub_service=hub_service, whitelist_publisher=publisher
-    )
     # 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
     command_ack_service = CommandAckService(device_command_repository=device_command_repo)
     # 캐시 주소가 없으면(로컬 · 개발) 앱 프로세스 안 캐시를 쓴다. 앱을 여럿 띄우면 명령 번호가
@@ -574,35 +619,47 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 명령 번호는 행을 넣을 때 허브별로 매긴다.
     command_number_service = CommandNumberService(cache=cache, device_command_repository=device_command_repo)
     # 앱은 명령을 직접 내보내지 않는다. 기록 → 커밋 → 작업 큐에 넣고, 보내는 일은 제어 워커의
-    # 라우터가 한다. 앱이 SQS 작업 큐로 넘어가기 전까지는 같은 프로세스 안에서 그 라우터를 바로 부른다.
-    control_job_router = ControlJobRouter(
-        send_command_usecase=SendCommandUsecase(
-            device_command_repository=device_command_repo,
-            hub_repository=hub_repo,
-            node_repository=node_repo,
-            command_service=command_service,
-        ),
-        # 자동 명령 묶음(`ScheduledControlJob`)을 받는다. 제어 워커의 라우터와 같은 모양이다.
-        send_command_bundle_usecase=SendCommandBundleUsecase(
-            device_command_repository=device_command_repo,
-            hub_repository=hub_repo,
-            node_repository=node_repo,
-            command_service=command_service,
-        ),
-    )
+    # 라우터가 한다. SQS 작업 큐면 수동 명령 큐에 넣고 제어 워커 프로세스가 꺼내 보낸다. 같은 프로세스
+    # 큐면 그 라우터를 앱 안에서 바로 부른다 — 그때만 앱이 발행기로 명령을 내보낸다.
+    job_queue: JobQueue
+    in_process = settings.app_job_queue == "in_process"
+    if in_process:
+        # 조합 검사(`_check_job_queue_settings`)가 같은 프로세스 큐에는 발행기가 있음을 보장한다.
+        assert publisher is not None
+        # 발행만 한다. 부르는 곳은 아래 작업 라우터 안의 보내는 usecase(수동 · 자동 묶음)다.
+        command_service = CommandService(
+            publisher=publisher, hub_service=hub_service, whitelist_publisher=publisher
+        )
+        control_job_router = ControlJobRouter(
+            send_command_usecase=SendCommandUsecase(
+                device_command_repository=device_command_repo,
+                hub_repository=hub_repo,
+                node_repository=node_repo,
+                command_service=command_service,
+            ),
+            # 자동 명령 묶음(`ScheduledControlJob`)을 받는다. 제어 워커의 라우터와 같은 모양이다.
+            send_command_bundle_usecase=SendCommandBundleUsecase(
+                device_command_repository=device_command_repo,
+                hub_repository=hub_repo,
+                node_repository=node_repo,
+                command_service=command_service,
+            ),
+        )
 
-    async def route_in_process(job: QueueJob) -> None:
-        # 앱 안 작업 큐는 큐를 가르지 않는다. 스케줄 작업은 스케줄러 라우터로, 와치독 작업은 와치독
-        # 라우터로, 나머지는 제어 워커 라우터로 보낸다. 두 라우터는 아래 존 시간표 · 와치독 조립에서 만든다.
-        match job:
-            case ScheduleJob():
-                await schedule_job_router.handle(job)
-            case WatchdogJob():
-                await watchdog_job_router.handle(job)
-            case _:
-                await control_job_router.handle(job)
+        async def route_in_process(job: QueueJob) -> None:
+            # 앱 안 작업 큐는 큐를 가르지 않는다. 스케줄 작업은 스케줄러 라우터로, 와치독 작업은 와치독
+            # 라우터로, 나머지는 제어 워커 라우터로 보낸다. 두 라우터는 아래 존 시간표 · 와치독 조립에서 만든다.
+            match job:
+                case ScheduleJob():
+                    await schedule_job_router.handle(job)
+                case WatchdogJob():
+                    await watchdog_job_router.handle(job)
+                case _:
+                    await control_job_router.handle(job)
 
-    job_queue = InProcessJobQueue(route_in_process)
+        job_queue = InProcessJobQueue(route_in_process)
+    else:
+        job_queue = _build_sqs_job_queue(settings)
     command_dispatch_service = CommandDispatchService(
         device_command_repository=device_command_repo,
         job_queue=job_queue,
@@ -674,51 +731,57 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 경계는 안 연다(그 서비스 docstring) — 부르는 셋이 각자 UoW 를 쥔다.
     membership_grant_service = MembershipGrantService(membership_repository)
 
-    subscriber.on_report(report_service.process_report)
-    subscriber.on_ack(command_ack_service.process_ack)
-    # 허브 heartbeat(hub_status) → 허브 last_seen_at 갱신.
-    # upsert 재사용: ON CONFLICT는 last_seen/status/updated_at만 갱신하므로
-    # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
-    # 시각은 조립부에서 주입한다 — 도메인 서비스는 벽시계를 직접 읽지 않는다(clock 규약 §3).
-    # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
-    subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
-    # 허브 화이트리스트 보고(hub_status 에 붙는 whitelist 객체) → hubs 두 칼럼에 원문 저장.
-    # 판정 없이 저장만 한다 — 서버가 phase 를 보고 자동으로 반응하지 않는다.
-    # `record_whitelist_report` 는 hub_id 로 찾는데 보고는 MAC 으로 오므로, 여기서
-    # MAC→Hub 조회를 한 번 거친다 — 미등록 허브의 보고는 조용히 버린다(그 허브의
-    # hub_status 자체가 `on_hub_status` 로 이미 자동 등록을 거쳤을 것이므로 정상 경로에서는
-    # 도달하지 않는다. 그래도 순서가 뒤집히는 경합에 대비해 존재를 다시 확인한다).
+    if subscriber is not None:
+        # 앱 안 MQTT 를 끄면 이 콜백들의 몫은 수신 · 저장 워커가 진다(`entrypoints/store_worker`).
+        subscriber.on_report(report_service.process_report)
+        subscriber.on_ack(command_ack_service.process_ack)
+        # 허브 heartbeat(hub_status) → 허브 last_seen_at 갱신.
+        # upsert 재사용: ON CONFLICT는 last_seen/status/updated_at만 갱신하므로
+        # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
+        # 시각은 조립부에서 주입한다 — 도메인 서비스는 벽시계를 직접 읽지 않는다(clock 규약 §3).
+        # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
+        subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
+        # 허브 화이트리스트 보고(hub_status 에 붙는 whitelist 객체) → hubs 두 칼럼에 원문 저장.
+        # 판정 없이 저장만 한다 — 서버가 phase 를 보고 자동으로 반응하지 않는다.
+        # `record_whitelist_report` 는 hub_id 로 찾는데 보고는 MAC 으로 오므로, 여기서
+        # MAC→Hub 조회를 한 번 거친다 — 미등록 허브의 보고는 조용히 버린다(그 허브의
+        # hub_status 자체가 `on_hub_status` 로 이미 자동 등록을 거쳤을 것이므로 정상 경로에서는
+        # 도달하지 않는다. 그래도 순서가 뒤집히는 경합에 대비해 존재를 다시 확인한다).
 
-    subscriber.on_hub_whitelist_report(
-        lambda hub_mac, report, now: _record_hub_whitelist_report(
-            hub_repo, command_ack_service, hub_mac=hub_mac, report=report, observed_at=now
+        subscriber.on_hub_whitelist_report(
+            lambda hub_mac, report, now: _record_hub_whitelist_report(
+                hub_repo, command_ack_service, hub_mac=hub_mac, report=report, observed_at=now
+            )
         )
-    )
 
     # 존 시간표 계산 — 앱 안 틱이 경계마다 계산 시작 신호를 앱 안 작업 큐에 넣으면, 스케줄러
     # 라우터가 버킷으로 펼치고 버킷마다 계산한다. 기록한 명령은 같은 큐를 거쳐 제어 워커의 라우터로
     # 간다. 둘 다 한 주기보다 오래된 신호 · 버킷을 버리려고 주기를 받는다. 여기가
     # `ZoneOperationModeRepository.find_effective_for_zones` 의 프로덕션 호출자다.
     tick_period = timedelta(seconds=settings.zone_schedule_tick_seconds)
-    schedule_job_router = ScheduleJobRouter(
-        fan_out_buckets_usecase=FanOutBucketsUsecase(job_queue, max_age=tick_period),
-        dispatch_zone_schedule_usecase=DispatchZoneScheduleUsecase(
-            store_repo,
-            zone_queries,
-            zone_operation_mode_repo,
-            zone_mode_service,
-            zone_schedule_service,
-            device_command_queries,
-            device_command_repo,
-            store_queries,
-            zone_temperature_service,
-            zone_schedule_rule_judgement_service,
-            StoreBusinessHoursService(),
-            command_number_service=command_number_service,
-            job_queue=job_queue,
-            period=tick_period,
-        ),
-    )
+    # 앱 안에서 스케줄 · 와치독 작업을 처리하는 라우터는 같은 프로세스 큐에서만 둔다. SQS 작업 큐면
+    # 앱 틱의 신호 · 점검은 큐로 나가고, 스케줄러 · 와치독 워커가 같은 라우터로 처리한다.
+    schedule_job_router: ScheduleJobRouter | None = None
+    if in_process:
+        schedule_job_router = ScheduleJobRouter(
+            fan_out_buckets_usecase=FanOutBucketsUsecase(job_queue, max_age=tick_period),
+            dispatch_zone_schedule_usecase=DispatchZoneScheduleUsecase(
+                store_repo,
+                zone_queries,
+                zone_operation_mode_repo,
+                zone_mode_service,
+                zone_schedule_service,
+                device_command_queries,
+                device_command_repo,
+                store_queries,
+                zone_temperature_service,
+                zone_schedule_rule_judgement_service,
+                StoreBusinessHoursService(),
+                command_number_service=command_number_service,
+                job_queue=job_queue,
+                period=tick_period,
+            ),
+        )
     zone_schedule_tick = ZoneScheduleTick(
         job_queue, settings.zone_schedule_tick_seconds, buckets=settings.tick_buckets
     )
@@ -726,15 +789,17 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 명령을 골라 같은 큐에 다시 넣고, 그 작업은 제어 워커의 라우터로 간다. 와치독 워커
     # (`entrypoints/watchdog/build.py`)도 같은 값으로 만든다.
     watchdog_period = timedelta(seconds=settings.watchdog_interval_seconds)
-    watchdog_job_router = WatchdogJobRouter(
-        requeue_unsent_commands_usecase=RequeueUnsentCommandsUsecase(
-            device_command_repo,
-            job_queue=job_queue,
-            requeue_after=timedelta(seconds=settings.requeue_after_seconds),
-            command_ttl=timedelta(seconds=settings.command_ttl_seconds),
-            max_age=2 * watchdog_period,
+    watchdog_job_router: WatchdogJobRouter | None = None
+    if in_process:
+        watchdog_job_router = WatchdogJobRouter(
+            requeue_unsent_commands_usecase=RequeueUnsentCommandsUsecase(
+                device_command_repo,
+                job_queue=job_queue,
+                requeue_after=timedelta(seconds=settings.requeue_after_seconds),
+                command_ttl=timedelta(seconds=settings.command_ttl_seconds),
+                max_age=2 * watchdog_period,
+            )
         )
-    )
     watchdog_tick = WatchdogTick(job_queue, settings.watchdog_interval_seconds)
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
