@@ -61,5 +61,9 @@ Files: package README, `examples/shadow_scheduler.py`, `verification.json` and s
 - [x] Measure CPU inference warm latency and package/weight sizes. Record hardware scope without device identifiers.
 - [x] Document exact installation/import/CLI, sensor mapping, time/command contracts, missing external-weather seam and shadow-only handling.
 - [x] Run package tests and confirm app/pyproject/lockfile/control code are unchanged.
-- [x] Commit only handoff files and push branch. Draft PR and remote verification follow.
-- [ ] Post repository/PR, install command, example, limitations and integration seams to 작업공유; verify the posted message.
+- [x] Commit only handoff files and push branch. Draft PR #96 created; remote head verified.
+- [x] Post repository/PR, install command, example, limitations and integration seams to 작업공유; verify the posted message.
+
+Handoff: https://github.com/T-Gates/greengorae-server/pull/96
+
+작업공유: https://t-gates.slack.com/archives/C0B8GJTSKGE/p1794070440641159
