@@ -62,6 +62,32 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         with self.session_factory() as session:
             return bool(session.execute(statement).scalar_one())
 
+    def find_many(self, command_ids: Sequence[UUID]) -> list[DeviceCommand]:
+        """id 묶음 한 문장. 포트 docstring 참조."""
+        if not command_ids:
+            return []
+        device_commands = DeviceCommandRow.__table__
+        statement = select(device_commands).where(device_commands.c.id.in_(list(command_ids)))
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._command(row) for row in rows]
+
+    def mark_sent_many(self, command_ids: Sequence[UUID], *, now: datetime) -> int:
+        """PENDING 만 SENT 로 바꾸는 UPDATE 한 문장. 포트 docstring 참조."""
+        if not command_ids:
+            return 0
+        device_commands = DeviceCommandRow.__table__
+        statement = (
+            update(device_commands)
+            .where(
+                device_commands.c.id.in_(list(command_ids)),
+                device_commands.c.status == CommandStatus.PENDING,
+            )
+            .values(status=CommandStatus.SENT, sent_at=now)
+        )
+        with write_tx(self.session_factory) as session:
+            return session.execute(statement).rowcount
+
     def find_open(self, *, hub_id: UUID, command_type: CommandType) -> list[DeviceCommand]:
         """허브 · 종류 · 저장 상태 세 칸 조건. 포트 docstring 참조."""
         device_commands = DeviceCommandRow.__table__

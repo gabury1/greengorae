@@ -18,6 +18,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_node_repositor
     PostgresNodeRepository,
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
+from app.core.application.control.send_command_bundle_usecase import SendCommandBundleUsecase
 from app.core.application.control.send_command_usecase import SendCommandUsecase
 from app.core.domain.services.device.command_service import CommandService
 from app.core.domain.services.device.hub_service import HubService
@@ -71,16 +72,24 @@ def build(
     command_service = CommandService(
         publisher=publisher, hub_service=hub_service, whitelist_publisher=publisher
     )
-    send_command_usecase = SendCommandUsecase(
-        device_command_repository=PostgresDeviceCommandRepository(
-            session_factory,
-            command_ttl_seconds=settings.command_ttl_seconds,
-        ),
-        hub_repository=hub_repo,
-        node_repository=node_repo,
-        command_service=command_service,
+    device_command_repo = PostgresDeviceCommandRepository(
+        session_factory,
+        command_ttl_seconds=settings.command_ttl_seconds,
     )
-    router = ControlJobRouter(send_command_usecase=send_command_usecase)
+    router = ControlJobRouter(
+        send_command_usecase=SendCommandUsecase(
+            device_command_repository=device_command_repo,
+            hub_repository=hub_repo,
+            node_repository=node_repo,
+            command_service=command_service,
+        ),
+        send_command_bundle_usecase=SendCommandBundleUsecase(
+            device_command_repository=device_command_repo,
+            hub_repository=hub_repo,
+            node_repository=node_repo,
+            command_service=command_service,
+        ),
+    )
     return ControlJobConsumer(
         manual_command=manual_command,
         auto_command=auto_command,

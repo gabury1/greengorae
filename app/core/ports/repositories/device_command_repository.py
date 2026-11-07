@@ -20,6 +20,23 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
+    def find_many(self, command_ids: Sequence[UUID]) -> list[DeviceCommand]:
+        """명령 id 묶음으로 행들을 한 번에 찾는다. 없는 id 는 빠지고, 순서는 약속하지 않는다. 저장값 그대로다.
+
+        제어 워커가 자동 명령 묶음(버킷 하나에 수백 건)을 조회 한 번으로 읽는 슬롯이다. 잠그지 않는다.
+        """
+        ...
+
+    def mark_sent_many(self, command_ids: Sequence[UUID], *, now: datetime) -> int:
+        """묶음 중 아직 PENDING 인 행을 한 문장으로 SENT 로 적는다. 바꾼 행 수를 준다.
+
+        NOTE **상태 판정을 엔티티가 아니라 SQL 술어(`status = 'PENDING'`)가 지는 유일한 슬롯이다.**
+        자동 묶음은 버킷 하나에 수백 건이라, 명령마다 잠그고 `update(mutate)` 로 고치면 왕복이 그만큼
+        든다. 전이 규칙은 `DeviceCommand.mark_sent` 와 같다 — PENDING 만 SENT 가 되고 `sent_at` 에
+        `now` 를 찍는다. 그 사이 ACK 가 먼저 와 ACKED 가 된 행은 술어에 걸리지 않아 그대로 남는다.
+        """
+        ...
+
     def has_newer(self, command: DeviceCommand) -> bool:
         """같은 대상 · 같은 종류에 이 명령보다 나중에 만든 명령이 있나.
 

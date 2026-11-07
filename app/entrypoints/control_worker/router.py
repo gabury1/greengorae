@@ -4,8 +4,9 @@ HTTP 라우터가 경로를 보고 usecase 를 고르는 것과 같은 일이다
 usecase 가 하고, 여기서는 종류만 본다.
 """
 
+from app.core.application.control.send_command_bundle_usecase import SendCommandBundleUsecase
 from app.core.application.control.send_command_usecase import SendCommandUsecase
-from app.core.ports.contracts.control_job import ControlJob, ManualControlJob
+from app.core.ports.contracts.control_job import ControlJob, ManualControlJob, ScheduledControlJob
 
 
 class ControlJobNotHandled(Exception):
@@ -15,12 +16,18 @@ class ControlJobNotHandled(Exception):
 class ControlJobRouter:
     """작업 종류를 보고 usecase 를 고르기만 한다.
 
-    수동 작업(`ManualControlJob`)은 `SendCommandUsecase` 가 받는다. 자동 묶음(`ScheduledControlJob`)을
-    받을 usecase 는 아직 없어 `ControlJobNotHandled` 로 거절한다.
+    수동 작업(`ManualControlJob`)은 `SendCommandUsecase`, 자동 묶음(`ScheduledControlJob`)은
+    `SendCommandBundleUsecase` 가 받는다.
     """
 
-    def __init__(self, *, send_command_usecase: SendCommandUsecase):
+    def __init__(
+        self,
+        *,
+        send_command_usecase: SendCommandUsecase,
+        send_command_bundle_usecase: SendCommandBundleUsecase,
+    ):
         self.send_command_usecase = send_command_usecase
+        self.send_command_bundle_usecase = send_command_bundle_usecase
 
     async def handle(self, job: ControlJob) -> None:
         """작업을 그 종류를 받는 usecase 에 넘긴다.
@@ -32,5 +39,7 @@ class ControlJobRouter:
         match job:
             case ManualControlJob():
                 await self.send_command_usecase.execute(job.command_id)
+            case ScheduledControlJob():
+                await self.send_command_bundle_usecase.execute(job.command_ids)
             case _:
                 raise ControlJobNotHandled(job.kind)

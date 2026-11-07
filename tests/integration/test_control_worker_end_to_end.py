@@ -1,6 +1,6 @@
-"""제어 워커를 진입점 조립 그대로 띄워, 수동 명령 한 건이 큐 → DB → 브로커로 나가는지 잰다.
+"""제어 워커를 진입점 조립 그대로 띄워, 명령이 큐 → DB → 브로커로 나가는지 잰다.
 
-- DB 에 PENDING 명령 행을 넣고 수동 명령 큐에 그 id 를 넣는다
+- DB 에 PENDING 명령 행을 넣고 수동 명령 큐에 그 id 를, 자동 명령 큐에 id 묶음을 넣는다
 - 한 바퀴 돌면 허브 토픽으로 명령이 나가고, 행이 SENT 가 되고, 큐가 빈다
 
 접속은 `TEMPIO_TEST_DATABASE_URL` · `TEMPIO_TEST_SQS_ENDPOINT_URL` · `TEMPIO_TEST_MQTT_HOST`.
@@ -32,7 +32,7 @@ from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, 
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums import CommandSource, CommandStatus, CommandType
 from app.core.domain.models.device.values.mac_address import MacAddress
-from app.core.ports.contracts.control_job import ManualControlJob
+from app.core.ports.contracts.control_job import ManualControlJob, ScheduledControlJob
 from app.entrypoints.control_worker.build import build
 from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
 
@@ -146,3 +146,54 @@ async def test_a_manual_job_is_published_to_the_hub_and_marked_sent(engine, queu
     # 허브로 나간 번호는 기록할 때 정한 행의 번호 그대로다.
     assert stored.cmd_id == sent["cmd_id"] == 321
     assert manual.dequeue(10, 0) == []
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_bundle_is_published_and_marked_sent_at_once(engine, queues) -> None:
+    host = _required("TEMPIO_TEST_MQTT_HOST", "TEMPIO_REQUIRE_MQTT", "제어 워커 끝까지 테스트")
+    port = int(os.environ.get("TEMPIO_TEST_MQTT_PORT", "1883"))
+    manual, auto = queues
+    commands = PostgresDeviceCommandRepository(sessionmaker(engine), command_ttl_seconds=180)
+    now = datetime.now(timezone.utc)
+    rows = [
+        commands.create(
+            DeviceCommand.issue(
+                command_type=command_type,
+                payload={},
+                source=CommandSource.SYSTEM,
+                now=now,
+                node_id=NODE_ID,
+                hub_id=HUB_ID,
+                cmd_id=cmd_id,
+            )
+        )
+        for command_type, cmd_id in ((CommandType.TEST, 401), (CommandType.SET_INTERVAL, 402))
+    ]
+    await SqsJobQueue(manual_command=manual, auto_command=auto).enqueue(
+        ScheduledControlJob(tick_at=now, k=0, part=0, command_ids=[row.id for row in rows])
+    )
+
+    publisher = MqttPublisher(host, port)
+    consumer = build(
+        Settings(database_url=DB_URL, control_worker_wait_seconds=1),
+        manual_command=manual,
+        auto_command=auto,
+        publisher=publisher,
+    )
+    topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=MacAddress(value=HUB_MAC).compact)
+    async with aiomqtt.Client(host, port) as listener:
+        await listener.subscribe(topic, qos=1)
+        await publisher.connect()
+        try:
+            await consumer.run_once()
+            received = []
+            messages = aiter(listener.messages)
+            for _ in rows:
+                message = await asyncio.wait_for(anext(messages), timeout=5)
+                received.extend(c["cmd_id"] for c in json.loads(message.payload)["commands"])
+        finally:
+            await publisher.disconnect()
+
+    assert sorted(received) == [401, 402]
+    assert [commands.find(row.id).status for row in rows] == [CommandStatus.SENT, CommandStatus.SENT]
+    assert auto.dequeue(10, 0) == []

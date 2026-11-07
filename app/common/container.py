@@ -130,6 +130,7 @@ from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier imp
 )
 from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import SupabaseAdminTokenVerifier
 from app.core.application.control.send_command_usecase import SendCommandUsecase
+from app.core.application.control.send_command_bundle_usecase import SendCommandBundleUsecase
 from app.core.application.device.commands.send_device_setting_usecase import SendDeviceSettingUsecase
 from app.core.application.device.queries.get_hub_command_logs_usecase import GetHubCommandLogsUsecase
 from app.core.domain.services.device.command_number_service import CommandNumberService
@@ -569,7 +570,14 @@ def build_app_container(settings: Settings) -> AppContainer:
             hub_repository=hub_repo,
             node_repository=node_repo,
             command_service=command_service,
-        )
+        ),
+        # 자동 명령 묶음(`ScheduledControlJob`)을 받는다. 제어 워커의 라우터와 같은 모양이다.
+        send_command_bundle_usecase=SendCommandBundleUsecase(
+            device_command_repository=device_command_repo,
+            hub_repository=hub_repo,
+            node_repository=node_repo,
+            command_service=command_service,
+        ),
     )
     command_dispatch_service = CommandDispatchService(
         device_command_repository=device_command_repo,
