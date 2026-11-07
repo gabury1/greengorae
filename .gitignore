@@ -1,6 +1,7 @@
 .env
 .secrets/
 .venv/
+.venv-forecast/
 *.db
 __pycache__/
 *.pyc

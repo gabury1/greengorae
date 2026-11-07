@@ -124,3 +124,27 @@ jobs:
 
       - name: pytest (unit + integration)
         run: uv run pytest -q
+
+  forecast:
+    name: forecast package
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "1"
+    defaults:
+      run:
+        working-directory: packages/greengorae-forecast
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.28"
+      - name: Build isolated model wheel
+        run: |
+          uv venv --python 3.12 .venv
+          uv build --wheel --out-dir dist
+          uv pip install --python .venv/bin/python --torch-backend cpu dist/greengorae_forecast-0.1.0-py3-none-any.whl 'pytest>=9,<10'
+      - name: Test installed model and checkpoint package
+        run: |
+          .venv/bin/python -I -m pytest -o pythonpath= tests -q
+          .venv/bin/python -I -m greengorae_forecast examples/bonjuk.json > /tmp/bonjuk-forecast.json
+          .venv/bin/python -I examples/shadow_scheduler.py
