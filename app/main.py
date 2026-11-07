@@ -83,6 +83,8 @@ async def lifespan(app: FastAPI):
         # 신호를 넣기 시작하면 끈다. 자동을 끄는 창구는 env 가 아니라 `zone_operation_modes`(존별
         # AUTO/MANUAL)다.
         tick_task = container.zone_schedule_tick.start(enabled=settings.embedded_tick_scheduler)
+        # 와치독 틱. 같은 플래그로 뜨고 꺼진다 — 운영에서 EventBridge 가 점검도 넣기 시작하면 끈다.
+        watchdog_task = container.watchdog_tick.start(enabled=settings.embedded_tick_scheduler)
 
         def _on_task_done(task: asyncio.Task, *, name: str) -> None:
             # 관측 전용: 취소가 아닌 조기 종료(정상/예외)면 시스템 크리티컬로 기록.
@@ -121,6 +123,8 @@ async def lifespan(app: FastAPI):
         sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
         if tick_task is not None:
             tick_task.add_done_callback(lambda t: _on_task_done(t, name="zone_schedule_tick"))
+        if watchdog_task is not None:
+            watchdog_task.add_done_callback(lambda t: _on_task_done(t, name="watchdog_tick"))
         logger.info(
             "MQTT connected: %s:%d",
             settings.mqtt_broker_host,
@@ -131,6 +135,12 @@ async def lifespan(app: FastAPI):
         finally:
             # --- 종료 정리 --- (기동 역순: task 먼저 멈추고, MQTT 연결을 닫고, 마지막으로 DB 엔진을 정리)
             # 기동 역순 — 나중에 띄운 틱을 먼저 세운다.
+            if watchdog_task is not None:
+                watchdog_task.cancel()  # 와치독 틱 중단 요청
+                try:
+                    await watchdog_task  # 취소 완료 대기
+                except asyncio.CancelledError:
+                    pass  # 정상 취소 — 무시
             if tick_task is not None:
                 tick_task.cancel()  # 시간표 틱 중단 요청
                 try:

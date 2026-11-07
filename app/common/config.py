@@ -38,8 +38,8 @@ class Settings(BaseSettings):
     # 5분인 근거는 전환점이 분 단위 벽시계 값이라는 것뿐이다(1분이면 조회가 5배, 10분이면
     # 최대 지연이 10분). 값을 줄이면 그만큼 조회가 는다.
     zone_schedule_tick_seconds: int = 300
-    # 앱 안 틱을 띄우나. 운영에서 EventBridge 가 계산 시작 신호를 넣기 시작하면 끈다
-    # (`deploy/aws/eventbridge-schedules.md`). 배치 플래그이지 자동 끄기가 아니다 — 자동을 끄는
+    # 앱 안 틱(존 시간표 · 와치독)을 띄우나. 운영에서 EventBridge 가 계산 시작 신호와 점검을 넣기
+    # 시작하면 끈다(`deploy/aws/eventbridge-schedules.md`). 배치 플래그이지 자동 끄기가 아니다 — 자동을 끄는
     # 창구는 `zone_operation_modes` 하나다.
     embedded_tick_scheduler: bool = True  # TEMPIO_EMBEDDED_TICK_SCHEDULER
     # 앱 안 틱이 신호에 싣는 버킷 수. EventBridge 는 같은 값을 그 입력에 싣는다.
@@ -112,6 +112,19 @@ class Settings(BaseSettings):
     # 기다리는 동안 버킷 작업은 길어야 이만큼 늦으므로, 제어 워커와 같은 5초로 둔다.
     scheduler_receive_max: int = 10  # TEMPIO_SCHEDULER_RECEIVE_MAX
     scheduler_wait_seconds: int = 5  # TEMPIO_SCHEDULER_WAIT_SECONDS
+
+    # --- 와치독 워커(watchdog) ---
+    # 와치독 큐의 URL. 점검 작업이 1분마다 하나 들어온다. 다시 넣는 명령은 수동 명령 큐로 간다.
+    watchdog_check_queue_url: str = ""  # TEMPIO_WATCHDOG_CHECK_QUEUE_URL
+    # 점검 간격. 앱 안 와치독 틱이 이 간격의 경계마다 점검을 넣고, EventBridge 도 같은 간격으로 넣는다.
+    # 이 간격의 두 배보다 오래된 점검은 건너뛴다(밀린 통이 같은 명령을 여러 번 넣지 않게).
+    watchdog_interval_seconds: int = 60  # TEMPIO_WATCHDOG_INTERVAL_SECONDS
+    # 기록된 지 이만큼 지났는데 아직 PENDING 인 명령을 다시 넣는다. 처음 넣은 작업이 아직 가는 중일
+    # 수 있는 시간보다 길어야 한다.
+    requeue_after_seconds: int = 60  # TEMPIO_REQUEUE_AFTER_SECONDS
+    # 와치독이 한 바퀴에 꺼내는 메시지 수(SQS 상한 10)와 큐가 비었을 때 기다리는 초(SQS 상한 20).
+    watchdog_receive_max: int = 10  # TEMPIO_WATCHDOG_RECEIVE_MAX
+    watchdog_wait_seconds: int = 20  # TEMPIO_WATCHDOG_WAIT_SECONDS
 
     @property
     def is_production(self) -> bool:

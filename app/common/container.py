@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
+from app.core.adapters.inbound.watchdog_tick import WatchdogTick
 from app.core.adapters.inbound.zone_schedule_tick import ZoneScheduleTick
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.cache.in_memory_cache import InMemoryCache
@@ -137,9 +138,12 @@ from app.core.domain.services.device.command_number_service import CommandNumber
 from app.core.domain.services.device.command_dispatch_service import CommandDispatchService
 from app.entrypoints.control_worker.router import ControlJobRouter
 from app.entrypoints.scheduler.router import ScheduleJobRouter
+from app.entrypoints.watchdog.router import WatchdogJobRouter
 from app.core.application.control.fan_out_buckets_usecase import FanOutBucketsUsecase
+from app.core.application.control.requeue_unsent_commands_usecase import RequeueUnsentCommandsUsecase
 from app.core.ports.contracts.queue_job import QueueJob
 from app.core.ports.contracts.schedule_job import ScheduleJob
+from app.core.ports.contracts.watchdog_job import WatchdogJob
 from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
@@ -293,6 +297,8 @@ class AppContainer:
     zone_schedule_tick: ZoneScheduleTick
     # 앱 안 작업 큐가 스케줄 작업(신호 · 버킷)을 넘기는 곳. 스케줄러 워커와 같은 라우터다.
     schedule_job_router: ScheduleJobRouter
+    watchdog_tick: WatchdogTick
+    watchdog_job_router: WatchdogJobRouter
     report_service: ReportService
     social_login_usecase: SocialLoginUsecase
     dev_auth_token_usecase: DevAuthTokenUsecase
@@ -586,11 +592,13 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
 
     async def route_in_process(job: QueueJob) -> None:
-        # 앱 안 작업 큐는 큐를 가르지 않는다. 스케줄 작업은 스케줄러 라우터로, 나머지는 제어 워커
-        # 라우터로 보낸다. 스케줄러 라우터는 아래 존 시간표 조립에서 만든다.
+        # 앱 안 작업 큐는 큐를 가르지 않는다. 스케줄 작업은 스케줄러 라우터로, 와치독 작업은 와치독
+        # 라우터로, 나머지는 제어 워커 라우터로 보낸다. 두 라우터는 아래 존 시간표 · 와치독 조립에서 만든다.
         match job:
             case ScheduleJob():
                 await schedule_job_router.handle(job)
+            case WatchdogJob():
+                await watchdog_job_router.handle(job)
             case _:
                 await control_job_router.handle(job)
 
@@ -714,6 +722,20 @@ def build_app_container(settings: Settings) -> AppContainer:
     zone_schedule_tick = ZoneScheduleTick(
         job_queue, settings.zone_schedule_tick_seconds, buckets=settings.tick_buckets
     )
+    # 와치독 — 앱 안 와치독 틱이 1분 경계마다 점검을 앱 안 작업 큐에 넣으면, 와치독 라우터가 안 나간
+    # 명령을 골라 같은 큐에 다시 넣고, 그 작업은 제어 워커의 라우터로 간다. 와치독 워커
+    # (`entrypoints/watchdog/build.py`)도 같은 값으로 만든다.
+    watchdog_period = timedelta(seconds=settings.watchdog_interval_seconds)
+    watchdog_job_router = WatchdogJobRouter(
+        requeue_unsent_commands_usecase=RequeueUnsentCommandsUsecase(
+            device_command_repo,
+            job_queue=job_queue,
+            requeue_after=timedelta(seconds=settings.requeue_after_seconds),
+            command_ttl=timedelta(seconds=settings.command_ttl_seconds),
+            max_age=2 * watchdog_period,
+        )
+    )
+    watchdog_tick = WatchdogTick(job_queue, settings.watchdog_interval_seconds)
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
 
@@ -730,6 +752,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         subscriber=subscriber,
         zone_schedule_tick=zone_schedule_tick,
         schedule_job_router=schedule_job_router,
+        watchdog_tick=watchdog_tick,
+        watchdog_job_router=watchdog_job_router,
         report_service=report_service,
         social_login_usecase=SocialLoginUsecase(
             member_repository,
