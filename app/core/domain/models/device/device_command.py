@@ -293,7 +293,10 @@ class DeviceCommand(BaseModel):
             발행 포트가 받는 명령 형태.
         Raises:
             AppException: 노드 대상 종류인데 `node_mac` 이 없으면 DeviceErrorCode.COMMAND_TARGET_MISSING.
+            ValueError: 화이트리스트 명령이다. 그것은 `CommandService.send_whitelist` 가 보낸다.
         """
+        if self.command_type is CommandType.SET_WHITELIST:
+            raise ValueError("화이트리스트 명령은 명령 묶음으로 보내지 않는다")
         if self.TARGET_BY_TYPE[self.command_type] == "hub_id":
             target = ""
         else:

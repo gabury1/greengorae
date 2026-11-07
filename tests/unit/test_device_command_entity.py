@@ -459,3 +459,17 @@ class TestWhyUnreachable:
             )
             is CommandUnreachableReason.IR_NODE_NOT_PAIRED
         )
+
+
+class TestWhitelistIsNotACommandBundle:
+    """화이트리스트 행은 명령 묶음으로 옮기지 않는다. 펌웨어가 둘을 한 메시지에 받지 않는다."""
+
+    def test_화이트리스트는_명령_묶음으로_옮기지_않는다(self):
+        row = _issued(
+            command_type=CommandType.SET_WHITELIST,
+            aircon_id=None,
+            hub_id=uuid4(),
+            payload={"revision": 1_790_000_000, "addresses": ["11:22:33:44:55:01"]},
+        )
+        with pytest.raises(ValueError):
+            row.to_command(node_mac=None)

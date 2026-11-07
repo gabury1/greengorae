@@ -550,7 +550,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         unit_of_work=unit_of_work,
     )
     # 발행만 한다. 부르는 곳은 아래 작업 라우터 안의 `SendCommandUsecase` 와 틱 `_fire` 다.
-    command_service = CommandService(publisher=publisher, hub_service=hub_service)
+    command_service = CommandService(
+        publisher=publisher, hub_service=hub_service, whitelist_publisher=publisher
+    )
     # 저장 워커(`entrypoints/store_worker/build.py`)도 같은 모양으로 만든다.
     command_ack_service = CommandAckService(device_command_repository=device_command_repo)
     # 캐시 주소가 없으면(로컬 · 개발) 앱 프로세스 안 캐시를 쓴다. 앱을 여럿 띄우면 명령 번호가

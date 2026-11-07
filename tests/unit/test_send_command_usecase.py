@@ -69,11 +69,17 @@ class _Nodes:
 
 
 class _Sender:
-    """`CommandService.send_command` 대역. 보낸 봉투를 적어 둔다. 번호는 매기지 않는다(행의 것이다)."""
+    """`CommandService` 대역. 보낸 봉투 · 화이트리스트를 적어 둔다. 번호는 매기지 않는다(행의 것이다)."""
 
     def __init__(self, fail: Exception | None = None) -> None:
         self.sent: list[CommandEnvelope] = []
+        self.whitelists: list[tuple[str, DeviceCommand]] = []
         self.fail = fail
+
+    async def send_whitelist(self, hub_id: str, command: DeviceCommand) -> None:
+        if self.fail is not None:
+            raise self.fail
+        self.whitelists.append((hub_id, command))
 
     async def send_command(self, hub_id: str, commands: list[Command]) -> None:
         if self.fail is not None:
@@ -138,6 +144,27 @@ async def test_a_hub_command_goes_to_the_hub_itself() -> None:
     # 봉투는 그 허브의 토픽으로 가고, 명령의 대상은 비운다(펌웨어는 빈 대상만 허브 명령으로 받는다).
     assert sender.sent[0].hub_id == HUB_MAC
     assert [(c.type, c.target) for c in sender.sent[0].commands] == [("HUB_RESTART", "")]
+
+
+@pytest.mark.asyncio
+async def test_a_whitelist_goes_to_its_hub_as_a_whitelist_message_and_is_marked_sent() -> None:
+    row = DeviceCommand.issue(
+        command_type=CommandType.SET_WHITELIST,
+        payload={"revision": 1_790_000_000, "addresses": ["11:22:33:44:55:01"]},
+        source=CommandSource.MANUAL,
+        member_id=uuid4(),
+        now=NOW,
+        hub_id=HUB_ID,
+        store_id=STORE_ID,
+        cmd_id=7,
+    )
+    sender = _Sender()
+
+    await _usecase(_Commands(row), sender).execute(row.id)
+
+    assert sender.sent == []
+    assert sender.whitelists == [(HUB_MAC, row)]
+    assert (row.status, row.sent_at) == (CommandStatus.SENT, NOW)
 
 
 @pytest.mark.asyncio

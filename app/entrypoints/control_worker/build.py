@@ -68,7 +68,9 @@ def build(
         ),
         unit_of_work=SqlAlchemyUnitOfWork(session_factory),
     )
-    command_service = CommandService(publisher=publisher, hub_service=hub_service)
+    command_service = CommandService(
+        publisher=publisher, hub_service=hub_service, whitelist_publisher=publisher
+    )
     send_command_usecase = SendCommandUsecase(
         device_command_repository=PostgresDeviceCommandRepository(
             session_factory,

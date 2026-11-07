@@ -8,6 +8,7 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.domain.services.device.command_service import CommandService
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -49,7 +50,8 @@ class SendCommandUsecase:
         4. 지나갈 허브와 대상 노드를 찾는다. 허브가 없거나, 기록한 뒤 노드가 다른 허브로 옮겼거나,
            IR 명령인데 노드가 다른 에어컨에 붙었으면 보내지 않고 FAILED 로 끝낸다
         5. wire 명령(`Command`, 허브로 실제로 나가는 모양)으로 옮겨 발행한다. 번호는 기록할 때 정해진
-           행의 것 그대로다. 다시 보내도 같은 번호다
+           행의 것 그대로다. 다시 보내도 같은 번호다. 화이트리스트는 명령 묶음이 아니라 화이트리스트
+           메시지로 보낸다. 펌웨어가 둘을 한 메시지에 받지 않는다
         6. SENT 로 적는다. 그 사이 ACK 가 먼저 와 이미 끝났으면 그대로 둔다
 
         Raises:
@@ -93,8 +95,11 @@ class SendCommandUsecase:
             return
 
         # 5
-        wire_command = command.to_command(node_mac=node.mac_address if node else None)
-        await self.command_service.send_command(hub.mac_address, [wire_command])
+        if command.command_type is CommandType.SET_WHITELIST:
+            await self.command_service.send_whitelist(hub.mac_address, command)
+        else:
+            wire_command = command.to_command(node_mac=node.mac_address if node else None)
+            await self.command_service.send_command(hub.mac_address, [wire_command])
 
         # 6
         settle(
