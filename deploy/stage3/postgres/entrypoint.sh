@@ -6,11 +6,16 @@
 #      두 대가 같은 내용을 갖는다 — 승격 뒤 옛 주가 복제본으로 다시 붙을 때 고칠 것이 없게.
 #   2. PG_ROLE=replica 이고 데이터 폴더가 비었으면 주(PG_PRIMARY_HOST)에서 pg_basebackup -R 로 받는다.
 #      슬롯은 받을 때 -C 로 주에 만든다(PG_SLOT_NAME). 슬롯이 이미 있으면(다시 받기) 있는 슬롯을 쓴다.
+#   3. 옛 주가 주로 다시 뜨는 것을 막는다(두 주). 데이터가 주의 것(standby.signal 없음)인데
+#        - PG_ROLE=replica 이거나(승격 뒤 promote-replica.sh 가 옛 주의 .env 를 replica 로 고친다)
+#        - db.stage3.internal 이 자기(PG_SELF_IP)가 아닌 곳을 가리키면(승격 뒤 레코드가 새 주로 갔다)
+#      띄우지 않고 끝난다. 옛 주 EC2 가 꺼져 있어 .env 를 못 고친 채 다시 켜져도 두 번째 조건이 막는다.
+#      이름이 안 풀리면 막지 않는다(DNS 가 잠깐 안 될 때 주가 못 뜨는 쪽이 더 나쁘다).
 #
-# 데이터 폴더가 이미 있으면 PG_ROLE 을 보지 않는다 — 데이터가 정한다(standby.signal 이 있으면 복제본).
+# 그 밖에 데이터 폴더가 이미 있으면 데이터가 정한다(standby.signal 이 있으면 복제본).
 # 승격된 복제본은 standby.signal 이 지워져 있어 다시 켜도 주로 뜬다.
 #
-# 환경 변수(compose.app.yaml): PG_ROLE · PG_PRIMARY_HOST · PG_SLOT_NAME · PG_REPLICATION_USER ·
+# 환경 변수(compose.app.yaml): PG_ROLE · PG_PRIMARY_HOST · PG_SELF_IP · PG_SLOT_NAME · PG_REPLICATION_USER ·
 #   PG_REPLICATION_PASSWORD · PG_REPLICATION_PEERS · PG_CLIENT_CIDR · POSTGRES_USER · POSTGRES_DB
 set -euo pipefail
 
@@ -74,6 +79,23 @@ if [ "$PG_ROLE" = replica ] && [ ! -s "$PGDATA/PG_VERSION" ]; then
   fi
   unset PGPASSWORD
   log "pg_basebackup 끝 — $(($(date +%s) - started))초. 복제본으로 띄운다"
+fi
+
+# ── 3. 옛 주 막기 ──────────────────────────────────────────────
+if [ -s "$PGDATA/PG_VERSION" ] && [ ! -f "$PGDATA/standby.signal" ]; then
+  if [ "$PG_ROLE" = replica ]; then
+    log "막음: 이 기계는 복제본(PG_ROLE=replica)인데 데이터는 주의 것이다 — 승격 뒤의 옛 주다."
+    log "      복제본으로 다시 붙이려면 볼륨을 비우고 다시 띄운다(deploy/stage3/README.md 「옛 주 되붙이기」)."
+    exit 1
+  fi
+  if [ -n "${PG_SELF_IP:-}" ] && [ -n "${PG_PRIMARY_HOST:-}" ]; then
+    resolved=$(getent hosts "$PG_PRIMARY_HOST" | awk 'NR==1{print $1}' || true)
+    if [ -n "$resolved" ] && [ "$resolved" != "$PG_SELF_IP" ]; then
+      log "막음: $PG_PRIMARY_HOST 가 $resolved 를 가리킨다(이 기계는 $PG_SELF_IP) — 다른 기계가 주다."
+      log "      이 데이터로 주를 띄우면 주가 둘이 된다. 볼륨을 비우고 PG_ROLE=replica 로 다시 띄운다."
+      exit 1
+    fi
+  fi
 fi
 
 exec docker-entrypoint.sh "$@"

@@ -5,6 +5,7 @@
 #      다른 것은 네트워크 하나: EC2 의 호스트 네트워크 대신 고정 IP 브리지(10.231.0.0/24)를 쓴다.
 #   2. 복제가 붙는지 본다(pg_stat_replication · 슬롯 · 주에 쓴 행이 복제본에 보이나).
 #   3. 승격: 옛 주를 멈추고(0단계) pg_promote() → 새 주에 쓰기. 걸린 시간을 잰다.
+#   3b. 두 주 막기: 옛 주를 옛 데이터 그대로 다시 켜면(.env 를 못 고친 경우 · 고친 경우) 진입점이 띄우지 않는다.
 #   4. 되붙이기: 옛 주의 볼륨을 비우고 PG_ROLE=replica 로 다시 띄워 새 주를 따라오게 한다.
 #   5. 다시 받기: 슬롯이 이미 있는 채로 한 번 더 받는다(entrypoint.sh 의 「있는 슬롯을 쓴다」 길).
 #
@@ -44,13 +45,14 @@ chmod -R go+rX "$work/postgres"
 
 docker network create --subnet "$subnet" "$net" >/dev/null
 
-write_env() { # $1 자리 $2 역할 $3 주 호스트
+write_env() { # $1 자리 $2 역할 $3 주 호스트 $4 자기 IP
   cat >"$work/env-$1" <<EOF
 TEMPIO_IMAGE_TAG=stage3-localtest
 POSTGRES_PASSWORD=$pass_db
 PG_ROLE=$2
 PG_SLOT_NAME=stage3_app_$1
 PG_PRIMARY_HOST=$3
+PG_SELF_IP=$4
 PG_REPLICATION_PASSWORD=$pass_repl
 PG_REPLICATION_PEERS=$ip1 $ip2
 PG_CLIENT_CIDR=$subnet
@@ -79,8 +81,8 @@ psql_on() { # $1 자리 $2 SQL
   docker exec -i "stage3-pgtest-$1" psql -U tempio -d tempio -Atq -v ON_ERROR_STOP=1 -c "$2"
 }
 
-write_env 1 primary "$ip1"; write_override 1 "$ip1"
-write_env 2 replica "$ip1"; write_override 2 "$ip2"
+write_env 1 primary "$ip1" "$ip1"; write_override 1 "$ip1"
+write_env 2 replica "$ip1" "$ip2"; write_override 2 "$ip2"
 
 log "== 1. 주(1) 띄우기"
 t=$(ms); up 1; log "주 healthy — $(( $(ms) - t ))ms"
@@ -117,9 +119,31 @@ psql_on 2 "INSERT INTO stage3_probe(note) VALUES ('after-promote')"
 t3=$(ms); log "새 주에 첫 쓰기 — $((t3 - t2))ms · 0단계부터 합 $((t3 - t0))ms"
 psql_on 2 "SELECT 'rows on new primary: before-replica=' || count(*) FILTER (WHERE note LIKE 'before-replica-%') || ' last-writes=' || count(*) FILTER (WHERE note LIKE 'last-writes-%') || ' after-promote=' || count(*) FILTER (WHERE note='after-promote') FROM stage3_probe"
 
+log "== 3b. 옛 주가 옛 데이터로 다시 켜진다 — 두 주 막기"
+refused() { # 컨테이너가 「막음」을 남기고 멈춰 있나
+  for _ in $(seq 1 50); do
+    if docker logs stage3-pgtest-1 2>&1 | grep -q "막음:.*$1" &&
+      { [ "$(docker inspect -f '{{.State.Running}}' stage3-pgtest-1)" != true ] ||
+        [ "$(docker inspect -f '{{.RestartCount}}' stage3-pgtest-1)" -gt 0 ]; }; then return 0; fi
+    sleep 0.2
+  done
+  return 1
+}
+# (가) .env 를 못 고친 채 켜졌다 — PG_ROLE=primary, 레코드는 새 주(ip2)로 갔다
+write_env 1 primary "$ip2" "$ip1"
+docker compose -p stage3-pgtest-1 -f "$work/compose.app.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" up -d postgres >/dev/null 2>&1
+refused "$ip2 를 가리킨다" || { docker logs stage3-pgtest-1 2>&1 | tail -5; echo "레코드가 딴 곳인데 옛 주가 주로 떴다"; exit 1; }
+log "(가) 레코드가 새 주를 가리키면 옛 주가 뜨지 않는다"
+docker stop stage3-pgtest-1 >/dev/null
+# (나) promote-replica.sh 가 .env 를 replica 로 고쳤다
+write_env 1 replica "$ip2" "$ip1"
+docker compose -p stage3-pgtest-1 -f "$work/compose.app.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" up -d --force-recreate postgres >/dev/null 2>&1
+refused "이 기계는 복제본" || { docker logs stage3-pgtest-1 2>&1 | tail -5; echo "PG_ROLE=replica 인데 주 데이터로 떴다"; exit 1; }
+log "(나) PG_ROLE=replica 면 주의 데이터로 뜨지 않는다"
+
 log "== 4. 되붙이기 — 옛 주(1)를 비우고 새 주(2)의 복제본으로"
 docker compose -p stage3-pgtest-1 -f "$work/compose.app.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" down -v >/dev/null
-write_env 1 replica "$ip2"
+write_env 1 replica "$ip2" "$ip1"
 t=$(ms); up 1; log "옛 주가 복제본으로 healthy — $(( $(ms) - t ))ms"
 psql_on 1 "SELECT 'in_recovery=' || pg_is_in_recovery()"
 psql_on 2 "SELECT 'replication: ' || client_addr || ' ' || state FROM pg_stat_replication"
