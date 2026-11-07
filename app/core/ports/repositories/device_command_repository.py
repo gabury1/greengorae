@@ -6,6 +6,7 @@ from uuid import UUID
 
 from app.core.ports.repositories.store_scope import UNSET, AnyStore, Unset
 from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_type import CommandType
 
 
 class DeviceCommandRepository(Protocol):
@@ -26,6 +27,15 @@ class DeviceCommandRepository(Protocol):
         보내기 직전에 이것을 물어 늦게 온 옛 명령을 거른다. 「나중」은 정렬 키
         `(created_at, id)` 로 잰다 — 같은 시각이면 uuid7 인 `id` 가 가른다. 대상은 종류가
         정한 칸(`DeviceCommand.TARGET_BY_TYPE`)이다. 더 새 명령의 상태는 보지 않는다.
+        """
+        ...
+
+    def find_open(self, *, hub_id: UUID, command_type: CommandType) -> list[DeviceCommand]:
+        """한 허브 · 한 종류의 아직 안 끝난 명령(저장값 PENDING · SENT)을 준다. 순서는 약속하지 않는다.
+
+        화이트리스트에는 ACK 가 없어, 허브가 상태 보고에 실은 확정 revision 으로 그 허브의
+        `SET_WHITELIST` 행을 끝낼 때 읽는다. 끝낼지는 엔티티 전이가 정하고, 여기서는 고르기만 한다.
+        잠그지 않는다 — 고칠 때 `update` 가 행마다 다시 잠그고 판정한다.
         """
         ...
 

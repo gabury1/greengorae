@@ -78,7 +78,8 @@ class StoreReportBatchUsecase:
         1. hub_status — `upsert_hubs` 한 번. 같은 허브가 여럿이어도 한 번만 잰다. 대장이 거부한
            허브의 사유는 도메인 서비스가 `device_announce_rejected` 로 남기고, 여기서는 센다
         2. whitelist — 1 에서 대장을 지난 허브의 것만, 허브마다 가장 늦게 받은 것 하나를 저장한다.
-           큐는 순서를 약속하지 않아서 통 안의 순서가 아니라 받은 시각으로 고른다
+           큐는 순서를 약속하지 않아서 통 안의 순서가 아니라 받은 시각으로 고른다. 화이트리스트
+           메시지에는 ACK 가 없어, 저장한 보고의 확정 revision 으로 그 허브의 화이트리스트 명령을 끝낸다
         3. 보고 — `process_reports` 한 번. 묶음 하나가 트랜잭션 하나다
         4. ACK — 하나씩 `process_ack`. 도메인이 거부한 ACK 하나는 `store_ack_rejected` 를 남기고
            나머지를 계속한다. 보고 뒤에 두는 까닭은 보고에서 한 행이 잘못돼 consumer 가 한 건씩
@@ -118,6 +119,7 @@ class StoreReportBatchUsecase:
             self.hub_repository.record_whitelist_report(
                 hub_id=hub.id, report=item.report, observed_at=item.received_at
             )
+            self.command_ack_service.process_whitelist_report(hub.id, item.report, now=now)
 
         # 3 보고
         inserted = self.report_service.process_reports(batch.reports, now=now) if batch.reports else 0

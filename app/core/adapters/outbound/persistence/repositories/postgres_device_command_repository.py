@@ -20,6 +20,8 @@ from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_status import CommandStatus
+from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
@@ -59,6 +61,18 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         )
         with self.session_factory() as session:
             return bool(session.execute(statement).scalar_one())
+
+    def find_open(self, *, hub_id: UUID, command_type: CommandType) -> list[DeviceCommand]:
+        """허브 · 종류 · 저장 상태 세 칸 조건. 포트 docstring 참조."""
+        device_commands = DeviceCommandRow.__table__
+        statement = select(device_commands).where(
+            device_commands.c.hub_id == hub_id,
+            device_commands.c.command_type == command_type,
+            device_commands.c.status.in_([CommandStatus.PENDING, CommandStatus.SENT]),
+        )
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._command(row) for row in rows]
 
     def find_latest(self, *, hub_mac: str, cmd_id: int, for_update: bool = False) -> Optional[DeviceCommand]:
         """(허브 MAC, 명령 번호) → 살아 있는 명령 하나. 없으면 `None`. 인덱스 `ix_device_commands_hub_cmd_id`.

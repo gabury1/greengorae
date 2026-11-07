@@ -30,6 +30,15 @@ class FakeRepo:
     def find_latest(self, *, hub_mac, cmd_id):
         return self.commands.get((hub_mac, cmd_id))
 
+    def find_open(self, *, hub_id, command_type):
+        return [
+            c
+            for c in self.commands.values()
+            if c.hub_id == hub_id
+            and c.command_type is command_type
+            and c.status in (CommandStatus.PENDING, CommandStatus.SENT)
+        ]
+
     def update(self, command_id, mutate):
         command = next(c for c in self.commands.values() if c.id == command_id)
         mutate(command)
@@ -148,3 +157,67 @@ def test_process_ack_supplies_the_ack_time_from_the_app_clock():
         "naive datetime 을 내리면 저장 시각이 서버 로컬시간 가정에 흔들린다"
     )
     assert before <= command.acked_at <= after
+
+
+_WHITELIST_HUB = uuid7()
+
+
+def _whitelist(revision: int, *, sent: bool = True) -> DeviceCommand:
+    command = DeviceCommand.issue(
+        command_type=CommandType.SET_WHITELIST,
+        payload={"revision": revision, "addresses": []},
+        source=CommandSource.MANUAL,
+        now=_ISSUED_AT,
+        hub_id=_WHITELIST_HUB,
+        member_id=uuid7(),
+        store_id=uuid7(),
+        cmd_id=revision,
+    )
+    if sent:
+        command.mark_sent(now=_ISSUED_AT)
+    return command
+
+
+class TestProcessWhitelistReport:
+    """화이트리스트에는 ACK 가 없다. 허브가 상태 보고에 실은 확정 revision 으로 행을 끝낸다."""
+
+    def _repo(self, *commands: DeviceCommand) -> FakeRepo:
+        repo = FakeRepo()
+        for command in commands:
+            repo.commands[(_HUB_MAC, command.cmd_id)] = command
+        return repo
+
+    def test_rows_up_to_the_confirmed_revision_end_acked(self):
+        older, confirmed, newer = _whitelist(41), _whitelist(42, sent=False), _whitelist(43)
+        repo = self._repo(older, confirmed, newer)
+
+        _service(repo).process_whitelist_report(
+            _WHITELIST_HUB, {"phase": "applied_saved", "stored_revision": 42}, now=_ISSUED_AT
+        )
+
+        assert (older.status, confirmed.status, newer.status) == (
+            CommandStatus.ACKED,
+            CommandStatus.ACKED,
+            CommandStatus.SENT,
+        )
+
+    def test_a_report_that_has_not_confirmed_anything_changes_nothing(self):
+        row = _whitelist(42)
+        repo = self._repo(row)
+
+        _service(repo).process_whitelist_report(
+            _WHITELIST_HUB, {"phase": "accepted", "stored_revision": 42}, now=_ISSUED_AT
+        )
+
+        assert row.status is CommandStatus.SENT
+        assert repo.device_acks == []
+
+    def test_other_hubs_rows_are_not_touched(self):
+        row = _whitelist(42)
+        repo = self._repo(row)
+
+        _service(repo).process_whitelist_report(
+            uuid7(), {"phase": "applied_saved", "stored_revision": 42}, now=_ISSUED_AT
+        )
+
+        assert row.status is CommandStatus.SENT

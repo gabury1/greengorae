@@ -21,6 +21,7 @@ from app.common.config import Settings
 from app.common.container import build_app_container
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
+from app.core.domain.services.device.command_ack_service import CommandAckService
 
 
 @pytest.fixture
@@ -59,6 +60,12 @@ class TestOnHubWhitelistReportIsWiredInProduction:
 
         monkeypatch.setattr(PostgresHubRepository, "find_by", fake_find_by)
         monkeypatch.setattr(PostgresHubRepository, "record_whitelist_report", fake_record_whitelist_report)
+        acked_calls: list[tuple] = []
+        monkeypatch.setattr(
+            CommandAckService,
+            "process_whitelist_report",
+            lambda self, hub_id, report, *, now: acked_calls.append((hub_id, report, now)),
+        )
 
         callback = container.subscriber._hub_whitelist_report_callback
         observed_at = datetime(2026, 9, 21, 12, 0, 0, tzinfo=timezone.utc)
@@ -68,6 +75,8 @@ class TestOnHubWhitelistReportIsWiredInProduction:
 
         assert found_calls == ["AA:BB:CC:DD:EE:00"]
         assert recorded_calls == [(hub_id, report, observed_at)]
+        # 화이트리스트에는 ACK 가 없어, 보고에 실린 확정 revision 으로 SET_WHITELIST 행을 끝낸다
+        assert acked_calls == [(hub_id, report, observed_at)]
 
     def test_an_unknown_hub_mac_is_silently_dropped(self, container, monkeypatch):
         """대장에 없는 허브의 보고는 `record_whitelist_report` 를 아예 안 부른다."""

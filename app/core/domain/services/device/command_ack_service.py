@@ -1,9 +1,13 @@
 """domain · Service — 허브가 돌려준 ACK 로 명령을 끝낸다."""
 
 import logging
+from datetime import datetime
+from uuid import UUID
 
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.enums.command_type import CommandType
+from app.core.domain.models.device.values.hub_whitelist_report import HubWhitelistReport
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 logger = logging.getLogger(__name__)
@@ -53,3 +57,32 @@ class CommandAckService:
                 cmd_id,
                 command.status.value,
             )
+
+    def process_whitelist_report(self, hub_id: UUID, report: dict, *, now: datetime) -> None:
+        """허브의 화이트리스트 상태 보고로 그 허브의 `SET_WHITELIST` 명령을 끝낸다.
+
+        화이트리스트 메시지에는 ACK 가 없다. 허브가 확정한 revision(`HubWhitelistReport.confirmed_revision`)
+        이 있으면, 그 허브의 열린 화이트리스트 명령 중 revision 이 그 값 이하인 것을 ACKED 로 둔다.
+        더 큰 revision 은 아직 확정되지 않았으니 그대로 둔다.
+
+        Args:
+            hub_id: 보고를 보낸 허브.
+            report: 허브가 보낸 `whitelist` 객체 원문.
+            now: 처리 시각.
+        Raises:
+            AppException: 고르는 사이 명령이 사라지면 DeviceErrorCode.COMMAND_NOT_FOUND.
+        """
+        confirmed = HubWhitelistReport.from_raw(report).confirmed_revision
+        if confirmed is None:
+            return
+        for command in self.device_command_repository.find_open(
+            hub_id=hub_id, command_type=CommandType.SET_WHITELIST
+        ):
+            if command.payload["revision"] > confirmed:
+                continue
+            try:
+                self.device_command_repository.update(command.id, lambda acked: acked.mark_acked(now=now))
+            except AppException as transition:
+                if transition.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
+                    raise
+                # 고른 뒤 다른 길(다른 보고 · 와치독)이 먼저 끝냈다.

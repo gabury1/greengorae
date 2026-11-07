@@ -84,3 +84,25 @@ class TestFromRawFoldsBadFieldsToNoneWithoutDroppingTheRest:
         report = HubWhitelistReport.from_raw({"phase": "applied_saved", "priority": 1})
 
         assert report.phase == "applied_saved"
+
+
+class TestConfirmedRevision:
+    """허브가 확정한 revision. 저장까지 끝났다는 phase(`applied_saved`)일 때만 저장된 revision 을 준다.
+
+    `applied_revision` 은 저장이 실패해도 이미 새 값일 수 있어(펌웨어 mqtt-transport 계약) 쓰지 않는다.
+    """
+
+    def test_applied_saved_gives_the_stored_revision(self):
+        report = HubWhitelistReport.from_raw({"phase": "applied_saved", "stored_revision": 42})
+
+        assert report.confirmed_revision == 42
+
+    def test_any_other_phase_gives_none(self):
+        for phase in ("accepted", "received", "failed", "rejected", "recovery_required"):
+            report = HubWhitelistReport.from_raw({"phase": phase, "stored_revision": 42})
+            assert report.confirmed_revision is None, phase
+
+    def test_a_missing_or_malformed_stored_revision_gives_none(self):
+        for stored in (None, True, "42", 4.2):
+            report = HubWhitelistReport.from_raw({"phase": "applied_saved", "stored_revision": stored})
+            assert report.confirmed_revision is None, stored

@@ -1927,7 +1927,10 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 부르는 쪽이 허브의 매장과 맞대어 건다(포트 docstring).
 # 2026-11-04: 69 → 67. 명령 이력 `runtime.command_logs` 의 원자 `settle` 포트·어댑터 짝(-2)을
 # 걷었다. 명령 이력은 `device_commands` 한 표로 합쳤고, ACK 는 정본 U(`update`)로 그 행을 끝낸다.
-_EXPECTED_BOUNDARY_SLOTS = 67
+# 2026-11-06: 67 → 69. 명령 이력 `find_open` 의 포트·어댑터 짝(+2) — 허브의 확정 revision 으로
+# 그 허브의 열린 화이트리스트 명령을 고른다. `hub_id` 가 첫 키워드 전용 인자다. 빠지면 남의 허브
+# 명령을 끝낸다.
+_EXPECTED_BOUNDARY_SLOTS = 69
 
 
 def test_the_boundary_argument_comes_first() -> None:

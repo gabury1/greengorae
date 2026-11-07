@@ -238,9 +238,17 @@ _container_logger = logging.getLogger(__name__)
 
 
 def _record_hub_whitelist_report(
-    hub_repo: PostgresHubRepository, *, hub_mac: str, report: dict, observed_at: datetime
+    hub_repo: PostgresHubRepository,
+    command_ack_service: CommandAckService,
+    *,
+    hub_mac: str,
+    report: dict,
+    observed_at: datetime,
 ) -> None:
     """MQTT 구독자의 `on_hub_whitelist_report` 콜백 — MAC→Hub 조회 뒤 원문을 저장한다.
+
+    화이트리스트 메시지에는 ACK 가 없어, 저장한 뒤 보고의 확정 revision 으로 그 허브의
+    화이트리스트 명령을 끝낸다. 저장 워커(`store_report_batch_usecase.py`)와 같은 차례다.
 
     `HubRepository.record_whitelist_report` 는 `hub_id` 로 찾는데 보고는 MAC 으로
     온다(허브가 자기 신원을 아는 유일한 방법). 모듈 함수로 뽑아 둔 이유는 이 배선이
@@ -257,6 +265,7 @@ def _record_hub_whitelist_report(
     if hub is None:
         return
     hub_repo.record_whitelist_report(hub_id=hub.id, report=report, observed_at=observed_at)
+    command_ack_service.process_whitelist_report(hub.id, report, now=observed_at)
 
 
 @dataclass
@@ -650,7 +659,7 @@ def build_app_container(settings: Settings) -> AppContainer:
 
     subscriber.on_hub_whitelist_report(
         lambda hub_mac, report, now: _record_hub_whitelist_report(
-            hub_repo, hub_mac=hub_mac, report=report, observed_at=now
+            hub_repo, command_ack_service, hub_mac=hub_mac, report=report, observed_at=now
         )
     )
 

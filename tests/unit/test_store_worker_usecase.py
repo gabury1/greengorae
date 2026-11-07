@@ -77,6 +77,9 @@ class FakeCommandAckService:
         self.refuse = refuse
         self.fail = fail
 
+    def process_whitelist_report(self, hub_id: UUID, report: dict, *, now: datetime) -> None:
+        self.calls.append(("process_whitelist_report", hub_id, report, now))
+
     def process_ack(self, hub_id: str, cmd_id: int, success: bool) -> None:
         self.calls.append(("process_ack", hub_id, cmd_id, success))
         if self.fail is not None:
@@ -125,6 +128,7 @@ def test_the_four_kinds_go_in_order_hub_status_whitelist_reports_ack():
     assert calls == [
         ("upsert_hubs", [HUB_A], NOW),
         ("record_whitelist_report", HUB_IDS[HUB_A], {"phase": "applied"}, NOW),
+        ("process_whitelist_report", HUB_IDS[HUB_A], {"phase": "applied"}, NOW),
         ("process_reports", ["9E:1F:00:00:0A:02", "9E:1F:00:00:0A:03"], NOW),
         ("process_ack", HUB_A, 7, True),
         ("process_ack", HUB_A, 8, False),
@@ -178,7 +182,9 @@ def test_whitelist_keeps_only_the_latest_received_per_hub():
 
     assert calls[1:] == [
         ("record_whitelist_report", HUB_IDS[HUB_A], {"phase": "late"}, later),
+        ("process_whitelist_report", HUB_IDS[HUB_A], {"phase": "late"}, NOW),
         ("record_whitelist_report", HUB_IDS[HUB_B], {"phase": "only"}, NOW),
+        ("process_whitelist_report", HUB_IDS[HUB_B], {"phase": "only"}, NOW),
     ]
 
 
