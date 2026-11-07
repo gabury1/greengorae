@@ -1,12 +1,16 @@
-# EventBridge 스케줄 — 계산 시작 신호를 SQS 에 넣는다
+# EventBridge 스케줄 — 계산 시작 신호와 와치독 점검을 SQS 에 넣는다
 
-5분마다 계산 시작 신호(`trigger`) 한 통을 `schedule_trigger` 큐에 넣는 EventBridge Scheduler 스케줄이다.
-스케줄러 워커(`app.entrypoints.scheduler`)가 그 신호를 버킷 작업 `buckets` 개로 펼치고, 버킷마다 명령을 기록해
-자동 명령 큐에 넣는다. 보내는 것은 제어 워커다.
+EventBridge Scheduler 스케줄 둘이다.
 
-로컬 · 개발은 이 스케줄이 없다. 앱 안 틱(`TEMPIO_EMBEDDED_TICK_SCHEDULER`, 기본 켜짐)이 같은 신호를 넣는다.
+| 스케줄 | 넣는 것 | 받는 워커 |
+|---|---|---|
+| `greengorae-schedule-trigger` | 5분마다 계산 시작 신호(`trigger`) 한 통 → `schedule_trigger` 큐 | 스케줄러 워커(`app.entrypoints.scheduler`)가 버킷 작업 `buckets` 개로 펼치고, 버킷마다 명령을 기록해 자동 명령 큐에 넣는다 |
+| `greengorae-watchdog-check` | 1분마다 점검(`watchdog`) 한 통 → `watchdog_check` 큐 | 와치독 워커(`app.entrypoints.watchdog`)가 기록만 되고 안 나간 명령을 수동 명령 큐에 다시 넣는다 |
 
-## 스케줄 한 벌
+보내는 것은 둘 다 제어 워커다. 로컬 · 개발은 이 스케줄이 없다. 앱 안 틱(`TEMPIO_EMBEDDED_TICK_SCHEDULER`, 기본
+켜짐)이 같은 신호와 점검을 넣는다.
+
+## 계산 시작 신호
 
 | 칸 | 값 | 왜 |
 |---|---|---|
@@ -22,8 +26,6 @@
 {"version": 1, "kind": "trigger", "tick_at": "<aws.scheduler.scheduled-time>", "buckets": 1}
 ```
 
-## 만들기
-
 ```bash
 aws scheduler create-schedule \
   --name greengorae-schedule-trigger \
@@ -38,17 +40,44 @@ aws scheduler create-schedule \
   }'
 ```
 
-## 버킷 수 바꾸기
+버킷 수는 입력의 `buckets` 만 고친다(`aws scheduler update-schedule`, 나머지 칸도 같이 다시 준다). 코드와 DB 는
+버킷 수를 모르므로 배포 없이 다음 회차부터 바뀐다. 매장은 `abs(hashtext(id::text)::bigint) % buckets = k` 로 나뉜다.
 
-입력의 `buckets` 만 고친다(`aws scheduler update-schedule`, 나머지 칸도 같이 다시 준다). 코드와 DB 는 버킷 수를
-모르므로 배포 없이 다음 회차부터 바뀐다. 매장은 `abs(hashtext(id::text)::bigint) % buckets = k` 로 나뉜다.
+## 와치독 점검
+
+| 칸 | 값 | 왜 |
+|---|---|---|
+| 이름 | `greengorae-watchdog-check` | 큐 이름과 같게 둔다 |
+| 식 | `cron(* * * * ? *)` · 시간대 `UTC` | 앱 안 와치독 틱과 같은 1분 경계에 선다. 점검은 거르는 키가 아니라 기준 시각이라 `rate(1 minute)` 여도 동작은 같다 |
+| 유연한 시간 창 | `OFF` | |
+| 대상 | `watchdog_check` 큐(SQS) ARN | |
+| 입력 | 아래 JSON | `at` 이 점검 기준 시각이다. 와치독은 `at` 보다 60초 먼저, 명령 유효 시간 안에 기록된 PENDING 을 고른다 |
+| 재시도 | 이벤트 최대 나이 120초 · 최대 3번 | 두 주기(120초)를 넘은 점검은 와치독이 어차피 건너뛴다(`watchdog_job_stale`) |
+| 실행 역할 | `sqs:SendMessage` 를 그 큐 하나에만 | |
+
+```json
+{"version": 1, "kind": "watchdog", "at": "<aws.scheduler.scheduled-time>"}
+```
+
+```bash
+aws scheduler create-schedule \
+  --name greengorae-watchdog-check \
+  --schedule-expression 'cron(* * * * ? *)' \
+  --schedule-expression-timezone UTC \
+  --flexible-time-window '{"Mode": "OFF"}' \
+  --target '{
+    "Arn": "<watchdog_check 큐 ARN>",
+    "RoleArn": "<실행 역할 ARN>",
+    "Input": "{\"version\":1,\"kind\":\"watchdog\",\"at\":\"<aws.scheduler.scheduled-time>\"}",
+    "RetryPolicy": {"MaximumEventAgeInSeconds": 120, "MaximumRetryAttempts": 3}
+  }'
+```
 
 ## 앱 안 틱 끄기
 
-이 스케줄을 켠 뒤에만 앱의 `TEMPIO_EMBEDDED_TICK_SCHEDULER=false` 로 앱 안 틱을 끈다. 둘이 같이 돌면 같은 경계에
-신호가 두 통 들어가지만, 버킷 계산이 같은 틱의 명령을 다시 만들지 않아 명령은 하나다. 반대로 둘 다 꺼지면
-시간표 명령이 하나도 안 나간다.
+두 스케줄을 다 켠 뒤에만 앱의 `TEMPIO_EMBEDDED_TICK_SCHEDULER=false` 로 앱 안 틱(존 시간표 · 와치독)을 끈다.
 
-## 함께 둘 것
-
-1분 와치독 신호 스케줄은 와치독 워커가 더한다. 같은 모양으로 이 문서에 적는다.
+| 상태 | 무슨 일이 생기나 |
+|---|---|
+| 스케줄과 앱 안 틱이 같이 돈다 | 같은 경계에 신호 · 점검이 두 통씩 들어간다. 버킷 계산은 같은 틱의 명령을 다시 만들지 않고, 같은 명령이 두 번 다시 들어가도 제어 워커는 PENDING 일 때만 보내 명령은 한 번 나간다 |
+| 둘 다 꺼졌다 | 시간표 명령이 하나도 안 나가고, 큐에 못 넣은 명령을 메우는 것도 멈춘다 |

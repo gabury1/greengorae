@@ -231,6 +231,35 @@ services:
       valkey:
         condition: service_started
 
+  watchdog:
+    profiles: ["workers"]
+    build:
+      context: .
+    container_name: tempio-watchdog
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.watchdog"]
+    environment:
+      TEMPIO_DATABASE_URL: ${TEMPIO_DATABASE_URL:-postgresql+psycopg://tempio:tempio@postgres:5432/tempio}
+      TEMPIO_SQS_ENDPOINT_URL: http://elasticmq:9324
+      TEMPIO_WATCHDOG_CHECK_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-watchdog-check
+      TEMPIO_MANUAL_COMMAND_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-manual-command
+      TEMPIO_AWS_REGION: elasticmq
+      # 다시 넣는 창이 명령 유효 시간에서 시작한다. server 와 같은 값이어야 만료된 명령을 고르지 않는다.
+      TEMPIO_COMMAND_TTL_SECONDS: ${TEMPIO_COMMAND_TTL_SECONDS:-600}
+      TEMPIO_WATCHDOG_INTERVAL_SECONDS: ${TEMPIO_WATCHDOG_INTERVAL_SECONDS:-60}
+      TEMPIO_REQUEUE_AFTER_SECONDS: ${TEMPIO_REQUEUE_AFTER_SECONDS:-60}
+      TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}
+      TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}
+      TEMPIO_SERVICE_NAME: tempio-watchdog
+      TZ: Asia/Seoul
+    # 종료는 SIGTERM → 지금 바퀴(꺼내기 · 점검 · 지우기)를 끝내고 나간다. 한 바퀴는 길어야 long poll 20초다.
+    stop_grace_period: 30s
+    depends_on:
+      server:
+        condition: service_healthy
+      elasticmq:
+        condition: service_started
+
   # 펌웨어 모커 — 실허브 없이 MQTT 파이프라인 E2E 검증용.
   # 기본으로는 안 뜨고, `docker compose --profile mock up -d`일 때만 기동한다.
   #
