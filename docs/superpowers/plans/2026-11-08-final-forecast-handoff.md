@@ -61,5 +61,5 @@ Files: package README, `examples/shadow_scheduler.py`, `verification.json` and s
 - [x] Measure CPU inference warm latency and package/weight sizes. Record hardware scope without device identifiers.
 - [x] Document exact installation/import/CLI, sensor mapping, time/command contracts, missing external-weather seam and shadow-only handling.
 - [x] Run package tests and confirm app/pyproject/lockfile/control code are unchanged.
-- [ ] Commit only handoff files, push branch, create draft PR against develop, and verify remote revision.
+- [x] Commit only handoff files and push branch. Draft PR and remote verification follow.
 - [ ] Post repository/PR, install command, example, limitations and integration seams to 작업공유; verify the posted message.

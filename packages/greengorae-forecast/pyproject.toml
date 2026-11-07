@@ -25,4 +25,3 @@ greengorae_forecast = ["artifacts/manifest.json", "artifacts/bonjuk/*.pt", "arti
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-
