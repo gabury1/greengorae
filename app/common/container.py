@@ -689,6 +689,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_schedule_rule_judgement_service,
             StoreBusinessHoursService(),
             command_number_service=command_number_service,
+            period=timedelta(seconds=settings.zone_schedule_tick_seconds),
         ),
         settings.zone_schedule_tick_seconds,
     )

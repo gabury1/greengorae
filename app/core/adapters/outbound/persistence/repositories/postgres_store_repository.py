@@ -7,7 +7,7 @@ from typing import Callable, Optional
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import BigInteger, Text, cast, func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
@@ -29,7 +29,7 @@ from app.core.domain.models.control.values.default_control_policy import (
 )
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
-from app.core.ports.repositories.store_repository import StoreRepository
+from app.core.ports.repositories.store_repository import Bucket, StoreRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
@@ -255,12 +255,13 @@ class PostgresStoreRepository(StoreRepository):
             return None
         return self._store(row)
 
-    def find_all(self, *, status: StoreStatus | Unset = UNSET) -> list[Store]:
+    def find_all(self, *, status: StoreStatus | Unset = UNSET, bucket: Bucket | Unset = UNSET) -> list[Store]:
         """매장 목록을 엔티티로 준다. **경계 인자가 없다** — 매장은 매장에 안 매달린다.
 
-        선택 필터는 `status` 하나다. 기본값이 `UNSET`("술어를 안 건다")인 것이 3어휘
+        선택 필터는 `status` · `bucket` 둘이다. 기본값이 `UNSET`("술어를 안 건다")인 것이 3어휘
         규약이고, `None` 을 기본값으로 쓰면 그 자리가 SQL NULL 과 겸해져 조용히 틀린다
-        (`ports/repositories/store_scope.py`).
+        (`ports/repositories/store_scope.py`). 버킷은 DB 해시(`hashtext(id)`)로 가른다 —
+        스케줄러가 여럿이어도 같은 매장을 같은 몫으로 본다.
 
         정렬은 `created_at` 하나다 — 화면 순서(요약 목록의 `created_at desc`)는 조회 쪽
         (`PostgresStoreQueries.list_store_summaries`)이 정한다. 이 슬롯이 주는 것은
@@ -272,6 +273,10 @@ class PostgresStoreRepository(StoreRepository):
             # 저장 컬럼은 문자열이다 — enum 을 그대로 바인딩하면 `StoreStatus` 가 str
             # 파생이라 통과하지만, 값이 아니라 멤버를 넣는 자리를 남기지 않는다.
             criteria.append(stores.c.status == status.value)
+        if bucket is not UNSET:
+            # `hashtext` 는 int4 라 -2^31 이 나오면 int4 `abs` 가 넘친다. bigint 로 올린 뒤에 접는다.
+            share = func.abs(func.hashtext(cast(stores.c.id, Text)).cast(BigInteger)) % bucket.buckets
+            criteria.append(share == bucket.k)
         with read_tx(self.session_factory) as session:
             rows = (
                 session.execute(select(stores).where(*criteria).order_by(stores.c.created_at))

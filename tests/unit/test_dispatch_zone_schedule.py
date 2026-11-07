@@ -65,12 +65,17 @@ from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatu
 from app.core.ports.contracts.control import ManualControlTargetView
 from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.contracts.zone import ZoneWithAirconsView
+from app.core.ports.repositories.store_repository import Bucket
+from app.core.ports.repositories.store_scope import UNSET
 from tests.conftest import make_command_number_service, make_aircon
 
 
 # **UTC 와 KST 의 요일이 갈리는 시각.** UTC 로는 2026-08-24(월) 22:05 이고 KST 로는
 # 2026-08-25(화) 07:05 다 — 접지 않으면 화요일 07:00 전환점을 월요일 좌표로 찾는다.
 NOW = datetime(2026, 8, 24, 22, 5, 3, tzinfo=timezone.utc)
+# `NOW` 가 속한 5분 경계. 계산 시작 신호가 들고 오는 시각이 이 모양이다.
+BOUNDARY = datetime(2026, 8, 24, 22, 5, 0, tzinfo=timezone.utc)
+PERIOD = timedelta(minutes=5)
 # **자정을 갓 넘긴 틱.** UTC 로는 2026-08-24(월) 15:03 이고 KST 로는 2026-08-25(화) 00:03 다 —
 # 요일 경계 바로 뒤라 그 요일의 `00:00` 전환점이 지금을 지배한다.
 JUST_AFTER_MIDNIGHT = datetime(2026, 8, 24, 15, 3, 0, tzinfo=timezone.utc)
@@ -92,16 +97,23 @@ IR_NODE_MAC = "AA:BB:CC:DD:EE:11"
 
 
 class FakeStoreRepository:
-    """매장 목록 슬롯 하나만 든다 — 틱이 부르는 것이 그것뿐이다."""
+    """매장 목록 슬롯 하나만 든다 — 틱이 부르는 것이 그것뿐이다.
+
+    버킷은 DB 해시 대신 매장 id 의 정수값으로 가른다. `buckets` 는 물어본 버킷을 차례대로 든다.
+    """
 
     def __init__(self, stores: list[Store]):
         self.stores = stores
         self.raises = False
+        self.buckets: list = []
 
-    def find_all(self, *, status=None):
+    def find_all(self, *, status=UNSET, bucket=UNSET):
+        self.buckets.append(bucket)
         if self.raises:
             raise RuntimeError("매장 목록을 못 읽었다")
-        return list(self.stores)
+        if bucket is UNSET:
+            return list(self.stores)
+        return [store for store in self.stores if store.id.int % bucket.buckets == bucket.k]
 
 
 class FakeZoneQueries:
@@ -367,6 +379,7 @@ class _Bench:
         targets=None,
         publish_fails=False,
         readings=None,
+        business_hours_service: StoreBusinessHoursService | None = None,
         now: datetime = NOW,
     ):
         store_list = stores if stores is not None else [_store()]
@@ -402,9 +415,10 @@ class _Bench:
             self.reading_queries,
             ZoneTemperatureService(),
             ZoneScheduleRuleJudgementService(),
-            StoreBusinessHoursService(),
+            business_hours_service or StoreBusinessHoursService(),
             clock=lambda: now,
             command_number_service=make_command_number_service(),
+            period=PERIOD,
         )
 
 
@@ -428,11 +442,60 @@ class TestTickMoment:
         assert bench.command_service.sent[0][1][0].payload == {"power": False}
 
     @pytest.mark.asyncio
-    async def test_틱_시각은_KST로_접은_지금_그대로다(self):
-        # 창이 없으므로 경계로 내리지 않는다 — 22:05:03 이 그대로 07:05:03(KST) 이다.
+    async def test_execute_는_지금이_속한_경계를_버킷_하나로_돈다(self):
+        # 22:05:03 은 22:05 경계에 속한다. 틱 시각은 그 경계를 KST 로 접은 07:05 다.
         bench = _Bench()
         result = await bench.usecase.execute()
-        assert result.tick_at == to_kst(NOW)
+        assert result.tick_at == to_kst(BOUNDARY)
+        assert bench.store_repository.buckets == [Bucket(k=0, buckets=1)]
+
+
+class TestBucket:
+    """버킷 작업 하나는 신호가 들고 온 경계 시각으로, 자기 몫의 매장만 계산한다."""
+
+    @pytest.mark.asyncio
+    async def test_버킷_작업은_그_몫의_매장만_돈다(self):
+        even, odd = _store(store_id=UUID(int=10)), _store(store_id=UUID(int=11))
+        bench = _Bench(stores=[even, odd], now=BOUNDARY)
+
+        result = await bench.usecase.execute_bucket(k=1, buckets=2, tick_at=BOUNDARY)
+
+        assert bench.store_repository.buckets == [Bucket(k=1, buckets=2)]
+        assert bench.zone_queries.asked == [odd.id]
+        assert result.zones_dispatched == 1
+
+    @pytest.mark.asyncio
+    async def test_시간표는_처리_시각이_아니라_신호의_경계_시각으로_판정한다(self):
+        # 신호는 KST 07:05 경계를 들고 왔고 계산은 2분 늦게 돈다. 07:06 전환점은 그 경계에서 아직 오지 않았다.
+        bench = _Bench(
+            schedules=[_switch(time(7, 0), 23), _switch(time(7, 6), 26)],
+            now=BOUNDARY + timedelta(minutes=2),
+        )
+
+        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+
+    @pytest.mark.asyncio
+    async def test_한_주기보다_오래된_버킷은_계산하지_않고_버린다(self, caplog):
+        bench = _Bench(now=BOUNDARY + PERIOD + timedelta(seconds=1))
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert bench.store_repository.buckets == []
+        assert bench.command_service.sent == []
+        assert result.zones_examined == 0
+        assert result.tick_at == to_kst(BOUNDARY)
+        assert "schedule_bucket_stale" in [event for event, _ in _events(caplog)]
+
+    @pytest.mark.asyncio
+    async def test_딱_한_주기_된_버킷은_계산한다(self):
+        bench = _Bench(now=BOUNDARY + PERIOD)
+
+        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert result.zones_dispatched == 1
 
 
 class TestReassert:
@@ -626,6 +689,7 @@ class TestOperationMode:
             StoreBusinessHoursService(),
             clock=lambda: NOW,
             command_number_service=make_command_number_service(),
+            period=PERIOD,
         )
 
         result = await usecase.execute()
@@ -1424,3 +1488,29 @@ class TestBatchReads:
         assert result.zones_skipped_manual == 1
         assert result.zones_dispatched == 2
         assert result.commands_published == 2
+
+
+class TestStoreIsolation:
+    """매장 하나의 오류는 그 매장에서 그친다. 같은 버킷의 나머지 매장은 계속 돈다."""
+
+    @pytest.mark.asyncio
+    async def test_영업시간_판정이_터진_매장만_빠지고_나머지는_돈다(self, caplog):
+        broken_hours = _business_hours()
+        bad = _store(store_id=uuid4(), business_hours=broken_hours)
+        good = _store(store_id=uuid4())
+
+        class _Exploding(StoreBusinessHoursService):
+            def is_closed_on(self, business_hours, on_date):
+                if business_hours is broken_hours:
+                    raise ValueError("영업시간을 못 읽었다")
+                return super().is_closed_on(business_hours, on_date)
+
+        bench = _Bench(stores=[bad, good], business_hours_service=_Exploding())
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
+        assert [(p["phase"], p["store_id"]) for p in failures] == [("business_hours", str(bad.id))]
+        assert bench.zone_queries.asked == [good.id]
+        assert result.zones_dispatched == 1

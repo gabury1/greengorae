@@ -1,11 +1,28 @@
 r"""ports · Repository — 매장(stores) 도메인의 정본 영속화 계약."""
 
+from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
 from uuid import UUID
 
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
 from app.core.ports.repositories.store_scope import UNSET, Unset
+
+
+@dataclass(frozen=True)
+class Bucket:
+    """매장 목록을 `buckets` 몫으로 나눈 것 중 `k` 번째(`0 ≤ k < buckets`).
+
+    어느 매장이 어느 몫인지는 저장소가 정한다. 같은 `buckets` 로 `k` 를 다 돌면 매장마다
+    정확히 한 번 나온다.
+    """
+
+    k: int
+    buckets: int
+
+    def __post_init__(self) -> None:
+        if self.buckets < 1 or not 0 <= self.k < self.buckets:
+            raise ValueError(f"bucket out of range: k={self.k} buckets={self.buckets}")
 
 
 class StoreRepository(Protocol):
@@ -99,7 +116,7 @@ class StoreRepository(Protocol):
         """
         ...
 
-    def find_all(self, *, status: StoreStatus | Unset = UNSET) -> list[Store]:
+    def find_all(self, *, status: StoreStatus | Unset = UNSET, bucket: Bucket | Unset = UNSET) -> list[Store]:
         """매장 목록을 엔티티로 준다.
 
         NOTE **경계 인자가 없다.** 다른 `find_all` 은 `store_id` 를 **경계**로 받지만 매장
@@ -111,9 +128,10 @@ class StoreRepository(Protocol):
         매달린 엔티티의 슬롯은 등록부(`_STORE_UNBOUND_FIND_ALL`)에 적고, 그 자리는 반대로
         `store_id` 가 **있으면** 빨개진다(죽은 경계 인자가 거짓 신호를 낸다).
 
-        선택 필터는 `status` 하나만 연다 — **수요의 증거가 있는 축만 연다**는 규율이다
+        선택 필터는 `status` · `bucket` 둘을 연다 — **수요의 증거가 있는 축만 연다**는 규율이다
         (`Node.find_all` 이 세 축을 연 근거와 같다). 목록 화면이 보관 종료 매장을 거르는
-        자리가 그 수요다.
+        자리가 `status` 의 수요이고, 스케줄러의 버킷 계산이 자기 몫의 매장만 도는 자리가
+        `bucket` 의 수요다.
 
         NOTE **투영이 필요하면 여기가 아니다.** 매장 요약·상세·스냅샷은 조인과 표시 판정이
         섞인 View 라 `StoreQueries` 가 진다. 이 슬롯은 **저장값 그대로의 엔티티**만 준다.

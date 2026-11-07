@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Callable, Optional
 from uuid import UUID
 
@@ -35,7 +35,7 @@ from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
-from app.core.ports.repositories.store_repository import StoreRepository
+from app.core.ports.repositories.store_repository import Bucket, StoreRepository
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 
 # 켜기는 언제나 냉방이다. 시간표에 모드 칸이 생기면 그 값으로 바뀐다.
@@ -180,6 +180,7 @@ class DispatchZoneScheduleUsecase:
         clock: Callable[[], datetime] = utc_now,
         *,
         command_number_service: CommandNumberService,
+        period: timedelta,
     ):
         self.store_repository = store_repository
         self.zone_queries = zone_queries
@@ -197,12 +198,20 @@ class DispatchZoneScheduleUsecase:
         self.zone_schedule_rule_judgement_service = zone_schedule_rule_judgement_service
         self.store_business_hours_service = store_business_hours_service
         self.clock = clock
+        self.period = period
 
     async def execute(self) -> ZoneScheduleDispatchResult:
-        """틱 한 번 — 지금 시각의 설정값을 존마다 다시 내보낸다.
+        """앱 안 틱 — 지금이 속한 경계를 버킷 하나(`k=0`, `buckets=1`)로 계산한다."""
+        return await self.execute_bucket(k=0, buckets=1, tick_at=_boundary_of(self.clock(), self.period))
 
-        1. 시계를 한 번 읽어 매장 벽시계(KST)로 접는다.
-        2. 제어 대상 매장만 남긴다.
+    async def execute_bucket(self, *, k: int, buckets: int, tick_at: datetime) -> ZoneScheduleDispatchResult:
+        """버킷 하나 — 그 몫의 매장마다 경계 시각의 설정값을 존마다 다시 내보낸다.
+
+        1. 시계를 한 번 읽는다. `period`(한 주기)보다 오래된 버킷은 계산하지 않고 버린다 —
+           그 사이 다음 신호가 이미 왔다. 시간표는 경계 시각(`tick_at`)을 매장 벽시계(KST)로
+           접어 판정한다 — 같은 신호가 두 번 와도 같은 전환점이 나온다. 모드 · 실온 · 명령
+           시각은 처리 시각이다.
+        2. 제어 대상 매장 중 이 버킷 몫만 남긴다.
         3. 오늘 쉬는 매장은 건너뛴다. 끄기도 안 쏜다 — 수동 모드와 같다. 영업시간이 없는
            매장은 쉬는 날로 보지 않는다.
         4. 매장의 존과 배정 에어컨을 읽고, 제어 대상 존만 남긴다.
@@ -218,22 +227,51 @@ class DispatchZoneScheduleUsecase:
         읽기는 매장을 `STORE_BATCH_SIZE` 곳씩 묶어 묶음마다 한 번씩 하고(`_BatchReads`),
         판정은 위 차례대로 메모리에서 한다 — 매장이 늘어도 읽기 왕복이 따라 늘지 않는다.
 
-        한 존이 터져도 나머지는 계속 돈다 — 틱이 멈추면 그날 나머지 매장의 시간표가 사라진다.
-        묶음 읽기가 터지면 그 묶음만 매장(또는 존 · 에어컨)마다 따로 다시 읽는다 — 행 하나가
-        나빠도 실패는 그 행을 쓰는 매장(또는 존) 하나에서 그친다(`_Read`).
+        한 매장 · 한 존이 터져도 나머지는 계속 돈다 — 틱이 멈추면 그날 나머지 매장의 시간표가
+        사라진다. 묶음 읽기가 터지면 그 묶음만 매장(또는 존 · 에어컨)마다 따로 다시 읽는다 — 행
+        하나가 나빠도 실패는 그 행을 쓰는 매장(또는 존) 하나에서 그친다(`_Read`).
+
+        Args:
+            k: 이 버킷의 몫. `0 ≤ k < buckets`.
+            buckets: 매장 목록을 나눈 몫의 수.
+            tick_at: 계산 시작 신호가 들고 온 경계 시각.
 
         Returns:
-            이 틱이 한 일. 아무것도 안 쏜 틱도 정상이다.
+            이 버킷이 한 일. 아무것도 안 쏜 버킷도 정상이다. `tick_at` 은 경계 시각을 KST 로 접은 값이다.
         """
 
         # 1 시계는 한 번만 읽는다 — 매장마다 읽으면 한 틱이 두 시각을 본다.
         now = self.clock()
-        tick_at = to_kst(now)
+        age = now - tick_at
+        if age > self.period:
+            logger.warning(
+                "schedule bucket stale: tick_at=%s k=%s age=%s",
+                tick_at.isoformat(),
+                k,
+                age,
+                extra={
+                    "_obs": {
+                        "event": "schedule_bucket_stale",
+                        "log_group": "control",
+                        "payload": {
+                            "tick_at": tick_at.isoformat(),
+                            "k": k,
+                            "buckets": buckets,
+                            "age_seconds": age.total_seconds(),
+                        },
+                    }
+                },
+            )
+            return _Tally().result(to_kst(tick_at))
+
+        # 아래에서 `tick_at` 은 경계 시각을 KST 로 접은 값이다.
+        tick_at = to_kst(tick_at)
         tally = _Tally()
 
-        # 2 제어 대상 매장. 목록 조회가 터지면 이 틱은 없던 일이다.
+        # 2 이 버킷 몫의 제어 대상 매장. 목록 조회가 터지면 이 버킷은 없던 일이다.
+        bucket = Bucket(k=k, buckets=buckets)
         try:
-            stores = self.store_repository.find_all()
+            stores = self.store_repository.find_all(bucket=bucket)
         except Exception:
             self._observe_failure("list_stores", now)
             return tally.result(tick_at)
@@ -247,15 +285,24 @@ class DispatchZoneScheduleUsecase:
         self, stores: list[Store], now: datetime, tick_at: datetime, tally: _Tally
     ) -> None:
         """매장 한 묶음 — 읽기를 먼저 다 하고, 판정 · 발사는 매장 → 존 차례대로 한다."""
-        # 3 오늘 쉬는 매장인가. 판정은 매장당 한 번이고, 관측은 아래 차례에서 남긴다.
+        # 3 오늘 쉬는 매장인가. 판정은 매장당 한 번이고, 관측은 아래 차례에서 남긴다. 판정이
+        # 터진 매장은 그 매장만 빠진다.
         on_date = tick_at.date()
         controllable = [store for store in stores if store.is_controllable()]
-        closed = {
-            store.id
-            for store in controllable
-            if self.store_business_hours_service.is_closed_on(store.business_hours, on_date)
-        }
-        reads = self._read_batch([store for store in controllable if store.id not in closed], now, tick_at)
+        closed: set[UUID] = set()
+        broken: set[UUID] = set()
+        for store in controllable:
+            try:
+                if self.store_business_hours_service.is_closed_on(store.business_hours, on_date):
+                    closed.add(store.id)
+            except Exception:
+                broken.add(store.id)
+                self._observe_failure("business_hours", now, store_id=str(store.id))
+        reads = self._read_batch(
+            [store for store in controllable if store.id not in closed and store.id not in broken],
+            now,
+            tick_at,
+        )
 
         for store in controllable:
             if store.id in closed:
@@ -594,3 +641,9 @@ class DispatchZoneScheduleUsecase:
     def _observe(event: str, message: str, **payload) -> None:
         """관측 로그를 한 모양으로 남긴다."""
         logger.info(message, extra={"_obs": {"event": event, "log_group": "control", "payload": payload}})
+
+
+def _boundary_of(now: datetime, period: timedelta) -> datetime:
+    """`now` 가 속한 경계 — 에포크부터 `period` 단위로 내린 UTC 시각."""
+    seconds = period.total_seconds()
+    return datetime.fromtimestamp(now.timestamp() // seconds * seconds, tz=UTC)
