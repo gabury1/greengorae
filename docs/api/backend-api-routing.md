@@ -24,6 +24,7 @@ app/core/adapters/inbound/
 ├── mobile_router.py
 ├── dashboard_router.py
 ├── device_router.py
+├── health_router.py
 ├── dto/
 │   ├── auth_request.py
 │   ├── auth_response.py
@@ -55,6 +56,7 @@ FastAPI 앱 조립 기준은 다음과 같다.
 | `mobile_router.py` | `mobile_router` | `/mobile` | 매장 사용자용 모바일 앱 API |
 | `dashboard_router.py` | `dashboard_router` | `/dashboard` | Next.js 웹 대시보드가 호출하는 내부 운영 API |
 | `device_router.py` | `device_router` | `/devices` | 허브/디바이스 확인, 명령, MQTT/Postgres E2E 확인 API. 실제 구현/확장은 은수 담당 |
+| `health_router.py` | `health_router` | `/health` | 로드 밸런서 헬스 체크. `GET /ready` 는 인증 없이 DB 에 `SELECT 1` 을 시간 제한 안에 쳐 보고 200 · 503 을 낸다 |
 
 `api_v1_router.py`가 나머지 router를 include하므로 최종 URL은 다음과 같다.
 
@@ -63,6 +65,7 @@ FastAPI 앱 조립 기준은 다음과 같다.
 /api/v1/mobile/*
 /api/v1/dashboard/*
 /api/v1/devices/*
+/api/v1/health/*
 ```
 
 ## OAuth Callback Rule

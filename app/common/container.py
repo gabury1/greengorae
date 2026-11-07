@@ -149,6 +149,7 @@ from app.core.ports.contracts.watchdog_job import WatchdogJob
 from app.core.ports.external.job_queue import JobQueue
 from app.core.application import (
     ArchiveMembershipUsecase,
+    CheckDatabaseReadinessUsecase,
     CreateMembershipUsecase,
     CreateFeedbackUsecase,
     CancelWorkOrderUsecase,
@@ -383,6 +384,8 @@ class AppContainer:
     save_store_schedule_usecase: SaveStoreScheduleUsecase
     get_control_status_usecase: GetControlStatusUsecase
     create_store_usecase: CreateStoreUsecase
+    # 로드 밸런서 헬스 체크가 부른다. DB 에 `SELECT 1` 이 시간 안에 닿는지만 본다.
+    check_database_readiness_usecase: CheckDatabaseReadinessUsecase
 
 
 def _check_job_queue_settings(settings: Settings) -> None:
@@ -428,7 +431,10 @@ def _build_sqs_job_queue(settings: Settings) -> SqsJobQueue:
 def build_app_container(settings: Settings) -> AppContainer:
     _check_job_queue_settings(settings)
     engine = create_engine(settings.database_url, pool_pre_ping=True)
-    schema_readiness = PostgresSchemaReadiness(engine)
+    # 기동 때 스키마를 훑는 프로브이자, 헬스 체크가 DB 에 닿아 보는 창구다(`ping`).
+    schema_readiness = PostgresSchemaReadiness(
+        engine, ping_timeout_seconds=settings.readiness_timeout_seconds
+    )
     try:
         # DB 연결/스키마를 배선 초기에 강제 검증 — 기동 시 실패를 크래시로 드러내
         # 반쪽짜리 컨테이너로 요청을 받다 뒤늦게 터지는 상황을 막는다(fail-fast).
@@ -1052,6 +1058,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, hub_repo, node_repo, store_queries),
         list_work_orders_usecase=ListWorkOrdersUsecase(work_order_queries),
         get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_queries),
+        check_database_readiness_usecase=CheckDatabaseReadinessUsecase(schema_readiness),
         # 완료는 매장을 승격시키므로 `store_repo` 와 `unit_of_work` 를 함께 받는다.
         # 취소는 **일부러 안 받는다** — 취소가 매장을 올리는 회귀를 배선에서 막는다.
         complete_work_order_usecase=CompleteWorkOrderUsecase(

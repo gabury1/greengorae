@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     # 앱 컨테이너가 시작할 때 `alembic upgrade head` 를 돌리나(`python -m app.entrypoints.migrate --on-start`).
     # 여러 대를 한 대씩 바꿔 올릴 때는 끄고, 배포 앞에 `python -m app.entrypoints.migrate` 를 한 번 부른다.
     migrate_on_start: bool = True  # TEMPIO_MIGRATE_ON_START
+    # DB 준비 확인 경로(`GET /api/v1/health/ready`)가 `SELECT 1` 을 기다리는 상한(초). 넘으면 503 이다.
+    readiness_timeout_seconds: float = 2.0  # TEMPIO_READINESS_TIMEOUT_SECONDS
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""
