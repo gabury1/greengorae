@@ -43,6 +43,7 @@ from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleServ
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.external.message_queue import MessageQueue
 from app.entrypoints.scheduler.consumer import ScheduleJobConsumer
+from app.entrypoints.scheduler.forecast import wrap_auto_queue
 from app.entrypoints.scheduler.router import ScheduleJobRouter
 
 
@@ -91,7 +92,7 @@ def build(
         command_number_service=CommandNumberService(
             cache=cache, device_command_repository=device_command_repo
         ),
-        job_queue=SqsJobQueue(auto_command=auto_command),
+        job_queue=wrap_auto_queue(SqsJobQueue(auto_command=auto_command), device_command_repo),
         period=period,
     )
     fan_out_buckets_usecase = FanOutBucketsUsecase(
