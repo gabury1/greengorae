@@ -195,6 +195,42 @@ services:
       elasticmq:
         condition: service_started
 
+  scheduler:
+    profiles: ["workers"]
+    build:
+      context: .
+    container_name: tempio-scheduler
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.scheduler"]
+    environment:
+      TEMPIO_DATABASE_URL: ${TEMPIO_DATABASE_URL:-postgresql+psycopg://tempio:tempio@postgres:5432/tempio}
+      TEMPIO_SQS_ENDPOINT_URL: http://elasticmq:9324
+      TEMPIO_SCHEDULE_TRIGGER_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-schedule-trigger
+      TEMPIO_SCHEDULE_BUCKET_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-schedule-bucket
+      TEMPIO_AUTO_COMMAND_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-auto-command
+      TEMPIO_AWS_REGION: elasticmq
+      # 허브별 명령 번호를 매기는 카운터. server 도 같은 캐시를 써야 번호가 겹치지 않는다 —
+      # 이 프로파일로 띄울 때는 server 에도 TEMPIO_CACHE_URL 을 같은 값으로 준다.
+      TEMPIO_CACHE_URL: redis://valkey:6379/0
+      # 한 주기 · 명령 유효 시간 · 기기 판정은 server 와 같은 값이어야 두 길의 결과가 갈리지 않는다.
+      TEMPIO_ZONE_SCHEDULE_TICK_SECONDS: ${TEMPIO_ZONE_SCHEDULE_TICK_SECONDS:-300}
+      TEMPIO_COMMAND_TTL_SECONDS: ${TEMPIO_COMMAND_TTL_SECONDS:-600}
+      TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS:-90}
+      TEMPIO_HUB_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_HUB_OFFLINE_THRESHOLD_SECONDS:-900}
+      TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}
+      TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}
+      TEMPIO_SERVICE_NAME: tempio-scheduler
+      TZ: Asia/Seoul
+    # 종료는 SIGTERM → 지금 바퀴(꺼내기 · 펼치기 또는 버킷 계산 · 지우기)를 끝내고 나간다.
+    stop_grace_period: 30s
+    depends_on:
+      server:
+        condition: service_healthy
+      elasticmq:
+        condition: service_started
+      valkey:
+        condition: service_started
+
   # 펌웨어 모커 — 실허브 없이 MQTT 파이프라인 E2E 검증용.
   # 기본으로는 안 뜨고, `docker compose --profile mock up -d`일 때만 기동한다.
   #
