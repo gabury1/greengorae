@@ -3,26 +3,33 @@
 
 - 버킷 한 통 → 명령 한 행(대기 · 그 틱 시각) · 자동 큐에 `scheduled` 한 통
 - 같은 버킷이 한 번 더 와도 명령은 하나다. 아직 대기라 그 id 를 다시 싣는다
+- 끝까지: 신호 한 통 → 펼치기 → 버킷 계산 → 제어 워커가 자동 묶음을 허브 토픽으로 보내고 SENT
 
-보내는 것(자동 큐 → 허브)은 제어 워커 몫이라 여기서 재지 않는다.
-DB 는 `TEMPIO_TEST_DATABASE_URL`, SQS 는 `TEMPIO_TEST_SQS_ENDPOINT_URL`. 없으면 skip,
-`TEMPIO_REQUIRE_DB=1` · `TEMPIO_REQUIRE_SQS=1` 이면 실패한다.
+DB 는 `TEMPIO_TEST_DATABASE_URL`, SQS 는 `TEMPIO_TEST_SQS_ENDPOINT_URL`, MQTT 는 `TEMPIO_TEST_MQTT_HOST`.
+없으면 skip, `TEMPIO_REQUIRE_DB=1` · `TEMPIO_REQUIRE_SQS=1` · `TEMPIO_REQUIRE_MQTT=1` 이면 실패한다.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import aiomqtt
 import pytest
 from sqlalchemy import text
 
 from app.common.config import Settings
+from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
+from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.queue.sqs_job_queue import SqsJobQueue
 from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, make_sqs_client
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.control_job import ControlJob, ScheduledControlJob
-from app.core.ports.contracts.schedule_job import ScheduleBucketJob
+from app.core.ports.contracts.schedule_job import ScheduleBucketJob, ScheduleTriggerJob
+from app.entrypoints.control_worker.build import build as build_control_worker
 from app.entrypoints.scheduler.build import build
 from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
 
@@ -177,3 +184,54 @@ async def test_a_bucket_records_its_commands_and_puts_their_ids_on_the_auto_queu
         ).scalar_one()
     assert count == 1
     assert again.command_ids == first.command_ids
+
+
+@pytest.mark.asyncio
+async def test_a_trigger_reaches_the_hub_through_the_control_worker(engine, queues) -> None:
+    host = os.environ.get("TEMPIO_TEST_MQTT_HOST", "")
+    if not host:
+        reason = "TEMPIO_TEST_MQTT_HOST 가 없어 스케줄러 끝까지 테스트를 건너뛴다"
+        if os.environ.get("TEMPIO_REQUIRE_MQTT") == "1":
+            raise RuntimeError(f"TEMPIO_REQUIRE_MQTT=1 — {reason}")
+        pytest.skip(reason)
+    port = int(os.environ.get("TEMPIO_TEST_MQTT_PORT", "1883"))
+    trigger, bucket, auto = queues
+    settings = Settings(
+        database_url=DB_URL,
+        scheduler_wait_seconds=1,
+        control_worker_wait_seconds=1,
+        zone_schedule_tick_seconds=300,
+    )
+    scheduler = build(settings, schedule_trigger=trigger, schedule_bucket=bucket, auto_command=auto)
+    publisher = MqttPublisher(host, port)
+    manual_url = auto.client.create_queue(QueueName=f"scheduler-manual-{uuid4().hex[:10]}")["QueueUrl"]
+    manual = SqsMessageQueue(client=auto.client, queue_url=manual_url)
+    control_worker = build_control_worker(
+        settings, manual_command=manual, auto_command=auto, publisher=publisher
+    )
+    tick_at = _boundary()
+
+    await SqsJobQueue(schedule_trigger=trigger).enqueue(ScheduleTriggerJob(tick_at=tick_at, buckets=1))
+    await scheduler.run_once()  # 신호 → 버킷 한 통
+    await scheduler.run_once()  # 버킷 → 명령 기록 · 자동 큐에 한 통
+
+    topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=MacAddress(value=HUB_MAC).compact)
+    try:
+        async with aiomqtt.Client(host, port) as listener:
+            await listener.subscribe(topic, qos=1)
+            await publisher.connect()
+            try:
+                await control_worker.run_once()
+                message = await asyncio.wait_for(anext(aiter(listener.messages)), timeout=5)
+            finally:
+                await publisher.disconnect()
+    finally:
+        auto.client.delete_queue(QueueUrl=manual_url)
+
+    [sent] = json.loads(message.payload)["commands"]
+    assert (sent["target"], sent["payload"]) == (IR_NODE_MAC, {"power": True, "temp": 24, "mode": 1})
+    with engine.connect() as conn:
+        status, cmd_id = conn.execute(
+            text("select status, cmd_id from device_commands where aircon_id = :id"), {"id": str(AIRCON_ID)}
+        ).one()
+    assert (status, cmd_id) == ("SENT", sent["cmd_id"])
