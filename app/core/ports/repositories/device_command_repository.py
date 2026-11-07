@@ -172,6 +172,28 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
+    def create_many(self, commands: Sequence[DeviceCommand]) -> list[DeviceCommand]:
+        """명령 여러 행을 한 문장으로 만든다. 칸은 `create` 와 같다.
+
+        버킷 계산이 한 묶음의 자동 명령을 한 번에 넣는 슬롯이다. 한 행이라도 대상이 없으면
+        묶음 전체가 들어가지 않는다 — 한 행씩 다시 넣을지는 호출부가 정한다.
+
+        Returns:
+            저장된 행으로 재구성한 엔티티. 차례는 약속하지 않는다 — id 로 맞춘다.
+        Raises:
+            AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND): 대상이 없는 행이 섞이면.
+        """
+        ...
+
+    def find_scheduled_since(self, *, aircon_ids: Sequence[UUID], tick_at: datetime) -> list[DeviceCommand]:
+        """그 에어컨들의 자동 틱 명령 중 `tick_at` 이 주어진 경계와 같거나 나중인 것. 저장값 그대로다.
+
+        버킷 계산이 넣기 전에 묻는다. 같은 틱의 명령이 이미 있으면 같은 버킷이 두 번 온 것이고,
+        더 새 틱의 명령이 있으면 늦게 온 옛 버킷이다. 둘 다 새로 넣지 않는다. 자동 틱이 아닌
+        명령(`tick_at` 이 빈 행)은 담지 않는다.
+        """
+        ...
+
     def update(self, command_id: UUID, mutate: Callable[[DeviceCommand], None]) -> DeviceCommand:
         """정본 U — 비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다.
 

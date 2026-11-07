@@ -551,7 +551,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         store_queries=store_queries,
         unit_of_work=unit_of_work,
     )
-    # 발행만 한다. 부르는 곳은 아래 작업 라우터 안의 `SendCommandUsecase` 와 틱 `_fire` 다.
+    # 발행만 한다. 부르는 곳은 아래 작업 라우터 안의 보내는 usecase(수동 · 자동 묶음)다.
     command_service = CommandService(
         publisher=publisher, hub_service=hub_service, whitelist_publisher=publisher
     )
@@ -579,9 +579,10 @@ def build_app_container(settings: Settings) -> AppContainer:
             command_service=command_service,
         ),
     )
+    job_queue = InProcessJobQueue(control_job_router.handle)
     command_dispatch_service = CommandDispatchService(
         device_command_repository=device_command_repo,
-        job_queue=InProcessJobQueue(control_job_router.handle),
+        job_queue=job_queue,
     )
     # 허브 화이트리스트(사람이 노드를 허브에 배치하는 창구). 위 `registry_gate` 를
     # `device_assignment`(기기가 스스로 보고할 때)와 함께 나눠 쓴다 — 대장 판정이
@@ -671,8 +672,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         )
     )
 
-    # 존 시간표 발사 — 5분 틱. 주기를 아는 것은 어댑터(언제 깨나)뿐이다: 유즈케이스는 매 틱
-    # 지금 값을 다시 쏘므로 주기를 안 본다(그 파일 모듈 docstring). 여기가
+    # 존 시간표 계산 — 5분 틱. 유즈케이스는 한 주기보다 오래된 버킷을 버리려고 주기를 받는다.
+    # 기록한 명령은 앱 안 작업 큐를 거쳐 제어 워커의 라우터로 간다. 여기가
     # `ZoneOperationModeRepository.find_effective_for_zones` 의 프로덕션 호출자다.
     zone_schedule_tick = ZoneScheduleTick(
         DispatchZoneScheduleUsecase(
@@ -683,12 +684,12 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_schedule_service,
             device_command_queries,
             device_command_repo,
-            command_service,
             store_queries,
             zone_temperature_service,
             zone_schedule_rule_judgement_service,
             StoreBusinessHoursService(),
             command_number_service=command_number_service,
+            job_queue=job_queue,
             period=timedelta(seconds=settings.zone_schedule_tick_seconds),
         ),
         settings.zone_schedule_tick_seconds,

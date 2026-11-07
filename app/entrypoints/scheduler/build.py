@@ -1,37 +1,106 @@
-"""스케줄러 조립 — 큐 둘 · usecase · 작업 라우터 · consumer 를 잇는다.
+"""스케줄러 조립 — 큐 셋 · 저장소 · 서비스 · usecase · 작업 라우터 · consumer 를 잇는다.
 
-앱의 조립기(container)를 거치지 않는다. 스케줄러가 쓰는 것은 큐 둘뿐이라 앱의 객체 그래프를
-통째로 올릴 까닭이 없다.
+앱의 조립기(container)를 거치지 않는다. 스케줄러는 버킷 계산에 드는 저장소 · 서비스와 큐 셋만
+쓰므로 앱의 객체 그래프를 통째로 올릴 까닭이 없다. 발행기는 없다 — 보내는 것은 제어 워커다.
+저장소 · 서비스의 생성 인자는 앱 조립과 같다.
 """
 
 from datetime import timedelta
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
 from app.common.config import Settings
+from app.core.adapters.outbound.cache.in_memory_cache import InMemoryCache
+from app.core.adapters.outbound.cache.valkey_cache import ValkeyCache
+from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
+    PostgresDeviceCommandQueries,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository import (
+    PostgresZoneOperationModeRepository,
+)
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
+    PostgresZoneScheduleRepository,
+)
 from app.core.adapters.outbound.queue.sqs_job_queue import SqsJobQueue
+from app.core.application.control.dispatch_zone_schedule_usecase import DispatchZoneScheduleUsecase
 from app.core.application.control.fan_out_buckets_usecase import FanOutBucketsUsecase
+from app.core.domain.services.device.command_number_service import CommandNumberService
+from app.core.domain.services.store_business_hours_service import StoreBusinessHoursService
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
+from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
+    ZoneScheduleRuleJudgementService,
+)
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
+from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.external.message_queue import MessageQueue
 from app.entrypoints.scheduler.consumer import ScheduleJobConsumer
 from app.entrypoints.scheduler.router import ScheduleJobRouter
 
 
 def build(
-    settings: Settings, *, schedule_trigger: MessageQueue, schedule_bucket: MessageQueue
+    settings: Settings,
+    *,
+    schedule_trigger: MessageQueue,
+    schedule_bucket: MessageQueue,
+    auto_command: MessageQueue,
 ) -> ScheduleJobConsumer:
-    """스케줄러 한 벌을 조립한다.
-
-    NOTE 버킷 작업을 받을 usecase 가 아직 없다. 펼친 버킷 작업은 `schedule_bucket` 큐에 남는다.
+    """스케줄러 한 벌을 조립한다. DB 에는 아직 붙지 않는다(엔진은 첫 쿼리 때 연결한다).
 
     Args:
         settings: 프로세스 설정.
         schedule_trigger: 계산 시작 신호 큐. 운영은 `SqsMessageQueue`, 테스트는 `FakeMessageQueue`.
         schedule_bucket: 버킷 작업 큐.
+        auto_command: 자동 명령 큐. 버킷 하나가 기록한 명령 id 를 묶어 넣는다.
     """
-    fan_out_buckets_usecase = FanOutBucketsUsecase(
-        SqsJobQueue(schedule_bucket=schedule_bucket),
-        # 한 주기가 지난 신호는 다음 신호가 이미 와 있다.
-        max_age=timedelta(seconds=settings.zone_schedule_tick_seconds),
+    engine = create_engine(settings.database_url, pool_pre_ping=True)
+    session_factory = sessionmaker(engine)
+    # 한 주기가 지난 신호 · 버킷은 다음 신호가 이미 와 있다.
+    period = timedelta(seconds=settings.zone_schedule_tick_seconds)
+
+    device_command_repo = PostgresDeviceCommandRepository(
+        session_factory,
+        command_ttl_seconds=settings.command_ttl_seconds,
     )
-    router = ScheduleJobRouter(fan_out_buckets_usecase=fan_out_buckets_usecase)
+    # 앱과 같은 캐시를 써야 허브별 번호가 겹치지 않는다. 주소가 없으면(로컬) 프로세스 안 캐시다.
+    cache = ValkeyCache.from_url(settings.cache_url) if settings.cache_url else InMemoryCache()
+    dispatch_zone_schedule_usecase = DispatchZoneScheduleUsecase(
+        PostgresStoreRepository(session_factory),
+        PostgresZoneQueries(session_factory),
+        PostgresZoneOperationModeRepository(session_factory),
+        ZoneModeService(),
+        ZoneScheduleService(PostgresZoneScheduleRepository(session_factory)),
+        PostgresDeviceCommandQueries(session_factory),
+        device_command_repo,
+        PostgresStoreQueries(
+            session_factory,
+            device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
+            hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
+        ),
+        ZoneTemperatureService(),
+        ZoneScheduleRuleJudgementService(),
+        StoreBusinessHoursService(),
+        command_number_service=CommandNumberService(
+            cache=cache, device_command_repository=device_command_repo
+        ),
+        job_queue=SqsJobQueue(auto_command=auto_command),
+        period=period,
+    )
+    fan_out_buckets_usecase = FanOutBucketsUsecase(
+        SqsJobQueue(schedule_bucket=schedule_bucket), max_age=period
+    )
+    router = ScheduleJobRouter(
+        fan_out_buckets_usecase=fan_out_buckets_usecase,
+        dispatch_zone_schedule_usecase=dispatch_zone_schedule_usecase,
+    )
     return ScheduleJobConsumer(
         schedule_trigger=schedule_trigger,
         schedule_bucket=schedule_bucket,

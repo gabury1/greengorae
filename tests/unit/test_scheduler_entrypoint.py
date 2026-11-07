@@ -14,9 +14,12 @@ import app.entrypoints.scheduler.__main__ as entry
 
 
 class _Settings:
-    def __init__(self, trigger: str = "http://q/trigger", bucket: str = "http://q/bucket") -> None:
+    def __init__(
+        self, trigger: str = "http://q/trigger", bucket: str = "http://q/bucket", auto: str = "http://q/auto"
+    ) -> None:
         self.schedule_trigger_queue_url = trigger
         self.schedule_bucket_queue_url = bucket
+        self.auto_command_queue_url = auto
         self.scheduler_wait_seconds = 5
         self.scheduler_receive_max = 10
         self.sqs_endpoint_url = "http://q"
@@ -39,8 +42,10 @@ def events(monkeypatch) -> list[str]:
         events.append(f"client:read_timeout={kwargs['read_timeout_seconds']}")
         return object()
 
-    def fake_build(settings, *, schedule_trigger, schedule_bucket):
-        events.append(f"build:{schedule_trigger.queue_url}|{schedule_bucket.queue_url}")
+    def fake_build(settings, *, schedule_trigger, schedule_bucket, auto_command):
+        events.append(
+            f"build:{schedule_trigger.queue_url}|{schedule_bucket.queue_url}|{auto_command.queue_url}"
+        )
         return object()
 
     async def fake_serve(consumer, stopping):
@@ -61,13 +66,13 @@ def test_main_builds_both_queues_and_serves(monkeypatch, events) -> None:
     assert events[0] == "enter" and events[-1] == "exit"
     # 읽기 상한은 long poll 대기보다 커야 한다(저장 워커 · 제어 워커와 같은 까닭).
     assert "client:read_timeout=10" in events
-    assert "build:http://q/trigger|http://q/bucket" in events
+    assert "build:http://q/trigger|http://q/bucket|http://q/auto" in events
     assert "serve" in events
 
 
-@pytest.mark.parametrize("missing", ["trigger", "bucket"])
-def test_main_refuses_to_start_without_both_queue_urls(monkeypatch, events, missing) -> None:
-    urls = {"trigger": "http://q/trigger", "bucket": "http://q/bucket", missing: ""}
+@pytest.mark.parametrize("missing", ["trigger", "bucket", "auto"])
+def test_main_refuses_to_start_without_every_queue_url(monkeypatch, events, missing) -> None:
+    urls = {"trigger": "http://q/trigger", "bucket": "http://q/bucket", "auto": "http://q/auto", missing: ""}
     monkeypatch.setattr(entry, "Settings", lambda: _Settings(**urls))
 
     assert entry.main() == 2

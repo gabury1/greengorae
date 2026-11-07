@@ -126,11 +126,11 @@ class TestDispatch:
             schedules=[_manual(time(7, 0), iso_weekday=_TUESDAY, zone_id=dispatch_bench.ZONE_ID)]
         )
         result = await bench.usecase.execute()
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
         assert bench.command_repository.created == []
         assert result.zones_examined == 1
         assert result.zones_dispatched == 0
-        assert result.commands_published == 0
+        assert result.commands_recorded == 0
         # 운영 모드가 수동인 것과는 다른 건너뛰기다 — 그 칸에 섞어 세지 않는다.
         assert result.zones_skipped_manual == 0
 
@@ -145,7 +145,7 @@ class TestDispatch:
             ]
         )
         await bench.usecase.execute()
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
         assert bench.command_repository.created == []
 
     @pytest.mark.asyncio
@@ -188,8 +188,8 @@ class TestDispatch:
 
         assert result.zones_examined == 2
         assert result.zones_dispatched == 1
-        assert len(bench.command_service.sent) == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert len(bench.payloads) == 1
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
         # 원장에 남은 것도 발사된 존의 에어컨 하나뿐이다.
         assert [command.aircon_id for command in bench.command_repository.created] == [firing.id]
 
@@ -204,7 +204,7 @@ class TestDispatch:
         )
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 24, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 24, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_구간을_끄기가_끝내면_끄기가_나간다(self):
@@ -215,7 +215,7 @@ class TestDispatch:
             ]
         )
         await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_그_구간의_존_때문에_실온을_읽지_않는다(self):
@@ -235,7 +235,7 @@ class TestDispatch:
         )
         result = await bench.usecase.execute()
         assert result.zones_skipped_manual == 1
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
 
 # ---------------------------------------------------------------------------

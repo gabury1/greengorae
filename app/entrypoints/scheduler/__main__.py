@@ -48,7 +48,7 @@ async def serve(consumer: JobConsumer, stopping: _Stopping) -> None:
 
 
 def main() -> int:
-    """계산 시작 신호 큐 · 버킷 큐를 붙여 스케줄러를 띄운다. SIGTERM · SIGINT 를 받으면 지금 바퀴를 끝내고 나간다.
+    """계산 시작 신호 큐 · 버킷 큐 · 자동 명령 큐를 붙여 스케줄러를 띄운다. SIGTERM · SIGINT 를 받으면 지금 바퀴를 끝내고 나간다.
 
     Returns:
         정상 종료면 0, 큐 URL 이 하나라도 비어 뜨지 못하면 2.
@@ -60,12 +60,13 @@ def main() -> int:
             for name, url in (
                 ("TEMPIO_SCHEDULE_TRIGGER_QUEUE_URL", settings.schedule_trigger_queue_url),
                 ("TEMPIO_SCHEDULE_BUCKET_QUEUE_URL", settings.schedule_bucket_queue_url),
+                ("TEMPIO_AUTO_COMMAND_QUEUE_URL", settings.auto_command_queue_url),
             )
             if not url
         ]
         if missing:
             logger.error(
-                "스케줄 큐 URL 이 비어 있어 스케줄러를 띄우지 않는다: %s",
+                "큐 URL 이 비어 있어 스케줄러를 띄우지 않는다: %s",
                 ", ".join(missing),
                 extra={
                     "_obs": {
@@ -87,6 +88,7 @@ def main() -> int:
             settings,
             schedule_trigger=SqsMessageQueue(client=client, queue_url=settings.schedule_trigger_queue_url),
             schedule_bucket=SqsMessageQueue(client=client, queue_url=settings.schedule_bucket_queue_url),
+            auto_command=SqsMessageQueue(client=client, queue_url=settings.auto_command_queue_url),
         )
         # 시그널 처리기는 메인 스레드에서 돈다. 루프 밖에서 세워도 안전하게 threading 쪽을 쓴다.
         stopping = threading.Event()

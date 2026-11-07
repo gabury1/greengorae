@@ -41,7 +41,7 @@ def queues():
     client = make_sqs_client(endpoint_url=_endpoint_url(), region="elasticmq", read_timeout_seconds=10)
     urls = [
         client.create_queue(QueueName=f"schedule-{queue}-{uuid4().hex[:10]}")["QueueUrl"]
-        for queue in ("trigger", "bucket")
+        for queue in ("trigger", "bucket", "auto")
     ]
     try:
         yield tuple(SqsMessageQueue(client=client, queue_url=url) for url in urls)
@@ -60,17 +60,22 @@ def _visible(queue: SqsMessageQueue) -> int:
     )
 
 
-def _consumer(trigger: SqsMessageQueue, bucket: SqsMessageQueue):
-    return build(Settings(scheduler_wait_seconds=1), schedule_trigger=trigger, schedule_bucket=bucket)
+def _consumer(trigger: SqsMessageQueue, bucket: SqsMessageQueue, auto: SqsMessageQueue):
+    return build(
+        Settings(scheduler_wait_seconds=1),
+        schedule_trigger=trigger,
+        schedule_bucket=bucket,
+        auto_command=auto,
+    )
 
 
 @pytest.mark.asyncio
 async def test_a_trigger_is_fanned_out_into_bucket_jobs(queues) -> None:
-    trigger, bucket = queues
+    trigger, bucket, auto = queues
     tick_at = datetime.now(UTC).replace(microsecond=0)
     await SqsJobQueue(schedule_trigger=trigger).enqueue(ScheduleTriggerJob(tick_at=tick_at, buckets=3))
 
-    await _consumer(trigger, bucket).run_once()
+    await _consumer(trigger, bucket, auto).run_once()
     jobs = [ScheduleJob.from_json(message.body) for message in bucket.dequeue(10, 1)]
 
     assert sorted(jobs, key=lambda job: job.k) == [
@@ -81,10 +86,10 @@ async def test_a_trigger_is_fanned_out_into_bucket_jobs(queues) -> None:
 
 @pytest.mark.asyncio
 async def test_a_stale_trigger_is_deleted_without_bucket_jobs(queues) -> None:
-    trigger, bucket = queues
+    trigger, bucket, auto = queues
     tick_at = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=10)
     await SqsJobQueue(schedule_trigger=trigger).enqueue(ScheduleTriggerJob(tick_at=tick_at, buckets=3))
 
-    await _consumer(trigger, bucket).run_once()
+    await _consumer(trigger, bucket, auto).run_once()
 
     assert (_visible(trigger), _visible(bucket)) == (0, 0)

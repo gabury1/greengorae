@@ -38,12 +38,14 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.common.clock import to_kst
+from app.core.application.control import dispatch_zone_schedule_usecase as dispatch_module
 from app.core.application.control.dispatch_zone_schedule_usecase import (
     DispatchZoneScheduleUsecase,
 )
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
+from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
 from app.core.domain.models.store.values.business_hours import WEEKDAY_KEYS, BusinessHours
@@ -63,6 +65,7 @@ from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.control import ManualControlTargetView
+from app.core.ports.contracts.control_job import ScheduledControlJob
 from app.core.ports.contracts.store import StoreAirconSnapshotView
 from app.core.ports.contracts.zone import ZoneWithAirconsView
 from app.core.ports.repositories.store_repository import Bucket
@@ -187,21 +190,43 @@ class FakeDeviceCommandQueries:
 
 
 class FakeDeviceCommandRepository:
-    """원장 대역 — 저장한 것과 확정 콜백이 바꾼 것을 그대로 든다."""
+    """원장 대역 — 미리 심은 행(`existing`)과 넣은 행(`created`)을 그대로 든다.
 
-    def __init__(self):
+    `fails_for` 의 에어컨 행은 넣기가 터진다 — 묶음 넣기에 섞이면 묶음째 터진다.
+    """
+
+    def __init__(self, existing: list[DeviceCommand] | None = None):
+        self.existing = list(existing or [])
         self.created: list[DeviceCommand] = []
-        self.settled: list[DeviceCommand] = []
+        self.many_calls = 0
+        self.fails_for: set[UUID] = set()
+        self.find_fails = False
 
     def create(self, command: DeviceCommand) -> DeviceCommand:
+        if command.aircon_id in self.fails_for:
+            raise RuntimeError("행을 못 넣었다")
         self.created.append(command)
         return command
 
-    def update(self, command_id: UUID, mutate) -> DeviceCommand:
-        target = next(c for c in self.created if c.id == command_id)
-        mutate(target)
-        self.settled.append(target)
-        return target
+    def create_many(self, commands: list[DeviceCommand]) -> list[DeviceCommand]:
+        self.many_calls += 1
+        if any(command.aircon_id in self.fails_for for command in commands):
+            raise RuntimeError("묶음 넣기가 터졌다")
+        self.created.extend(commands)
+        return list(commands)
+
+    def find_scheduled_since(self, *, aircon_ids: list[UUID], tick_at: datetime) -> list[DeviceCommand]:
+        if self.find_fails:
+            raise RuntimeError("자동 명령을 못 읽었다")
+        wanted = set(aircon_ids)
+        return [
+            command
+            for command in self.existing + self.created
+            if command.aircon_id in wanted and command.tick_at is not None and command.tick_at >= tick_at
+        ]
+
+    def row(self, command_id: UUID) -> DeviceCommand:
+        return next(c for c in self.existing + self.created if c.id == command_id)
 
 
 class FakeStoreQueries:
@@ -232,18 +257,22 @@ class FakeStoreQueries:
         return list(self.readings_by_store.get(UUID(store_id), []))
 
 
-class RecordingCommandService:
+class FakeJobQueue:
+    """자동 큐 대역 — 넣은 작업을 차례대로 든다. `fails` 면 넣기가 터진다."""
+
     def __init__(self, *, fails: bool = False):
         self.fails = fails
-        self.sent: list[tuple[str, list]] = []
+        self.jobs: list[ScheduledControlJob] = []
 
-    async def send_command(self, hub_id: str, commands: list) -> int:
+    async def enqueue(self, job: ScheduledControlJob) -> None:
         if self.fails:
-            raise RuntimeError("브로커가 안 받는다")
-        for command in commands:
-            command.cmd_id = 7
-        self.sent.append((hub_id, commands))
-        return 7
+            raise RuntimeError("큐가 안 받는다")
+        self.jobs.append(job)
+
+
+def _wire(command: DeviceCommand) -> dict:
+    """행의 본문에서 번호 키를 뺀 것 — 허브로 나갈 명령 본문이다."""
+    return {key: value for key, value in command.payload.items() if key != "mqtt_cmd_id"}
 
 
 # ---------------------------------------------------------------------------
@@ -377,7 +406,8 @@ class _Bench:
         schedules=None,
         mode_rows=None,
         targets=None,
-        publish_fails=False,
+        queue_fails=False,
+        existing=None,
         readings=None,
         business_hours_service: StoreBusinessHoursService | None = None,
         now: datetime = NOW,
@@ -396,8 +426,8 @@ class _Bench:
         self.command_queries = FakeDeviceCommandQueries(
             targets if targets is not None else {str(a.id): _target(a.id) for a in aircon_list}
         )
-        self.command_repository = FakeDeviceCommandRepository()
-        self.command_service = RecordingCommandService(fails=publish_fails)
+        self.command_repository = FakeDeviceCommandRepository(existing)
+        self.job_queue = FakeJobQueue(fails=queue_fails)
         # 규칙 판정의 재료 — 심지 않으면 빈 목록이라(FakeStoreQueries 기본값) 기존
         # 시나리오(SETPOINT·OFF)는 이 자리를 아예 안 건드린다. 존 목록과 같은 포트
         # (`StoreQueries`)를 쓴다(2번 검수 수선) — 위치 인자 순서가 바뀌었으니 여기를
@@ -411,15 +441,28 @@ class _Bench:
             ZoneScheduleService(self.schedule_repository),
             self.command_queries,
             self.command_repository,
-            self.command_service,
             self.reading_queries,
             ZoneTemperatureService(),
             ZoneScheduleRuleJudgementService(),
             business_hours_service or StoreBusinessHoursService(),
             clock=lambda: now,
             command_number_service=make_command_number_service(),
+            job_queue=self.job_queue,
             period=PERIOD,
         )
+
+    @property
+    def sent(self) -> list[DeviceCommand]:
+        """자동 큐에 실린 명령 — 작업 순서 · 작업 안 순서 그대로."""
+        return [
+            self.command_repository.row(command_id)
+            for job in self.job_queue.jobs
+            for command_id in job.command_ids
+        ]
+
+    @property
+    def payloads(self) -> list[dict]:
+        return [_wire(command) for command in self.sent]
 
 
 class TestTickMoment:
@@ -430,7 +473,7 @@ class TestTickMoment:
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_다른_요일의_전환점은_지금_값이_아니다(self):
@@ -439,7 +482,7 @@ class TestTickMoment:
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23, iso_weekday=MONDAY)])
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_execute_는_지금이_속한_경계를_버킷_하나로_돈다(self):
@@ -474,7 +517,7 @@ class TestBucket:
 
         await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
 
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_한_주기보다_오래된_버킷은_계산하지_않고_버린다(self, caplog):
@@ -484,7 +527,7 @@ class TestBucket:
             result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert bench.store_repository.buckets == []
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
         assert result.zones_examined == 0
         assert result.tick_at == to_kst(BOUNDARY)
         assert "schedule_bucket_stale" in [event for event, _ in _events(caplog)]
@@ -507,8 +550,8 @@ class TestReassert:
         result = await bench.usecase.execute()
         assert result.zones_examined == 1
         assert result.zones_dispatched == 1
-        assert result.commands_published == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert result.commands_recorded == 1
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_꺼짐_구간이면_끄기를_재단언한다(self):
@@ -517,7 +560,7 @@ class TestReassert:
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 6, 0).time(), None)])
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_시간표가_비어도_끄기를_쏜다(self):
@@ -529,7 +572,7 @@ class TestReassert:
         result = await bench.usecase.execute()
         assert result.zones_examined == 1
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_시간표가_비어도_모드는_묻는다(self):
@@ -558,7 +601,7 @@ class TestDayStart:
         )
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_자정_칸을_켜기로_바꿔_두면_켜기가_나간다(self):
@@ -566,7 +609,7 @@ class TestDayStart:
         bench = _Bench(schedules=[_switch(MIDNIGHT, 24)], now=JUST_AFTER_MIDNIGHT)
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 24, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 24, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_자정_행이_빠진_존을_관측_로그로_낸다(self, caplog):
@@ -585,7 +628,7 @@ class TestDayStart:
         assert len(missing) == 1
         assert missing[0]["payload"]["zone_id"] == str(ZONE_ID)
         # 동작은 그대로다 — 끄기로 진행한다.
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_자정이_끄기로_서_있는_존은_그_로그가_안_나간다(self, caplog):
@@ -609,7 +652,7 @@ class TestDayStart:
             now=JUST_AFTER_MIDNIGHT,
         )
         await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
 
 class TestOperationMode:
@@ -622,14 +665,14 @@ class TestOperationMode:
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 0
         assert result.zones_skipped_manual == 1
-        assert result.commands_published == 0
-        assert bench.command_service.sent == []
+        assert result.commands_recorded == 0
+        assert bench.payloads == []
 
     @pytest.mark.asyncio
     async def test_지시가_하나도_없는_존은_자동이다(self):
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)], mode_rows={})
         result = await bench.usecase.execute()
-        assert result.commands_published == 1
+        assert result.commands_recorded == 1
 
     @pytest.mark.asyncio
     async def test_모드를_묻는_시각이_틱의_시각이다(self):
@@ -672,7 +715,7 @@ class TestOperationMode:
             {str(aircon_auto.id): _target(aircon_auto.id), str(aircon_manual.id): _target(aircon_manual.id)}
         )
         command_repository = FakeDeviceCommandRepository()
-        command_service = RecordingCommandService()
+        job_queue = FakeJobQueue()
 
         usecase = DispatchZoneScheduleUsecase(
             FakeStoreRepository([_store()]),
@@ -682,13 +725,13 @@ class TestOperationMode:
             ZoneScheduleService(schedule_repository),
             command_queries,
             command_repository,
-            command_service,
             FakeStoreQueries(),
             ZoneTemperatureService(),
             ZoneScheduleRuleJudgementService(),
             StoreBusinessHoursService(),
             clock=lambda: NOW,
             command_number_service=make_command_number_service(),
+            job_queue=job_queue,
             period=PERIOD,
         )
 
@@ -698,9 +741,9 @@ class TestOperationMode:
         # AUTO 존만 발사되고 MANUAL 존은 건너뛴다 — 한쪽 게이트 판정이 다른 존으로 안 샌다.
         assert result.zones_dispatched == 1
         assert result.zones_skipped_manual == 1
-        assert len(command_service.sent) == 1
-        (hub_id, commands) = command_service.sent[0]
-        assert commands[0].payload == {"power": True, "temp": 23, "mode": 1}, (
+        (job,) = job_queue.jobs
+        (command_id,) = job.command_ids
+        assert _wire(command_repository.created[0]) == {"power": True, "temp": 23, "mode": 1}, (
             "발사된 것이 AUTO 존(23도)이 아니라 MANUAL 존(24도)의 값이면 게이트가 존을 바꿔 짚은 것이다"
         )
         # 모드 조회는 존마다 **정확히 한 번**이다 — 건너뛴 존을 다시 묻거나 아예 안 물으면
@@ -738,57 +781,62 @@ class TestScope:
         )
         result = await bench.usecase.execute()
         assert result.zones_examined == 0
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
     @pytest.mark.asyncio
     async def test_배정된_에어컨이_없는_존은_쏠_곳이_없다(self):
         bench = _Bench(aircons=[], schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert result.commands_published == 0
+        assert result.commands_recorded == 0
 
 
 class TestDispatch:
     @pytest.mark.asyncio
     async def test_지금_구간의_설정온도를_그대로_쏜다(self):
-        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        target = _target(aircon.id)
+        bench = _Bench(
+            aircons=[aircon],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+            targets={str(aircon.id): target},
+        )
         await bench.usecase.execute()
-        hub_mac, commands = bench.command_service.sent[0]
-        assert hub_mac == HUB_MAC
-        assert commands[0].target == IR_NODE_MAC
-        assert commands[0].payload == {"power": True, "temp": 23, "mode": 1}
+        (command,) = bench.sent
+        # 보내는 쪽(제어 워커)은 행의 노드 · 허브로 길을 잡는다. 발사 대상이 정한 그 둘이 행에 남아야 한다.
+        assert command.node_id == UUID(target.ir_node_id)
+        assert command.hub_id == UUID(target.hub_id)
+        assert _wire(command) == {"power": True, "temp": 23, "mode": 1}
 
-    @pytest.mark.asyncio
     @pytest.mark.asyncio
     async def test_켜기는_언제나_냉방이다(self):
         """모드를 안 실으면 펌웨어가 지금 모드를 유지해, 송풍으로 켜 둔 존이 온도만 바뀐 채
         계속 송풍이 된다. 시간표의 *"이 시각에 24도"* 는 냉방으로 24도라는 뜻이다."""
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 24)])
         await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload["mode"] == 1  # COOL
+        assert bench.payloads[0]["mode"] == 1  # COOL
 
     @pytest.mark.asyncio
     async def test_끄기는_운전_모드를_안_싣는다(self):
         """끌 때 모드를 실으면 꺼진 에어컨의 모드를 바꾸는 뜻 없는 명령이 된다."""
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), None)])
         await bench.usecase.execute()
-        assert "mode" not in bench.command_service.sent[0][1][0].payload
+        assert "mode" not in bench.payloads[0]
 
     @pytest.mark.asyncio
     async def test_끄기는_전원_끄기_하나로_나간다(self):
         # 시간표가 `None` 으로 적은 것은 끄기다 — 그때 온도를 실으면 켜라는 말이 된다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), None)])
         await bench.usecase.execute()
-        _, commands = bench.command_service.sent[0]
-        assert commands[0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
 
     @pytest.mark.asyncio
     async def test_존의_에어컨_전부에_같은_값을_쏜다(self):
         aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(2)]
         bench = _Bench(aircons=aircons, schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
         result = await bench.usecase.execute()
-        assert result.commands_published == 2
-        assert len(bench.command_service.sent) == 2
+        assert result.commands_recorded == 2
+        assert len(bench.payloads) == 2
 
     @pytest.mark.asyncio
     async def test_원장에_자동_출처로_남는다(self):
@@ -803,18 +851,13 @@ class TestDispatch:
         assert recorded.payload["temp"] == 23
 
     @pytest.mark.asyncio
-    async def test_발행되면_원장을_보냄으로_확정한다(self):
+    async def test_보내지_않고_대기로_기록한다(self):
+        # 버킷 계산은 브로커를 모른다. 보내는 일은 자동 큐 뒤의 제어 워커가 한다.
         bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
         await bench.usecase.execute()
-        assert bench.command_repository.settled[0].status is CommandStatus.SENT
-
-    @pytest.mark.asyncio
-    async def test_발행이_실패해도_예외로_안_올리고_원장에_남긴다(self):
-        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)], publish_fails=True)
-        result = await bench.usecase.execute()
-        assert result.commands_failed == 1
-        assert result.commands_published == 0
-        assert bench.command_repository.settled[0].status is CommandStatus.FAILED
+        recorded = bench.command_repository.created[0]
+        assert recorded.status is CommandStatus.PENDING
+        assert recorded.sent_at is None
 
     @pytest.mark.asyncio
     async def test_쏠_대상이_아니면_아무것도_안_보낸다(self):
@@ -827,7 +870,7 @@ class TestDispatch:
         )
         result = await bench.usecase.execute()
         assert result.aircons_unreachable == 1
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
         assert bench.command_repository.created == []
 
     @pytest.mark.asyncio
@@ -873,17 +916,10 @@ class TestIsolation:
         bench.command_queries.targets[str(other_aircon.id)] = _target(other_aircon.id)
         # 읽기는 매장 묶음으로 한 번이라 존 하나만 터뜨릴 수 없다 — 그 존의 원장 기록에서 터뜨린다.
         exploding_aircon_id = bench.zone_queries.views_by_store[STORE_ID][0].aircons[0].id
-        record = bench.command_repository.create
-
-        def _explode(command):
-            if command.aircon_id == exploding_aircon_id:
-                raise RuntimeError("원장에 못 남겼다")
-            return record(command)
-
-        bench.command_repository.create = _explode
+        bench.command_repository.fails_for = {exploding_aircon_id}
         result = await bench.usecase.execute()
-        assert result.commands_published == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}
+        assert result.commands_recorded == 1
+        assert bench.payloads[0] == {"power": True, "temp": 26, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_매장_목록이_터지면_빈_결과로_접는다(self):
@@ -891,7 +927,7 @@ class TestIsolation:
         bench.store_repository.raises = True
         result = await bench.usecase.execute()
         assert result.zones_examined == 0
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
 
 class TestRule:
@@ -910,7 +946,7 @@ class TestRule:
         )
         result = await bench.usecase.execute()
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_상한보다_높아도_그_조건이_걸린다(self):
@@ -919,7 +955,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 29.0)]},
         )
         result = await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
         assert result.zones_dispatched == 1
 
     @pytest.mark.asyncio
@@ -929,7 +965,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 22.0)]},
         )
         result = await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 26, "mode": 1}
         assert result.zones_dispatched == 1
 
     @pytest.mark.asyncio
@@ -939,7 +975,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 20.0)]},
         )
         result = await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
         assert result.zones_dispatched == 1
 
     @pytest.mark.asyncio
@@ -950,7 +986,7 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 23.5)]},
         )
         result = await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload == {"power": False}
+        assert bench.payloads[0] == {"power": False}
         assert result.zones_dispatched == 1
         assert result.zones_examined == 1
         assert result.rule_no_reading == 0
@@ -981,7 +1017,7 @@ class TestRule:
         result = await bench.usecase.execute()
         assert result.rule_no_reading == 1
         assert result.zones_dispatched == 0
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
     @pytest.mark.asyncio
     async def test_NO_READING도_어느_존인지_관측_로그로_남긴다(self, caplog):
@@ -1008,7 +1044,7 @@ class TestRule:
         )
         result = await bench.usecase.execute()
         assert result.rule_no_reading == 1
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
     @pytest.mark.asyncio
     async def test_수동_모드면_규칙_판정_전에_건너뛴다(self):
@@ -1021,7 +1057,7 @@ class TestRule:
         assert result.zones_skipped_manual == 1
         assert result.zones_dispatched == 0
         assert result.rule_no_reading == 0
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
         # 규칙을 볼 필요조차 없었다 — 리딩을 묻지 않는다.
         assert bench.reading_queries.asked == []
 
@@ -1033,7 +1069,7 @@ class TestRule:
             now=JUST_AFTER_MIDNIGHT,
         )
         result = await bench.usecase.execute()
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
         assert result.zones_dispatched == 1
 
     @pytest.mark.asyncio
@@ -1062,9 +1098,10 @@ class TestRule:
             readings={STORE_ID: [_reading(ZONE_ID, 25.0)]},
         )
         await bench.usecase.execute()
+        bench.usecase.clock = lambda: NOW + PERIOD
         await bench.usecase.execute()
-        assert len(bench.command_service.sent) == 2
-        assert bench.command_service.sent[0][1][0].payload == bench.command_service.sent[1][1][0].payload
+        assert len(bench.payloads) == 2
+        assert bench.payloads[0] == bench.payloads[1]
 
     @pytest.mark.asyncio
     async def test_리딩은_매장당_한_번만_묻는다(self):
@@ -1105,7 +1142,7 @@ class TestStoreClosed:
         with caplog.at_level("INFO"):
             result = await bench.usecase.execute()
 
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
         assert bench.command_repository.created == []
         # 존 목록조차 안 읽는다 — 그래서 존은 하나도 안 센다.
         assert bench.zone_queries.asked == []
@@ -1135,7 +1172,7 @@ class TestStoreClosed:
         assert result.stores_skipped_closed == 0
         assert result.zones_examined == 1
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1154,7 +1191,7 @@ class TestStoreClosed:
 
         assert result.stores_skipped_closed == 0
         assert result.zones_dispatched == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 23, "mode": 1}
+        assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
     @pytest.mark.asyncio
     async def test_날짜_예외로_쉬는_날도_건너뛴다(self):
@@ -1174,7 +1211,7 @@ class TestStoreClosed:
 
         assert result.stores_skipped_closed == 1
         assert bench.zone_queries.asked == []
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
     @pytest.mark.asyncio
     async def test_쉬는_매장만_건너뛰고_다른_매장은_돈다(self):
@@ -1203,8 +1240,8 @@ class TestStoreClosed:
 
         assert result.stores_skipped_closed == 1
         assert bench.zone_queries.asked == [open_store_id]
-        assert result.commands_published == 1
-        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}
+        assert result.commands_recorded == 1
+        assert bench.payloads[0] == {"power": True, "temp": 26, "mode": 1}
 
 
 def _many_stores_bench(count: int) -> _Bench:
@@ -1318,7 +1355,7 @@ class TestBatchReads:
         await one.usecase.execute()
         result = await many.usecase.execute()
 
-        assert result.commands_published == 30
+        assert result.commands_recorded == 30
         assert _read_calls(many) == _read_calls(one)
 
     @pytest.mark.asyncio
@@ -1328,7 +1365,7 @@ class TestBatchReads:
         result = await bench.usecase.execute()
 
         assert result.zones_examined == 201
-        assert result.commands_published == 201
+        assert result.commands_recorded == 201
         assert _read_calls(bench) == {"zones": 2, "schedules": 2, "modes": 2, "readings": 2, "targets": 2}
 
     @pytest.mark.asyncio
@@ -1349,7 +1386,7 @@ class TestBatchReads:
             ("list_zones", str(store.id)) for store in bench.store_repository.stores
         ]
         assert result.zones_examined == 0
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
     @pytest.mark.asyncio
     async def test_발사_대상_읽기가_다_터지면_존마다_zone_cycle_실패를_남긴다(self, caplog):
@@ -1372,7 +1409,7 @@ class TestBatchReads:
         assert [e for e, _ in _events(caplog)].count("zone_rule_fired") == 3
         assert result.zones_examined == 3
         assert result.zones_dispatched == 3
-        assert result.commands_published == 0
+        assert result.commands_recorded == 0
         assert bench.command_repository.created == []
 
     @pytest.mark.asyncio
@@ -1392,7 +1429,7 @@ class TestBatchReads:
         assert [p["phase"] for p in failures] == ["zone_cycle", "zone_cycle"]
         assert result.zones_examined == 2
         assert result.zones_dispatched == 0
-        assert bench.command_service.sent == []
+        assert bench.payloads == []
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("read", ["zones", "schedules", "modes", "readings", "targets"])
@@ -1421,7 +1458,7 @@ class TestBatchReads:
             str(good_a.id),
             str(good_c.id),
         ]
-        assert result.commands_published == 2
+        assert result.commands_recorded == 2
 
     @pytest.mark.asyncio
     async def test_묶음_읽기가_멀쩡하면_따로_읽지_않는다(self):
@@ -1438,7 +1475,7 @@ class TestBatchReads:
 
         result = await bench.usecase.execute()
 
-        assert result.commands_published == 3
+        assert result.commands_recorded == 3
 
     @pytest.mark.asyncio
     async def test_이벤트_차례가_매장_존_차례_그대로다(self, caplog):
@@ -1479,15 +1516,16 @@ class TestBatchReads:
             ("zone_schedule_dispatch_store_closed", str(closed_store.id), None),
             ("zone_schedule_dispatch_skipped", str(open_store.id), str(manual_zone.id)),
             ("zone_rule_fired", str(open_store.id), str(rule_zone.id)),
-            ("zone_schedule_dispatch", str(open_store.id), str(rule_zone.id)),
             ("zone_schedule_dispatch_run_missing", str(open_store.id), str(plain_zone.id)),
+            # 기록은 판정이 끝난 뒤 묶음으로 한 번이라 판정 이벤트 뒤에 같은 차례로 나간다.
+            ("zone_schedule_dispatch", str(open_store.id), str(rule_zone.id)),
             ("zone_schedule_dispatch", str(open_store.id), str(plain_zone.id)),
         ]
         assert result.stores_skipped_closed == 1
         assert result.zones_examined == 3
         assert result.zones_skipped_manual == 1
         assert result.zones_dispatched == 2
-        assert result.commands_published == 2
+        assert result.commands_recorded == 2
 
 
 class TestStoreIsolation:
@@ -1514,3 +1552,184 @@ class TestStoreIsolation:
         assert [(p["phase"], p["store_id"]) for p in failures] == [("business_hours", str(bad.id))]
         assert bench.zone_queries.asked == [good.id]
         assert result.zones_dispatched == 1
+
+
+def _auto_row(aircon_id: UUID, *, tick_at: datetime) -> DeviceCommand:
+    """자동 틱이 이미 기록해 둔 명령 한 행. 대기 상태로 태어난다."""
+    return DeviceCommand.issue(
+        command_type=CommandType.IR_SEND,
+        payload={"power": False},
+        source=CommandSource.AUTO,
+        now=tick_at,
+        aircon_id=aircon_id,
+        node_id=uuid4(),
+        hub_id=uuid4(),
+        cmd_id=9,
+        tick_at=tick_at,
+    )
+
+
+class TestRecordAndQueue:
+    """버킷 하나의 명령은 묶어 기록하고, 그 id 를 자동 큐에 한 통으로 싣는다. 보내는 것은 제어 워커다."""
+
+    @pytest.mark.asyncio
+    async def test_버킷_하나의_명령은_자동_큐에_한_통으로_실린다(self):
+        aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(2)]
+        bench = _Bench(aircons=aircons, now=BOUNDARY)
+
+        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        (job,) = bench.job_queue.jobs
+        assert (job.tick_at, job.k, job.part) == (BOUNDARY, 0, 0)
+        assert job.command_ids == [command.id for command in bench.command_repository.created]
+
+    @pytest.mark.asyncio
+    async def test_명령에_신호의_경계_시각을_적는다(self):
+        bench = _Bench(now=BOUNDARY + timedelta(seconds=40))
+
+        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert bench.command_repository.created[0].tick_at == BOUNDARY
+
+    @pytest.mark.asyncio
+    async def test_명령은_묶음으로_한_번에_넣는다(self):
+        aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(3)]
+        bench = _Bench(aircons=aircons)
+
+        await bench.usecase.execute()
+
+        assert bench.command_repository.many_calls == 1
+        assert len(bench.command_repository.created) == 3
+
+    @pytest.mark.asyncio
+    async def test_번호는_명령마다_하나씩_받는다(self):
+        aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(2)]
+        bench = _Bench(aircons=aircons)
+
+        await bench.usecase.execute()
+
+        assert [command.cmd_id for command in bench.command_repository.created] == [1, 2]
+
+    @pytest.mark.asyncio
+    async def test_같은_틱이_두_번_와도_명령은_하나다(self):
+        # 펼치다 끊겨 같은 버킷이 두 번 오는 경우다. 첫 번째가 기록만 하고 큐에 넣기 전에 죽었을 수 있어,
+        # 아직 대기인 행은 두 번째 묶음에 다시 싣는다.
+        bench = _Bench(now=BOUNDARY)
+
+        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        again = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        (command,) = bench.command_repository.created
+        assert [job.command_ids for job in bench.job_queue.jobs] == [[command.id], [command.id]]
+        assert (again.commands_recorded, again.commands_requeued) == (0, 1)
+
+    @pytest.mark.asyncio
+    async def test_다시_싣는_명령은_번호를_새로_받지_않는다(self):
+        waiting, fresh = make_aircon(STORE_ID, zone_id=ZONE_ID), make_aircon(STORE_ID, zone_id=ZONE_ID)
+        bench = _Bench(
+            aircons=[waiting, fresh], existing=[_auto_row(waiting.id, tick_at=BOUNDARY)], now=BOUNDARY
+        )
+
+        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        (created,) = bench.command_repository.created
+        assert (created.aircon_id, created.cmd_id) == (fresh.id, 1)
+
+    @pytest.mark.asyncio
+    async def test_같은_틱의_명령이_이미_나갔으면_다시_싣지_않는다(self):
+        aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        sent = _auto_row(aircon.id, tick_at=BOUNDARY)
+        sent.mark_sent(now=BOUNDARY)
+        bench = _Bench(aircons=[aircon], existing=[sent], now=BOUNDARY)
+
+        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert bench.command_repository.created == []
+        assert bench.job_queue.jobs == []
+        assert result.commands_skipped_existing == 1
+
+    @pytest.mark.asyncio
+    async def test_더_새_틱의_명령이_있으면_넣지_않는다(self):
+        # 늦게 온 옛 버킷이다. 더 새 틱이 이미 그 에어컨의 값을 정했다.
+        aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        newer = _auto_row(aircon.id, tick_at=BOUNDARY + PERIOD)
+        bench = _Bench(aircons=[aircon], existing=[newer], now=BOUNDARY + PERIOD)
+
+        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert bench.command_repository.created == []
+        assert bench.job_queue.jobs == []
+        assert result.commands_skipped_existing == 1
+
+    @pytest.mark.asyncio
+    async def test_옛_틱의_명령은_새_명령을_막지_않는다(self):
+        aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        older = _auto_row(aircon.id, tick_at=BOUNDARY - PERIOD)
+        bench = _Bench(aircons=[aircon], existing=[older], now=BOUNDARY)
+
+        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert len(bench.command_repository.created) == 1
+        assert result.commands_recorded == 1
+
+    @pytest.mark.asyncio
+    async def test_실을_명령이_없으면_큐에_넣지_않는다(self):
+        aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        bench = _Bench(aircons=[aircon], targets={str(aircon.id): _target(aircon.id, hub_status="OFFLINE")})
+
+        await bench.usecase.execute()
+
+        assert bench.job_queue.jobs == []
+
+    @pytest.mark.asyncio
+    async def test_한_통의_한도를_넘는_버킷만_조각으로_나눈다(self, monkeypatch):
+        monkeypatch.setattr(dispatch_module, "SCHEDULED_COMMANDS_PER_MESSAGE", 2)
+        aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(3)]
+        bench = _Bench(aircons=aircons, now=BOUNDARY)
+
+        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        created = [command.id for command in bench.command_repository.created]
+        assert [(job.part, job.command_ids) for job in bench.job_queue.jobs] == [
+            (0, created[:2]),
+            (1, created[2:]),
+        ]
+        assert {(job.tick_at, job.k) for job in bench.job_queue.jobs} == {(BOUNDARY, 0)}
+
+    @pytest.mark.asyncio
+    async def test_자동_큐에_못_넣으면_예외를_올린다(self):
+        # 버킷 메시지가 큐에 남아 다시 온다. 그때 대기인 행을 다시 싣는다.
+        bench = _Bench(queue_fails=True, now=BOUNDARY)
+
+        with pytest.raises(RuntimeError):
+            await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+
+        assert len(bench.command_repository.created) == 1
+
+    @pytest.mark.asyncio
+    async def test_묶음_넣기가_터지면_한_행씩_다시_넣고_터진_행만_빠진다(self, caplog):
+        bad, good = make_aircon(STORE_ID, zone_id=ZONE_ID), make_aircon(STORE_ID, zone_id=ZONE_ID)
+        bench = _Bench(aircons=[bad, good])
+        bench.command_repository.fails_for = {bad.id}
+
+        with caplog.at_level("INFO"):
+            result = await bench.usecase.execute()
+
+        assert [command.aircon_id for command in bench.sent] == [good.id]
+        assert (result.commands_recorded, result.commands_record_failed) == (1, 1)
+        failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
+        assert [(p["phase"], p["aircon_id"]) for p in failures] == [("record", str(bad.id))]
+
+    @pytest.mark.asyncio
+    async def test_기록된_자동_명령을_못_읽으면_그_묶음은_넣지_않는다(self, caplog):
+        # 못 읽은 채 넣으면 같은 틱 두 번을 거를 수 없다. 다음 틱이 다시 정한다.
+        bench = _Bench()
+        bench.command_repository.find_fails = True
+
+        with caplog.at_level("INFO"):
+            await bench.usecase.execute()
+
+        assert bench.command_repository.created == []
+        assert bench.job_queue.jobs == []
+        failures = [p for e, p in _events(caplog) if e == "zone_schedule_dispatch_failed"]
+        assert [p["phase"] for p in failures] == ["scheduled_commands"]

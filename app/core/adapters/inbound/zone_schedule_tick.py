@@ -62,8 +62,10 @@ class ZoneScheduleTick:
                             "zones_skipped_manual": result.zones_skipped_manual,
                             "stores_skipped_closed": result.stores_skipped_closed,
                             "rule_no_reading": result.rule_no_reading,
-                            "commands_published": result.commands_published,
-                            "commands_failed": result.commands_failed,
+                            "commands_recorded": result.commands_recorded,
+                            "commands_requeued": result.commands_requeued,
+                            "commands_skipped_existing": result.commands_skipped_existing,
+                            "commands_record_failed": result.commands_record_failed,
                             "aircons_unreachable": result.aircons_unreachable,
                         },
                     }

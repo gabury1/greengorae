@@ -265,6 +265,62 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         # 저장된 행으로 재구성한다 — DB 가 정한 값(`expires_at`·`created_at`)이 실려 온다.
         return self._command(row)
 
+    def create_many(self, commands: Sequence[DeviceCommand]) -> list[DeviceCommand]:
+        """여러 행을 `INSERT … VALUES (…), (…) RETURNING` 한 문장으로 넣는다. 칸 · 시계는 `create` 와 같다."""
+        if not commands:
+            return []
+        device_commands = DeviceCommandRow.__table__
+        expires_at = func.now() + func.make_interval(0, 0, 0, 0, 0, 0, self.command_ttl_seconds)
+        try:
+            with write_tx(self.session_factory) as session:
+                rows = (
+                    session.execute(
+                        insert(device_commands)
+                        .values(
+                            [
+                                {
+                                    "id": command.id,
+                                    "aircon_id": command.aircon_id,
+                                    "node_id": command.node_id,
+                                    "hub_id": command.hub_id,
+                                    "member_id": command.member_id,
+                                    "command_type": command.command_type,
+                                    "payload": command.payload,
+                                    "source": command.source,
+                                    "status": command.status,
+                                    "sent_at": command.sent_at,
+                                    "acked_at": command.acked_at,
+                                    "error_message": command.error_message,
+                                    "cmd_id": command.cmd_id,
+                                    "tick_at": command.tick_at,
+                                    "store_id": command.store_id,
+                                    "expires_at": expires_at,
+                                }
+                                for command in commands
+                            ]
+                        )
+                        .returning(*device_commands.c)
+                    )
+                    .mappings()
+                    .all()
+                )
+        except IntegrityError as exc:
+            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND) from exc
+        return [self._command(row) for row in rows]
+
+    def find_scheduled_since(self, *, aircon_ids: Sequence[UUID], tick_at: datetime) -> list[DeviceCommand]:
+        """`aircon_id IN (…) AND tick_at >= :tick_at` 한 문장. 포트 docstring 참조."""
+        if not aircon_ids:
+            return []
+        device_commands = DeviceCommandRow.__table__
+        statement = select(device_commands).where(
+            device_commands.c.aircon_id.in_(list(aircon_ids)),
+            device_commands.c.tick_at >= tick_at,
+        )
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._command(row) for row in rows]
+
     @staticmethod
     def _command(row: RowMapping) -> DeviceCommand:
         """행 → 엔티티. **저장값 그대로, 엄격하게.**

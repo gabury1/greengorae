@@ -1,15 +1,14 @@
-"""application · Usecase — 존 시간표가 지금 시각에 내린 설정값을 그 존의 에어컨에 IR 로 내보낸다."""
+"""application · Usecase — 존 시간표가 그 틱에 내린 설정값을 에어컨마다 명령으로 기록해 자동 큐에 싣는다."""
 
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Callable, Optional
+from typing import Callable
 from uuid import UUID
 
 from pydantic import BaseModel
 
 from app.common.clock import to_kst, utc_now
-from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
@@ -19,7 +18,6 @@ from app.core.domain.models.zone.enums.rule_judgement_state import RuleJudgement
 from app.core.domain.models.zone.enums.schedule_kind import ScheduleKind
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.services.device.command_service import CommandService
 from app.core.domain.services.store_business_hours_service import StoreBusinessHoursService
 from app.core.domain.services.zone.zone_schedule_rule_judgement_service import (
     ZoneScheduleRuleJudgementService,
@@ -29,8 +27,10 @@ from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleServ
 from app.core.domain.services.zone.zone_temperature_service import ZoneTemperatureService
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.control import ManualControlTargetView
+from app.core.ports.contracts.control_job import ScheduledControlJob
 from app.core.ports.contracts.zone import ZoneWithAirconsView
 from app.core.domain.services.device.command_number_service import CommandNumberService
+from app.core.ports.external.job_queue import JobQueue
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
@@ -43,12 +43,13 @@ _COOL = "COOL"
 
 logger = logging.getLogger(__name__)
 
-# 화면까지 나가는 값이라 raw 예외 대신 고정 사유만 남긴다.
-PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
-
 # 틱이 매장을 몇 곳씩 묶어 읽는가. 묶음 하나의 존 · 시간표 · 리딩 · 발사 대상을 메모리에 올려
 # 판정하고 버린다 — 전 매장을 한 번에 읽으면 `IN` 하나에 수만 개가 실린다.
 STORE_BATCH_SIZE = 200
+
+# 자동 큐 한 통에 싣는 명령 id 의 상한. id 하나가 JSON 으로 약 40바이트라 5,000개면 약 200KB 로,
+# SQS 한 통 한도(256KB) 아래에 든다. 버킷 하나의 명령이 이보다 많을 때만 조각으로 나눈다.
+SCHEDULED_COMMANDS_PER_MESSAGE = 5000
 
 
 class ZoneScheduleDispatchResult(BaseModel):
@@ -64,8 +65,10 @@ class ZoneScheduleDispatchResult(BaseModel):
     zones_skipped_manual: int  # 수동 모드라 건너뛴 존
     stores_skipped_closed: int  # 쉬는 날이라 건너뛴 매장. 존 목록을 안 읽어 존으로는 못 센다
     rule_no_reading: int  # 규칙 구간인데 실온을 몰라 건너뛴 존
-    commands_published: int  # 허브로 보낸 명령. 에어컨이 그렇게 됐다는 뜻은 아니다
-    commands_failed: int  # 발행에 실패해 FAILED 로 확정한 명령
+    commands_recorded: int  # 새로 기록해 자동 큐에 실은 명령. 보내는 것은 제어 워커다
+    commands_requeued: int  # 같은 틱에 이미 기록됐지만 아직 대기라 자동 큐에 다시 실은 명령
+    commands_skipped_existing: int  # 같은 틱 명령이 이미 나갔거나 더 새 틱 명령이 있어 넣지 않은 에어컨
+    commands_record_failed: int  # 기록하다 터져 빠진 명령
     aircons_unreachable: int  # 쏠 대상이 아니라 건너뛴 에어컨(허브 오프라인·IR 노드 없음 등)
 
 
@@ -142,8 +145,10 @@ class _Tally:
         self.zones_skipped_manual = 0
         self.stores_skipped_closed = 0
         self.rule_no_reading = 0
-        self.commands_published = 0
-        self.commands_failed = 0
+        self.commands_recorded = 0
+        self.commands_requeued = 0
+        self.commands_skipped_existing = 0
+        self.commands_record_failed = 0
         self.aircons_unreachable = 0
 
     def result(self, tick_at: datetime) -> ZoneScheduleDispatchResult:
@@ -154,14 +159,31 @@ class _Tally:
             zones_skipped_manual=self.zones_skipped_manual,
             stores_skipped_closed=self.stores_skipped_closed,
             rule_no_reading=self.rule_no_reading,
-            commands_published=self.commands_published,
-            commands_failed=self.commands_failed,
+            commands_recorded=self.commands_recorded,
+            commands_requeued=self.commands_requeued,
+            commands_skipped_existing=self.commands_skipped_existing,
+            commands_record_failed=self.commands_record_failed,
             aircons_unreachable=self.aircons_unreachable,
         )
 
 
+@dataclass(frozen=True)
+class _Planned:
+    """판정이 끝나 기록만 남은 에어컨 한 대."""
+
+    store_id: UUID
+    zone_id: UUID
+    aircon_id: UUID
+    target: ManualControlTargetView
+    setpoint_c: int | None
+    payload: dict
+
+
 class DispatchZoneScheduleUsecase:
-    """시간표가 지금 시각에 내린 설정값을 존마다 찾아 배정 에어컨에 IR 로 내보낸다."""
+    """시간표가 그 틱에 내린 설정값을 존마다 찾아, 배정 에어컨마다 명령을 기록하고 자동 큐에 싣는다.
+
+    브로커를 모른다. 기록한 명령을 허브로 보내는 것은 자동 큐 뒤의 제어 워커다.
+    """
 
     def __init__(
         self,
@@ -172,7 +194,6 @@ class DispatchZoneScheduleUsecase:
         zone_schedule_service: ZoneScheduleService,
         device_command_queries: DeviceCommandQueries,
         device_command_repository: DeviceCommandRepository,
-        command_service: CommandService,
         store_queries: StoreQueries,
         zone_temperature_service: ZoneTemperatureService,
         zone_schedule_rule_judgement_service: ZoneScheduleRuleJudgementService,
@@ -180,6 +201,7 @@ class DispatchZoneScheduleUsecase:
         clock: Callable[[], datetime] = utc_now,
         *,
         command_number_service: CommandNumberService,
+        job_queue: JobQueue,
         period: timedelta,
     ):
         self.store_repository = store_repository
@@ -189,9 +211,10 @@ class DispatchZoneScheduleUsecase:
         self.zone_schedule_service = zone_schedule_service
         self.device_command_queries = device_command_queries
         self.device_command_repository = device_command_repository
-        self.command_service = command_service
-        # 행을 넣기 전에 허브별 번호를 받는다. 발행은 행의 번호 그대로 나간다.
+        # 행을 넣기 전에 허브별 번호를 받는다. 제어 워커는 행의 번호 그대로 보낸다.
         self.command_number_service = command_number_service
+        # 기록한 명령의 id 를 묶어 넣는 자동 큐.
+        self.job_queue = job_queue
         # 규칙 판정 재료. 존 목록(`ListZonesUsecase`)과 같은 인스턴스를 써야 화면과 실제가 안 갈린다.
         self.store_queries = store_queries
         self.zone_temperature_service = zone_temperature_service
@@ -205,7 +228,7 @@ class DispatchZoneScheduleUsecase:
         return await self.execute_bucket(k=0, buckets=1, tick_at=_boundary_of(self.clock(), self.period))
 
     async def execute_bucket(self, *, k: int, buckets: int, tick_at: datetime) -> ZoneScheduleDispatchResult:
-        """버킷 하나 — 그 몫의 매장마다 경계 시각의 설정값을 존마다 다시 내보낸다.
+        """버킷 하나 — 그 몫의 매장마다 경계 시각의 설정값을 존마다 다시 정해 기록하고 자동 큐에 싣는다.
 
         1. 시계를 한 번 읽는다. `period`(한 주기)보다 오래된 버킷은 계산하지 않고 버린다 —
            그 사이 다음 신호가 이미 왔다. 시간표는 경계 시각(`tick_at`)을 매장 벽시계(KST)로
@@ -222,7 +245,11 @@ class DispatchZoneScheduleUsecase:
         7. 설정값을 정한다. 규칙 구간이면 지금 실온으로 판정한다 — 실온을 모르면 건너뛰고,
            어느 조건에도 안 걸리면 꺼짐, 걸리면 그 조건의 값이다. 아니면 전환점의 값이고
            `None` 이면 꺼짐이다.
-        8. 그 존의 에어컨마다 내보낸다.
+        8. 그 존의 에어컨마다 명령을 정한다. 같은 틱이나 더 새 틱의 자동 명령이 이미 있는 에어컨은
+           새로 넣지 않는다 — 같은 버킷이 두 번 와도 명령은 하나다. 같은 틱 명령이 아직 대기면
+           그 id 를 다시 싣는다 — 첫 번째가 기록만 하고 큐에 넣기 전에 끊겼을 수 있다.
+        9. 묶음마다 새 명령을 한 번에 넣고, 버킷 하나의 명령 id 를 자동 큐에 한 통으로 싣는다.
+           `SCHEDULED_COMMANDS_PER_MESSAGE` 를 넘을 때만 조각으로 나눈다.
 
         읽기는 매장을 `STORE_BATCH_SIZE` 곳씩 묶어 묶음마다 한 번씩 하고(`_BatchReads`),
         판정은 위 차례대로 메모리에서 한다 — 매장이 늘어도 읽기 왕복이 따라 늘지 않는다.
@@ -238,6 +265,9 @@ class DispatchZoneScheduleUsecase:
 
         Returns:
             이 버킷이 한 일. 아무것도 안 쏜 버킷도 정상이다. `tick_at` 은 경계 시각을 KST 로 접은 값이다.
+
+        Raises:
+            자동 큐에 못 넣으면 그 예외. 기록은 남아 있어, 버킷이 다시 오면 대기인 명령을 다시 싣는다.
         """
 
         # 1 시계는 한 번만 읽는다 — 매장마다 읽으면 한 틱이 두 시각을 본다.
@@ -264,9 +294,11 @@ class DispatchZoneScheduleUsecase:
             )
             return _Tally().result(to_kst(tick_at))
 
-        # 아래에서 `tick_at` 은 경계 시각을 KST 로 접은 값이다.
+        # 아래에서 `tick_at` 은 경계 시각을 KST 로 접은 값이고, `boundary` 는 신호가 들고 온 그대로다.
+        boundary = tick_at
         tick_at = to_kst(tick_at)
         tally = _Tally()
+        command_ids: list[UUID] = []
 
         # 2 이 버킷 몫의 제어 대상 매장. 목록 조회가 터지면 이 버킷은 없던 일이다.
         bucket = Bucket(k=k, buckets=buckets)
@@ -277,14 +309,26 @@ class DispatchZoneScheduleUsecase:
             return tally.result(tick_at)
 
         for start in range(0, len(stores), STORE_BATCH_SIZE):
-            await self._dispatch_batch(stores[start : start + STORE_BATCH_SIZE], now, tick_at, tally)
+            planned = self._dispatch_batch(stores[start : start + STORE_BATCH_SIZE], now, tick_at, tally)
+            command_ids.extend(self._record(planned, boundary, now, tally))
+
+        # 9 기록을 다 커밋한 뒤에 넣는다.
+        for part, start in enumerate(range(0, len(command_ids), SCHEDULED_COMMANDS_PER_MESSAGE)):
+            await self.job_queue.enqueue(
+                ScheduledControlJob(
+                    tick_at=boundary,
+                    k=k,
+                    part=part,
+                    command_ids=command_ids[start : start + SCHEDULED_COMMANDS_PER_MESSAGE],
+                )
+            )
 
         return tally.result(tick_at)
 
-    async def _dispatch_batch(
+    def _dispatch_batch(
         self, stores: list[Store], now: datetime, tick_at: datetime, tally: _Tally
-    ) -> None:
-        """매장 한 묶음 — 읽기를 먼저 다 하고, 판정 · 발사는 매장 → 존 차례대로 한다."""
+    ) -> list[_Planned]:
+        """매장 한 묶음 — 읽기를 먼저 다 하고, 판정은 매장 → 존 차례대로 한다. 기록할 에어컨을 돌려준다."""
         # 3 오늘 쉬는 매장인가. 판정은 매장당 한 번이고, 관측은 아래 차례에서 남긴다. 판정이
         # 터진 매장은 그 매장만 빠진다.
         on_date = tick_at.date()
@@ -303,6 +347,7 @@ class DispatchZoneScheduleUsecase:
             now,
             tick_at,
         )
+        planned: list[_Planned] = []
 
         for store in controllable:
             if store.id in closed:
@@ -410,24 +455,22 @@ class DispatchZoneScheduleUsecase:
 
                     tally.zones_dispatched += 1
 
-                    # 8 그 존의 에어컨 전부에 같은 값을 내보낸다.
+                    # 8 그 존의 에어컨 전부에 같은 값을 정한다.
                     for aircon in zone_view.aircons:
-                        outcome = await self._fire(
+                        plan = self._plan(
                             store_id=store.id,
                             zone_id=zone.id,
                             aircon_id=aircon.id,
                             target=reads.targets.get(str(aircon.id)),
                             setpoint_c=setpoint_c,
-                            now=now,
                         )
-                        if outcome is None:
+                        if plan is None:
                             tally.aircons_unreachable += 1
-                        elif outcome:
-                            tally.commands_published += 1
                         else:
-                            tally.commands_failed += 1
+                            planned.append(plan)
                 except Exception:
                     self._observe_failure("zone_cycle", now, store_id=str(store.id), zone_id=str(zone.id))
+        return planned
 
     def _read_batch(self, stores: list[Store], now: datetime, tick_at: datetime) -> _BatchReads:
         """묶음의 판정 재료를 읽기 포트마다 한 번씩 읽는다. 쓸 데가 없는 읽기는 안 한다.
@@ -513,7 +556,7 @@ class DispatchZoneScheduleUsecase:
         """그 존에 효력이 있는 지시에서 지금 모드를 읽는다. 지시가 없으면 AUTO 다."""
         return self.zone_mode_service.resolve_mode([effective] if effective is not None else [], now)
 
-    async def _fire(
+    def _plan(
         self,
         *,
         store_id: UUID,
@@ -521,20 +564,8 @@ class DispatchZoneScheduleUsecase:
         aircon_id: UUID,
         target: ManualControlTargetView | None,
         setpoint_c: int | None,
-        now: datetime,
-    ) -> Optional[bool]:
-        """에어컨 한 대에 지금의 설정값을 내보낸다.
-
-        발행 실패를 예외로 올리지 않는다 — 한 대가 못 나갔다고 같은 존의 다른 에어컨까지
-        멈추면 존 절반만 바뀐 채 남는다.
-
-        Args:
-            target: 묶음 읽기가 미리 읽어 둔 발사 대상. 없으면 `None` 이다.
-
-        Returns:
-            `True` 발행됨 · `False` 발행 실패(원장에 FAILED) · `None` 쏠 대상이 아니라
-            아무것도 안 보냄.
-        """
+    ) -> _Planned | None:
+        """에어컨 한 대에 지금의 설정값을 정한다. 쏠 대상이 아니면 관측 로그만 남기고 `None`."""
         why = DeviceCommand.why_unreachable(
             aircon_found=target is not None,
             aircon_status=target.aircon_status if target else None,
@@ -562,67 +593,108 @@ class DispatchZoneScheduleUsecase:
             temp=setpoint_c,
             mode=_COOL if is_on else None,
         )
-
-        issued_command = self.device_command_repository.create(
-            DeviceCommand.issue(
-                command_type=CommandType.IR_SEND,
-                payload=wire_command.payload,
-                source=CommandSource.AUTO,
-                now=now,
-                aircon_id=UUID(target.aircon_id),
-                node_id=UUID(target.ir_node_id),
-                hub_id=UUID(target.hub_id),
-                store_id=store_id,
-                cmd_id=self.command_number_service.next(hub_mac=target.hub_mac),
-            )
-        )
-        # wire 명령도 행과 같은 번호로 나간다. ACK 가 그 번호로 행을 찾는다.
-        wire_command.cmd_id = issued_command.cmd_id
-
-        self._observe(
-            "zone_schedule_dispatch",
-            "존 시간표가 정한 지금 설정값을 내보낸다",
-            store_id=str(store_id),
-            zone_id=str(zone_id),
-            aircon_id=str(aircon_id),
-            command_id=str(issued_command.id),
+        return _Planned(
+            store_id=store_id,
+            zone_id=zone_id,
+            aircon_id=aircon_id,
+            target=target,
             setpoint_c=setpoint_c,
+            payload=wire_command.payload,
         )
 
-        published = True
-        try:
-            await self.command_service.send_command(target.hub_mac, [wire_command])
-        except Exception:
-            published = False
-            logger.exception(
-                "zone schedule dispatch publish failed: store=%s zone=%s aircon=%s command=%s",
-                store_id,
-                zone_id,
-                aircon_id,
-                str(issued_command.id),
-            )
+    def _record(
+        self, planned: list[_Planned], boundary: datetime, now: datetime, tally: _Tally
+    ) -> list[UUID]:
+        """한 묶음의 명령을 기록하고, 자동 큐에 실을 id 를 정한 차례대로 돌려준다.
 
-        # 그 사이 ACK 가 먼저 도착해 이미 종착했으면 덮어쓰지 않는다.
+        같은 틱이나 더 새 틱의 자동 명령이 이미 있는 에어컨은 넣지 않는다. 같은 틱 명령이
+        아직 대기면 그 id 를 싣는다. 새 명령만 번호를 받는다.
+
+        묶음 넣기가 터지면 한 행씩 다시 넣는다 — 실패는 그 행 하나에서 그친다. 이미 있는
+        명령을 못 읽으면 이 묶음은 넣지 않는다 — 못 읽은 채 넣으면 같은 틱 두 번을 못 거른다.
+        """
+        if not planned:
+            return []
         try:
-            if published:
-                self.device_command_repository.update(
-                    issued_command.id,
-                    lambda command: command.mark_sent(now=now),
-                )
-            else:
-                self.device_command_repository.update(
-                    issued_command.id,
-                    lambda command: command.fail(PUBLISH_FAILED_REASON, now=now),
-                )
-        except AppException as refused:
-            if refused.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
-                raise
-            logger.warning(
-                "zone schedule command was already settled before it could be recorded: command=%s",
-                str(issued_command.id),
+            existing = self.device_command_repository.find_scheduled_since(
+                aircon_ids=[plan.aircon_id for plan in planned], tick_at=boundary
             )
-            published = True
-        return published
+        except Exception:
+            self._observe_failure("scheduled_commands", now)
+            return []
+        existing_by_aircon: dict[UUID, list[DeviceCommand]] = {}
+        for command in existing:
+            existing_by_aircon.setdefault(command.aircon_id, []).append(command)
+
+        command_ids: list[UUID] = []
+        fresh: list[tuple[_Planned, DeviceCommand]] = []
+        for plan in planned:
+            recorded = existing_by_aircon.get(plan.aircon_id, [])
+            if recorded:
+                # 더 새 틱이 이미 이 에어컨의 값을 정했으면 같은 틱의 대기 명령도 싣지 않는다.
+                newer = any(command.tick_at > boundary for command in recorded)
+                waiting = [] if newer else [command for command in recorded if command.is_pending()]
+                if waiting:
+                    command_ids.extend(command.id for command in waiting)
+                    tally.commands_requeued += len(waiting)
+                else:
+                    tally.commands_skipped_existing += 1
+                continue
+            fresh.append(
+                (
+                    plan,
+                    DeviceCommand.issue(
+                        command_type=CommandType.IR_SEND,
+                        payload=plan.payload,
+                        source=CommandSource.AUTO,
+                        now=now,
+                        aircon_id=UUID(plan.target.aircon_id),
+                        node_id=UUID(plan.target.ir_node_id),
+                        hub_id=UUID(plan.target.hub_id),
+                        store_id=plan.store_id,
+                        cmd_id=self.command_number_service.next(hub_mac=plan.target.hub_mac),
+                        tick_at=boundary,
+                    ),
+                )
+            )
+        try:
+            created = {
+                command.id: command
+                for command in self.device_command_repository.create_many([command for _, command in fresh])
+            }
+        except Exception:
+            logger.warning(
+                "명령 묶음 넣기가 터져 한 행씩 다시 넣는다: commands=%d", len(fresh), exc_info=True
+            )
+            created = {}
+            for plan, command in fresh:
+                try:
+                    created[command.id] = self.device_command_repository.create(command)
+                except Exception:
+                    tally.commands_record_failed += 1
+                    self._observe_failure(
+                        "record",
+                        now,
+                        store_id=str(plan.store_id),
+                        zone_id=str(plan.zone_id),
+                        aircon_id=str(plan.aircon_id),
+                    )
+
+        for plan, command in fresh:
+            if command.id not in created:
+                continue
+            command_ids.append(command.id)
+            tally.commands_recorded += 1
+            self._observe(
+                "zone_schedule_dispatch",
+                "존 시간표가 정한 지금 설정값을 기록한다",
+                store_id=str(plan.store_id),
+                zone_id=str(plan.zone_id),
+                aircon_id=str(plan.aircon_id),
+                command_id=str(command.id),
+                setpoint_c=plan.setpoint_c,
+            )
+        return command_ids
 
     def _observe_failure(self, phase: str, now: datetime, **payload) -> None:
         """한 갈래가 터졌다 — 틱은 계속 돈다. `phase` 가 어디서 끊겼는지를 말한다."""

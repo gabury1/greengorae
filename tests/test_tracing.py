@@ -76,8 +76,10 @@ def _dispatch_result() -> ZoneScheduleDispatchResult:
         zones_skipped_manual=0,
         stores_skipped_closed=0,
         rule_no_reading=0,
-        commands_published=0,
-        commands_failed=0,
+        commands_recorded=0,
+        commands_requeued=0,
+        commands_skipped_existing=0,
+        commands_record_failed=0,
         aircons_unreachable=0,
     )
 
