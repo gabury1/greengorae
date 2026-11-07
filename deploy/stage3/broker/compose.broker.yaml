@@ -6,6 +6,8 @@ name: stage3-broker
 # 호스트 네트워크다 — 443 · 1883 을 호스트에 바로 연다. 허브 수천~수만 연결을 docker-proxy 로 넘기지 않는다.
 # certs/ 는 cert-sync.sh 가 채운다(fullchain.pem · privkey.pem, 소유자 1883 = 컨테이너 mosquitto 사용자).
 # 인증서가 없으면 443 을 못 열어 mosquitto 가 뜨지 않는다 — 처음 띄울 때 cert-sync 를 먼저 돌린다.
+# mosquitto 는 root 를 버리고 mosquitto 사용자로 443 을 연다. 호스트 네트워크라 컨테이너 sysctl 을 못 주므로
+# 호스트에 net.ipv4.ip_unprivileged_port_start=443 을 둔다(bootstrap.sh files 단계 — /etc/sysctl.d/60-stage3-broker.conf).
 services:
   mosquitto:
     image: eclipse-mosquitto:2.1.2-alpine

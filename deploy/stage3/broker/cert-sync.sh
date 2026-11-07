@@ -155,7 +155,8 @@ served_fingerprint() {
 
 reload_mosquitto() {
   local running want
-  running=$(docker inspect -f '{{.State.Running}}' "$MOSQUITTO_CONTAINER" 2>/dev/null || echo missing)
+  # 없는 컨테이너면 inspect 가 빈 줄을 내고 실패한다 — `|| echo` 를 안에 두면 값이 "\nmissing" 이 된다
+  running=$(docker inspect -f '{{.State.Running}}' "$MOSQUITTO_CONTAINER" 2>/dev/null) || running=missing
   case "$running" in
     missing)
       log "mosquitto 컨테이너가 없다 — 다음 compose up 이 새 인증서로 띄운다"

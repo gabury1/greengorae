@@ -216,6 +216,8 @@ if want files; then
     rsh "$ip" "chmod 0644 $REMOTE/mosquitto.conf
       command -v mosquitto_sub >/dev/null || { sudo -n apt-get update -q && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q mosquitto-clients; }
       sudo -n install -d -m 0755 /etc/stage3 /usr/local/lib/stage3
+      echo 'net.ipv4.ip_unprivileged_port_start=443' | sudo -n tee /etc/sysctl.d/60-stage3-broker.conf >/dev/null
+      sudo -n sysctl -q -p /etc/sysctl.d/60-stage3-broker.conf
       sudo -n install -m 0755 $REMOTE/cert-sync.sh $REMOTE/failover.sh /usr/local/lib/stage3/
       sudo -n install -m 0644 $REMOTE/systemd/stage3-failover.service $REMOTE/systemd/stage3-cert-sync.service $REMOTE/systemd/stage3-cert-sync.timer /etc/systemd/system/
       sudo -n systemctl daemon-reload
@@ -326,6 +328,7 @@ if want check; then
   log "공개 WSS 사슬: ${chain:-?}"
   api=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' "https://$(out .api_host)$STAGE3_HEALTH_PATH" || true)
   log "공개 API https://$(out .api_host)$STAGE3_HEALTH_PATH → $api"
+  [ "$code" = 101 ] && [ "$api" = 200 ] || { step_end fail; die "공개 WSS($code) · 공개 API($api) 중 하나가 안 열렸다"; }
   step_end ok
 fi
 
