@@ -88,6 +88,13 @@ class CommandSender:
             return False
 
         # 4
+        # HACK **화이트리스트도 명령이라 원래는 `commands` 봉투의 한 건으로 나가야 맞다** —
+        #   지금 펌웨어 계약은 같은 토픽에서 봉투를 가른다(`whitelist` 객체 한 건, `commands`
+        #   와 한 메시지에 있으면 전체 거절). 그래서 여기서 종류를 보고 `send_whitelist` 로
+        #   보내고, 확정도 ACK 가 아니라 상태 보고의 revision 으로 따로 받는다
+        #   (`CommandAckService.process_whitelist_report`).
+        #   **지금 두는 이유**: 하나로 합치려면 펌웨어 계약부터 바뀌어야 한다. 명령 계약을
+        #   타입으로 세우는 판(`device_command.py` 의 payload HACK)에서 함께 본다.
         if command.command_type is CommandType.SET_WHITELIST:
             await self.command_service.send_whitelist(hub.mac_address, command)
         else:
