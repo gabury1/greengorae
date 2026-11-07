@@ -62,7 +62,7 @@ class PostgresSchemaReadiness:
         # 남고, 그동안 오는 확인은 새 연결을 열지 않고 바로 실패한다. 헬스 체크가 몇 초마다 와도 스레드 ·
         # 연결이 쌓이지 않는다. 데몬 스레드라 매달린 채로도 프로세스 종료를 붙잡지 않는다.
         self.ping_thread: threading.Thread | None = None
-        self._ping_lock = threading.Lock()
+        self.ping_lock = threading.Lock()
 
     def ping(self) -> None:
         """DB 에 `SELECT 1` 을 한 번 친다. `ping_timeout_seconds` 안에 못 끝나면 `TimeoutError`.
@@ -75,11 +75,11 @@ class PostgresSchemaReadiness:
 
         def run() -> None:
             try:
-                self._select_one()
+                self.select_one()
             except BaseException as exc:
                 outcome["error"] = exc
 
-        with self._ping_lock:
+        with self.ping_lock:
             if self.ping_thread is not None and self.ping_thread.is_alive():
                 raise TimeoutError("앞선 DB 확인이 아직 응답을 기다린다")
             thread = threading.Thread(target=run, name="db-ping", daemon=True)
@@ -91,7 +91,7 @@ class PostgresSchemaReadiness:
         if "error" in outcome:
             raise outcome["error"]
 
-    def _select_one(self) -> None:
+    def select_one(self) -> None:
         timeout_ms = str(max(1, int(self.ping_timeout_seconds * 1000)))
         with self.engine.connect() as conn:
             # 문장 시간 제한을 이 트랜잭션에만 건다(`set_config(..., is_local=true)` = `SET LOCAL`).
