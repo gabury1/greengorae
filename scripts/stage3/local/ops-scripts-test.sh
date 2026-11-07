@@ -86,7 +86,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 h="$STUB_WORK/hosts/$host"
-mkdir -p "$h/tempio" "$h/etc-stage3" "$h/lib-stage3" "$h/systemd"
+mkdir -p "$h/tempio" "$h/etc-stage3" "$h/lib-stage3" "$h/systemd" "$h/sysctl.d"
 touch "$h/USERDATA_DONE"
 echo "$host :: $cmd" >>"$STUB_WORK/state/ssh"
 cmd=${cmd//\/home\/ubuntu\/tempio/$h/tempio}
@@ -94,6 +94,7 @@ cmd=${cmd//\/home\/ubuntu\/USERDATA_DONE/$h/USERDATA_DONE}
 cmd=${cmd//\/etc\/stage3/$h/etc-stage3}
 cmd=${cmd//\/usr\/local\/lib\/stage3/$h/lib-stage3}
 cmd=${cmd//\/etc\/systemd\/system/$h/systemd}
+cmd=${cmd//\/etc\/sysctl.d/$h/sysctl.d}
 if [ -n "${STUB_PG_MAP:-}" ]; then
   # 승격 시험: 원격 이름 tempio-postgres 를 그 기계의 시험 컨테이너로
   n=$(sed -n "s/^$host=//p" <<<"$STUB_PG_MAP" | tr ',' '\n' | head -1)
@@ -153,7 +154,7 @@ if [ "${STUB_FAIL_HEALTH_HOST:-}" = "$STUB_HOST" ] && [ "$(cat "$h/running_tag" 
 exit 0
 EOF
 for c in sudo; do printf '#!/usr/bin/env bash\n[ "$1" = -n ] && shift\nexec "$@"\n' >"$work/fakebin/$c"; done
-for c in systemctl apt-get journalctl; do printf '#!/bin/sh\nexit 0\n' >"$work/fakebin/$c"; done
+for c in systemctl apt-get journalctl sysctl; do printf '#!/bin/sh\nexit 0\n' >"$work/fakebin/$c"; done
 chmod +x "$work/bin/"* "$work/fakebin/"*
 
 export STUB_WORK=$work
