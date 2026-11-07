@@ -1,0 +1,16 @@
+# 3단계 브로커 넘김 — 두 대에서 상시 돈다. 탄력적 IP 를 쥔 쪽은 지켜보기만 하고, 아닌 쪽이 상대를 잰다.
+# 놓는 자리: /etc/systemd/system/ (bootstrap.sh). 로그: journalctl -u stage3-failover · /var/log/stage3-failover.log
+[Unit]
+Description=stage3 broker failover (watch peer, take elastic IP)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/stage3/broker.env
+ExecStart=/usr/local/lib/stage3/failover.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

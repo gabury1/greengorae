@@ -1,0 +1,25 @@
+name: stage3-broker
+
+# 3단계 브로커 EC2 스택 (stage3-broker-1 · -2, t4g.nano arm64). 두 대가 같은 파일을 쓴다.
+# 배포 디렉터리 ~/tempio 에 이 파일 · mosquitto.conf · certs/ 가 놓인다(bootstrap.sh).
+#
+# 호스트 네트워크다 — 443 · 1883 을 호스트에 바로 연다. 허브 수천~수만 연결을 docker-proxy 로 넘기지 않는다.
+# certs/ 는 cert-sync.sh 가 채운다(fullchain.pem · privkey.pem, 소유자 1883 = 컨테이너 mosquitto 사용자).
+# 인증서가 없으면 443 을 못 열어 mosquitto 가 뜨지 않는다 — 처음 띄울 때 cert-sync 를 먼저 돌린다.
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.1.2-alpine
+    container_name: stage3-mosquitto
+    restart: unless-stopped
+    network_mode: host
+    # 컨테이너 기본 soft 한도 1024 면 허브 약 1천 대에서 새 연결을 못 받는다(허브 하나가 소켓 하나).
+    # mosquitto 는 스스로 한도를 올리지 않는다.
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./certs:/mosquitto/certs:ro
+      - mosquitto-data:/mosquitto/data
+
+volumes:
+  mosquitto-data:

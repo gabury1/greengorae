@@ -1,0 +1,11 @@
+# 3단계 브로커 인증서 한 바퀴 — 주는 받고 · 갱신하고 · S3 에 올리고, 대기는 내려받는다(cert-sync.sh).
+# 타이머(stage3-cert-sync.timer)가 부르고, 넘김 직후 failover.sh 가 한 번 더 부른다.
+[Unit]
+Description=stage3 broker TLS certificate sync (Let's Encrypt + S3)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/stage3/broker.env
+ExecStart=/usr/local/lib/stage3/cert-sync.sh run

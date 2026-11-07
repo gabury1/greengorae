@@ -1,0 +1,11 @@
+# 15분마다 — 대기가 주의 갱신을 늦어도 15분 안에 받는다. 받을지는 스크립트가 만료일로 정한다.
+[Unit]
+Description=stage3 broker TLS certificate sync every 15 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=15min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
