@@ -106,6 +106,8 @@ cd packages/greengorae-forecast
 
 `tests/fixtures/replay.json`은 원본 저장 prediction에서 추출한 18개 독립 expected case다. 실제 함수 stub으로 RED를 확인한 뒤 구현했다. 원본 source 접근 환경에서는 다음으로 전체 common-support origin을 대조한다.
 
+서버 루트 `pytest.ini`는 서버의 `tests/`만 수집한다. CI의 별도 `forecast package` job은 이 package의 wheel을 독립 CPU 환경에 설치하고 34개 test와 CLI/shadow 예제를 실행한다. 서버 dependency에 PyTorch를 추가하지 않고 두 test suite를 각각 검증한다.
+
 ```sh
 python tools/verify_source_replay.py /path/to/original/algorithm/assets
 ```

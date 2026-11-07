@@ -11,3 +11,5 @@
 - P-D21 ③ 방향대로 rule-based judgement는 유지하고 예측값만 저장한다. 이번 전달은 PR #95의 scheduler 코드·DB schema·배포 설정을 수정하지 않는다.
 
 별도 package이므로 scheduler feature branch에 이 전달 commit을 cherry-pick하거나 PR merge 후 가져올 수 있다. 루트 `pyproject.toml`과 `uv.lock`은 변경하지 않았으므로 현재 서버의 `uv sync`만 실행하면 설치되는 구조는 아니다. 서버 dependency 편입과 실시간 호출 활성화는 scheduler 연결 시 결정한다.
+
+서버 루트의 기본 pytest 수집 범위는 `tests/`이며, 모델 테스트는 별도 CI `forecast package` job에서 독립 환경으로 실행한다. 두 suite 모두 CI gate다.
