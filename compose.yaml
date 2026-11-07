@@ -159,6 +159,42 @@ services:
       elasticmq:
         condition: service_started
 
+  # 제어 워커(2단계 S7) — 제어 큐 둘에서 명령 id 를 꺼내 DB 의 행을 읽고 허브로 보낸다. `workers` 프로파일.
+  # 같은 이미지에서 진입점만 바꾸고, alembic 은 돌리지 않는다. server 가 healthy 가 된 뒤에 뜬다.
+  # NOTE 앱은 아직 제어 큐에 넣지 않고 프로세스 안에서 바로 보낸다. 이 워커는 큐에 직접 넣은 작업을
+  #      보낸다. 앱이 큐로 넘기는 전환은 S8 이다.
+  control-worker:
+    profiles: ["workers"]
+    build:
+      context: .
+    container_name: tempio-control-worker
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.control_worker"]
+    environment:
+      TEMPIO_DATABASE_URL: ${TEMPIO_DATABASE_URL:-postgresql+psycopg://tempio:tempio@postgres:5432/tempio}
+      TEMPIO_MQTT_BROKER_HOST: mosquitto
+      TEMPIO_MQTT_BROKER_PORT: 1883
+      TEMPIO_SQS_ENDPOINT_URL: http://elasticmq:9324
+      TEMPIO_MANUAL_COMMAND_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-manual-command
+      TEMPIO_AUTO_COMMAND_QUEUE_URL: http://elasticmq:9324/000000000000/greengorae-auto-command
+      TEMPIO_AWS_REGION: elasticmq
+      # 명령 유효 시간은 server 와 같은 값이어야 두 길의 만료 판정이 갈리지 않는다.
+      TEMPIO_COMMAND_TTL_SECONDS: ${TEMPIO_COMMAND_TTL_SECONDS:-600}
+      TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS:-90}
+      TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}
+      TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}
+      TEMPIO_SERVICE_NAME: tempio-control-worker
+      TZ: Asia/Seoul
+    # 종료는 SIGTERM → 지금 바퀴(꺼내기 · 보내기 · 지우기)를 끝내고 연결을 닫는다.
+    stop_grace_period: 30s
+    depends_on:
+      server:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+      elasticmq:
+        condition: service_started
+
   # 펌웨어 모커 — 실허브 없이 MQTT 파이프라인 E2E 검증용.
   # 기본으로는 안 뜨고, `docker compose --profile mock up -d`일 때만 기동한다.
   #
