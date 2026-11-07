@@ -1,0 +1,55 @@
+"""와치독 조립 — 큐 둘 · 저장소 · 다시 넣기 usecase · 작업 라우터 · consumer 를 잇는다.
+
+앱의 조립기(container)를 거치지 않는다. 와치독은 명령 저장소 하나와 큐 둘만 쓰므로 앱의 객체
+그래프를 통째로 올릴 까닭이 없다. 발행기는 없다 — 다시 넣은 명령을 보내는 것은 제어 워커다.
+생성 인자는 앱 조립과 같다.
+"""
+
+from datetime import timedelta
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.common.config import Settings
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
+from app.core.adapters.outbound.queue.sqs_job_queue import SqsJobQueue
+from app.core.application.control.requeue_unsent_commands_usecase import RequeueUnsentCommandsUsecase
+from app.core.ports.external.message_queue import MessageQueue
+from app.entrypoints.watchdog.consumer import WatchdogJobConsumer
+from app.entrypoints.watchdog.router import WatchdogJobRouter
+
+
+def build(
+    settings: Settings,
+    *,
+    watchdog_check: MessageQueue,
+    manual_command: MessageQueue,
+) -> WatchdogJobConsumer:
+    """와치독 한 벌을 조립한다. DB 에는 아직 붙지 않는다(엔진은 첫 쿼리 때 연결한다).
+
+    Args:
+        settings: 프로세스 설정.
+        watchdog_check: 와치독 큐. 운영은 `SqsMessageQueue`, 테스트는 `FakeMessageQueue`.
+        manual_command: 수동 명령 큐. 안 나간 명령을 다시 넣는다.
+    """
+    engine = create_engine(settings.database_url, pool_pre_ping=True)
+    session_factory = sessionmaker(engine)
+    period = timedelta(seconds=settings.watchdog_interval_seconds)
+
+    requeue_unsent_commands_usecase = RequeueUnsentCommandsUsecase(
+        PostgresDeviceCommandRepository(session_factory, command_ttl_seconds=settings.command_ttl_seconds),
+        job_queue=SqsJobQueue(manual_command=manual_command),
+        requeue_after=timedelta(seconds=settings.requeue_after_seconds),
+        command_ttl=timedelta(seconds=settings.command_ttl_seconds),
+        # 한 통을 놓쳐도 다음 통이 온다. 두 주기보다 오래된 통은 그 사이 다음 통이 이미 왔다.
+        max_age=2 * period,
+    )
+    router = WatchdogJobRouter(requeue_unsent_commands_usecase=requeue_unsent_commands_usecase)
+    return WatchdogJobConsumer(
+        watchdog_check=watchdog_check,
+        handle=router.handle,
+        receive_max=settings.watchdog_receive_max,
+        wait_seconds=settings.watchdog_wait_seconds,
+    )
