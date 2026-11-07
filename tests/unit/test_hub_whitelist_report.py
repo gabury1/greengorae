@@ -97,6 +97,11 @@ class TestConfirmedRevision:
 
         assert report.confirmed_revision == 42
 
+    def test_restored_also_gives_the_stored_revision(self):
+        report = HubWhitelistReport.from_raw({"phase": "restored", "stored_revision": 42})
+
+        assert report.confirmed_revision == 42
+
     def test_any_other_phase_gives_none(self):
         for phase in ("accepted", "received", "failed", "rejected", "recovery_required"):
             report = HubWhitelistReport.from_raw({"phase": phase, "stored_revision": 42})

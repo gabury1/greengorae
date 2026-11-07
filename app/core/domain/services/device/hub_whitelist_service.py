@@ -29,9 +29,6 @@ from app.core.ports.repositories.node_repository import NodeRepository
 
 logger = logging.getLogger(__name__)
 
-# `restored` 는 재부팅 뒤 NVS 에서 읽은 목록 — 예전에 `applied_saved` 로 확정된 값이다.
-_SYNCED_PHASES = frozenset({"applied_saved", "restored"})
-
 
 class HubWhitelistService:
     """허브에 보낼 화이트리스트를 계산하고 명령으로 기록한다. 시계는 안 쥔다 — `now` 를 받는다.
@@ -103,7 +100,7 @@ class HubWhitelistService:
         if report.applied_addresses is None:
             return False
         normalized_applied = tuple(sorted(self._fold_reported_mac(addr) for addr in report.applied_addresses))
-        return report.phase in _SYNCED_PHASES and normalized_applied == addresses
+        return report.is_saved and normalized_applied == addresses
 
     @staticmethod
     def _fold_reported_mac(raw: str) -> str:

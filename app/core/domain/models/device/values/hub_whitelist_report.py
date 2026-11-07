@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, ClassVar, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -23,15 +23,28 @@ class HubWhitelistReport(BaseModel):
     error_stage: Optional[str] = None
     stored_revision: Optional[int] = None
 
+    # 허브가 저장까지 끝냈다고 볼 수 있는 phase. `restored` 는 재부팅 뒤 NVS 에서 되살린 목록으로,
+    # 예전에 `applied_saved` 로 확정된 값이다.
+    _SAVED_PHASES: ClassVar[frozenset[str]] = frozenset({"applied_saved", "restored"})
+
+    @property
+    def is_saved(self) -> bool:
+        """허브가 지금 목록을 저장까지 끝낸 상태인가(`applied_saved`·`restored`)."""
+        return self.phase in self._SAVED_PHASES
+
     @property
     def confirmed_revision(self) -> Optional[int]:
-        """허브가 확정한 revision. 저장까지 끝난 phase(`applied_saved`)일 때만 저장된 revision 을 준다.
+        """허브가 확정한 revision. 저장된 phase(`applied_saved`·`restored`)일 때만 저장된 revision 을 준다.
 
         `applied_revision` 은 쓰지 않는다. 저장이 실패해도 이미 새 값일 수 있어서다(펌웨어
-        `docs/contracts/mqtt-transport.md`). 화이트리스트 메시지에는 ACK 가 없어서, 서버는 이 값으로
-        그 허브의 `SET_WHITELIST` 명령을 끝낸다.
+        `docs/contracts/mqtt-transport.md`).
         """
-        return self.stored_revision if self.phase == "applied_saved" else None
+        # HACK **화이트리스트 명령에는 ACK 가 없어서, 상태 보고를 ACK 로 대신 읽는다** — 서버는
+        #   이 값 이하 revision 의 `SET_WHITELIST` 명령을 ACKED 로 끝낸다. `restored` 는 펌웨어
+        #   계약상 요청 영수증이 아니지만(부팅 복원일 뿐), 저장된 revision 이 같으면 들어간 것으로 본다.
+        #   **지금 두는 이유**: 진짜 ACK 는 화이트리스트가 `commands` 봉투의 명령 한 건으로 나가야
+        #   생긴다(`command_sender.py` 의 발행 분기 HACK). 그때 이 길째로 걷어 낸다.
+        return self.stored_revision if self.is_saved else None
 
     @classmethod
     def from_raw(cls, raw: Optional[dict[str, Any]]) -> "HubWhitelistReport":
