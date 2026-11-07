@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "model_id": "M-322100-2212-5.25",
+  "original_group": "Tmulti|Event|M1|F1|direct|trend",
+  "output_gain": 5.25,
+  "step_minutes": 5,
+  "trained_horizons_minutes": [
+    5,
+    10,
+    15,
+    20,
+    25,
+    30
+  ],
+  "runtime_versions": {
+    "python": "3.12",
+    "torch": "2.11.0",
+    "numpy": "2.5.4"
+  },
+  "scope": "Frozen bounded-sigmoid-rate reference; shadow forecasting, no controller",
+  "sites": {
+    "bonjuk": {
+      "sensor_ids": [
+        "bonjuk.hall",
+        "bonjuk.kitchen"
+      ],
+      "checkpoints": [
+        {
+          "seed": 11,
+          "file": "bonjuk/seed-11.pt",
+          "source_run": "v2-bonjuk-trend-direct-M1-F1-s11-p0",
+          "sha256": "28538e3e515a0020791963009c98fd6e6b7a7de7346a41fde5ff9f8a24aba63b",
+          "bytes": 76135
+        },
+        {
+          "seed": 23,
+          "file": "bonjuk/seed-23.pt",
+          "source_run": "v2-bonjuk-trend-direct-M1-F1-s23-p0",
+          "sha256": "701394978555460ac5620e56dab03d52427593498930b9199bbb31ca23ff0dca",
+          "bytes": 76135
+        },
+        {
+          "seed": 37,
+          "file": "bonjuk/seed-37.pt",
+          "source_run": "v2-bonjuk-trend-direct-M1-F1-s37-p0",
+          "sha256": "483efc9d36e657d2d0802acf626a3e919736dc9e3ad8646ef03f07f589960716",
+          "bytes": 76135
+        }
+      ]
+    },
+    "center": {
+      "sensor_ids": [
+        "center.s1",
+        "center.s2",
+        "center.s3",
+        "center.s4"
+      ],
+      "checkpoints": [
+        {
+          "seed": 11,
+          "file": "center/seed-11.pt",
+          "source_run": "v2-center-trend-direct-M1-F1-s11-p0",
+          "sha256": "524efff4271cea2b8e76a841d7119be4947b6d84cc7977f2a549d274c3e6d52d",
+          "bytes": 77159
+        },
+        {
+          "seed": 23,
+          "file": "center/seed-23.pt",
+          "source_run": "v2-center-trend-direct-M1-F1-s23-p0",
+          "sha256": "e787bf23a3d60fad8171e57f1b4237796e66faea5459d5dc7d53947a5db51c5d",
+          "bytes": 77159
+        },
+        {
+          "seed": 37,
+          "file": "center/seed-37.pt",
+          "source_run": "v2-center-trend-direct-M1-F1-s37-p0",
+          "sha256": "ed7314c6e96d854508317d223236b7c1457ca1914ad368ef49f73fcba8ed6ba5",
+          "bytes": 77159
+        }
+      ]
+    }
+  },
+  "source_sha256": {
+    "forecast-horizons-2026-11-04/bonjuk-catalog.json": "fd3e45eb9f58e761378b3dff05010f72cf30949c7b0051ae5647d0bb499808be",
+    "forecast-horizons-2026-11-04/data/bonjuk.npz": "459148312ee0a6181b582554e710c1d71d751506b693c2ad1bbd9329229e1925",
+    "trend-input-study-2026-11-04/data/bonjuk-common.npz": "7bf95dda59e56cd5e5ba2170ffe6a854252c553948bdb37ac9b219b9b87474f8",
+    "forecast-horizons-2026-11-04/predictions/bonjuk/020.npz": "9047cd64e2d941a8c8339c70d0b9d013c151179d1570bd587aece7c0d4b2bdc3",
+    "forecast-horizons-2026-11-04/center-catalog.json": "de6dfbad1738c9e960e10eb5e188a6e5869ca5c076ad453bae976a3acd8463b9",
+    "forecast-horizons-2026-11-04/data/center.npz": "009e3fbe4cdd59bada211ad94ac992ae026ec864d996dbd0b62f298a7f7f14f8",
+    "trend-input-study-2026-11-04/data/center-common.npz": "8c26bdd98a162cae0376af7248d02429de42b90e2dfc0c7a1147fbd7990b3d44",
+    "forecast-horizons-2026-11-04/predictions/center/020.npz": "95150d35a4857483403f1590810a0abba66372e12e2a928beb81bfe07c9de342",
+    "command-event-study-2026-11-03/models.py": "e3ac1aacd5f07081025dc459e5bc794fc9a40e2cefb4dade9454c0a4a6f7d547",
+    "command-event-study-2026-11-03/event_data.py": "3ea6b46246ab2350c7215eca8f04216f13ceed1d1be3db8af6c2103896e052dd",
+    "trend-loss-retrain-2026-11-04/models.py": "c736fb14d4d1b6107e86085b583de9a0235e1c7c45f7286f0923db34b1c61c74",
+    "trend-input-study-2026-11-04/models.py": "1ccbf313f7723874dd64ada5887c370c2a2d43cbebeb01b54955b697f824bea2",
+    "trend-input-study-2026-11-04/trend_features.py": "8c869dfb0b159329f55cbcab0e686b6b01fce01cbe873788d9dddbc72691f00b",
+    "forecast-horizons-2026-11-04/rollout.py": "ba31425e27fb03d6a7e8912282dc460f28c142268e8d1fd51b94d96b4ca348ab",
+    "forecast-horizons-2026-11-04/hyperparameters.json": "93f389e8cf7b0b05606b4051ece8317ee57ef8f96ac6c9e63bc67445f43d0b07"
+  }
+}

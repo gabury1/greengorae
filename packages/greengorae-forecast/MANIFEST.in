@@ -1,0 +1,4 @@
+include README.md verification.json
+recursive-include examples *.json *.py
+recursive-include tests *.py *.json
+recursive-include tools *.py

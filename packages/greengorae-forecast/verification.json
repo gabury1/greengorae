@@ -1,0 +1,61 @@
+{
+  "platform": "Darwin arm64",
+  "python": "3.12.14",
+  "torch": "2.11.0",
+  "numpy": "2.5.4",
+  "threads": 1,
+  "retrained": false,
+  "sites": [
+    {
+      "site": "bonjuk",
+      "origins_checked": 4508,
+      "sensors": 2,
+      "horizons_checked": [
+        5,
+        10,
+        15,
+        20,
+        25,
+        30
+      ],
+      "max_raw_difference_c": 5.086263023201809e-06,
+      "max_gain525_difference_c": 2.670288087003314e-05,
+      "max_seed_difference_c": 1.1444091796875e-05,
+      "max_trend_feature_difference": 0.0,
+      "load_ms": 6.282166112214327,
+      "warm_median_ms": 1.2343749403953552,
+      "warm_p95_ms": 1.2465713080018759
+    },
+    {
+      "site": "center",
+      "origins_checked": 1743,
+      "sensors": 4,
+      "horizons_checked": [
+        5,
+        10,
+        15,
+        20,
+        25,
+        30
+      ],
+      "max_raw_difference_c": 5.7220458984375e-06,
+      "max_gain525_difference_c": 3.0040740966796875e-05,
+      "max_seed_difference_c": 1.1444091796875e-05,
+      "max_trend_feature_difference": 0.0,
+      "load_ms": 5.1438340451568365,
+      "warm_median_ms": 1.2796875089406967,
+      "warm_p95_ms": 1.3047459535300732
+    }
+  ],
+  "corruption_control": "Unit test corrupts a checkpoint byte and verifies checksum rejection before torch.load",
+  "scope": "Exact reference replay and CPU timing on the stated host; not target Linux/arm64 deployment or prospective accuracy",
+  "installed_wheel_check": {
+    "outside_checkout": true,
+    "isolated_python": true,
+    "tests_passed": 34,
+    "cli_bonjuk": "passed",
+    "shadow_example_both_sites": "passed",
+    "linux_arm64_cpu_dependency_resolution": "torch 2.11.0+cpu resolved; target execution not performed"
+  },
+  "checkpoint_total_bytes": 459882
+}
