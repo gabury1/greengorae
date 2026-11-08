@@ -11,7 +11,7 @@
 #        붙은 채 남지 않게, 그리고 둘이 동시에 주가 되지 않게. 멈추기를 못 하면 넘기지 않는다.
 #     ② 탄력적 IP 를 자기에게 붙인다(associate-address --allow-reassociation) — 허브 길.
 #     ③ mqtt.stage3.internal 레코드를 자기 사설 IP 로 바꾼다(TTL 10초) — 앱 · 람다 길.
-#   넘기기 전에 자기 mosquitto 가 대답하는지 본다. 자기도 죽어 있으면 넘기지 않는다(죽은 곳으로 넘기는 셈이다).
+#   넘기기 전에 자기 브로커가 대답하는지 본다. 자기도 죽어 있으면 넘기지 않는다(죽은 곳으로 넘기는 셈이다).
 # 주:
 #   ROLE_RECHECK_SECONDS(30)마다 탄력적 IP 와 mqtt.stage3.internal 이 자기를 가리키는지 보고,
 #   레코드가 어긋나 있으면(③ 실패 · 손으로 바꿈) 자기 쪽으로 다시 맞춘다.
@@ -64,13 +64,13 @@ emit() {
   echo "$line" >>"$LOG_FILE" 2>/dev/null || true
 }
 
-# MQTT 로 붙어 $SYS/broker/uptime 한 통을 받는다. 브로커가 살아 메시지를 내주는지까지 본다(포트만 열린 것과 다르다).
-# 붙기 · 받기를 합쳐 CHECK_TIMEOUT 안에 끝나야 한다 — 상대 기계가 꺼져 있으면 TCP 연결이 응답 없이 매달리고,
-# mosquitto_sub 의 -W 는 연결된 뒤부터 세므로 바깥 timeout 이 끊는다.
+# MQTT 로 붙어 QoS1 로 한 통 발행하고 PUBACK 을 받는다. 브로커가 살아 메시지를 처리하는지까지 본다
+# (포트만 열린 것과 다르다). 브로커 종류에 묶인 $SYS 토픽을 쓰지 않는다 — mosquitto · EMQX 어느 쪽이든 같다.
+# 붙기 · 발행 · PUBACK 을 합쳐 CHECK_TIMEOUT 안에 끝나야 한다 — 상대 기계가 꺼져 있으면 TCP 연결이 응답 없이
+# 매달리므로 바깥 timeout 이 끊는다.
 probe() { # $1 주소
-  # shellcheck disable=SC2016  # $SYS 는 MQTT 주제 이름이다(셸 변수가 아니다)
-  timeout "$CHECK_TIMEOUT" mosquitto_sub -h "$1" -p 1883 -i "stage3-probe-$SELF_SLOT-$$" \
-    -t '$SYS/broker/uptime' -C 1 -W "$CHECK_TIMEOUT" >/dev/null 2>&1
+  timeout "$CHECK_TIMEOUT" mosquitto_pub -h "$1" -p 1883 -i "stage3-probe-$SELF_SLOT-$$" \
+    -t "stage3/probe/$SELF_SLOT" -m "$(date +%s)" -q 1 >/dev/null 2>&1
 }
 
 aws_retry() { # 명령 … — AWS_RETRIES 번까지, 출력은 표준 출력
@@ -123,9 +123,8 @@ watch_clients() {
   start=$(now_ms)
   end=$((start + WATCH_CLIENTS_SECONDS * 1000))
   while [ "$(now_ms)" -lt "$end" ]; do
-    # shellcheck disable=SC2016  # $SYS 는 MQTT 주제 이름이다
-    n=$(timeout 5 mosquitto_sub -h "$SELF_PROBE_HOST" -p 1883 -i "stage3-watch-$SELF_SLOT-$$" \
-      -t '$SYS/broker/clients/connected' -C 1 -W 3 2>/dev/null || echo "?")
+    # 허브는 WSS 443 으로 붙는다. 브로커 종류에 묶이지 않게 443 의 TCP 연결 수를 센다
+    n=$(ss -Htn state established "( sport = :443 )" 2>/dev/null | wc -l || echo "?")
     emit CLIENTS ok "$(($(now_ms) - start))" "connected=$n"
     sleep 5
   done

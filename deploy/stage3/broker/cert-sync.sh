@@ -13,8 +13,8 @@
 #   2. 주이고, 인증서가 없거나 RENEW_BEFORE_DAYS 안에 끝나면 certbot(standalone, 80)으로 받는다.
 #      키는 ECDSA P-256, 사슬은 ISRG Root X1 쪽을 고른다(--preferred-chain). 허브가 X1 · ECDSA 만 믿는다.
 #   3. 주는 지금 것이 S3 사본보다 늦게 끝나면 S3 에 올린다.
-#   4. 바뀌었으면 mosquitto 에 SIGHUP. 443 이 새 인증서를 내는지 확인하고, 아니면 컨테이너를 다시 시작한다.
-#      (eclipse-mosquitto 2.1.2 에서 SIGHUP 으로 웹소켓 리스너 인증서가 바뀌는 것을 확인했다 — scripts/stage3/local/broker-test.sh)
+#   4. 바뀌었으면 브로커(EMQX) 컨테이너를 다시 띄워 새 인증서를 읽게 한다. EMQX 는 다시 읽으라는 신호가 없다.
+#   그 밖에 매번: 인증서 · 키의 소유자를 브로커 사용자(BROKER_UID)로 맞춘다(브로커를 바꿔 사용자가 달라졌을 때).
 #
 # ACME 계정은 S3 에 맡기지 않는다. 넘김 뒤 새 주가 처음 받을 때 그 기계에서 계정을 새로 만든다.
 #
@@ -41,8 +41,8 @@ CERTBOT_IMAGE=${CERTBOT_IMAGE:-certbot/certbot:v5.9.0}
 ACME_SERVER=${ACME_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
 ACME_EMAIL=${ACME_EMAIL:-}
 RENEW_BEFORE_DAYS=${RENEW_BEFORE_DAYS:-30}
-MOSQUITTO_CONTAINER=${MOSQUITTO_CONTAINER:-stage3-mosquitto}
-MOSQUITTO_UID=${MOSQUITTO_UID:-1883} # eclipse-mosquitto 이미지의 mosquitto 사용자 — SIGHUP 때 이 사용자로 다시 읽는다
+BROKER_CONTAINER=${BROKER_CONTAINER:-stage3-broker}
+BROKER_UID=${BROKER_UID:-1000} # emqx/emqx 이미지의 emqx 사용자 — 키를 이 사용자가 읽는다
 
 # 발급자 폴더 — 스테이징 인증서가 운영 인증서 자리를 덮지 않게 S3 키에 넣는다(부하시험 caddy-cert-sync 와 같은 짓기)
 issuer_key=$(printf '%s' "${ACME_SERVER#https://}" | tr '/' '-')
@@ -81,14 +81,14 @@ check_for_hub() { # $1 fullchain.pem
   esac
 }
 
-# 폴더의 짝을 mosquitto 가 읽는 자리에 넣는다. 같으면 아무것도 안 하고 1 을 돌려준다
+# 폴더의 짝을 브로커가 읽는 자리에 넣는다. 같으면 아무것도 안 하고 1 을 돌려준다
 install_pair() { # $1 폴더
   install -d -m 0755 "$CERT_DIR"
   if pair_ok "$CERT_DIR" && cmp -s "$1/fullchain.pem" "$CERT_DIR/fullchain.pem" && cmp -s "$1/privkey.pem" "$CERT_DIR/privkey.pem"; then
     return 1
   fi
-  install -m 0644 -o "$MOSQUITTO_UID" -g "$MOSQUITTO_UID" "$1/fullchain.pem" "$CERT_DIR/.fullchain.pem.new"
-  install -m 0600 -o "$MOSQUITTO_UID" -g "$MOSQUITTO_UID" "$1/privkey.pem" "$CERT_DIR/.privkey.pem.new"
+  install -m 0644 -o "$BROKER_UID" -g "$BROKER_UID" "$1/fullchain.pem" "$CERT_DIR/.fullchain.pem.new"
+  install -m 0600 -o "$BROKER_UID" -g "$BROKER_UID" "$1/privkey.pem" "$CERT_DIR/.privkey.pem.new"
   mv -f "$CERT_DIR/.privkey.pem.new" "$CERT_DIR/privkey.pem"
   mv -f "$CERT_DIR/.fullchain.pem.new" "$CERT_DIR/fullchain.pem"
   return 0
@@ -153,33 +153,17 @@ served_fingerprint() {
     openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2
 }
 
-reload_mosquitto() {
-  local running want
+reload_broker() {
+  local running
   # 없는 컨테이너면 inspect 가 빈 줄을 내고 실패한다 — `|| echo` 를 안에 두면 값이 "\nmissing" 이 된다
-  running=$(docker inspect -f '{{.State.Running}}' "$MOSQUITTO_CONTAINER" 2>/dev/null) || running=missing
-  case "$running" in
-    missing)
-      log "mosquitto 컨테이너가 없다 — 다음 compose up 이 새 인증서로 띄운다"
-      return 0
-      ;;
-    false)
-      # 인증서가 없어 443 을 못 열고 죽어 있던 경우(대기의 첫 기동 등)
-      docker restart "$MOSQUITTO_CONTAINER" >/dev/null
-      log "RELOAD 멈춰 있던 mosquitto 를 다시 시작했다"
-      return 0
-      ;;
-  esac
-  want=$(fingerprint "$CERT_DIR/fullchain.pem")
-  docker kill -s HUP "$MOSQUITTO_CONTAINER" >/dev/null
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if [ "$(served_fingerprint)" = "$want" ]; then
-      log "RELOAD SIGHUP — 443 이 새 인증서를 낸다"
-      return 0
-    fi
-    sleep 0.5
-  done
-  log "RELOAD SIGHUP 뒤에도 443 이 옛 인증서다 — 컨테이너를 다시 시작한다(연결이 한 번 끊긴다)"
-  docker restart "$MOSQUITTO_CONTAINER" >/dev/null
+  running=$(docker inspect -f '{{.State.Running}}' "$BROKER_CONTAINER" 2>/dev/null) || running=missing
+  if [ "$running" = missing ]; then
+    log "브로커 컨테이너가 없다 — 다음 compose up 이 새 인증서로 띄운다"
+    return 0
+  fi
+  # EMQX 는 인증서 파일을 다시 읽으라는 신호가 없다. 컨테이너를 다시 띄운다(허브 연결이 한 번 끊긴다 — 석 달에 한 번)
+  docker restart "$BROKER_CONTAINER" >/dev/null
+  log "RELOAD 브로커를 다시 시작했다 — 443 이 새 인증서를 낸다"
 }
 
 run() {
@@ -212,8 +196,14 @@ run() {
     fi
   fi
 
-  # 4. 바뀌었으면 mosquitto 에 알린다
-  [ "$changed" = 1 ] && reload_mosquitto
+  # 소유자가 브로커 사용자가 아니면 맞춘다(키는 0600 이라 다른 사용자는 못 읽는다)
+  if pair_ok "$CERT_DIR" && [ "$(stat -c %u "$CERT_DIR/privkey.pem")" != "$BROKER_UID" ]; then
+    chown "$BROKER_UID:$BROKER_UID" "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem"
+    log "OWNER 인증서 소유자를 $BROKER_UID 로 맞췄다"
+    changed=1
+  fi
+  # 4. 바뀌었으면 브로커에 알린다
+  [ "$changed" = 1 ] && reload_broker
   if [ "$have" = 1 ]; then
     log "역할=$role · 인증서 $(describe "$CERT_DIR/fullchain.pem")$([ "$changed" = 1 ] && echo ' (바뀜)')"
   else

@@ -1,27 +1,43 @@
 name: stage3-broker
 
-# 3단계 브로커 EC2 스택 (stage3-broker-1 · -2, t4g.nano arm64). 두 대가 같은 파일을 쓴다.
-# 배포 디렉터리 ~/tempio 에 이 파일 · mosquitto.conf · certs/ 가 놓인다(bootstrap.sh).
+# 3단계 브로커 EC2 스택 (stage3-broker-1 · -2, arm64). 두 대가 같은 파일을 쓴다. 브로커는 EMQX 한 노드다
+# (3단계 D25 — mosquitto 는 이벤트 루프 하나라 코어 하나만 써서 틱 순간 코어가 꽉 찼다).
+# 배포 디렉터리 ~/tempio 에 이 파일 · certs/ 가 놓인다(bootstrap.sh).
 #
 # 호스트 네트워크다 — 443 · 1883 을 호스트에 바로 연다. 허브 수천~수만 연결을 docker-proxy 로 넘기지 않는다.
-# certs/ 는 cert-sync.sh 가 채운다(fullchain.pem · privkey.pem, 소유자 1883 = 컨테이너 mosquitto 사용자).
-# 인증서가 없으면 443 을 못 열어 mosquitto 가 뜨지 않는다 — 처음 띄울 때 cert-sync 를 먼저 돌린다.
-# mosquitto 는 root 를 버리고 mosquitto 사용자로 443 을 연다. 호스트 네트워크라 컨테이너 sysctl 을 못 주므로
+# certs/ 는 cert-sync.sh 가 채운다(fullchain.pem · privkey.pem, 소유자 1000 = 컨테이너 emqx 사용자).
+# 인증서가 없으면 443 을 못 열어 EMQX 가 뜨지 않는다 — 처음 띄울 때 cert-sync 를 먼저 돌린다.
+# EMQX 는 emqx 사용자로 443 을 연다. 호스트 네트워크라 컨테이너 sysctl 을 못 주므로
 # 호스트에 net.ipv4.ip_unprivileged_port_start=443 을 둔다(bootstrap.sh files 단계 — /etc/sysctl.d/60-stage3-broker.conf).
+# 인증 · 권한 규칙은 두지 않는다(익명 허용, mosquitto 때와 같다 — 운영 전에 막을 것).
 services:
-  mosquitto:
-    image: eclipse-mosquitto:2.1.2-alpine
-    container_name: stage3-mosquitto
+  broker:
+    image: emqx/emqx:5.8.6
+    container_name: stage3-broker
     restart: unless-stopped
     network_mode: host
-    # 컨테이너 기본 soft 한도 1024 면 허브 약 1천 대에서 새 연결을 못 받는다(허브 하나가 소켓 하나).
-    # mosquitto 는 스스로 한도를 올리지 않는다.
+    # 허브 하나가 소켓 하나다. 컨테이너 기본 soft 한도 1024 면 허브 약 1천 대에서 새 연결을 못 받는다.
     ulimits:
-      nofile: {soft: 65536, hard: 65536}
+      nofile: {soft: 1048576, hard: 1048576}
+    environment:
+      EMQX_NODE__NAME: emqx@127.0.0.1
+      EMQX_NODE__COOKIE: stage3-broker
+      # 애플리케이션 · 람다(사설) — 평문 MQTT
+      EMQX_LISTENERS__TCP__DEFAULT__BIND: "0.0.0.0:1883"
+      # 허브 — WSS 443, 경로 /mqtt(펌웨어 wss://…/mqtt)
+      EMQX_LISTENERS__WSS__DEFAULT__BIND: "0.0.0.0:443"
+      EMQX_LISTENERS__WSS__DEFAULT__WEBSOCKET__MQTT_PATH: /mqtt
+      EMQX_LISTENERS__WSS__DEFAULT__SSL_OPTIONS__CERTFILE: /opt/emqx/etc/certs-stage3/fullchain.pem
+      EMQX_LISTENERS__WSS__DEFAULT__SSL_OPTIONS__KEYFILE: /opt/emqx/etc/certs-stage3/privkey.pem
+      # 쓰지 않는 기본 리스너는 끈다(8883 · 8083)
+      EMQX_LISTENERS__SSL__DEFAULT__ENABLE: "false"
+      EMQX_LISTENERS__WS__DEFAULT__ENABLE: "false"
+      # 관리 화면은 그 EC2 안에서만(SSH 터널로 본다)
+      EMQX_DASHBOARD__LISTENERS__HTTP__BIND: "127.0.0.1:18083"
     volumes:
-      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./certs:/mosquitto/certs:ro
-      - mosquitto-data:/mosquitto/data
+      - ./certs:/opt/emqx/etc/certs-stage3:ro
+      - emqx-data:/opt/emqx/data
+      - emqx-log:/opt/emqx/log
 
   # 서버 지표(CPU · 메모리 · 디스크 · 네트워크)를 :9100/metrics 로 낸다. plg 의 Prometheus 가 긁어 간다.
   # 호스트 네트워크 · 호스트 pid 로 떠야 컨테이너가 아니라 EC2 전체를 본다. 배포 스크립트가 띄우는 서비스 목록에는
@@ -37,4 +53,5 @@ services:
       - /:/host:ro,rslave
 
 volumes:
-  mosquitto-data:
+  emqx-data:
+  emqx-log:

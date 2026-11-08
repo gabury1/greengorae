@@ -7,11 +7,11 @@
 #
 #   ready       네 대의 cloud-init(Docker · awscli)이 끝났나 기다린다
 #   files       앱 EC2: compose.app.yaml · postgres/ 를 올리고 .env 를 만든다(0600)
-#               브로커 EC2: compose · mosquitto.conf · cert-sync.sh · failover.sh · systemd 단위 · /etc/stage3/broker.env
+#               브로커 EC2: compose(EMQX) · cert-sync.sh · failover.sh · systemd 단위 · /etc/stage3/broker.env
 #   pg-primary  1번 postgres(주) — 첫 초기화 때 복제 계정을 만든다
 #   pg-replica  2번 postgres(복제본) — pg_basebackup -R 로 받는다. 1번에 streaming 이 보일 때까지
 #   migrate     1번에서 새 이미지의 일회성 컨테이너로 스키마를 올린다
-#   brokers     탄력적 IP 를 쥔 쪽 먼저: 인증서 받기(Let's Encrypt) → mosquitto. 다른 쪽: S3 에서 내려받기 → mosquitto
+#   brokers     탄력적 IP 를 쥔 쪽 먼저: 인증서 받기(Let's Encrypt) → 브로커(EMQX). 다른 쪽: S3 에서 내려받기 → 브로커
 #   apps        두 대의 앱 · 수신 · 저장 → 그 EC2 안 헬스 → ALB target-in-service
 #   failover    두 브로커에 넘김 서비스를 켠다(탄력적 IP 를 쥔 쪽은 지켜보기만)
 #   check       복제 · 대상 그룹 · 사설 레코드 · 공개 WSS · 공개 API 를 한 번에 본다
@@ -213,9 +213,8 @@ if want files; then
     ip=$(broker_public_ip "$k")
     step_begin "files.broker-$k"
     rsh "$ip" "mkdir -p $REMOTE/certs"
-    rcopy "$ip" "$DEPLOY/broker" "$REMOTE" compose.broker.yaml mosquitto.conf cert-sync.sh failover.sh systemd
-    rsh "$ip" "chmod 0644 $REMOTE/mosquitto.conf
-      command -v mosquitto_sub >/dev/null || { sudo -n apt-get update -q && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q mosquitto-clients; }
+    rcopy "$ip" "$DEPLOY/broker" "$REMOTE" compose.broker.yaml cert-sync.sh failover.sh systemd
+    rsh "$ip" "command -v mosquitto_sub >/dev/null || { sudo -n apt-get update -q && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q mosquitto-clients; }
       sudo -n install -d -m 0755 /etc/stage3 /usr/local/lib/stage3
       echo 'net.ipv4.ip_unprivileged_port_start=443' | sudo -n tee /etc/sysctl.d/60-stage3-broker.conf >/dev/null
       sudo -n sysctl -q -p /etc/sysctl.d/60-stage3-broker.conf
@@ -272,7 +271,7 @@ if want brokers; then
     rsh "$ip" "sudo -n systemctl start stage3-cert-sync.service || true
       sudo -n journalctl -u stage3-cert-sync.service -n 15 --no-pager -o cat
       sudo -n test -s $REMOTE/certs/fullchain.pem || { echo 'CERT_MISSING — 443 을 못 연다'; exit 1; }
-      cd $REMOTE && docker compose -f compose.broker.yaml up -d
+      cd $REMOTE && docker compose -f compose.broker.yaml up -d --remove-orphans
       sudo -n systemctl enable --now stage3-cert-sync.timer" 2>&1 | sed 's/^/    | /' ||
       { step_end fail; die "broker-$k 에 인증서가 없다 — 주에서 sudo journalctl -u stage3-cert-sync 를 본다"; }
     step_end ok
