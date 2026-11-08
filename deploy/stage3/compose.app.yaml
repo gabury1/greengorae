@@ -151,5 +151,18 @@ services:
     # 종료는 SIGTERM → 지금 바퀴(꺼내기 · 저장 · 지우기)를 끝내고 나간다. long poll 20초를 넘게 준다.
     stop_grace_period: 30s
 
+  # 서버 지표(CPU · 메모리 · 디스크 · 네트워크)를 :9100/metrics 로 낸다. plg 의 Prometheus 가 긁어 간다.
+  # 호스트 네트워크 · 호스트 pid 로 떠야 컨테이너가 아니라 EC2 전체를 본다. 배포 스크립트가 띄우는 서비스 목록에는
+  # 넣지 않는다 — 처음 한 번 `docker compose up -d node-exporter` 로 띄우면 restart 정책으로 남는다.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: stage3-node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host", "--web.listen-address=:9100"]
+    volumes:
+      - /:/host:ro,rslave
+
 volumes:
   postgres-data:
