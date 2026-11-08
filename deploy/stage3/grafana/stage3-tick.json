@@ -38,98 +38,21 @@
   "timezone": "browser",
   "title": "3단계 틱(개발 환경)",
   "uid": "stage3-tick",
-  "version": 2,
+  "version": 3,
   "weekStart": "",
   "panels": [
     {
-      "id": 1,
-      "title": "람다 동시 실행(분 최대)",
-      "description": "실행 환경이 동시에 몇 개 떴나. 워커 수(동시 실행 상한)를 넘지 않아야 합니다",
-      "type": "timeseries",
-      "datasource": {
-        "type": "cloudwatch",
-        "uid": "cloudwatch"
-      },
+      "id": 100,
+      "type": "row",
+      "title": "틱 흐름",
+      "collapsed": false,
       "gridPos": {
-        "h": 8,
-        "w": 8,
+        "h": 1,
+        "w": 24,
         "x": 0,
         "y": 0
       },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "lineWidth": 2,
-            "showPoints": "auto",
-            "spanNulls": false
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "cloudwatch",
-            "uid": "cloudwatch"
-          },
-          "queryMode": "Metrics",
-          "region": "default",
-          "namespace": "AWS/Lambda",
-          "metricName": "ConcurrentExecutions",
-          "dimensions": {
-            "FunctionName": [
-              "stage3-scheduler"
-            ]
-          },
-          "statistic": "Maximum",
-          "period": "60",
-          "matchExact": true,
-          "metricQueryType": 0,
-          "metricEditorMode": 0,
-          "id": "",
-          "expression": "",
-          "label": "스케줄러"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "cloudwatch",
-            "uid": "cloudwatch"
-          },
-          "queryMode": "Metrics",
-          "region": "default",
-          "namespace": "AWS/Lambda",
-          "metricName": "ConcurrentExecutions",
-          "dimensions": {
-            "FunctionName": [
-              "stage3-control-worker"
-            ]
-          },
-          "statistic": "Maximum",
-          "period": "60",
-          "matchExact": true,
-          "metricQueryType": 0,
-          "metricEditorMode": 0,
-          "id": "",
-          "expression": "",
-          "label": "제어"
-        }
-      ]
+      "panels": []
     },
     {
       "id": 2,
@@ -143,8 +66,8 @@
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 8,
-        "y": 0
+        "x": 0,
+        "y": 1
       },
       "fieldConfig": {
         "defaults": {
@@ -222,6 +145,213 @@
       ]
     },
     {
+      "id": 5,
+      "title": "끝낸 메시지 수(분당, 큐별)",
+      "description": "러너가 남기는 *_message_done 줄. trigger · bucket 은 스케줄러, auto 는 제어",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "range",
+          "expr": "sum by (payload_queue) (count_over_time({env=\"stage3\"} | json | event=~\"(schedule|control)_message_done\" [1m]))",
+          "legendFormat": "{{payload_queue}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "메시지 하나 처리 시간 p95(ms, 큐별)",
+      "description": "버킷 하나 · 묶음 하나를 처리하는 데 걸린 시간",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "range",
+          "expr": "quantile_over_time(0.95, {env=\"stage3\"} | json | event=~\"(schedule|control)_message_done\" | unwrap payload_duration_ms [1m]) by (payload_queue)",
+          "legendFormat": "{{payload_queue}}"
+        }
+      ]
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "람다",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "panels": []
+    },
+    {
+      "id": 1,
+      "title": "람다 동시 실행(분 최대)",
+      "description": "실행 환경이 동시에 몇 개 떴나. 워커 수(동시 실행 상한)를 넘지 않아야 합니다",
+      "type": "timeseries",
+      "datasource": {
+        "type": "cloudwatch",
+        "uid": "cloudwatch"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "cloudwatch"
+          },
+          "queryMode": "Metrics",
+          "region": "default",
+          "namespace": "AWS/Lambda",
+          "metricName": "ConcurrentExecutions",
+          "dimensions": {
+            "FunctionName": [
+              "stage3-scheduler"
+            ]
+          },
+          "statistic": "Maximum",
+          "period": "60",
+          "matchExact": true,
+          "metricQueryType": 0,
+          "metricEditorMode": 0,
+          "id": "",
+          "expression": "",
+          "label": "스케줄러"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "cloudwatch"
+          },
+          "queryMode": "Metrics",
+          "region": "default",
+          "namespace": "AWS/Lambda",
+          "metricName": "ConcurrentExecutions",
+          "dimensions": {
+            "FunctionName": [
+              "stage3-control-worker"
+            ]
+          },
+          "statistic": "Maximum",
+          "period": "60",
+          "matchExact": true,
+          "metricQueryType": 0,
+          "metricEditorMode": 0,
+          "id": "",
+          "expression": "",
+          "label": "제어"
+        }
+      ]
+    },
+    {
       "id": 3,
       "title": "람다 호출 · 막힘(분 합)",
       "description": "Throttles 가 0 이 아니면 동시 실행 상한에 막힌 호출이 있습니다",
@@ -233,8 +363,8 @@
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 16,
-        "y": 0
+        "x": 8,
+        "y": 10
       },
       "fieldConfig": {
         "defaults": {
@@ -370,9 +500,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 8
+        "w": 8,
+        "x": 16,
+        "y": 10
       },
       "fieldConfig": {
         "defaults": {
@@ -493,110 +623,6 @@
       ]
     },
     {
-      "id": 5,
-      "title": "끝낸 메시지 수(분당, 큐별)",
-      "description": "러너가 남기는 *_message_done 줄. trigger · bucket 은 스케줄러, auto 는 제어",
-      "type": "timeseries",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "lineWidth": 2,
-            "showPoints": "auto",
-            "spanNulls": false
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "queryType": "range",
-          "expr": "sum by (payload_queue) (count_over_time({env=\"stage3\"} | json | event=~\"(schedule|control)_message_done\" [1m]))",
-          "legendFormat": "{{payload_queue}}"
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "title": "메시지 하나 처리 시간 p95(ms, 큐별)",
-      "description": "버킷 하나 · 묶음 하나를 처리하는 데 걸린 시간",
-      "type": "timeseries",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 16
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "lineWidth": 2,
-            "showPoints": "auto",
-            "spanNulls": false
-          },
-          "unit": "ms"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "queryType": "range",
-          "expr": "quantile_over_time(0.95, {env=\"stage3\"} | json | event=~\"(schedule|control)_message_done\" | unwrap payload_duration_ms [1m]) by (payload_queue)",
-          "legendFormat": "{{payload_queue}}"
-        }
-      ]
-    },
-    {
       "id": 7,
       "title": "모델 예측 한 번 p50 · p95(ms)",
       "description": "스케줄러 안에서 매장 하나를 예측하는 데 걸린 시간",
@@ -606,10 +632,10 @@
         "uid": "loki"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 16
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 18
       },
       "fieldConfig": {
         "defaults": {
@@ -659,6 +685,266 @@
       ]
     },
     {
+      "id": 102,
+      "type": "row",
+      "title": "서버(EC2) — plg Prometheus",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "title": "CPU 사용률",
+      "description": "EC2 전체 CPU 가운데 쉬지 않은 비율(5분 평균이 아니라 1분 창)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "percent",
+          "max": 100,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * (1 - avg by (instance_name) (rate(node_cpu_seconds_total{env=\"stage3\",mode=\"idle\"}[1m])))",
+          "legendFormat": "{{instance_name}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "메모리 사용률",
+      "description": "(전체 − 쓸 수 있는 양) ÷ 전체. 페이지 캐시는 쓸 수 있는 양에 들어갑니다",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "percent",
+          "max": 100,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * (1 - node_memory_MemAvailable_bytes{env=\"stage3\"} / node_memory_MemTotal_bytes{env=\"stage3\"})",
+          "legendFormat": "{{instance_name}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "브로커에 붙은 연결 수(TCP ESTABLISHED)",
+      "description": "브로커는 거의 허브 연결입니다(443 WSS + 애플리케이션 · 람다의 1883)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 34
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "node_netstat_Tcp_CurrEstab{env=\"stage3\",instance_name=~\"stage3-broker-.*\"}",
+          "legendFormat": "{{instance_name}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "네트워크 받은 · 보낸 양",
+      "description": "eth 계열 인터페이스 합",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 34
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (instance_name) (rate(node_network_receive_bytes_total{env=\"stage3\",device=~\"e.*\"}[1m]))",
+          "legendFormat": "{{instance_name}} 받음",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "-sum by (instance_name) (rate(node_network_transmit_bytes_total{env=\"stage3\",device=~\"e.*\"}[1m]))",
+          "legendFormat": "{{instance_name}} 보냄",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 103,
+      "type": "row",
+      "title": "로그",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 42
+      },
+      "panels": []
+    },
+    {
       "id": 8,
       "title": "오류 로그(stage3)",
       "type": "logs",
@@ -670,7 +956,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 43
       },
       "options": {
         "showTime": true,
@@ -691,5 +977,6 @@
         }
       ]
     }
-  ]
+  ],
+  "description": "3단계 개발 환경의 틱(스케줄러 → 제어 → 브로커)과 서버 상태. 표지 env=stage3"
 }

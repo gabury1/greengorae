@@ -1,0 +1,13 @@
+# Grafana 데이터소스 — plg 의 Prometheus(같은 compose 네트워크, 서비스명 prometheus)
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    uid: prometheus
+    isDefault: false
+    editable: true
+    jsonData:
+      timeInterval: 15s

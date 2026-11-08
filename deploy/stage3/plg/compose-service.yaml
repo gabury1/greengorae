@@ -1,0 +1,14 @@
+  # 3단계 개발 환경 EC2 의 서버 지표를 긁는다(설정 ./prometheus/prometheus.yml, 7일 보존)
+  prometheus:
+    image: prom/prometheus:v2.53.2
+    container_name: tempio-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [plg]
+
