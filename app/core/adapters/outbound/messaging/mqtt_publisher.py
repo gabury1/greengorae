@@ -5,7 +5,6 @@ import logging
 import time
 
 import aiomqtt
-import paho.mqtt.client as paho_client
 
 from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
 from app.common.error import AppException, InfraErrorCode
@@ -25,19 +24,14 @@ _COMMAND_QOS = 1
 # QoS1은 PUBACK을 기다린다. 브로커가 죽거나 응답 없으면 무한 대기 위험 → 유한 timeout.
 # 초과 시 aiomqtt가 MqttError를 던지고, 아래 재시도/예외 전파 로직이 흡수한다.
 _PUBLISH_TIMEOUT_S = 10.0
-# 브로커에게서 마지막으로 무엇이든(PUBACK · PINGRESP …) 받은 뒤 이만큼 지났으면 쓰기 전에 버리고 새로 붙는다.
-# 람다는 호출 사이에 실행 환경을 얼려 킵얼라이브 핑(aiomqtt 기본 60초)이 안 나가고, 브로커는 그 1.5배 동안
-# 소식이 없는 연결을 닫는다. 닫힌 줄 모르고 쓰면 PUBACK 을 `_PUBLISH_TIMEOUT_S` 까지 기다린 뒤에야 다시 붙는다.
+# 마지막으로 연결을 쓴 뒤 이만큼 지났으면 쓰기 전에 버리고 새로 붙는다. 람다는 호출 사이에 실행 환경을
+# 얼려 킵얼라이브 핑(aiomqtt 기본 60초)이 안 나가고, 브로커는 그 1.5배 동안 소식이 없는 연결을 닫는다.
+# 닫힌 줄 모르고 쓰면 PUBACK 을 `_PUBLISH_TIMEOUT_S` 까지 기다린 뒤에야 다시 붙는다.
 _IDLE_RECONNECT_S = 60.0
 
 
-def _received_clock() -> float:
-    """paho 가 마지막 수신 시각(`_last_msg_in`)을 적는 시계. 같은 시계로 빼야 쉰 시간이 된다."""
-    return paho_client.time_func()
-
-
 def _elapsed_clock() -> float:
-    """마지막 수신 시각을 못 읽을 때 쓰는 대체 시계(마지막 발행 시각용). 벽시계라 얼어 있던 시간도 센다."""
+    """연결을 쉰 시간을 재는 초 단위 시계. 벽시계를 쓴다 — 실행 환경이 얼어 있던 시간도 지나간 시간으로 세야 한다."""
     return time.time()
 
 
@@ -132,16 +126,8 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
                     },
                 )
 
-    def _idle_seconds(self) -> float | None:
-        """연결이 쉰 초. 브로커에게서 마지막으로 받은 시각으로 재고, 못 읽으면 마지막 발행 시각으로 잰다."""
-        # NOTE `_last_msg_in` 은 aiomqtt 안쪽 paho 클라이언트(`_client`)의 비공개 값이다(paho 2.1.0).
-        #      라이브러리가 바뀌어 못 읽으면 대체 시계로 내려간다.
-        last_received = getattr(getattr(self._client, "_client", None), "_last_msg_in", None)
-        if isinstance(last_received, int | float):
-            return _received_clock() - last_received
-        if self._last_used is None:
-            return None
-        return _elapsed_clock() - self._last_used
+    def _idle_too_long(self) -> bool:
+        return self._last_used is not None and _elapsed_clock() - self._last_used > _IDLE_RECONNECT_S
 
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
         # envelope.hub_id는 canonical MAC → 펌웨어 토픽 형식(콜론 없는 소문자)으로 변환
@@ -190,10 +176,11 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
         # 모든 호출처(manual_control은 FAILED 전환, device_router 등은 에러 응답)가
         # '발행 실패' 자체만 구분하므로 자가 복구가 의미를 깨지 않는다.
         # 단, 재연결까지 실패하면 기존 MQTT_NOT_CONNECTED(503) 의미를 유지한다.
-        idle = self._idle_seconds() if self._client is not None else None
-        if idle is not None and idle > _IDLE_RECONNECT_S:
+        if self._client is not None and self._idle_too_long():
             # 오래 쉰 연결은 브로커가 이미 닫았을 수 있다 — 쓰지 않고 버린 뒤 미연결 경로로 다시 붙는다.
-            logger.info("mqtt connection idle %.0fs, reconnecting before publish", idle)
+            logger.info(
+                "mqtt connection idle %.0fs, reconnecting before publish", _elapsed_clock() - self._last_used
+            )
             await self._drop_client()
         if self._client is None:
             try:
