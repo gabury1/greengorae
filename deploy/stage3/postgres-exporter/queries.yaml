@@ -1,9 +1,10 @@
-# 주 DB 연결 수 — 어디서(애플리케이션 EC2 1 · 2 · 나머지는 VPC 안 람다) · 상태별.
+# 주 DB 연결 수 — 어디서(같은 EC2 안 · 애플리케이션 EC2 1 · 2 · 나머지는 VPC 안 람다) · 상태별.
+# 같은 EC2 안(local)은 이 exporter 자신과 파이에서 SSH 터널로 붙는 감시(pg_watch)다.
 # 주소는 개발 환경 애플리케이션 EC2 의 사설 IP(greengorae-loadtest stage3.env 의 pg_watch 이름표와 같다).
 stage3_db_connections:
   query: |
     SELECT CASE
-             WHEN client_addr IS NULL THEN 'local'
+             WHEN client_addr IS NULL OR host(client_addr) IN ('127.0.0.1', '::1') THEN 'local'
              WHEN host(client_addr) = '172.31.3.120' THEN 'app1'
              WHEN host(client_addr) = '172.31.43.197' THEN 'app2'
              ELSE 'lambda'
