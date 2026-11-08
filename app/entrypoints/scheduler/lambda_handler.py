@@ -2,7 +2,7 @@
 
 같은 이미지를 CMD 만 바꿔 띄운다 — `/app/.venv/bin/python -m awslambdaric
 app.entrypoints.scheduler.lambda_handler.handler`. 트리거는 계산 시작 신호 큐와 버킷 큐 둘이고, 두 큐의
-메시지를 같은 라우터가 받는다(`ScheduleJob.from_json` 이 종류를 가른다). EventBridge 핑은 바로 돌아간다.
+메시지를 같은 라우터가 받는다(`ScheduleJob.from_json` 이 종류를 가른다). EventBridge 핑은 `hold_ms` 만큼 붙잡았다 돌아간다(`SqsLambdaRunner.hold_ping`).
 
 조립은 이 모듈이 처음 import 될 때(람다 init 단계) 한 번 한다. 같은 실행 환경의 다음 호출부터는 엔진의
 연결 풀 · SQS 클라이언트 · 라우터를 그대로 쓴다. init 단계는 10초 상한이 있어 여기서는 DB 에 붙지 않고
@@ -43,5 +43,5 @@ runner = SqsLambdaRunner(parse=ScheduleJob.from_json, handle=router.handle, even
 
 
 def handler(event, context) -> dict:
-    """SQS 묶음이면 실패한 메시지만 `batchItemFailures` 로 돌려주고, 핑이면 바로 돌아간다."""
+    """SQS 묶음이면 실패한 메시지만 `batchItemFailures` 로 돌려주고, 핑이면 `hold_ms` 만큼 붙잡았다 돌아간다."""
     return runner(event, context)

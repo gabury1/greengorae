@@ -3,7 +3,7 @@
 같은 이미지를 CMD 만 바꿔 띄운다 — `/app/.venv/bin/python -m awslambdaric
 app.entrypoints.control_worker.lambda_handler.handler`. 트리거는 수동 명령 큐와 자동 명령 큐 둘이고, 두
 큐의 메시지를 같은 라우터가 받는다(`ControlJob.from_json` 이 종류를 가른다). SQS 묶음이 아닌 이벤트는
-바로 돌아간다.
+바로 돌아가고, 핑은 `hold_ms` 만큼 붙잡았다 돌아간다(`SqsLambdaRunner.hold_ping`).
 
 조립은 이 모듈이 처음 import 될 때(람다 init 단계) 한 번 한다. init 에서는 DB 에도 브로커에도 붙지 않는다
 — 엔진은 첫 쿼리 때, MQTT 발행기는 첫 발행 때 연결한다(`MqttPublisher` 는 연결이 없거나 끊겼으면 붙고
@@ -28,5 +28,5 @@ runner = SqsLambdaRunner(parse=ControlJob.from_json, handle=router.handle, event
 
 
 def handler(event, context) -> dict:
-    """SQS 묶음이면 실패한 메시지만 `batchItemFailures` 로 돌려주고, 아니면 바로 돌아간다."""
+    """SQS 묶음이면 실패한 메시지만 `batchItemFailures` 로 돌려주고, 핑이면 `hold_ms` 만큼 붙잡았다 돌아간다."""
     return runner(event, context)

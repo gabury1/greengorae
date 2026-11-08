@@ -12,7 +12,9 @@ consumer 루프가 하는 일(꺼내기 · 본문 읽기 · 핸들러 · 끝낸 
 `k` · `part`(있는 것만)를 붙여 틱 하나로 모을 수 있게 하고, 못 읽었어도 두 줄은 남긴다.
 
 SQS 묶음이 아닌 이벤트(`Records` 가 없는 것 — EventBridge 핑 `{"version": 1, "kind": "ping"}` 등)는
-아무 일도 하지 않고 바로 돌아간다. 실행 환경을 데워 두는 것이 목적이라 DB · 큐에 닿지 않는다.
+DB · 큐에 닿지 않고 돌아간다. 실행 환경을 데워 두는 것이 목적이다. 핑에 `hold_ms` 가 있으면 그만큼(최대
+5초) 바쁜 채로 있다가 돌아간다 — 실행 환경 하나는 한 번에 호출 하나만 받으므로, 같은 시각에 온 핑 N 개가
+서로 겹쳐야 람다가 실행 환경을 N 개 띄운다. 바로 돌아가면 환경 하나가 N 개를 차례로 받는다.
 """
 
 import asyncio
@@ -27,6 +29,9 @@ JobT = TypeVar("JobT")
 
 # 작업에 있으면 시각 줄에 붙이는 칸. 틱 하나(`tick_at`)와 그 몫(`k` · `part`)으로 줄을 모은다.
 _JOB_KEYS = ("tick_at", "k", "part")
+
+# 핑을 붙잡는 상한(초). 잘못 넣은 값이 람다 시간 상한을 다 쓰지 않게 막는다.
+_PING_HOLD_MAX_S = 5.0
 
 
 class SqsLambdaRunner(Generic[JobT]):
@@ -58,8 +63,27 @@ class SqsLambdaRunner(Generic[JobT]):
     def __call__(self, event: Any, context: Any) -> dict:
         """람다 핸들러. SQS 묶음이면 처리해 실패한 메시지 id 를, 아니면 빈 목록을 돌려준다."""
         if not (isinstance(event, dict) and "Records" in event):
+            if isinstance(event, dict) and event.get("kind") == "ping":
+                self.hold_ping(event.get("hold_ms"))
             return {"batchItemFailures": []}
         return self.loop.run_until_complete(self.handle_batch(event["Records"]))
+
+    def hold_ping(self, hold_ms: Any) -> None:
+        """핑 하나를 `hold_ms` 만큼(최대 `_PING_HOLD_MAX_S`) 붙잡고 한 줄 남긴다. 숫자가 아니거나 0 이하면 바로 돌아간다."""
+        valid = isinstance(hold_ms, int | float) and not isinstance(hold_ms, bool) and hold_ms > 0
+        logger.info(
+            "%s ping",
+            self.event_prefix,
+            extra={
+                "_obs": {
+                    "event": f"{self.event_prefix}_ping",
+                    "log_group": "system",
+                    "payload": {"hold_ms": hold_ms if valid else 0},
+                }
+            },
+        )
+        if valid:
+            time.sleep(min(hold_ms / 1000, _PING_HOLD_MAX_S))
 
     async def handle_batch(self, records: list[dict]) -> dict:
         """메시지를 차례로 처리한다. 하나가 실패해도 나머지는 처리하고, 실패한 것만 모아 돌려준다."""

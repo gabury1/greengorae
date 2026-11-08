@@ -372,3 +372,51 @@ def test_a_failed_and_an_unreadable_message_leave_a_done_line_that_says_not_ok(c
     assert done["ok"]["ok"] is True
     for line in done.values():
         assert line["finished_at_ms"] >= line["started_at_ms"]
+
+
+# ── 핑 붙잡기: 같은 시각에 온 핑 N 개가 서로 겹쳐야 실행 환경이 N 개 뜬다 ──
+
+
+def test_ping_with_hold_waits_that_long_then_returns(monkeypatch) -> None:
+    """핑 본문의 `hold_ms` 만큼 바쁜 채로 있다가 돌아간다 — 그동안 온 다른 핑은 다른 실행 환경이 받는다."""
+    slept: list[float] = []
+    monkeypatch.setattr("app.entrypoints.sqs_lambda.time.sleep", slept.append)
+    router = _Router()
+
+    assert _runner(router)({"version": 1, "kind": "ping", "hold_ms": 1500}, None) == {"batchItemFailures": []}
+
+    assert slept == [1.5]
+    assert router.handled == []
+
+
+@pytest.mark.parametrize("hold", [None, 0, -5, "x"])
+def test_ping_without_valid_hold_returns_at_once(monkeypatch, hold) -> None:
+    """`hold_ms` 가 없거나 0 이하거나 숫자가 아니면 기다리지 않는다(지금까지의 핑과 같다)."""
+    slept: list[float] = []
+    monkeypatch.setattr("app.entrypoints.sqs_lambda.time.sleep", slept.append)
+    event = {"version": 1, "kind": "ping"} | ({} if hold is None else {"hold_ms": hold})
+
+    _runner(_Router())(event, None)
+
+    assert slept == []
+
+
+def test_ping_hold_is_capped(monkeypatch) -> None:
+    """붙잡는 시간은 5초를 넘지 않는다 — 잘못 넣은 값이 람다 시간 상한을 다 쓰지 않게."""
+    slept: list[float] = []
+    monkeypatch.setattr("app.entrypoints.sqs_lambda.time.sleep", slept.append)
+
+    _runner(_Router())({"version": 1, "kind": "ping", "hold_ms": 600_000}, None)
+
+    assert slept == [5.0]
+
+
+def test_ping_leaves_one_line(monkeypatch, caplog) -> None:
+    """핑마다 `<앞머리>_ping` 한 줄 — 같은 시각 핑 N 개가 실행 환경 몇 개에 퍼졌는지 로그 스트림 수로 센다."""
+    monkeypatch.setattr("app.entrypoints.sqs_lambda.time.sleep", lambda s: None)
+    caplog.set_level(logging.INFO, logger="app.entrypoints.sqs_lambda")
+
+    _runner(_Router())({"version": 1, "kind": "ping", "hold_ms": 1000}, None)
+
+    [rec] = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "schedule_ping"]
+    assert rec._obs["payload"] == {"hold_ms": 1000}
