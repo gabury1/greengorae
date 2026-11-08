@@ -34,6 +34,9 @@ services:
       EMQX_LISTENERS__WS__DEFAULT__ENABLE: "false"
       # 관리 화면은 그 EC2 안에서만(SSH 터널로 본다)
       EMQX_DASHBOARD__LISTENERS__HTTP__BIND: "127.0.0.1:18083"
+      # 개발 환경 측정용: 끊기면 세션을 바로 지운다(기본 2시간). 계단마다 같은 id 의 가상 허브를 다시 붙여, 남은
+      # 영구 세션이 쌓인다. 실제 펌웨어는 끊긴 동안의 명령을 영구 세션으로 받으므로(TG-209) 운영 브로커에는 넣지 않는다.
+      EMQX_MQTT__SESSION_EXPIRY_INTERVAL: "0s"
     volumes:
       - ./certs:/opt/emqx/etc/certs-stage3:ro
       - emqx-data:/opt/emqx/data
