@@ -47,6 +47,9 @@ CHECK_INTERVAL=${CHECK_INTERVAL:-5}
 CHECK_TIMEOUT=${CHECK_TIMEOUT:-3}
 FAIL_THRESHOLD=${FAIL_THRESHOLD:-3}
 ROLE_RECHECK_SECONDS=${ROLE_RECHECK_SECONDS:-30}
+# 켜진 뒤 이 시간 동안은 탐침이 실패해도 세지 않는다. 기동 직후에는 네트워크 · 상대 쪽이 덜 준비돼 탐침이 연달아
+# 실패할 수 있고, 그대로 세면 살아 있는 주를 펜싱한다(11/08 브로커 1을 켜자마자 그렇게 넘겼다)
+STARTUP_GRACE_SECONDS=${STARTUP_GRACE_SECONDS:-60}
 RECORD_TTL=${RECORD_TTL:-10}
 AWS_RETRIES=${AWS_RETRIES:-3}
 # 넘긴 뒤 이 시간 동안 5초마다 자기 브로커의 연결 수를 남긴다(허브 · 수신 재접속 측정)
@@ -232,7 +235,8 @@ fi
 role=unknown
 fails=0
 last_role_check=0
-emit START ok - "interval=${CHECK_INTERVAL}s timeout=${CHECK_TIMEOUT}s threshold=$FAIL_THRESHOLD peer=$PEER_INSTANCE_ID($PEER_PRIVATE_IP)"
+started_s=$(date +%s)
+emit START ok - "interval=${CHECK_INTERVAL}s timeout=${CHECK_TIMEOUT}s threshold=$FAIL_THRESHOLD grace=${STARTUP_GRACE_SECONDS}s peer=$PEER_INSTANCE_ID($PEER_PRIVATE_IP)"
 trap 'emit STOP ok - "signal"; exit 0' TERM INT
 
 while :; do
@@ -247,6 +251,8 @@ while :; do
     if probe "$PEER_PRIVATE_IP"; then
       [ "$fails" -gt 0 ] && emit PROBE ok "$(($(now_ms) - t))" "회복 — 연속 실패 $fails 에서 0 으로"
       fails=0
+    elif [ $(( $(date +%s) - started_s )) -lt "$STARTUP_GRACE_SECONDS" ]; then
+      emit PROBE fail "$(($(now_ms) - t))" "기동 직후 유예 — 세지 않는다"
     else
       fails=$((fails + 1))
       emit PROBE fail "$(($(now_ms) - t))" "연속 $fails/$FAIL_THRESHOLD"
