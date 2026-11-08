@@ -23,6 +23,7 @@
 #   STAGE3_VPC_CIDR      pg_hba 앱 대역(기본: 기본 VPC 의 CIDR 을 aws 로 읽는다)
 #   STAGE3_ACME_EMAIL    Let's Encrypt 등록 메일(기본 없음)
 #   STAGE3_ACME_SERVER   ACME 디렉터리(기본 운영 — 스테이징은 허브가 못 믿는다)
+#   STAGE3_LOKI_URL      애플리케이션 EC2 의 Loki push 주소(기본: 운영 plg. 표지 env=stage3 로 운영 로그와 나뉜다)
 set -euo pipefail
 # shellcheck source=scripts/stage3/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -141,7 +142,7 @@ TEMPIO_ENABLE_DEV_AUTH_TOKEN=false
 TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true
 TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS=90
 TEMPIO_ZONE_SCHEDULE_TICK_SECONDS=300
-TEMPIO_LOKI_URL=
+TEMPIO_LOKI_URL=${STAGE3_LOKI_URL:-http://172.31.6.217:3100/loki/api/v1/push}
 STAGE3_HEALTH_PATH=$STAGE3_HEALTH_PATH
 EOF
 }
