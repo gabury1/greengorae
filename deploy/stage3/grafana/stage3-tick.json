@@ -249,6 +249,59 @@
       ]
     },
     {
+      "id": 13,
+      "title": "허브 수신(가상 허브, 10초당 명령 수)",
+      "description": "가상 허브가 받은 IR_SEND 명령 수. 가상 허브가 1초마다 묶어 Loki 로 보낸다(job=swarm). 틱 정각 뒤 첫 막대 = 첫 허브 수신, 마지막 막대 = 마지막 허브 수신",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 1,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({env=\"stage3\",job=\"swarm\"} | json type | type=\"IR_SEND\" [10s]))",
+          "legendFormat": "받은 명령",
+          "queryType": "range"
+        }
+      ],
+      "interval": "10s"
+    },
+    {
       "id": 101,
       "type": "row",
       "title": "람다",
@@ -257,7 +310,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 16
       },
       "panels": []
     },
@@ -274,7 +327,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 10
+        "y": 17
       },
       "fieldConfig": {
         "defaults": {
@@ -364,7 +417,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 10
+        "y": 17
       },
       "fieldConfig": {
         "defaults": {
@@ -502,7 +555,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 10
+        "y": 17
       },
       "fieldConfig": {
         "defaults": {
@@ -635,7 +688,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 25
       },
       "fieldConfig": {
         "defaults": {
@@ -693,7 +746,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 25
+        "y": 32
       },
       "panels": []
     },
@@ -710,7 +763,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 26
+        "y": 33
       },
       "fieldConfig": {
         "defaults": {
@@ -767,7 +820,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 26
+        "y": 33
       },
       "fieldConfig": {
         "defaults": {
@@ -824,7 +877,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 34
+        "y": 41
       },
       "fieldConfig": {
         "defaults": {
@@ -879,7 +932,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 34
+        "y": 41
       },
       "fieldConfig": {
         "defaults": {
@@ -940,7 +993,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 49
       },
       "panels": []
     },
@@ -956,7 +1009,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 43
+        "y": 50
       },
       "options": {
         "showTime": true,
