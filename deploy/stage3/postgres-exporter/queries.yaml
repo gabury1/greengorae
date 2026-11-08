@@ -1,0 +1,31 @@
+# 주 DB 연결 수 — 어디서(애플리케이션 EC2 1 · 2 · 나머지는 VPC 안 람다) · 상태별.
+# 주소는 개발 환경 애플리케이션 EC2 의 사설 IP(greengorae-loadtest stage3.env 의 pg_watch 이름표와 같다).
+stage3_db_connections:
+  query: |
+    SELECT CASE
+             WHEN client_addr IS NULL THEN 'local'
+             WHEN host(client_addr) = '172.31.3.120' THEN 'app1'
+             WHEN host(client_addr) = '172.31.43.197' THEN 'app2'
+             ELSE 'lambda'
+           END AS who,
+           coalesce(state, 'none') AS state,
+           count(*) AS count
+    FROM pg_stat_activity
+    WHERE backend_type = 'client backend'
+    GROUP BY 1, 2
+  metrics:
+    - who:
+        usage: LABEL
+        description: 어디서 붙었나
+    - state:
+        usage: LABEL
+        description: 연결 상태
+    - count:
+        usage: GAUGE
+        description: 연결 수
+stage3_db_max_connections:
+  query: "SELECT current_setting('max_connections')::int AS value"
+  metrics:
+    - value:
+        usage: GAUGE
+        description: max_connections

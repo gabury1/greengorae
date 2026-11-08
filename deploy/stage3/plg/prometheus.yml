@@ -21,3 +21,20 @@ scrape_configs:
         target_label: instance_id
       - target_label: env
         replacement: stage3
+
+  # 주 DB(애플리케이션 1 EC2)의 postgres exporter(:9187) — 연결 수(어디서 · 상태별)
+  - job_name: stage3-postgres
+    ec2_sd_configs:
+      - region: ap-northeast-2
+        port: 9187
+        filters:
+          - name: tag:Name
+            values: ["stage3-app-1"]
+          - name: instance-state-name
+            values: ["running"]
+    relabel_configs:
+      - source_labels: [__meta_ec2_tag_Name]
+        target_label: instance_name
+      - target_label: env
+        replacement: stage3
+

@@ -164,5 +164,32 @@ services:
     volumes:
       - /:/host:ro,rslave
 
+  # 주 DB 의 연결 수를 :9187/metrics 로 낸다(어디서 · 상태별). plg 의 Prometheus 가 애플리케이션 1 만 긁는다.
+  # node-exporter 처럼 배포 스크립트 목록에는 넣지 않고 애플리케이션 1 에서 한 번 `docker compose up -d postgres-exporter`.
+  # 람다와 애플리케이션 EC2 를 가르려고 기본 지표 대신 queries.yaml 의 질의 하나만 쓴다.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: stage3-postgres-exporter
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DATA_SOURCE_URI: localhost:5432/tempio?sslmode=disable
+      DATA_SOURCE_USER: tempio
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 .env 에 있어야 한다}
+    command:
+      - --web.listen-address=:9187
+      - --extend.query-path=/etc/postgres-exporter/queries.yaml
+      - --no-collector.database
+      - --no-collector.locks
+      - --no-collector.replication
+      - --no-collector.replication_slot
+      - --no-collector.stat_bgwriter
+      - --no-collector.stat_database
+      - --no-collector.stat_user_tables
+      - --no-collector.statio_user_tables
+      - --no-collector.wal
+    volumes:
+      - ./postgres-exporter/queries.yaml:/etc/postgres-exporter/queries.yaml:ro
+
 volumes:
   postgres-data:
