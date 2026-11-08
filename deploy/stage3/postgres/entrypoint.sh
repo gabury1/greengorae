@@ -2,7 +2,7 @@
 # 3단계 postgres 진입점 — 공식 이미지의 docker-entrypoint.sh 앞에서 두 가지를 하고 넘긴다.
 #
 #   1. pg_hba.conf 를 환경 변수로 만든다(/etc/postgresql/stage3/pg_hba.conf, compose 의 -c hba_file).
-#      복제 연결은 앱 EC2 두 대의 사설 IP(/32)만, 일반 연결은 VPC 대역에서 tempio 계정만 받는다.
+#      복제 연결은 DB EC2 두 대의 사설 IP(/32)만, 일반 연결은 VPC 대역에서 tempio 계정만 받는다.
 #      두 대가 같은 내용을 갖는다 — 승격 뒤 옛 주가 복제본으로 다시 붙을 때 고칠 것이 없게.
 #   2. PG_ROLE=replica 이고 데이터 폴더가 비었으면 주(PG_PRIMARY_HOST)에서 pg_basebackup -R 로 받는다.
 #      슬롯은 받을 때 -C 로 주에 만든다(PG_SLOT_NAME). 슬롯이 이미 있으면(다시 받기) 있는 슬롯을 쓴다.
@@ -15,7 +15,7 @@
 # 그 밖에 데이터 폴더가 이미 있으면 데이터가 정한다(standby.signal 이 있으면 복제본).
 # 승격된 복제본은 standby.signal 이 지워져 있어 다시 켜도 주로 뜬다.
 #
-# 환경 변수(compose.app.yaml): PG_ROLE · PG_PRIMARY_HOST · PG_SELF_IP · PG_SLOT_NAME · PG_REPLICATION_USER ·
+# 환경 변수(compose.db.yaml): PG_ROLE · PG_PRIMARY_HOST · PG_SELF_IP · PG_SLOT_NAME · PG_REPLICATION_USER ·
 #   PG_REPLICATION_PASSWORD · PG_REPLICATION_PEERS · PG_CLIENT_CIDR · POSTGRES_USER · POSTGRES_DB
 set -euo pipefail
 

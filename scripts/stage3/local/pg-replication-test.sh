@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 로컬 도커에서 3단계 PG 주 · 복제본을 두 컨테이너로 띄워 본다 — Route 53 · EC2 는 빼고.
 #
-#   1. deploy/stage3/compose.app.yaml 의 postgres 를 그대로(진입점 · 설정 · 초기화 스크립트) 두 벌 띄운다.
+#   1. deploy/stage3/compose.db.yaml 의 postgres 를 그대로(진입점 · 설정 · 초기화 스크립트) 두 벌 띄운다.
 #      다른 것은 네트워크 하나: EC2 의 호스트 네트워크 대신 고정 IP 브리지(10.231.0.0/24)를 쓴다.
 #   2. 복제가 붙는지 본다(pg_stat_replication · 슬롯 · 주에 쓴 행이 복제본에 보이나).
 #   3. 승격: 옛 주를 멈추고(0단계) pg_promote() → 새 주에 쓰기. 걸린 시간을 잰다.
@@ -30,14 +30,14 @@ log() { echo "$(date '+%H:%M:%S.%3N') $*"; }
 
 cleanup() {
   [ "${KEEP:-0}" = 1 ] && { log "KEEP=1 — 남긴다: $work"; return; }
-  for p in 1 2; do docker compose -p "stage3-pgtest-$p" -f "$work/compose.app.yaml" -f "$work/override-$p.yaml" --env-file "$work/env-$p" down -v >/dev/null 2>&1 || true; done
+  for p in 1 2; do docker compose -p "stage3-pgtest-$p" -f "$work/compose.db.yaml" -f "$work/override-$p.yaml" --env-file "$work/env-$p" down -v >/dev/null 2>&1 || true; done
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-# compose.app.yaml 과 postgres/ 를 작업 폴더로 복사한다 — ./postgres 바인드가 그 폴더 기준이다
-cp "$root/deploy/stage3/compose.app.yaml" "$work/"
+# compose.db.yaml 과 postgres/ 를 작업 폴더로 복사한다 — ./postgres 바인드가 그 폴더 기준이다
+cp "$root/deploy/stage3/compose.db.yaml" "$work/"
 cp -a "$root/deploy/stage3/postgres" "$work/"
 # 컨테이너 안 postgres 사용자가 읽을 수 있어야 한다(체크아웃이 umask 077 이면 0700 이다). bootstrap.sh 도 같은 일을 한다
 chmod 0755 "$work"
@@ -50,7 +50,7 @@ write_env() { # $1 자리 $2 역할 $3 주 호스트 $4 자기 IP
 TEMPIO_IMAGE_TAG=stage3-localtest
 POSTGRES_PASSWORD=$pass_db
 PG_ROLE=$2
-PG_SLOT_NAME=stage3_app_$1
+PG_SLOT_NAME=stage3_db_$1
 PG_PRIMARY_HOST=$3
 PG_SELF_IP=$4
 PG_REPLICATION_PASSWORD=$pass_repl
@@ -74,7 +74,7 @@ networks:
 EOF
 }
 up() { # $1 자리
-  docker compose -p "stage3-pgtest-$1" -f "$work/compose.app.yaml" -f "$work/override-$1.yaml" --env-file "$work/env-$1" \
+  docker compose -p "stage3-pgtest-$1" -f "$work/compose.db.yaml" -f "$work/override-$1.yaml" --env-file "$work/env-$1" \
     up -d --wait --wait-timeout 300 postgres
 }
 psql_on() { # $1 자리 $2 SQL
@@ -131,18 +131,18 @@ refused() { # 컨테이너가 「막음」을 남기고 멈춰 있나
 }
 # (가) .env 를 못 고친 채 켜졌다 — PG_ROLE=primary, 레코드는 새 주(ip2)로 갔다
 write_env 1 primary "$ip2" "$ip1"
-docker compose -p stage3-pgtest-1 -f "$work/compose.app.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" up -d postgres >/dev/null 2>&1
+docker compose -p stage3-pgtest-1 -f "$work/compose.db.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" up -d postgres >/dev/null 2>&1
 refused "$ip2 를 가리킨다" || { docker logs stage3-pgtest-1 2>&1 | tail -5; echo "레코드가 딴 곳인데 옛 주가 주로 떴다"; exit 1; }
 log "(가) 레코드가 새 주를 가리키면 옛 주가 뜨지 않는다"
 docker stop stage3-pgtest-1 >/dev/null
 # (나) promote-replica.sh 가 .env 를 replica 로 고쳤다
 write_env 1 replica "$ip2" "$ip1"
-docker compose -p stage3-pgtest-1 -f "$work/compose.app.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" up -d --force-recreate postgres >/dev/null 2>&1
+docker compose -p stage3-pgtest-1 -f "$work/compose.db.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" up -d --force-recreate postgres >/dev/null 2>&1
 refused "이 기계는 복제본" || { docker logs stage3-pgtest-1 2>&1 | tail -5; echo "PG_ROLE=replica 인데 주 데이터로 떴다"; exit 1; }
 log "(나) PG_ROLE=replica 면 주의 데이터로 뜨지 않는다"
 
 log "== 4. 되붙이기 — 옛 주(1)를 비우고 새 주(2)의 복제본으로"
-docker compose -p stage3-pgtest-1 -f "$work/compose.app.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" down -v >/dev/null
+docker compose -p stage3-pgtest-1 -f "$work/compose.db.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" down -v >/dev/null
 write_env 1 replica "$ip2" "$ip1"
 t=$(ms); up 1; log "옛 주가 복제본으로 healthy — $(( $(ms) - t ))ms"
 psql_on 1 "SELECT 'in_recovery=' || pg_is_in_recovery()"
@@ -153,8 +153,8 @@ t=$(ms)
 until [ "$(psql_on 1 "SELECT count(*) FROM stage3_probe WHERE note='after-rejoin'")" = 1 ]; do sleep 0.05; done
 log "새 주에 쓴 행이 되붙은 복제본에 보이기까지 $(( $(ms) - t ))ms"
 
-log "== 5. 다시 받기 — 슬롯 stage3_app_1 이 새 주에 남아 있는 채로 1을 또 비우고 받는다(있는 슬롯을 쓰는 길)"
-docker compose -p stage3-pgtest-1 -f "$work/compose.app.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" down -v >/dev/null
+log "== 5. 다시 받기 — 슬롯 stage3_db_1 이 새 주에 남아 있는 채로 1을 또 비우고 받는다(있는 슬롯을 쓰는 길)"
+docker compose -p stage3-pgtest-1 -f "$work/compose.db.yaml" -f "$work/override-1.yaml" --env-file "$work/env-1" down -v >/dev/null
 t=$(ms); up 1; log "다시 받은 복제본 healthy — $(( $(ms) - t ))ms"
 docker logs stage3-pgtest-1 2>&1 | grep -q '이미 있다' || { echo "있는 슬롯을 쓰는 길을 안 탔다"; exit 1; }
 psql_on 2 "SELECT 'slot: ' || slot_name || ' active=' || active FROM pg_replication_slots ORDER BY 1"

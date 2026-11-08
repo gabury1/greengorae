@@ -1,5 +1,5 @@
 # 운영 plg 의 Prometheus — 3단계 개발 환경 EC2 의 node exporter(:9100)를 긁는다.
-# 대상은 EC2 태그(Name = stage3-app-* · stage3-broker-*)로 찾는다(plg IAM 역할의 ec2:DescribeInstances).
+# 대상은 EC2 태그(Name = stage3-app-* · stage3-db-* · stage3-ingest-* · stage3-broker-*)로 찾는다(plg IAM 역할의 ec2:DescribeInstances).
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -11,7 +11,7 @@ scrape_configs:
         port: 9100
         filters:
           - name: tag:Name
-            values: ["stage3-app-*", "stage3-broker-*"]
+            values: ["stage3-app-*", "stage3-db-*", "stage3-ingest-*", "stage3-broker-*"]
           - name: instance-state-name
             values: ["running"]
     relabel_configs:
@@ -22,14 +22,14 @@ scrape_configs:
       - target_label: env
         replacement: stage3
 
-  # 주 DB(애플리케이션 1 EC2)의 postgres exporter(:9187) — 연결 수(어디서 · 상태별)
+  # 주 DB(stage3-db-1)의 postgres exporter(:9187) — 연결 수(어디서 · 상태별). 승격 뒤에는 stage3-db-2 로 바꾼다
   - job_name: stage3-postgres
     ec2_sd_configs:
       - region: ap-northeast-2
         port: 9187
         filters:
           - name: tag:Name
-            values: ["stage3-app-1"]
+            values: ["stage3-db-1"]
           - name: instance-state-name
             values: ["running"]
     relabel_configs:

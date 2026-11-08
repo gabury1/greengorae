@@ -22,8 +22,11 @@ STAGE3_REMOTE_DIR=${STAGE3_REMOTE_DIR:-/home/ubuntu/tempio}
 STAGE3_HEALTH_PATH=${STAGE3_HEALTH_PATH:-/api/v1/health/ready}
 STAGE3_LOG_DIR=${STAGE3_LOG_DIR:-$HOME/.local/state/stage3}
 STAGE3_ECR_REGISTRY=615894662111.dkr.ecr.ap-northeast-2.amazonaws.com
-STAGE3_APP_SERVICES="server receiver store-worker"
-STAGE3_APP_CONTAINERS="tempio-server tempio-receiver tempio-store-worker"
+# 역할마다 배포가 올리는 서비스(compose.app.yaml). 앱 EC2 는 server, 수집 EC2 는 수신 · 저장. DB 는 compose.db.yaml
+STAGE3_APP_SERVICES="server"
+STAGE3_APP_CONTAINERS="tempio-server"
+STAGE3_INGEST_SERVICES="receiver store-worker"
+STAGE3_INGEST_CONTAINERS="tempio-receiver tempio-store-worker"
 AWS_REGION=${AWS_REGION:-ap-northeast-2}
 export AWS_DEFAULT_REGION=$AWS_REGION
 
@@ -76,6 +79,11 @@ app_public_ip() { out ".apps[\"$1\"].public_ip"; }
 app_private_ip() { out ".apps[\"$1\"].private_ip"; }
 app_instance_id() { out ".apps[\"$1\"].instance_id"; }
 broker_public_ip() { out ".brokers[\"$1\"].public_ip"; }
+db_public_ip() { out ".dbs[\"$1\"].public_ip"; }
+db_private_ip() { out ".dbs[\"$1\"].private_ip"; }
+db_instance_id() { out ".dbs[\"$1\"].instance_id"; }
+ingest_public_ip() { out ".ingests[\"$1\"].public_ip"; }
+ingest_private_ip() { out ".ingests[\"$1\"].private_ip"; }
 
 # ── SSH ──────────────────────────────────────────────────────
 # 사용자 ~/.ssh/config 를 읽지 않는다(-F /dev/null) — 다른 기계 설정이 섞이지 않게
@@ -108,8 +116,11 @@ check_ssh_key() {
 remote_ecr_login() {
   echo "aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $STAGE3_ECR_REGISTRY >/dev/null"
 }
-# 원격 배포 디렉터리에서 앱 compose 를 부르는 명령의 앞부분. $1 을 주면 그 태그로 보간한다 —
+# 원격 배포 디렉터리에서 compose 를 부르는 명령의 앞부분. $1 을 주면 그 태그로 보간한다 —
 # 태그는 docker compose 바로 앞에 붙어야 한다(「TAG=x cd … && docker compose」면 cd 에만 걸린다)
-remote_compose() { # [태그]
+remote_compose() { # [태그] — 앱 · 수집 EC2(compose.app.yaml)
   echo "cd $STAGE3_REMOTE_DIR && ${1:+TEMPIO_IMAGE_TAG=$1 }docker compose -f compose.app.yaml"
+}
+remote_db_compose() { # [태그] — DB EC2(compose.db.yaml). 태그는 스키마 올리기(migrate)만 쓴다
+  echo "cd $STAGE3_REMOTE_DIR && ${1:+TEMPIO_IMAGE_TAG=$1 }docker compose -f compose.db.yaml"
 }

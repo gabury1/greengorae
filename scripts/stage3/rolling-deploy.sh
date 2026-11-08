@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
-# 3단계 롤링 배포 — 앱 EC2 두 대를 한 대씩 새 이미지로 바꾼다. 파이(또는 CI)에서 돈다.
+# 3단계 롤링 배포 — 앱 EC2 두 대(server)와 수집 EC2 두 대(수신 · 저장)를 한 대씩 새 이미지로 바꾼다. 파이(또는 CI)에서 돈다.
 #
-#   rolling-deploy.sh <이미지 태그> [--skip-migrate] [--only 1|2]
+#   rolling-deploy.sh <이미지 태그> [--skip-migrate] [--only 1|2|app-N|ingest-N]
 #     <이미지 태그>    ECR stage3-tempio 의 태그(stage3-<커밋 짧은 해시>)
 #     --skip-migrate  스키마 올리기를 건너뛴다(이미 올렸을 때)
-#     --only N        N번 한 대만 바꾼다
+#     --only …        그 한 대만 바꾼다(1 · 2 는 app-1 · app-2)
 #
 # 순서:
-#   0. 두 대에 새 이미지를 미리 받아 둔다(받기 실패면 아무것도 바꾸지 않고 멈춘다).
-#   1. 스키마를 한 번 올린다 — 1번 EC2 에서 새 이미지의 일회성 컨테이너(python -m app.entrypoints.migrate).
-#      DB 주소는 db.stage3.internal 이라 1번이 주가 아니어도 주에 올린다. 롤링 중에는 옛 코드가 새 스키마에서 돈다.
-#   2. 한 대씩: 다른 대가 ALB 에서 healthy 인지 본다 → 대상 그룹에서 뺀다 → target-deregistered 를 기다린다 →
-#      앱 · 수신 · 저장만 새 태그로 다시 만든다(postgres 는 건드리지 않는다) →
+#   0. 바꿀 대마다 새 이미지를 미리 받아 둔다(받기 실패면 아무것도 바꾸지 않고 멈춘다).
+#   1. 스키마를 한 번 올린다 — DB EC2(MIGRATE_SLOT, 기본 1번)에서 새 이미지의 일회성 컨테이너(compose.db.yaml 의 migrate).
+#      DB 주소는 db.stage3.internal 이라 그 DB EC2 가 주가 아니어도 주에 올린다. 롤링 중에는 옛 코드가 새 스키마에서 돈다.
+#      승격 뒤 1번이 꺼져 있으면 MIGRATE_SLOT=2 로 부른다.
+#   2. 앱 EC2 한 대씩: 다른 대가 ALB 에서 healthy 인지 본다 → 대상 그룹에서 뺀다 → target-deregistered 를 기다린다 →
+#      앱(server)만 새 태그로 다시 만든다 →
 #      **그 EC2 안에서** 127.0.0.1:8000 헬스를 본다(공개 주소로 보면 다른 대가 대답해 늘 통과한다) →
-#      수신 · 저장이 STABLE_SECONDS 동안 재시작 없이 도는지 본다 → .env 의 태그를 고친다 →
+#      STABLE_SECONDS 동안 재시작 없이 도는지 본다 → .env 의 태그를 고친다 →
 #      대상 그룹에 다시 넣는다 → target-in-service 를 기다린다 → 다음 대.
-#   한 대라도 실패하면 그 대를 이전 이미지로 되돌리고(셋 다) 다시 넣은 뒤 멈춘다. 다음 대는 건드리지 않는다.
+#   3. 수집 EC2 한 대씩: 다른 대의 수신 · 저장이 돌고 있는지 본다(공유 구독을 받아 줄 곳) →
+#      수신 · 저장만 새 태그로 다시 만든다 → STABLE_SECONDS 동안 재시작 없이 도는지 본다 → .env 의 태그를 고친다.
+#   한 대라도 실패하면 그 대를 이전 이미지로 되돌리고(앱이면 대상 그룹에 다시 넣고) 멈춘다. 다음 대는 건드리지 않는다.
 #   스키마는 되돌리지 않는다 — 마이그레이션은 앞으로만 간다(옛 코드가 새 스키마에서 돌아야 한다).
+#   DB EC2 의 postgres 는 건드리지 않는다(다른 compose 파일이다).
 #
 # 단계마다 「STEP <이름> start|ok|fail ms=…」를 남긴다(배포 중 끊김 측정). 기록은 STAGE3_LOG_DIR.
 # 필요한 것: aws CLI(대상 그룹 빼기 · 넣기 · 헬스 — 개발 배포 역할 또는 파이 자격 증명), jq, ssh, 테라폼 출력값.
@@ -49,15 +53,21 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$TAG" ] || usage
-case "$ONLY" in "" | 1 | 2) ;; *) usage ;; esac
+APP_SLOTS="1 2"
+INGEST_SLOTS="1 2"
+case "$ONLY" in
+  "") ;;
+  1 | 2) APP_SLOTS=$ONLY; INGEST_SLOTS="" ;;
+  app-1 | app-2) APP_SLOTS=${ONLY#app-}; INGEST_SLOTS="" ;;
+  ingest-1 | ingest-2) APP_SLOTS=""; INGEST_SLOTS=${ONLY#ingest-} ;;
+  *) usage ;;
+esac
 
 start_run_log rolling-deploy
 check_ssh_key
 load_outputs
 TG_ARN=$(out .target_group_arn)
-SLOTS="1 2"
-[ -n "$ONLY" ] && SLOTS=$ONLY
-log "배포 태그 $TAG · 대상 그룹 $TG_ARN · 차례 $SLOTS · 헬스 경로 $STAGE3_HEALTH_PATH"
+log "배포 태그 $TAG · 대상 그룹 $TG_ARN · 차례 앱 ${APP_SLOTS:-없음} · 수집 ${INGEST_SLOTS:-없음} · 헬스 경로 $STAGE3_HEALTH_PATH"
 
 target_state() { # $1 인스턴스 id
   aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
@@ -73,20 +83,20 @@ remote_health() { # $1 공인 IP
     echo HEALTH_FAILED; exit 1"
 }
 
-# 수신 · 저장(헬스 경로가 없다)이 STABLE_SECONDS 동안 재시작 없이 도나 — 시작하자마자 죽는 것을 잡는다
-remote_stable() { # $1 공인 IP
-  rsh "$1" "snap() { for c in $STAGE3_APP_CONTAINERS; do docker inspect -f \"\$c {{.State.Running}} {{.RestartCount}}\" \"\$c\"; done; }
+# 컨테이너가 STABLE_SECONDS 동안 재시작 없이 도나 — 시작하자마자 죽는 것을 잡는다(수신 · 저장은 헬스 경로가 없다)
+remote_stable() { # $1 공인 IP [$2 컨테이너 목록 — 기본 앱]
+  rsh "$1" "snap() { for c in ${2:-$STAGE3_APP_CONTAINERS}; do docker inspect -f \"\$c {{.State.Running}} {{.RestartCount}}\" \"\$c\"; done; }
     a=\$(snap); sleep $STABLE_SECONDS; b=\$(snap)
     echo \"\$b\"
     if [ \"\$a\" != \"\$b\" ] || echo \"\$b\" | grep -q ' false '; then echo UNSTABLE; exit 1; fi
     echo STABLE"
 }
 
-# 앱 셋을 그 태그로 다시 만든다. postgres 는 이름으로 빼고 --no-deps. 이미지는 0단계에서 받아 뒀다
+# 그 역할의 서비스를 그 태그로 다시 만든다(--no-deps). 이미지는 0단계에서 받아 뒀다
 # (되돌릴 때의 이전 이미지는 돌고 있던 것이라 기계에 있다 — 없으면 up 이 받는다)
-remote_up() { # $1 공인 IP $2 태그
+remote_up() { # $1 공인 IP $2 태그 [$3 서비스 목록 — 기본 앱]
   rsh "$1" "$(remote_ecr_login)
-    $(remote_compose "$2") up -d --no-deps --wait --wait-timeout 180 $STAGE3_APP_SERVICES" 2>&1 |
+    $(remote_compose "$2") up -d --no-deps --wait --wait-timeout 180 ${3:-$STAGE3_APP_SERVICES}" 2>&1 |
     sed 's/^/    | /'
 }
 
@@ -120,27 +130,44 @@ rollback_and_stop() { # $1 자리 $2 이전 태그 $3 까닭
   die "app-$n 배포 실패($why) — $prev 로 되돌렸다. 다음 대는 건드리지 않았다"
 }
 
+# 수집 한 대를 이전 태그로 되돌린다. 그리고 멈춘다
+rollback_ingest_and_stop() { # $1 자리 $2 이전 태그 $3 까닭
+  local n=$1 prev=$2 why=$3 ip
+  ip=$(ingest_public_ip "$n")
+  log "실패 — ingest-$n: $why"
+  [ -n "$prev" ] || die "ingest-$n 배포 실패($why) · 되돌릴 태그 없음 — 손으로 확인하라"
+  step_begin "ingest-$n.rollback" "→ $prev"
+  if remote_up "$ip" "$prev" "$STAGE3_INGEST_SERVICES" && remote_stable "$ip" "$STAGE3_INGEST_CONTAINERS" >/dev/null &&
+    remote_set_tag "$ip" "$prev"; then
+    step_end ok
+  else
+    step_end fail "되돌리기도 실패했다 — ingest-$n 을 손으로 확인하라"
+  fi
+  die "ingest-$n 배포 실패($why) — $prev 로 되돌렸다. 다음 대는 건드리지 않았다"
+}
+
 T0=$(now_ms)
 
 # ── 0. 미리 받기 ─────────────────────────────────────────────
-for n in $SLOTS; do
-  step_begin "app-$n.prepull" "$TAG"
-  ip=$(app_public_ip "$n")
-  if rsh "$ip" "$(remote_ecr_login)
-      $(remote_compose "$TAG") pull -q $STAGE3_APP_SERVICES"; then
+prepull() { # $1 이름 $2 공인 IP $3 서비스 목록
+  step_begin "$1.prepull" "$TAG"
+  if rsh "$2" "$(remote_ecr_login)
+      $(remote_compose "$TAG") pull -q $3"; then
     step_end ok
   else
     step_end fail
-    die "app-$n 이 $TAG 를 못 받았다 — 아무것도 바꾸지 않았다"
+    die "$1 이 $TAG 를 못 받았다 — 아무것도 바꾸지 않았다"
   fi
-done
+}
+for n in $APP_SLOTS; do prepull "app-$n" "$(app_public_ip "$n")" "$STAGE3_APP_SERVICES"; done
+for n in $INGEST_SLOTS; do prepull "ingest-$n" "$(ingest_public_ip "$n")" "$STAGE3_INGEST_SERVICES"; done
 
 # ── 1. 스키마 올리기 ────────────────────────────────────────
 if [ "$SKIP_MIGRATE" = 0 ]; then
   MIGRATE_SLOT=${MIGRATE_SLOT:-1}
-  step_begin migrate "app-$MIGRATE_SLOT 에서 일회성 컨테이너"
-  if rsh "$(app_public_ip "$MIGRATE_SLOT")" "$(remote_ecr_login)
-      $(remote_compose "$TAG") run --rm --no-deps -T server uv run --no-sync python -m app.entrypoints.migrate" 2>&1 |
+  step_begin migrate "db-$MIGRATE_SLOT 에서 일회성 컨테이너"
+  if rsh "$(db_public_ip "$MIGRATE_SLOT")" "$(remote_ecr_login)
+      $(remote_db_compose "$TAG") run --rm -T migrate" 2>&1 |
     sed 's/^/    | /'; then
     step_end ok
   else
@@ -151,8 +178,8 @@ else
   log "스키마 올리기 건너뜀(--skip-migrate)"
 fi
 
-# ── 2. 한 대씩 ──────────────────────────────────────────────
-for n in $SLOTS; do
+# ── 2. 앱 한 대씩 ───────────────────────────────────────────
+for n in $APP_SLOTS; do
   ip=$(app_public_ip "$n")
   iid=$(app_instance_id "$n")
   other=$((3 - n))
@@ -188,12 +215,40 @@ for n in $SLOTS; do
   if remote_health "$ip" >/dev/null; then step_end ok; else step_end fail; rollback_and_stop "$n" "$prev" "헬스 실패"; fi
 
   step_begin "app-$n.stable" "${STABLE_SECONDS}초 동안 재시작 없음"
-  if remote_stable "$ip" | sed 's/^/    | /'; then step_end ok; else step_end fail; rollback_and_stop "$n" "$prev" "수신 · 저장이 다시 시작됐거나 멈췄다"; fi
+  if remote_stable "$ip" | sed 's/^/    | /'; then step_end ok; else step_end fail; rollback_and_stop "$n" "$prev" "앱이 다시 시작됐거나 멈췄다"; fi
 
   remote_set_tag "$ip" "$TAG" || rollback_and_stop "$n" "$prev" ".env 태그를 못 고쳤다"
 
   step_begin "app-$n.register"
   if register "$iid"; then step_end ok; else step_end fail; rollback_and_stop "$n" "$prev" "target-in-service 가 안 됐다"; fi
+done
+
+# ── 3. 수집 한 대씩 ─────────────────────────────────────────
+for n in $INGEST_SLOTS; do
+  ip=$(ingest_public_ip "$n")
+  other=$((3 - n))
+  prev=$(rsh "$ip" "sed -n 's/^TEMPIO_IMAGE_TAG=//p' $STAGE3_REMOTE_DIR/.env" || true)
+  log "── ingest-$n ($ip) 지금 ${prev:-?} → $TAG"
+  if [ "$prev" = "$TAG" ]; then
+    log "ingest-$n 은 이미 $TAG 다 — 건너뛴다"
+    continue
+  fi
+
+  # 다른 대의 수신이 돌아야 내린다 — 둘 다 내려가면 공유 구독을 받을 곳이 없다
+  step_begin "ingest-$n.precheck" "ingest-$other 의 수신 · 저장이 도는가"
+  if ! STABLE_SECONDS=0 remote_stable "$(ingest_public_ip "$other")" "$STAGE3_INGEST_CONTAINERS" >/dev/null; then
+    step_end fail
+    die "ingest-$other 의 수신 · 저장이 돌지 않는다 — ingest-$n 은 건드리지 않았다"
+  fi
+  step_end ok
+
+  step_begin "ingest-$n.up" "$TAG"
+  if remote_up "$ip" "$TAG" "$STAGE3_INGEST_SERVICES"; then step_end ok; else step_end fail; rollback_ingest_and_stop "$n" "$prev" "compose up(--wait) 실패"; fi
+
+  step_begin "ingest-$n.stable" "${STABLE_SECONDS}초 동안 재시작 없음"
+  if remote_stable "$ip" "$STAGE3_INGEST_CONTAINERS" | sed 's/^/    | /'; then step_end ok; else step_end fail; rollback_ingest_and_stop "$n" "$prev" "수신 · 저장이 다시 시작됐거나 멈췄다"; fi
+
+  remote_set_tag "$ip" "$TAG" || rollback_ingest_and_stop "$n" "$prev" ".env 태그를 못 고쳤다"
 done
 
 log "DEPLOY_OK tag=$TAG · 전체 $(($(now_ms) - T0))ms"

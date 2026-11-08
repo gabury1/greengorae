@@ -1,0 +1,155 @@
+name: tempio
+
+# 3단계 DB EC2 스택 (stage3-db-1 주 · stage3-db-2 복제본, t4g.medium arm64). 두 대가 같은 파일을 쓰고
+# 다른 것은 배포 디렉터리의 .env 뿐이다(db-1.env.example · db-2.env.example).
+#
+#   postgres           1번은 주 DB, 2번은 복제본(PG_ROLE). 롤링 배포가 건드리지 않는다
+#   postgres-exporter  주 DB 연결 수(:9187)
+#   node-exporter      서버 지표(:9100)
+#   migrate            스키마 올리기 일회성 컨테이너(앱 이미지). `up` 으로는 안 뜬다(profiles) —
+#                      TEMPIO_IMAGE_TAG=<태그> docker compose -f compose.db.yaml run --rm -T migrate
+#
+# 앱 · 수신 · 저장은 compose.app.yaml(앱 EC2 · 수집 EC2)에 있다. 파일을 나눈 까닭: compose 는 고르지 않은
+# 서비스의 필수 변수(${…:?})까지 보간해서, 한 파일이면 역할마다 .env 에 다른 역할의 비밀값까지 넣어야 한다.
+#
+# 모두 호스트 네트워크다. 앱 · 수집 · 람다 · migrate 의 출발지가 VPC 주소라 pg_hba 를 VPC 대역 한 줄로 쓴다
+# (postgres-exporter 만 같은 기계 localhost 로 붙는다).
+services:
+  postgres:
+    # 판 번호까지 고정한다. 주와 복제본이 같은 판이어야 하고, 떠다니는 태그는 다시 받을 때 판이 바뀐다.
+    image: postgres:17.11-alpine3.23
+    container_name: tempio-postgres
+    restart: unless-stopped
+    network_mode: host
+    # 복제본이면 데이터 폴더가 비었을 때 주에서 pg_basebackup -R 로 받은 뒤 공식 진입점으로 넘긴다
+    # (postgres/entrypoint.sh). 주는 그대로 넘기고, 첫 초기화 때 postgres/initdb/ 가 복제 계정을 만든다.
+    entrypoint: ["bash", "/stage3/entrypoint.sh"]
+    # 주와 복제본이 같은 값을 쓴다. max_connections · max_wal_senders · max_worker_processes ·
+    # max_locks_per_transaction · max_prepared_transactions 는 복제본이 주보다 작으면 hot standby 가 안 뜬다.
+    # 연결 수: 앱 EC2 두 대 × server 15 + 수집 EC2 두 대 × store-worker 15 + 람다 매핑 다섯 × 동시 2 × 15 = 210 < 300.
+    # 메모리: 앱 EC2 에 같이 살 때(2GB)의 값 그대로다 — shared_buffers 256MB. DB EC2(t4g.medium 4GB)로 옮긴 뒤 키울 수 있다.
+    command:
+      - postgres
+      - -c
+      - listen_addresses=*
+      - -c
+      - hba_file=/etc/postgresql/stage3/pg_hba.conf
+      - -c
+      - max_connections=300
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - random_page_cost=1.2
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      # 복제본이 오래 끊겨도 슬롯이 WAL 을 이만큼까지만 붙든다. 넘으면 슬롯이 무효가 되고 복제본은 다시 받아야 한다.
+      # 디스크 30GB 에서 2GB.
+      - -c
+      - max_slot_wal_keep_size=2GB
+      - -c
+      - hot_standby=on
+      - -c
+      - hot_standby_feedback=on
+      # 승격 뒤 옛 주를 pg_rewind 로 되돌려 붙일 수 있게 둔다(지금 절차는 비우고 다시 받기).
+      - -c
+      - wal_log_hints=on
+    environment:
+      POSTGRES_DB: tempio
+      POSTGRES_USER: tempio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 .env 에 있어야 한다(terraform output -raw stage3_db_password)}
+      # primary · replica. 데이터 폴더가 빌 때만 뜻이 있다 — 이미 데이터가 있으면 그 데이터의 상태대로 뜬다
+      # (승격된 복제본은 standby.signal 이 없어 주로 뜬다).
+      PG_ROLE: ${PG_ROLE:?PG_ROLE(primary|replica) 가 .env 에 있어야 한다}
+      # 복제본이 받아 올 주. 승격 뒤에도 이 이름이 새 주를 가리키므로 다시 붙일 때 고칠 것이 없다.
+      PG_PRIMARY_HOST: ${PG_PRIMARY_HOST:-db.stage3.internal}
+      # 이 기계의 사설 IP. 주의 데이터로 뜨려는데 PG_PRIMARY_HOST 가 다른 곳을 가리키면 띄우지 않는다(두 주 막기).
+      PG_SELF_IP: ${PG_SELF_IP:-}
+      # 이 기계가 복제본일 때 주에 만들 슬롯 이름(stage3_db_<자리>).
+      PG_SLOT_NAME: ${PG_SLOT_NAME:?PG_SLOT_NAME 이 .env 에 있어야 한다}
+      PG_REPLICATION_USER: replicator
+      PG_REPLICATION_PASSWORD: ${PG_REPLICATION_PASSWORD:?PG_REPLICATION_PASSWORD 가 .env 에 있어야 한다}
+      # pg_hba: 복제 연결을 받을 사설 IP(공백 구분, DB EC2 두 대 다)와 앱 · 수집 · 람다 연결을 받을 대역.
+      PG_REPLICATION_PEERS: ${PG_REPLICATION_PEERS:?PG_REPLICATION_PEERS(DB EC2 두 대의 사설 IP)가 .env 에 있어야 한다}
+      PG_CLIENT_CIDR: ${PG_CLIENT_CIDR:?PG_CLIENT_CIDR(VPC 대역)가 .env 에 있어야 한다}
+      TZ: Asia/Seoul
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres:/stage3:ro
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    # 정상 종료(체크포인트)를 기다린다. 기본 10초면 큰 체크포인트 도중 SIGKILL 을 맞는다.
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tempio -d tempio"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      # 복제본의 첫 기동은 pg_basebackup 시간만큼 걸린다.
+      start_period: 600s
+
+  # 주 DB 의 연결 수를 :9187/metrics 로 낸다(어디서 · 상태별). plg 의 Prometheus 는 stage3-db-1 만 긁는다.
+  # 두 대 다 띄운다(bootstrap.sh 의 pg-primary · pg-replica) — 승격 뒤 긁을 대상만 2번으로 바꾸면 된다.
+  # 람다와 앱 · 수집 EC2 를 가르려고 기본 지표 대신 queries.yaml 의 질의 하나만 쓴다. 그 파일의 사설 IP 는
+  # bootstrap.sh files 가 테라폼 출력값으로 채워 올린다.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: stage3-postgres-exporter
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DATA_SOURCE_URI: localhost:5432/tempio?sslmode=disable
+      DATA_SOURCE_USER: tempio
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 .env 에 있어야 한다}
+    command:
+      - --web.listen-address=:9187
+      - --extend.query-path=/etc/postgres-exporter/queries.yaml
+      - --no-collector.database
+      - --no-collector.locks
+      - --no-collector.replication
+      - --no-collector.replication_slot
+      - --no-collector.stat_bgwriter
+      - --no-collector.stat_database
+      - --no-collector.stat_user_tables
+      - --no-collector.statio_user_tables
+      - --no-collector.wal
+    volumes:
+      - ./postgres-exporter/queries.yaml:/etc/postgres-exporter/queries.yaml:ro
+
+  # 서버 지표(CPU · 메모리 · 디스크 · 네트워크)를 :9100/metrics 로 낸다. plg 의 Prometheus 가 긁어 간다.
+  # 호스트 네트워크 · 호스트 pid 로 떠야 컨테이너가 아니라 EC2 전체를 본다. 롤링 배포 목록에는 넣지 않는다 —
+  # bootstrap.sh 가 처음 한 번 띄우면 restart 정책으로 남는다. compose.app.yaml 의 것과 같다.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: stage3-node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host", "--web.listen-address=:9100"]
+    volumes:
+      - /:/host:ro,rslave
+
+  # 스키마 올리기. 배포가 새 이미지 태그를 앞에 붙여 부른다(.env 에는 태그가 없다).
+  # DB 주소는 db.stage3.internal 이라 이 기계가 주가 아니어도 주에 올린다.
+  migrate:
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:-}
+    container_name: tempio-migrate
+    profiles: [migrate]
+    network_mode: host
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.entrypoints.migrate"]
+    environment:
+      TEMPIO_ENVIRONMENT: dev
+      TEMPIO_APP_ENV: stage3
+      TEMPIO_SERVICE_NAME: tempio-migrate
+      TEMPIO_DATABASE_URL: postgresql+psycopg://tempio:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 .env 에 있어야 한다}@${PG_PRIMARY_HOST:-db.stage3.internal}:5432/tempio
+      TEMPIO_LOKI_URL: ${TEMPIO_LOKI_URL:-}
+      TZ: Asia/Seoul
+
+volumes:
+  postgres-data:
