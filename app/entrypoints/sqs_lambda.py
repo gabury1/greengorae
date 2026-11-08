@@ -5,17 +5,28 @@ consumer 루프가 하는 일(꺼내기 · 본문 읽기 · 핸들러 · 끝낸 
 실패한 메시지만 `batchItemFailures` 로 돌려준다. 매핑에 `ReportBatchItemFailures` 가 켜져 있어야 그
 메시지만 큐에 남는다(꺼져 있으면 응답을 보지 않고 묶음 전체를 지운다).
 
+메시지마다 시작 줄 `<앞머리>_message_received` 와 끝 줄 `<앞머리>_message_done` 을 하나씩 남긴다. 시작
+줄에는 큐가 받은 시각(`SentTimestamp` — 트리거 큐에서는 EventBridge 가 보낸 시각), 처음 꺼내진 시각
+(`ApproximateFirstReceiveTimestamp`), 람다가 손에 쥔 시각을, 끝 줄에는 마친 시각 · 걸린 시간 · 성공 여부를
+실어 틱 정각부터 명령이 나가기까지 어디서 늦었는지 가른다. 작업을 읽었으면 두 줄 모두 종류와 `tick_at` ·
+`k` · `part`(있는 것만)를 붙여 틱 하나로 모을 수 있게 하고, 못 읽었어도 두 줄은 남긴다.
+
 SQS 묶음이 아닌 이벤트(`Records` 가 없는 것 — EventBridge 핑 `{"version": 1, "kind": "ping"}` 등)는
 아무 일도 하지 않고 바로 돌아간다. 실행 환경을 데워 두는 것이 목적이라 DB · 큐에 닿지 않는다.
 """
 
 import asyncio
 import logging
+import time
+from datetime import UTC, datetime
 from typing import Any, Awaitable, Callable, Generic, TypeVar
 
 logger = logging.getLogger(__name__)
 
 JobT = TypeVar("JobT")
+
+# 작업에 있으면 시각 줄에 붙이는 칸. 틱 하나(`tick_at`)와 그 몫(`k` · `part`)으로 줄을 모은다.
+_JOB_KEYS = ("tick_at", "k", "part")
 
 
 class SqsLambdaRunner(Generic[JobT]):
@@ -56,12 +67,42 @@ class SqsLambdaRunner(Generic[JobT]):
         return {"batchItemFailures": [{"itemIdentifier": message_id} for message_id in failures]}
 
     async def handle_one(self, record: dict) -> bool:
-        """메시지 하나를 읽어 핸들러에 넘긴다. 핸들러가 끝냈으면 참."""
-        message_id = record["messageId"]
-        received_count = int(record.get("attributes", {}).get("ApproximateReceiveCount", 0))
+        """메시지 하나를 읽어 핸들러에 넘긴다. 핸들러가 끝냈으면 참.
+
+        시작 줄(`<앞머리>_message_received`)과 끝 줄(`<앞머리>_message_done`)을 하나씩 남긴다. 끝 줄은
+        읽기 실패 · 핸들러 실패에도 남는다.
+        """
+        started_at_ms = int(time.time() * 1000)
+        attributes = record.get("attributes", {})
+        sent_at_ms = _epoch_ms(attributes.get("SentTimestamp"))
+        first_received_at_ms = _epoch_ms(attributes.get("ApproximateFirstReceiveTimestamp"))
+        timing = {
+            "message_id": record["messageId"],
+            # ARN 의 끝 칸이 큐 이름이다(arn:aws:sqs:<지역>:<계정>:<큐>).
+            "queue": record["eventSourceARN"].rsplit(":", 1)[-1] if "eventSourceARN" in record else None,
+            "received_count": int(attributes.get("ApproximateReceiveCount", 0)),
+            "sent_at": _utc_iso(sent_at_ms),
+            "sent_at_ms": sent_at_ms,
+            "first_received_at": _utc_iso(first_received_at_ms),
+            "first_received_at_ms": first_received_at_ms,
+            "started_at": _utc_iso(started_at_ms),
+            "started_at_ms": started_at_ms,
+        }
+        ok = False
         try:
-            job = self.parse(record["body"])
+            ok = await self.process(record["body"], timing)
+            return ok
+        finally:
+            self.log_done(timing, ok)
+
+    async def process(self, body: str, timing: dict) -> bool:
+        """본문을 읽어 시작 줄을 남기고 핸들러에 넘긴다. 읽은 작업의 종류 · 틱 정보를 `timing` 에 더한다."""
+        message_id = timing["message_id"]
+        received_count = timing["received_count"]
+        try:
+            job = self.parse(body)
         except ValueError as exc:
+            self.log_received(timing)
             # 본문을 못 읽는 것은 넣는 쪽의 버그다. 남겨서 DLQ 로 보낸다(consumer 와 같다).
             logger.error(
                 "%s job envelope unreadable: %s",
@@ -80,6 +121,12 @@ class SqsLambdaRunner(Generic[JobT]):
                 },
             )
             return False
+        timing["kind"] = getattr(job, "kind", type(job).__name__)
+        for key in _JOB_KEYS:
+            value = getattr(job, key, None)
+            if value is not None:
+                timing[key] = value.isoformat() if isinstance(value, datetime) else value
+        self.log_received(timing)
         try:
             await self.handle(job)
         except Exception as exc:
@@ -94,7 +141,7 @@ class SqsLambdaRunner(Generic[JobT]):
                         "payload": {
                             "message_id": message_id,
                             "received_count": received_count,
-                            "kind": getattr(job, "kind", type(job).__name__),
+                            "kind": timing["kind"],
                             "error_type": type(exc).__name__,
                         },
                     }
@@ -102,3 +149,59 @@ class SqsLambdaRunner(Generic[JobT]):
             )
             return False
         return True
+
+    def log_received(self, timing: dict) -> None:
+        """메시지 하나의 시작 줄을 남긴다. 큐가 받은 시각 · 처음 꺼내진 시각 · 처리를 시작한 시각을 싣는다."""
+        logger.info(
+            "%s message received",
+            self.event_prefix,
+            extra={
+                "_obs": {
+                    "event": f"{self.event_prefix}_message_received",
+                    "log_group": "control",
+                    "payload": timing,
+                }
+            },
+        )
+
+    def log_done(self, timing: dict, ok: bool) -> None:
+        """메시지 하나의 끝 줄을 남긴다. 버킷 메시지면 버킷 완료, 자동 명령 묶음이면 제어 명령 완료 시각이다."""
+        finished_at_ms = int(time.time() * 1000)
+        done = {
+            "message_id": timing["message_id"],
+            "queue": timing["queue"],
+            "ok": ok,
+            "started_at": timing["started_at"],
+            "started_at_ms": timing["started_at_ms"],
+            "finished_at": _utc_iso(finished_at_ms),
+            "finished_at_ms": finished_at_ms,
+            "duration_ms": finished_at_ms - timing["started_at_ms"],
+        }
+        for key in ("kind", *_JOB_KEYS):
+            if key in timing:
+                done[key] = timing[key]
+        logger.info(
+            "%s message done",
+            self.event_prefix,
+            extra={
+                "_obs": {
+                    "event": f"{self.event_prefix}_message_done",
+                    "log_group": "control",
+                    "payload": done,
+                }
+            },
+        )
+
+
+def _epoch_ms(value: str | None) -> int | None:
+    """SQS 속성의 밀리초 문자열을 정수로. 없으면 None."""
+    return None if value is None else int(value)
+
+
+def _utc_iso(epoch_ms: int | None) -> str | None:
+    """밀리초 시각을 밀리초까지의 UTC ISO 문자열로. 없으면 None."""
+    if epoch_ms is None:
+        return None
+    # 초와 밀리초를 정수로 따로 넣어 부동소수 반올림을 거치지 않는다.
+    at = datetime.fromtimestamp(epoch_ms // 1000, UTC).replace(microsecond=epoch_ms % 1000 * 1000)
+    return at.isoformat(timespec="milliseconds")

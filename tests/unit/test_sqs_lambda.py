@@ -11,9 +11,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+from datetime import datetime, timedelta
 
 import pytest
 
+from app.core.ports.contracts.control_job import ControlJob
+from app.core.ports.contracts.schedule_job import ScheduleJob
 from app.entrypoints.sqs_lambda import SqsLambdaRunner
 
 
@@ -44,7 +48,7 @@ class _Router:
     async def handle(self, job: dict) -> None:
         self.loops.append(asyncio.get_running_loop())
         self.handled.append(job)
-        if job["n"] in self.fail_on:
+        if self.fail_on and job["n"] in self.fail_on:
             raise RuntimeError(f"job {job['n']} failed")
 
 
@@ -129,3 +133,242 @@ def test_failures_are_logged_with_the_worker_event_names(caplog) -> None:
     invalid = next(r for r in caplog.records if r._obs["event"] == "schedule_job_invalid")
     assert invalid._obs["payload"]["received_count"] == 2
     assert invalid._obs["payload"]["message_id"] == "unreadable"
+
+
+# ---- 메시지마다 남기는 시각 한 줄 ------------------------------------------------------------------
+# 틱 정각부터 허브가 명령을 받기까지의 시간을 가르려면, 메시지가 큐에 들어간 시각(EventBridge · 앞 람다가
+# 보낸 시각)과 처음 꺼내진 시각, 람다가 손에 쥔 시각을 메시지마다 알아야 한다. SQS 이벤트 레코드의
+# `attributes` 에 앞의 둘이 밀리초 문자열로 이미 들어 있다.
+
+_SENT_MS = 1793000000123  # 2026-10-26T07:33:20.123+00:00
+_FIRST_RECEIVED_MS = 1793000004567  # 4.444초 뒤
+
+
+def _timed_record(
+    message_id: str,
+    body: str,
+    *,
+    queue: str = "stage3-schedule-bucket",
+    received: str = "1",
+) -> dict:
+    record = _record(message_id, body, received=received)
+    record["eventSourceARN"] = f"arn:aws:sqs:ap-northeast-2:000000000000:{queue}"
+    record["attributes"] = {
+        "ApproximateReceiveCount": received,
+        "SentTimestamp": str(_SENT_MS),
+        "SenderId": "AROAEXAMPLE:events",
+        "ApproximateFirstReceiveTimestamp": str(_FIRST_RECEIVED_MS),
+    }
+    return record
+
+
+def _timing_payloads(caplog, event: str) -> list[dict]:
+    return [r._obs["payload"] for r in caplog.records if getattr(r, "_obs", {}).get("event") == event]
+
+
+def _run_logged(caplog, runner: SqsLambdaRunner, records: list[dict]) -> dict:
+    with caplog.at_level(logging.INFO, logger="app.entrypoints.sqs_lambda"):
+        return runner({"Records": records}, None)
+
+
+def test_each_message_leaves_one_line_with_when_it_was_sent_and_first_received(caplog) -> None:
+    router = _Router()
+    before_ms = int(time.time() * 1000)
+    _run_logged(
+        caplog,
+        _runner(router),
+        [_timed_record("a", '{"n": 1}', received="3"), _timed_record("b", '{"n": 2}')],
+    )
+    after_ms = int(time.time() * 1000)
+
+    lines = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "schedule_message_received"]
+    assert len(lines) == 2
+    assert lines[0].levelno == logging.INFO
+    assert lines[0]._obs["log_group"] == "control"
+    first = lines[0]._obs["payload"]
+    assert first["message_id"] == "a"
+    assert first["queue"] == "stage3-schedule-bucket"
+    assert first["received_count"] == 3
+    assert first["sent_at_ms"] == _SENT_MS
+    assert first["sent_at"] == "2026-10-26T07:33:20.123+00:00"
+    assert first["first_received_at_ms"] == _FIRST_RECEIVED_MS
+    assert first["first_received_at"] == "2026-10-26T07:33:24.567+00:00"
+    assert before_ms <= first["started_at_ms"] <= after_ms
+    started = datetime.fromisoformat(first["started_at"])
+    assert started.utcoffset() == timedelta(0)
+    assert int(started.timestamp() * 1000) == first["started_at_ms"]
+    assert lines[1]._obs["payload"]["message_id"] == "b"
+
+
+def test_a_trigger_line_names_the_kind_and_the_tick(caplog) -> None:
+    router = _Router()
+    runner = SqsLambdaRunner(parse=ScheduleJob.from_json, handle=router.handle, event_prefix="schedule")
+    body = '{"version":1,"kind":"trigger","tick_at":"2026-11-08T03:05:00.000000Z","buckets":256}'
+
+    _run_logged(caplog, runner, [_timed_record("t", body, queue="stage3-schedule-trigger")])
+
+    [line] = _timing_payloads(caplog, "schedule_message_received")
+    assert line["queue"] == "stage3-schedule-trigger"
+    assert line["kind"] == "trigger"
+    assert line["tick_at"] == "2026-11-08T03:05:00+00:00"
+    assert "k" not in line and "part" not in line
+
+
+def test_a_bucket_line_also_names_the_bucket(caplog) -> None:
+    router = _Router()
+    runner = SqsLambdaRunner(parse=ScheduleJob.from_json, handle=router.handle, event_prefix="schedule")
+    body = '{"version":1,"kind":"bucket","tick_at":"2026-11-08T03:05:00.000000Z","buckets":256,"k":17}'
+
+    _run_logged(caplog, runner, [_timed_record("b", body)])
+
+    [line] = _timing_payloads(caplog, "schedule_message_received")
+    assert line["kind"] == "bucket"
+    assert line["tick_at"] == "2026-11-08T03:05:00+00:00"
+    assert line["k"] == 17
+    assert "part" not in line
+
+
+def test_an_auto_command_line_names_the_bucket_and_the_part(caplog) -> None:
+    router = _Router()
+    runner = SqsLambdaRunner(parse=ControlJob.from_json, handle=router.handle, event_prefix="control")
+    body = (
+        '{"version":1,"kind":"scheduled","tick_at":"2026-11-08T03:05:00.000000Z","k":17,"part":1,'
+        '"command_ids":["5b3f3f53-4a3c-4e2b-9a60-1f0f5b9f2a10"]}'
+    )
+
+    _run_logged(caplog, runner, [_timed_record("s", body, queue="stage3-auto-command")])
+
+    [line] = _timing_payloads(caplog, "control_message_received")
+    assert line["queue"] == "stage3-auto-command"
+    assert line["kind"] == "scheduled"
+    assert line["tick_at"] == "2026-11-08T03:05:00+00:00"
+    assert line["k"] == 17
+    assert line["part"] == 1
+
+
+def test_a_job_without_a_tick_leaves_only_its_kind(caplog) -> None:
+    router = _Router()
+    runner = SqsLambdaRunner(parse=ControlJob.from_json, handle=router.handle, event_prefix="control")
+    body = '{"version":1,"kind":"manual","command_id":"5b3f3f53-4a3c-4e2b-9a60-1f0f5b9f2a10"}'
+
+    _run_logged(caplog, runner, [_timed_record("m", body, queue="stage3-manual-command")])
+
+    [line] = _timing_payloads(caplog, "control_message_received")
+    assert line["kind"] == "manual"
+    assert "tick_at" not in line and "k" not in line and "part" not in line
+
+
+def test_an_unreadable_message_still_leaves_its_timing_line(caplog) -> None:
+    router = _Router()
+
+    result = _run_logged(caplog, _runner(router), [_timed_record("bad", "not json", received="2")])
+
+    assert result == {"batchItemFailures": [{"itemIdentifier": "bad"}]}
+    [line] = _timing_payloads(caplog, "schedule_message_received")
+    assert line["message_id"] == "bad"
+    assert line["sent_at_ms"] == _SENT_MS
+    assert line["received_count"] == 2
+    assert "kind" not in line and "tick_at" not in line
+    # 해석 실패 줄도 그대로 남는다.
+    assert _timing_payloads(caplog, "schedule_job_invalid")
+
+
+def test_a_record_without_timestamps_still_goes_to_the_router(caplog) -> None:
+    router = _Router()
+    record = _record("bare", '{"n": 1}')
+    record.pop("eventSourceARN")
+    record["attributes"] = {}
+
+    result = _run_logged(caplog, _runner(router), [record])
+
+    assert result == {"batchItemFailures": []}
+    assert [job["n"] for job in router.handled] == [1]
+    [line] = _timing_payloads(caplog, "schedule_message_received")
+    assert line["queue"] is None
+    assert line["sent_at"] is None and line["sent_at_ms"] is None
+    assert line["first_received_at"] is None and line["first_received_at_ms"] is None
+    assert line["received_count"] == 0
+
+
+# ---- 메시지마다 남기는 끝 줄 -------------------------------------------------------------------------
+# 버킷 메시지가 끝난 시각이 「버킷 완료」, 자동 명령 묶음이 끝난 시각이 「제어 명령 완료」다. 성공이든
+# 실패든 메시지마다 한 줄을 남기고, 시작 줄과 같은 작업 정보를 실어 틱 하나로 모을 수 있게 한다.
+
+
+class _SlowRouter(_Router):
+    async def handle(self, job) -> None:
+        await asyncio.sleep(0.02)
+        await super().handle(job)
+
+
+def test_each_message_leaves_a_done_line_with_when_it_finished_and_how_long_it_took(caplog) -> None:
+    router = _SlowRouter()
+    runner = SqsLambdaRunner(parse=ScheduleJob.from_json, handle=router.handle, event_prefix="schedule")
+    body = '{"version":1,"kind":"bucket","tick_at":"2026-11-08T03:05:00.000000Z","buckets":256,"k":17}'
+
+    _run_logged(caplog, runner, [_timed_record("b", body)])
+    after_ms = int(time.time() * 1000)
+
+    [start] = _timing_payloads(caplog, "schedule_message_received")
+    lines = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "schedule_message_done"]
+    assert len(lines) == 1
+    assert lines[0].levelno == logging.INFO
+    assert lines[0]._obs["log_group"] == "control"
+    done = lines[0]._obs["payload"]
+    assert done["message_id"] == "b"
+    assert done["queue"] == "stage3-schedule-bucket"
+    assert done["ok"] is True
+    assert done["kind"] == "bucket"
+    assert done["tick_at"] == "2026-11-08T03:05:00+00:00"
+    assert done["k"] == 17
+    assert "part" not in done
+    assert done["started_at_ms"] == start["started_at_ms"]
+    assert done["started_at"] == start["started_at"]
+    assert start["started_at_ms"] <= done["finished_at_ms"] <= after_ms
+    finished = datetime.fromisoformat(done["finished_at"])
+    assert finished.utcoffset() == timedelta(0)
+    assert int(finished.timestamp() * 1000) == done["finished_at_ms"]
+    assert done["duration_ms"] == done["finished_at_ms"] - done["started_at_ms"]
+    assert done["duration_ms"] >= 20
+
+
+def test_an_auto_command_done_line_names_the_bucket_and_the_part(caplog) -> None:
+    router = _Router()
+    runner = SqsLambdaRunner(parse=ControlJob.from_json, handle=router.handle, event_prefix="control")
+    body = (
+        '{"version":1,"kind":"scheduled","tick_at":"2026-11-08T03:05:00.000000Z","k":17,"part":1,'
+        '"command_ids":["5b3f3f53-4a3c-4e2b-9a60-1f0f5b9f2a10"]}'
+    )
+
+    _run_logged(caplog, runner, [_timed_record("s", body, queue="stage3-auto-command")])
+
+    [done] = _timing_payloads(caplog, "control_message_done")
+    assert done["ok"] is True
+    assert done["kind"] == "scheduled"
+    assert done["tick_at"] == "2026-11-08T03:05:00+00:00"
+    assert done["k"] == 17
+    assert done["part"] == 1
+
+
+def test_a_failed_and_an_unreadable_message_leave_a_done_line_that_says_not_ok(caplog) -> None:
+    router = _Router(fail_on={3})
+
+    result = _run_logged(
+        caplog,
+        _runner(router),
+        [
+            _timed_record("bad", "not json"),
+            _timed_record("fails", '{"n": 3}'),
+            _timed_record("ok", '{"n": 4}'),
+        ],
+    )
+
+    assert result == {"batchItemFailures": [{"itemIdentifier": "bad"}, {"itemIdentifier": "fails"}]}
+    done = {line["message_id"]: line for line in _timing_payloads(caplog, "schedule_message_done")}
+    assert set(done) == {"bad", "fails", "ok"}
+    assert done["bad"]["ok"] is False
+    assert "kind" not in done["bad"]
+    assert done["fails"]["ok"] is False
+    assert done["ok"]["ok"] is True
+    for line in done.values():
+        assert line["finished_at_ms"] >= line["started_at_ms"]
