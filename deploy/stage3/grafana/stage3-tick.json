@@ -38,7 +38,7 @@
   "timezone": "browser",
   "title": "3단계 틱(개발 환경)",
   "uid": "stage3-tick",
-  "version": 1,
+  "version": 2,
   "weekStart": "",
   "panels": [
     {
@@ -385,7 +385,56 @@
           },
           "unit": "short"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "scheduler_calls"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "스케줄러 호출"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "scheduler_cold"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "스케줄러 콜드"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "control_calls"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "제어 호출"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "control_cold"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "제어 콜드"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -415,7 +464,7 @@
               "accountId": "615894662111"
             }
           ],
-          "expression": "filter @type = \"REPORT\" | stats count(*) as 스케줄러_호출, sum(ispresent(@initDuration)) as 스케줄러_콜드 by bin(1m)",
+          "expression": "filter @type = \"REPORT\" | stats count(*) as scheduler_calls, sum(ispresent(@initDuration)) as scheduler_cold by bin(1m)",
           "statsGroups": [
             "bin(1m)"
           ]
@@ -436,7 +485,7 @@
               "accountId": "615894662111"
             }
           ],
-          "expression": "filter @type = \"REPORT\" | stats count(*) as 제어_호출, sum(ispresent(@initDuration)) as 제어_콜드 by bin(1m)",
+          "expression": "filter @type = \"REPORT\" | stats count(*) as control_calls, sum(ispresent(@initDuration)) as control_cold by bin(1m)",
           "statsGroups": [
             "bin(1m)"
           ]
