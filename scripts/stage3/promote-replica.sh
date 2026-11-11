@@ -162,11 +162,8 @@ fi
 log "PROMOTE_OK 새 주 db-$NEW($new_priv) · 0단계부터 합 $(($(now_ms) - T0))ms"
 cat <<EOF
 
-⚠️ 테라폼이 $DB_RECORD 를 아직 db-1 로 쥐고 있다(envs/dev/stage3-network.tf, aws_route53_record.stage3_db).
-   이대로 terraform apply 하면 레코드가 옛 주(db-1)로 되돌아간다 — 앱 · 수집 · 람다가 멈춘 옛 주로 가고,
-   새 주(db-2)를 다시 켜면 진입점이 「레코드가 다른 곳을 가리킨다」며 띄우지 않는다.
-   apply 전에 records 를 aws_instance.stage3_db["2"].private_ip 로 고치거나, 옛 주를 되붙이고 되돌린 뒤 apply 한다.
-   plg 의 postgres exporter 대상(deploy/stage3/plg/prometheus.yml 의 stage3-db-1)도 stage3-db-2 로 바꾼다.
+⚠️ plg 의 postgres exporter 대상(deploy/stage3/plg/prometheus.yml 의 stage3-db-1)을 stage3-db-$NEW 로 바꾼다.
+   테라폼은 $DB_RECORD 값을 무시하므로(ignore_changes) apply 해도 레코드가 되돌아가지 않는다.
 
 다음: 옛 주를 복제본으로 되붙이기 — deploy/stage3/README.md 「옛 주 되붙이기」
 EOF
