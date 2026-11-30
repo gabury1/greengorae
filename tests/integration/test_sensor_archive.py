@@ -51,6 +51,11 @@ def dsn(url: str, dbname: str | None = None) -> str:
 
 
 @pytest.fixture()
+def database_dsn(database) -> str:
+    return database.args[0]
+
+
+@pytest.fixture()
 def database():
     """시험 DB 하나를 만들어 hypertable 을 세우고, 끝나면 DB 째로 지운다. 돌려주는 것은 연결 함수다."""
     name = f"archive_it_{uuid.uuid4().hex[:10]}"
@@ -174,7 +179,7 @@ def test_drop_chunk_removes_only_that_chunk(database, compressed) -> None:
             conn.execute(f"SELECT compress_chunk(c) FROM show_chunks('{TABLE}') AS c")
     middle = store.list_chunks()[1]
 
-    store.drop_chunk(middle)
+    store.drop_chunk(middle, expected_rows=2)
 
     assert row_counts(database) == {"2026-10-20": 3, "2026-10-22": 4, "2026-11-25": 1}
     assert [chunk.start.day for chunk in store.list_chunks()] == [20, 22, 25]
@@ -185,7 +190,7 @@ def test_drop_chunk_that_does_not_exist_raises_and_drops_nothing(database) -> No
     ghost = SensorChunk(start=datetime(2026, 9, 1, tzinfo=UTC), end=datetime(2026, 9, 2, tzinfo=UTC))
 
     with pytest.raises(RuntimeError):
-        store.drop_chunk(ghost)
+        store.drop_chunk(ghost, expected_rows=0)
 
     assert sum(row_counts(database).values()) == 3 + 2 + 4 + 1
 
@@ -196,7 +201,7 @@ def test_a_chunk_range_wider_than_one_chunk_is_refused(database) -> None:
     wide = SensorChunk(start=first.start, end=second.end)
 
     with pytest.raises(RuntimeError):
-        store.drop_chunk(wide)
+        store.drop_chunk(wide, expected_rows=5)
 
     assert sum(row_counts(database).values()) == 3 + 2 + 4 + 1
 
@@ -231,7 +236,7 @@ def test_a_failed_drop_leaves_the_rows_and_a_rerun_overwrites_the_same_object(da
     real = store_for(database)
 
     class DropFails(PostgresSensorChunkStore):
-        def drop_chunk(self, chunk) -> None:
+        def drop_chunk(self, chunk, *, expected_rows) -> None:
             raise RuntimeError("drop refused")
 
     flaky = DropFails(database, table=TABLE)
@@ -254,3 +259,109 @@ def test_a_failed_drop_leaves_the_rows_and_a_rerun_overwrites_the_same_object(da
         == etag_before
     )
     assert len(client.list_objects_v2(Bucket=name)["Contents"]) == 3
+
+
+def insert_late_row(connect, chunk: SensorChunk) -> None:
+    with connect() as conn:
+        conn.execute(
+            f"INSERT INTO {TABLE} (id, node_id, temperature, measured_at) VALUES (%s, %s, 25, %s)",
+            (uuid.uuid4(), uuid.UUID(int=2), chunk.start + timedelta(hours=10)),
+        )
+
+
+def test_drop_chunk_refuses_when_the_db_holds_a_different_row_count(database) -> None:
+    store = store_for(database)
+    middle = store.list_chunks()[1]
+
+    with pytest.raises(RuntimeError, match="불일치"):
+        store.drop_chunk(middle, expected_rows=1)
+
+    assert row_counts(database)["2026-10-21"] == 2
+
+
+class HookedConnection(psycopg.Connection):
+    """`drop_chunks` 를 부르기 직전에 훅을 한 번 돌린다. 그 시점은 지우기 트랜잭션 한가운데다."""
+
+    before_drop = None
+
+    def execute(self, query, params=None, **kwargs):
+        if "drop_chunks" in str(query) and HookedConnection.before_drop is not None:
+            HookedConnection.before_drop()
+        return super().execute(query, params, **kwargs)
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_the_chunk_is_write_locked_between_the_recount_and_the_drop(
+    database, database_dsn, compressed
+) -> None:
+    if compressed:
+        with database() as conn:
+            conn.execute(f"SELECT compress_chunk(c) FROM show_chunks('{TABLE}') AS c")
+    store = PostgresSensorChunkStore(partial(HookedConnection.connect, database_dsn), table=TABLE)
+    middle = store.list_chunks()[1]
+    outcome = {}
+
+    def try_to_write() -> None:
+        with psycopg.connect(database_dsn, autocommit=True) as other:
+            other.execute("SET lock_timeout = '500ms'")
+            for name, statement in (
+                (
+                    "insert",
+                    f"INSERT INTO {TABLE} (id, node_id, temperature, measured_at) VALUES (gen_random_uuid(), gen_random_uuid(), 1, %s)",
+                ),
+                ("delete", f"DELETE FROM {TABLE} WHERE measured_at = %s"),
+                ("update", f"UPDATE {TABLE} SET temperature = 2 WHERE measured_at = %s"),
+            ):
+                try:
+                    other.execute(statement, (middle.start + timedelta(hours=1),))
+                    outcome[name] = "written"
+                except psycopg.errors.LockNotAvailable:
+                    outcome[name] = "blocked"
+
+    HookedConnection.before_drop = try_to_write
+    try:
+        store.drop_chunk(middle, expected_rows=2)
+    finally:
+        HookedConnection.before_drop = None
+
+    assert outcome == {"insert": "blocked", "delete": "blocked", "update": "blocked"}
+    assert row_counts(database) == {"2026-10-20": 3, "2026-10-22": 4, "2026-11-25": 1}
+
+
+def test_a_row_added_after_the_upload_keeps_the_chunk_and_the_next_run_uploads_it(database, bucket) -> None:
+    client, name = bucket
+    archive = S3ObjectArchive(client=client, bucket=name)
+
+    class LateReport(PostgresSensorChunkStore):
+        def export_csv(self, chunk) -> bytes:
+            exported = super().export_csv(chunk)
+            if chunk.start.day == 21:
+                insert_late_row(database, chunk)
+            return exported
+
+    def run(store) -> object:
+        return ArchiveSensorReadingsUsecase(
+            store, archive, retention=timedelta(days=30), clock=lambda: NOW
+        ).execute()
+
+    first = run(LateReport(database, table=TABLE))
+
+    assert [chunk.start.day for chunk in first.dropped] == [20, 22]
+    assert [failure.chunk.start.day for failure in first.failed] == [21]
+    assert "불일치" in first.failed[0].reason
+    assert row_counts(database) == {"2026-10-21": 3, "2026-11-25": 1}
+    key = "sensor_readings/2026/10/21.csv.gz"
+    assert (
+        len(gzip.decompress(client.get_object(Bucket=name, Key=key)["Body"].read()).decode().splitlines())
+        == 1 + 2
+    )
+
+    second = run(store_for(database))
+
+    assert [chunk.start.day for chunk in second.dropped] == [21]
+    assert second.failed == []
+    assert row_counts(database) == {"2026-11-25": 1}
+    assert (
+        len(gzip.decompress(client.get_object(Bucket=name, Key=key)["Body"].read()).decode().splitlines())
+        == 1 + 3
+    )

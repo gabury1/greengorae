@@ -29,6 +29,8 @@ class FakeChunkStore:
         self.dropped: list[SensorChunk] = []
         self.export_fails_for: set[SensorChunk] = set()
         self.drop_fails_for: set[SensorChunk] = set()
+        self.late_row_for: set[SensorChunk] = set()
+        self.drop_expected_rows: list[int] = []
 
     def list_chunks(self) -> list[SensorChunk]:
         return sorted(self.rows_by_chunk, key=lambda chunk: chunk.start)
@@ -36,16 +38,23 @@ class FakeChunkStore:
     def export_csv(self, chunk: SensorChunk) -> bytes:
         if chunk in self.export_fails_for:
             raise RuntimeError("copy failed")
+        count = self.rows_by_chunk[chunk]
+        if chunk in self.late_row_for:
+            # 뽑은 다음에 늦은 보고 한 줄이 들어온 상황: 뽑은 것은 count 줄이고 DB 는 하나 더 쥔다.
+            self.rows_by_chunk[chunk] += 1
         out = io.StringIO()
         writer = csv.writer(out, lineterminator="\n")
         writer.writerow(["id", "measured_at"])
-        for index in range(self.rows_by_chunk[chunk]):
+        for index in range(count):
             writer.writerow([index, chunk.start.isoformat()])
         return out.getvalue().encode()
 
-    def drop_chunk(self, chunk: SensorChunk) -> None:
+    def drop_chunk(self, chunk: SensorChunk, *, expected_rows: int) -> None:
+        self.drop_expected_rows.append(expected_rows)
         if chunk in self.drop_fails_for:
             raise RuntimeError("drop failed")
+        if self.rows_by_chunk[chunk] != expected_rows:
+            raise RuntimeError(f"행 수 불일치: 올린 {expected_rows}, DB {self.rows_by_chunk[chunk]}")
         self.dropped.append(chunk)
         del self.rows_by_chunk[chunk]
 
@@ -221,3 +230,32 @@ def test_a_second_run_after_success_finds_nothing() -> None:
 
     assert again.uploaded == again.dropped == again.failed == []
     assert len(archive.puts) == 1
+
+
+def test_the_drop_is_told_how_many_rows_were_uploaded() -> None:
+    old = day(40)
+    store = FakeChunkStore({old: 3})
+
+    make_usecase(store, FakeArchive()).execute()
+
+    assert store.drop_expected_rows == [3]
+
+
+def test_a_row_that_arrives_after_the_export_keeps_the_chunk_for_the_next_run() -> None:
+    old, other = day(41), day(40)
+    store = FakeChunkStore({old: 2, other: 2})
+    store.late_row_for.add(old)
+    usecase = make_usecase(store, FakeArchive())
+
+    first = usecase.execute()
+
+    assert first.dropped == [other]
+    assert [failure.chunk for failure in first.failed] == [old]
+    assert "drop:" in first.failed[0].reason and "불일치" in first.failed[0].reason
+    assert store.rows_by_chunk == {old: 3}
+
+    store.late_row_for.clear()
+    second = usecase.execute()
+
+    assert second.dropped == [old]
+    assert second.failed == []

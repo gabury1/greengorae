@@ -56,7 +56,9 @@ class ArchiveSensorReadingsUsecase:
         1. 청크를 나열하고, 기한 안으로 걸치거나 들어온 청크는 건드리지 않는다
         2. 청크 범위의 행을 CSV 로 뽑아 행 수를 세고, gzip 해 청크 시작 날짜 키로 올린다. 키가 같으면
            덮어쓰므로 같은 날을 다시 돌려도 안전하다(gzip 시각을 0 으로 고정해 내용도 같다)
-        3. 올린 객체를 다시 읽어 센 행 수가 DB 에서 센 수와 같을 때만 그 청크를 지운다
+        3. 올린 객체를 다시 읽어 센 행 수가 DB 에서 센 수와 같을 때만 지우기로 간다. 지우기는 그 청크를
+           쓰기 막고 DB 행 수를 한 번 더 세어 올린 수와 같을 때만 지운다(뽑은 뒤 늦은 보고가 들어오면 남겨
+           두고, 다음 실행이 새 행까지 담아 다시 올린다)
         4. 어느 단계든 실패하면 그 청크는 지우지 않고 까닭을 남겨 다음 청크로 간다
         """
         cutoff = self.clock() - self.retention
@@ -82,7 +84,7 @@ class ArchiveSensorReadingsUsecase:
                 if stored != expected:
                     raise ValueError(f"행 수 불일치: DB {expected}, 저장소 {stored}")
                 step = "drop"
-                self.chunk_store.drop_chunk(chunk)
+                self.chunk_store.drop_chunk(chunk, expected_rows=expected)
                 dropped.append(chunk)
             except Exception as exc:
                 # 4
