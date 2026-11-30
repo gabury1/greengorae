@@ -214,6 +214,21 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "보관 진입점은 조립기 · MQTT 를 모른다"
+type = "forbidden"
+# 보관은 DB 에서 청크를 뽑아 저장소에 올리고 지우기만 한다. 조립기(container)가 import 되면 앱의 객체
+# 그래프가 딸려 오고, 브로커 라이브러리가 들어오면 제어 워커 밖에서 두 번째 발행 경로가 생긴다.
+source_modules = ["app.entrypoints.sensor_archive"]
+forbidden_modules = [
+    "app.common.container",
+    "app.common.dependencies",
+    "app.main",
+    "app.core.adapters.outbound.messaging",
+    "paho",
+    "aiomqtt",
+]
+
+[[tool.importlinter.contracts]]
 name = "저장 워커 usecase 는 어댑터를 모른다"
 type = "forbidden"
 # 진입점 패키지에 살지만 부품은 Usecase 라 application 과 같은 선을 지킨다. 위 레이어 계약은

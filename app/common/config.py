@@ -141,6 +141,14 @@ class Settings(BaseSettings):
     watchdog_receive_max: int = 10  # TEMPIO_WATCHDOG_RECEIVE_MAX
     watchdog_wait_seconds: int = 20  # TEMPIO_WATCHDOG_WAIT_SECONDS
 
+    # --- 센서 보관(sensor_archive) ---
+    # 기한 지난 센서 청크를 올리는 버킷. 비면 보관 작업은 뜨지 않는다.
+    sensor_archive_bucket: str = ""  # TEMPIO_SENSOR_ARCHIVE_BUCKET
+    # S3 호환 endpoint. 빈 문자열이면 실제 AWS S3, 로컬 · 시험은 SeaweedFS(예: http://127.0.0.1:58333).
+    s3_endpoint_url: str = ""  # TEMPIO_S3_ENDPOINT_URL
+    # 이 일수보다 오래전에 끝난 청크를 올리고 지운다. 압축은 7일 지난 청크라 그 뒤에 보관한다.
+    sensor_archive_retention_days: int = 30  # TEMPIO_SENSOR_ARCHIVE_RETENTION_DAYS
+
     @property
     def is_production(self) -> bool:
         # strip+lower 정규화로 "Prod"/" production " 등 환경변수 표기 흔들림을 흡수.
