@@ -1,5 +1,7 @@
 """common · Config — 환경에서 오는 값의 단일 진실원."""
 
+from typing import Literal
+
 from pydantic_settings import BaseSettings
 
 
@@ -44,6 +46,19 @@ class Settings(BaseSettings):
     embedded_tick_scheduler: bool = True  # TEMPIO_EMBEDDED_TICK_SCHEDULER
     # 앱 안 틱이 신호에 싣는 버킷 수. EventBridge 는 같은 값을 그 입력에 싣는다.
     tick_buckets: int = 1  # TEMPIO_TICK_BUCKETS
+    # 앱이 기록한 명령(수동 제어 · 설정 · 화이트리스트)을 어디로 넘기나.
+    #   in_process  같은 프로세스 안에서 제어 워커의 라우터를 바로 불러 앱이 MQTT 로 보낸다
+    #   sqs         수동 명령 큐(`manual_command_queue_url`)에 넣고, 보내는 일은 제어 워커가 한다
+    # sqs 이고 앱 안 틱이 켜져 있으면 틱의 신호 · 점검도 스케줄 신호 큐 · 와치독 큐에 넣는다.
+    app_job_queue: Literal["in_process", "sqs"] = "in_process"  # TEMPIO_APP_JOB_QUEUE
+    # 앱 안 MQTT 구독기(보고 · ACK 수신)와 발행기를 띄우나. 끄면 보고는 수신 워커가 받고, 앱은 브로커에
+    # 붙지 않으며 브로커가 없어도 기동한다. 명령을 앱이 보내는 in_process 와는 같이 끌 수 없다.
+    app_mqtt_enabled: bool = True  # TEMPIO_APP_MQTT_ENABLED
+    # 앱 컨테이너가 시작할 때 `alembic upgrade head` 를 돌리나(`python -m app.entrypoints.migrate --on-start`).
+    # 여러 대를 한 대씩 바꿔 올릴 때는 끄고, 배포 앞에 `python -m app.entrypoints.migrate` 를 한 번 부른다.
+    migrate_on_start: bool = True  # TEMPIO_MIGRATE_ON_START
+    # DB 준비 확인 경로(`GET /api/v1/health/ready`)가 `SELECT 1` 을 기다리는 상한(초). 넘으면 503 이다.
+    readiness_timeout_seconds: float = 2.0  # TEMPIO_READINESS_TIMEOUT_SECONDS
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""

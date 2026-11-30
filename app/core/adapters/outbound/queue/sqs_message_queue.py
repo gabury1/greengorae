@@ -26,8 +26,10 @@ def make_sqs_client(
 ):
     """boto3 `sqs` 클라이언트를 만든다. `endpoint_url` 이 비면 실제 SQS 다.
 
-    ElasticMQ 는 자격 증명을 검사하지 않지만 boto3 는 없으면 서명 단계에서 예외를 내므로,
-    `endpoint_url` 이 있을 때만 더미를 넣는다. 실제 SQS 는 기본 체인(환경 변수 · EC2 역할)을 탄다.
+    자격 증명은 기본 체인(환경 변수 · EC2 · 람다 역할)을 탄다. `endpoint_url` 이 있는데 체인에서 하나도
+    못 찾았을 때만 더미를 넣는다 — ElasticMQ 는 자격 증명을 검사하지 않지만 boto3 는 없으면 서명 단계에서
+    예외를 낸다. 주소를 따로 주는 실제 SQS(VPC 엔드포인트)는 역할의 자격 증명으로 서명해야 하므로
+    주소가 있다는 것만으로 더미를 넣지 않는다.
 
     Args:
         endpoint_url: ElasticMQ 주소. 비면 실제 SQS.
@@ -35,11 +37,14 @@ def make_sqs_client(
         read_timeout_seconds: 응답 읽기 상한. 넣기만 하는 쪽은 기본 5초, long poll 로 꺼내는 쪽은
             `wait_seconds` 보다 크게(예: 대기 + 5초) 준다.
     """
-    credentials = {"aws_access_key_id": "x", "aws_secret_access_key": "x"} if endpoint_url else {}
+    # 체인을 본 세션으로 클라이언트도 만든다. 모듈 기본 세션은 처음 찾은 자격 증명을 쥐고 있어 판정과 갈릴 수 있다.
+    session = boto3.Session()
+    stand_in = endpoint_url and session.get_credentials() is None
+    credentials = {"aws_access_key_id": "x", "aws_secret_access_key": "x"} if stand_in else {}
     config = Config(
         connect_timeout=_CONNECT_TIMEOUT_SECONDS, read_timeout=read_timeout_seconds, retries=_RETRIES
     )
-    return boto3.client(
+    return session.client(
         "sqs", region_name=region, endpoint_url=endpoint_url or None, config=config, **credentials
     )
 

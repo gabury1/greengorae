@@ -69,6 +69,7 @@ EXPECTED_ROUTES = [
     "GET /api/v1/dashboard/work-orders/{work_order_id}",
     "GET /api/v1/devices/hubs/{hub_id}/commands",
     "GET /api/v1/devices/protocols",
+    "GET /api/v1/health/ready",
     "GET /api/v1/mobile/home",
     "GET /api/v1/mobile/recent-events",
     "GET /api/v1/mobile/settings",
@@ -195,7 +196,9 @@ def test_wire_route_count_is_83():
     # 2026-11-04 87 → 86: 날 명령을 허브로 바로 쏘던 `POST /devices/hubs/{hub_id}/command` 를
     #   없앴다. 명령은 전부 기록된 행에서 제어 워커가 내보낸다. 이 경로는 성공 응답에 닿을 수조차
     #   없었다(본문이 multipart 로 해석돼 422 · 500 만 났다).
-    assert len(_actual_routes()) == 86
+    # 2026-11-08 86 → 87: 로드 밸런서 헬스 체크(`GET /health/ready`)를 냈다. 앱이 떠 있어도 주 DB 에
+    #   못 닿으면 503 을 내 그 대를 빼게 한다 — `/openapi.json` 은 DB 를 보지 않는다.
+    assert len(_actual_routes()) == 87
 
 
 def test_no_orphan_or_missing_snapshot_files():

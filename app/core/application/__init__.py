@@ -66,6 +66,7 @@ from app.core.application.membership import (
 )
 from app.core.application.ops import (
     CancelWorkOrderUsecase,
+    CheckDatabaseReadinessUsecase,
     CompleteWorkOrderUsecase,
     CreateWorkOrderUsecase,
     GetWorkOrderDetailUsecase,
@@ -133,6 +134,7 @@ __all__ = [
     "ListUnassignedHubsUsecase",
     "ListUnassignedNodesUsecase",
     "ListWorkOrdersUsecase",
+    "CheckDatabaseReadinessUsecase",
     "GetMobileHomeUsecase",
     "GetRecentEventsUsecase",
     "ListZoneScheduleChangesUsecase",

@@ -1,0 +1,1 @@
+{"status":503,"code":"DB_NOT_READY","error":"Service Unavailable","timestamp":"2026-07-01T12:00:00+00:00","message":"데이터베이스가 준비되지 않았습니다","path":"/api/v1/health/ready"}

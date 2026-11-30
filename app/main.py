@@ -45,37 +45,41 @@ async def lifespan(app: FastAPI):
         # 그 task 들의 asyncio 계측도 여기서부터 걸린다.
         tracing = setup_tracing(settings, app, container.engine)
 
-        # MQTT 브로커 연결 — 최대 10회 재시도(2초 간격). 다 실패하면 기동 자체 중단.
-        # WHY 기동 중단: 브로커 없이 뜨면 센서 수신·IR 발행이 조용히 죽은 채 서비스가 정상인 척함 → fail-fast.
-        for attempt in range(10):
-            try:
-                await container.publisher.connect()
-                break
-            except Exception as e:
-                logger.warning("MQTT connect attempt %d/10 failed: %s", attempt + 1, e)
-                await asyncio.sleep(2)
-        else:
-            # for-else: break 없이 10회 소진(전부 실패)했을 때만 실행 → 기동 abort.
-            logger.error(
-                "MQTT 기동 실패 — 10회 재시도 소진",
-                extra={
-                    "_obs": {
-                        "event": "mqtt_startup_failed",
-                        "log_group": "system",
-                        "payload": {
-                            "attempts": 10,
-                            "broker_host": settings.mqtt_broker_host,
-                            "broker_port": settings.mqtt_broker_port,
-                        },
-                    }
-                },
-            )
-            raise RuntimeError("Failed to connect to MQTT broker after 10 attempts")
+        # 앱 안 MQTT(`app_mqtt_enabled`)를 끄면 브로커를 보지 않는다 — 보고는 수신 워커가 받고 명령은
+        # 제어 워커가 보낸다. 그때는 브로커가 없어도 앱이 뜬다.
+        sub_task: asyncio.Task | None = None
+        if settings.app_mqtt_enabled and container.publisher is not None and container.subscriber is not None:
+            # MQTT 브로커 연결 — 최대 10회 재시도(2초 간격). 다 실패하면 기동 자체 중단.
+            # WHY 기동 중단: 브로커 없이 뜨면 센서 수신·IR 발행이 조용히 죽은 채 서비스가 정상인 척함 → fail-fast.
+            for attempt in range(10):
+                try:
+                    await container.publisher.connect()
+                    break
+                except Exception as e:
+                    logger.warning("MQTT connect attempt %d/10 failed: %s", attempt + 1, e)
+                    await asyncio.sleep(2)
+            else:
+                # for-else: break 없이 10회 소진(전부 실패)했을 때만 실행 → 기동 abort.
+                logger.error(
+                    "MQTT 기동 실패 — 10회 재시도 소진",
+                    extra={
+                        "_obs": {
+                            "event": "mqtt_startup_failed",
+                            "log_group": "system",
+                            "payload": {
+                                "attempts": 10,
+                                "broker_host": settings.mqtt_broker_host,
+                                "broker_port": settings.mqtt_broker_port,
+                            },
+                        }
+                    },
+                )
+                raise RuntimeError("Failed to connect to MQTT broker after 10 attempts")
 
-        # 백그라운드 task 기동: MQTT 구독(센서/ACK 수신)
-        #   이 task는 lifespan 컨텍스트에서 생성되므로 request_id contextvar가 None이다
-        #   (라우터 핸들러 안에서 create_task하면 request_id가 누출될 수 있음 — 그건 피할 것).
-        sub_task = asyncio.create_task(container.subscriber.run())
+            # 백그라운드 task 기동: MQTT 구독(센서/ACK 수신)
+            #   이 task는 lifespan 컨텍스트에서 생성되므로 request_id contextvar가 None이다
+            #   (라우터 핸들러 안에서 create_task하면 request_id가 누출될 수 있음 — 그건 피할 것).
+            sub_task = asyncio.create_task(container.subscriber.run())
         # 존 시간표 틱. 2026-07-14 에 없앤 자동제어 스케줄러와 **같은 자리이지 같은
         # 물건이 아니다** — 그때 지운 것은 센서를 읽어 스스로 판단하던 루프이고, 이것은
         # 경계마다 계산 시작 신호를 넣는 타이머다.
@@ -120,16 +124,18 @@ async def lifespan(app: FastAPI):
                     },
                 )
 
-        sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
+        if sub_task is not None:
+            sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
         if tick_task is not None:
             tick_task.add_done_callback(lambda t: _on_task_done(t, name="zone_schedule_tick"))
         if watchdog_task is not None:
             watchdog_task.add_done_callback(lambda t: _on_task_done(t, name="watchdog_tick"))
-        logger.info(
-            "MQTT connected: %s:%d",
-            settings.mqtt_broker_host,
-            settings.mqtt_broker_port,
-        )
+        if sub_task is not None:
+            logger.info(
+                "MQTT connected: %s:%d",
+                settings.mqtt_broker_host,
+                settings.mqtt_broker_port,
+            )
         try:
             yield  # ← 여기서 앱이 실제 요청 처리 (운영 구간)
         finally:
@@ -147,12 +153,13 @@ async def lifespan(app: FastAPI):
                     await tick_task  # 취소 완료 대기
                 except asyncio.CancelledError:
                     pass  # 정상 취소 — 무시
-            sub_task.cancel()  # 구독 task 중단 요청
-            try:
-                await sub_task  # 취소 완료 대기
-            except asyncio.CancelledError:
-                pass  # 정상 취소 — 무시
-            await container.publisher.disconnect()  # MQTT 연결 닫기
+            if sub_task is not None:
+                sub_task.cancel()  # 구독 task 중단 요청
+                try:
+                    await sub_task  # 취소 완료 대기
+                except asyncio.CancelledError:
+                    pass  # 정상 취소 — 무시
+                await container.publisher.disconnect()  # MQTT 연결 닫기
             # engine은 build_app_container() 안에서 publisher/subscriber보다 먼저
             # create_engine()으로 만들어졌다 — 기동 역순 규율대로 가장 나중에 정리한다.
             # dispose()는 멱등이라, 기동 실패 abort 경로의 바깥 finally와 겹쳐도 안전하다.

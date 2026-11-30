@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+import threading
 
-from sqlalchemy import Text, column, func, select, values
+from sqlalchemy import Text, column, func, literal_column, select, values
 from sqlalchemy.engine import Engine
 
 _logger = logging.getLogger(__name__)
@@ -51,8 +52,52 @@ class PostgresSchemaReadiness:
     def __init__(
         self,
         engine: Engine,
+        *,
+        ping_timeout_seconds: float = 2.0,
     ):
         self.engine = engine
+        # `ping` 의 시간 제한(초). 연결을 기다리는 시간과 문장이 도는 시간을 모두 이 안에 묶는다.
+        self.ping_timeout_seconds = ping_timeout_seconds
+        # DB 에 닿아 보는 중인 스레드. 한 번에 하나만 둔다 — DB 가 응답 없이 멈추면 매달린 확인 하나가
+        # 남고, 그동안 오는 확인은 새 연결을 열지 않고 바로 실패한다. 헬스 체크가 몇 초마다 와도 스레드 ·
+        # 연결이 쌓이지 않는다. 데몬 스레드라 매달린 채로도 프로세스 종료를 붙잡지 않는다.
+        self.ping_thread: threading.Thread | None = None
+        self.ping_lock = threading.Lock()
+
+    def ping(self) -> None:
+        """DB 에 `SELECT 1` 을 한 번 친다. `ping_timeout_seconds` 안에 못 끝나면 `TimeoutError`.
+
+        로드 밸런서 헬스 체크(`CheckDatabaseReadinessUsecase`)가 부른다. 연결 · 문장 실패는 드라이버
+        예외 그대로 올라간다. 시간이 넘으면 기다리기만 그만둔다 — 매달린 연결은 그 스레드에 남아 있다가
+        DB 가 답하거나 연결이 끊길 때 정리된다.
+        """
+        outcome: dict[str, BaseException] = {}
+
+        def run() -> None:
+            try:
+                self.select_one()
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        with self.ping_lock:
+            if self.ping_thread is not None and self.ping_thread.is_alive():
+                raise TimeoutError("앞선 DB 확인이 아직 응답을 기다린다")
+            thread = threading.Thread(target=run, name="db-ping", daemon=True)
+            self.ping_thread = thread
+            thread.start()
+        thread.join(self.ping_timeout_seconds)
+        if thread.is_alive():
+            raise TimeoutError(f"DB 가 {self.ping_timeout_seconds}초 안에 답하지 않았다")
+        if "error" in outcome:
+            raise outcome["error"]
+
+    def select_one(self) -> None:
+        timeout_ms = str(max(1, int(self.ping_timeout_seconds * 1000)))
+        with self.engine.connect() as conn:
+            # 문장 시간 제한을 이 트랜잭션에만 건다(`set_config(..., is_local=true)` = `SET LOCAL`).
+            # 연결이 풀로 돌아가면 사라져 다른 저장소의 문장에는 번지지 않는다.
+            conn.execute(select(func.set_config("statement_timeout", timeout_ms, True)))
+            conn.execute(select(literal_column("1")))
 
     def verify_ready(self) -> None:
         # 이 파일에서만 참인 판단: 이건 "테이블의 데이터를 읽는 질의"가 아니라 "테이블이

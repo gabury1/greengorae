@@ -145,3 +145,34 @@ def test_long_poll_consumers_can_raise_the_read_timeout_above_the_wait():
 
     assert config.read_timeout == 25
     assert config.connect_timeout == 2
+
+
+def _no_ambient_credentials(monkeypatch, tmp_path) -> None:
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "none"))
+    # 인스턴스 메타데이터를 찾으러 나가지 않게 한다(테스트 기계는 EC2 가 아니다).
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+
+def test_a_local_endpoint_without_credentials_gets_stand_in_credentials(monkeypatch, tmp_path):
+    # ElasticMQ 는 자격 증명을 보지 않지만 boto3 는 없으면 서명 단계에서 예외를 낸다.
+    _no_ambient_credentials(monkeypatch, tmp_path)
+
+    client = make_sqs_client(endpoint_url="http://localhost:9324", region="elasticmq")
+
+    assert client._request_signer._credentials.access_key == "x"
+
+
+def test_an_endpoint_with_real_credentials_signs_with_them(monkeypatch, tmp_path):
+    # VPC 엔드포인트처럼 주소를 따로 주는 실제 SQS 는 람다 · EC2 역할의 자격 증명으로 서명해야 한다.
+    _no_ambient_credentials(monkeypatch, tmp_path)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAREALROLEKEY")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "real-secret")
+
+    client = make_sqs_client(
+        endpoint_url="https://sqs.ap-northeast-2.amazonaws.com", region="ap-northeast-2"
+    )
+
+    assert client._request_signer._credentials.access_key == "AKIAREALROLEKEY"

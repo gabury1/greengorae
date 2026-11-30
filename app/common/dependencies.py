@@ -14,6 +14,7 @@ from app.core.application import (
     MobileSession,
     DevAuthTokenUsecase,
     CancelWorkOrderUsecase,
+    CheckDatabaseReadinessUsecase,
     CompleteWorkOrderUsecase,
     AssignHubUsecase,
     CreateAirconUsecase,
@@ -474,6 +475,10 @@ def get_list_work_orders_usecase(request: Request) -> ListWorkOrdersUsecase:
 
 def get_work_order_detail_usecase(request: Request) -> GetWorkOrderDetailUsecase:
     return get_container(request).get_work_order_detail_usecase
+
+
+def get_check_database_readiness_usecase(request: Request) -> CheckDatabaseReadinessUsecase:
+    return get_container(request).check_database_readiness_usecase
 
 
 def get_complete_work_order_usecase(request: Request) -> CompleteWorkOrderUsecase:

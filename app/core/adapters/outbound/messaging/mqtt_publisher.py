@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 
 import aiomqtt
 
@@ -23,6 +24,17 @@ _COMMAND_QOS = 1
 # QoS1은 PUBACK을 기다린다. 브로커가 죽거나 응답 없으면 무한 대기 위험 → 유한 timeout.
 # 초과 시 aiomqtt가 MqttError를 던지고, 아래 재시도/예외 전파 로직이 흡수한다.
 _PUBLISH_TIMEOUT_S = 10.0
+# 마지막으로 연결을 쓴 뒤 이만큼 지났으면 쓰기 전에 버리고 새로 붙는다. 람다는 호출 사이에 실행 환경을
+# 얼려 킵얼라이브 핑(aiomqtt 기본 60초)이 안 나가고, 브로커는 그 1.5배 동안 소식이 없는 연결을 닫는다.
+# 닫힌 줄 모르고 쓰면 PUBACK 을 `_PUBLISH_TIMEOUT_S` 까지 기다린 뒤에야 다시 붙는다.
+_IDLE_RECONNECT_S = 60.0
+
+
+def _elapsed_clock() -> float:
+    """연결을 쉰 시간을 재는 초 단위 시계. 벽시계를 쓴다 — 실행 환경이 얼어 있던 시간도 지나간 시간으로 세야 한다."""
+    return time.time()
+
+
 # 허브 수신 버퍼 크기 — **실제 MQTT PUBLISH 패킷** 전체가 이 안이어야 한다.
 # 최악(12개 주소 · uint32 최댓값)도 이 안에 든다는 것을 단위 테스트가 실측으로 잰다.
 _MAX_PACKET_BYTES = 1024
@@ -75,12 +87,14 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
         self.broker_host = broker_host
         self.broker_port = broker_port
         self._client: aiomqtt.Client | None = None
+        self._last_used: float | None = None
 
     async def connect(self) -> None:
         # aiomqtt.Client는 async context manager라 __aenter__로 세션을 연다.
         # 여기선 컨텍스트 블록이 아니라 어댑터 수명 동안 열어두므로 수동 진입.
         self._client = aiomqtt.Client(self.broker_host, self.broker_port)
         await self._client.__aenter__()
+        self._last_used = _elapsed_clock()
 
     async def disconnect(self) -> None:
         if self._client:
@@ -89,6 +103,11 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
 
     async def _reconnect(self) -> None:
         """기존 클라이언트를 폐기(__aexit__, 예외 무시)하고 새로 연결한다."""
+        await self._drop_client()
+        await self.connect()
+
+    async def _drop_client(self) -> None:
+        """기존 클라이언트를 폐기한다(__aexit__, 예외 무시)."""
         # 폐기 실패가 새 연결을 막지 않도록, 참조를 먼저 떼고(None) 정리를 시도한다.
         old_client, self._client = self._client, None
         if old_client is not None:
@@ -106,7 +125,9 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
                         }
                     },
                 )
-        await self.connect()
+
+    def _idle_too_long(self) -> bool:
+        return self._last_used is not None and _elapsed_clock() - self._last_used > _IDLE_RECONNECT_S
 
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
         # envelope.hub_id는 canonical MAC → 펌웨어 토픽 형식(콜론 없는 소문자)으로 변환
@@ -155,6 +176,12 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
         # 모든 호출처(manual_control은 FAILED 전환, device_router 등은 에러 응답)가
         # '발행 실패' 자체만 구분하므로 자가 복구가 의미를 깨지 않는다.
         # 단, 재연결까지 실패하면 기존 MQTT_NOT_CONNECTED(503) 의미를 유지한다.
+        if self._client is not None and self._idle_too_long():
+            # 오래 쉰 연결은 브로커가 이미 닫았을 수 있다 — 쓰지 않고 버린 뒤 미연결 경로로 다시 붙는다.
+            logger.info(
+                "mqtt connection idle %.0fs, reconnecting before publish", _elapsed_clock() - self._last_used
+            )
+            await self._drop_client()
         if self._client is None:
             try:
                 await self._reconnect()
@@ -184,6 +211,7 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
                 qos=_COMMAND_QOS,
                 timeout=_PUBLISH_TIMEOUT_S,
             )
+            self._last_used = _elapsed_clock()
             return
 
         try:
@@ -193,6 +221,7 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
                 qos=_COMMAND_QOS,
                 timeout=_PUBLISH_TIMEOUT_S,
             )
+            self._last_used = _elapsed_clock()
         except Exception as exc:
             # 브로커 재시작 등으로 세션이 죽은 경우 — 재연결 후 1회만 재시도.
             # 재연결/재시도 실패는 예외 전파 (기존 FAILED 경로 보존).
@@ -205,6 +234,7 @@ class MqttPublisher(CommandPublisher, HubWhitelistPublisher):
                     qos=_COMMAND_QOS,
                     timeout=_PUBLISH_TIMEOUT_S,
                 )
+                self._last_used = _elapsed_clock()
             except Exception as exc2:
                 # 2차 실패는 control 로그그룹으로 남긴다 — 1차 미연결(system)과 달리
                 # 명령이 실제로 유실됐을 수 있는 제어 관점 사건이라 관측 채널을 구분한다.
