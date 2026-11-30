@@ -194,3 +194,80 @@ def test_a_handler_refuses_to_initialise_without_its_queue_urls(module, missing)
 
     assert result.returncode != 0
     assert missing in result.stderr
+
+
+_ARCHIVE_ENV = {
+    "TEMPIO_ENV": "local",
+    "TEMPIO_DATABASE_URL": "postgresql+psycopg://tempio:tempio@db.invalid:5432/tempio",
+    "TEMPIO_SENSOR_ARCHIVE_BUCKET": "sensor-archive-test",
+    "AWS_EC2_METADATA_DISABLED": "true",
+}
+
+# 보관 람다는 SQS 묶음이 아니라 EventBridge 일정 이벤트를 받는다. usecase 를 가짜로 바꿔 끼우고
+# 이벤트 하나를 넘긴다 — DB · S3 에는 붙지 않는다.
+_ARCHIVE_HARNESS = """
+import json, sys
+from datetime import UTC, datetime
+import importlib
+from app.core.application.ops.result.archive_sensor_readings_result import (
+    ArchiveFailure, ArchiveSensorReadingsResult,
+)
+from app.core.ports.contracts.sensor_chunk import SensorChunk
+
+module = importlib.import_module("app.entrypoints.sensor_archive.lambda_handler")
+chunk = SensorChunk(start=datetime(2026, 10, 1, tzinfo=UTC), end=datetime(2026, 10, 2, tzinfo=UTC))
+failed = [ArchiveFailure(chunk=chunk, reason="drop: 행 수 불일치")] if sys.argv[1] == "fail" else []
+calls = []
+
+class FakeUsecase:
+    def execute(self):
+        calls.append(1)
+        return ArchiveSensorReadingsResult(uploaded=[chunk], dropped=[] if failed else [chunk], failed=failed)
+
+module.usecase = FakeUsecase()
+event = {"source": "aws.events", "detail-type": "Scheduled Event", "detail": {}}
+out = {"container_loaded": "app.common.container" in sys.modules}
+try:
+    out["returned"] = module.handler(event, None)
+except RuntimeError as exc:
+    out["raised"] = str(exc)
+out["calls"] = len(calls)
+print("OUT=" + json.dumps(out, ensure_ascii=False))
+"""
+
+
+def _run_archive_handler(mode: str, env: dict[str, str]) -> subprocess.CompletedProcess:
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith(("TEMPIO_", "AWS_"))}
+    return subprocess.run(
+        [sys.executable, "-c", _ARCHIVE_HARNESS, mode],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=clean_env | env,
+    )
+
+
+def test_the_archive_handler_runs_the_usecase_once_per_scheduled_event() -> None:
+    out = _out(_run_archive_handler("ok", _ARCHIVE_ENV))
+
+    assert out["returned"] == {"uploaded": 1, "dropped": 1}
+    assert out["calls"] == 1
+    assert out["container_loaded"] is False
+
+
+def test_the_archive_handler_fails_the_invocation_when_a_chunk_was_kept() -> None:
+    out = _out(_run_archive_handler("fail", _ARCHIVE_ENV))
+
+    assert "returned" not in out
+    assert "1개를 지우지 못했다" in out["raised"]
+    assert "2026-10-01" in out["raised"]
+
+
+def test_the_archive_handler_refuses_to_initialise_without_a_bucket() -> None:
+    env = {k: v for k, v in _ARCHIVE_ENV.items() if k != "TEMPIO_SENSOR_ARCHIVE_BUCKET"}
+
+    result = _run_archive_handler("ok", env)
+
+    assert result.returncode != 0
+    assert "TEMPIO_SENSOR_ARCHIVE_BUCKET" in result.stderr
