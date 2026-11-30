@@ -17,7 +17,7 @@ name: tempio
 services:
   postgres:
     # 판 번호까지 고정한다. 주와 복제본이 같은 판이어야 하고, 떠다니는 태그는 다시 받을 때 판이 바뀐다.
-    image: postgres:17.11-alpine3.23
+    image: timescale/timescaledb:2.32.1-pg17
     container_name: tempio-postgres
     restart: unless-stopped
     network_mode: host
@@ -65,6 +65,8 @@ services:
       POSTGRES_DB: tempio
       POSTGRES_USER: tempio
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 .env 에 있어야 한다(terraform output -raw stage3_db_password)}
+      # 이미지의 첫 초기화 때 메모리를 읽어 설정을 고쳐 쓰는 단계를 끈다. 설정은 여기서 정한 값만 쓴다.
+      NO_TS_TUNE: "true"
       # primary · replica. 데이터 폴더가 빌 때만 뜻이 있다 — 이미 데이터가 있으면 그 데이터의 상태대로 뜬다
       # (승격된 복제본은 standby.signal 이 없어 주로 뜬다).
       PG_ROLE: ${PG_ROLE:?PG_ROLE(primary|replica) 가 .env 에 있어야 한다}

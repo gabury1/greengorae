@@ -2,13 +2,15 @@ name: tempio
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: timescale/timescaledb:2.32.1-pg17
     container_name: tempio-postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tempio}
       POSTGRES_USER: ${POSTGRES_USER:-tempio}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tempio}
+      # 이미지의 첫 초기화 때 메모리를 읽어 설정을 고쳐 쓰는 단계를 끈다. 설정은 여기서 정한 값만 쓴다.
+      NO_TS_TUNE: "true"
     ports:
       - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:

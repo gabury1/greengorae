@@ -12,13 +12,15 @@ name: tempio
 # server.dev.env · .env 는 첫 배포 때 서버에서 난수로 만들어지고 이후 건드리지 않는다.
 services:
   postgres:
-    image: postgres:17-alpine
+    image: timescale/timescaledb:2.32.1-pg17
     container_name: tempio-postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tempio}
       POSTGRES_USER: ${POSTGRES_USER:-tempio}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 는 ~/tempio/.env 에 있어야 한다(prepare.sh 가 만든다)}
+      # 이미지의 첫 초기화 때 메모리를 읽어 설정을 고쳐 쓰는 단계를 끈다. 설정은 여기서 정한 값만 쓴다.
+      NO_TS_TUNE: "true"
     # 운영(effective_cache_size=1GB)보다 작게 — 이 기계는 전체가 1GB 다.
     command: >
       -c shared_buffers=64MB
