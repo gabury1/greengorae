@@ -123,7 +123,9 @@ def _sqs_event(message_id: str, body: str) -> dict:
     }
 
 
-def _run_handler(module: str, valid_body: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def _run_handler(
+    module: str, valid_body: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     events = {
         "ping": {"version": 1, "kind": "ping"},
         "unreadable": _sqs_event("bad-1", "not json"),

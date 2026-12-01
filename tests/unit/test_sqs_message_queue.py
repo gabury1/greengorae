@@ -171,8 +171,6 @@ def test_an_endpoint_with_real_credentials_signs_with_them(monkeypatch, tmp_path
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAREALROLEKEY")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "real-secret")
 
-    client = make_sqs_client(
-        endpoint_url="https://sqs.ap-northeast-2.amazonaws.com", region="ap-northeast-2"
-    )
+    client = make_sqs_client(endpoint_url="https://sqs.ap-northeast-2.amazonaws.com", region="ap-northeast-2")
 
     assert client._request_signer._credentials.access_key == "AKIAREALROLEKEY"
