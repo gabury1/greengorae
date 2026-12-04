@@ -227,7 +227,8 @@ def test_down_then_up_restores_the_column_the_foreign_key_and_the_index(engine) 
                 text(
                     """
                     select confdeltype, confrelid::regclass::text as target
-                    from pg_constraint where conname = :name
+                    from pg_constraint
+                    where conname = :name and conrelid = 'sensor_readings'::regclass
                     """
                 ),
                 {"name": module._FOREIGN_KEY},
