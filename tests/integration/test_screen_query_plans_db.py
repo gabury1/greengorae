@@ -277,8 +277,33 @@ def _walk(node: dict, ancestors: tuple[dict, ...] = ()) -> Iterator[tuple[dict, 
         yield from _walk(child, (node, *ancestors))
 
 
+# hypertable 의 청크 이름. TimescaleDB 는 hypertable 을 읽을 때 `Custom Scan (ChunkAppend)` 아래에
+# 청크마다 스캔을 단다 — 그 스캔의 `Relation Name` 은 표 이름이 아니라 청크 이름이다.
+_CHUNK_NAME = re.compile(r"^_hyper_\d+_\d+_chunk$")
+# 자식 스캔들을 이어 붙일 뿐 행을 직접 읽지 않는 노드. 청크 스캔 위의 이 노드들은 `Limit` 을 찾을
+# 때 건너뛴다(정렬된 ChunkAppend 는 첫 청크에서 한 건을 채우면 나머지 청크를 실행하지 않는다).
+_APPEND_NODES = ("Append", "Merge Append")
+_APPEND_PROVIDERS = ("ChunkAppend", "ConstraintAwareAppend")
+
+
+def _is_append(node: dict) -> bool:
+    return node["Node Type"] in _APPEND_NODES or node.get("Custom Plan Provider") in _APPEND_PROVIDERS
+
+
 def _scans_of(plan: dict, table: str) -> list[tuple[dict, tuple[dict, ...]]]:
-    return [(node, ancestors) for node, ancestors in _walk(plan) if node.get("Relation Name") == table]
+    """`table` 을 실제로 읽는 스캔 노드. hypertable 이면 `ChunkAppend` 가 아니라 그 아래 청크 스캔이다."""
+    return [
+        (node, ancestors)
+        for node, ancestors in _walk(plan)
+        if not _is_append(node)
+        and (
+            node.get("Relation Name") == table
+            or (
+                _CHUNK_NAME.match(node.get("Relation Name", ""))
+                and any(a.get("Relation Name") == table for a in ancestors if _is_append(a))
+            )
+        )
+    ]
 
 
 def _capped_by_limit(ancestors: tuple[dict, ...]) -> bool:
@@ -288,6 +313,9 @@ def _capped_by_limit(ancestors: tuple[dict, ...]) -> bool:
     이력 길이를 따라 는다.
     """
     for ancestor in ancestors:
+        # `Result` 는 컬럼만 다시 고르는 노드다. hypertable 은 ChunkAppend 위에 이것을 얹는다.
+        if _is_append(ancestor) or ancestor["Node Type"] == "Result":
+            continue
         if ancestor["Node Type"] == "Limit":
             return True
         if ancestor["Node Type"] not in ("Sort", "Incremental Sort"):
@@ -295,13 +323,18 @@ def _capped_by_limit(ancestors: tuple[dict, ...]) -> bool:
     return False
 
 
+def _is_index(actual: str | None, index: str) -> bool:
+    """청크의 인덱스는 `_hyper_<n>_<m>_chunk_` 를 앞에 붙인 이름이다."""
+    return actual == index or (actual or "").endswith(f"_chunk_{index}")
+
+
 def _narrowed_by(scan: dict, index: str, column: str) -> bool:
     """이 스캔이 `index` 를 `column` 조건으로 타는가. 비트맵이면 아래 인덱스 스캔을 본다."""
     if scan["Node Type"] in ("Index Scan", "Index Only Scan"):
-        return scan.get("Index Name") == index and column in scan.get("Index Cond", "")
+        return _is_index(scan.get("Index Name"), index) and column in scan.get("Index Cond", "")
     if scan["Node Type"] == "Bitmap Heap Scan":
         return any(
-            child.get("Index Name") == index and column in child.get("Index Cond", "")
+            _is_index(child.get("Index Name"), index) and column in child.get("Index Cond", "")
             for child, _ in _walk(scan)
             if child["Node Type"] == "Bitmap Index Scan"
         )
