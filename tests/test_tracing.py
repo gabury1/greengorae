@@ -355,3 +355,206 @@ def test_sampler_ratio_reads_env(traced, monkeypatch):
     description = handle.provider.sampler.get_description()
     assert description.startswith("ParentBased{")
     assert "TraceIdRatioBased{0.25}" in description
+
+
+# --- 저장 워커 · 람다 — 앱 없이 켠다 ---
+
+
+def _process_tracing(monkeypatch, ratio="1"):
+    """앱 · 엔진 없이 프로세스 계측을 켠다(저장 워커 · 람다가 쓰는 방식). 걷는 일은 부른 쪽이 한다."""
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", ratio)
+    exporter = InMemorySpanExporter()
+    handle = setup_tracing(Settings(tracing_enabled=True), span_exporter=exporter)
+    return handle, exporter
+
+
+def test_process_tracing_needs_no_app_and_instruments_engines_on_request(monkeypatch):
+    handle, exporter = _process_tracing(monkeypatch)
+    engine = create_engine("sqlite://")
+    try:
+        tracing.instrument_engine(engine)
+        with span("root", count_queries=True):
+            _select_one(engine)
+        tracing.flush()
+        spans = {s.name: s for s in exporter.get_finished_spans()}
+        assert spans["SELECT"].parent.span_id == spans["root"].context.span_id
+        assert spans["root"].attributes["tempio.db.query_count"] == 1
+    finally:
+        handle.shutdown()
+    assert not _db_listeners_attached(engine)
+
+
+def test_disabled_process_tracing_does_nothing():
+    engine = create_engine("sqlite://")
+
+    assert setup_tracing(Settings(tracing_enabled=False)) is None
+    tracing.instrument_engine(engine)
+    tracing.flush()
+
+    assert not _db_listeners_attached(engine)
+    assert not SQLAlchemyInstrumentor().is_instrumented_by_opentelemetry
+
+
+def test_store_worker_round_is_one_root_span_with_its_sql_as_children(monkeypatch):
+    from app.core.ports.contracts.queue_message import ReportBatch
+    from app.entrypoints.store_worker.consumer import SqsReportConsumer
+    from tests.conftest import FakeMessageQueue
+
+    handle, exporter = _process_tracing(monkeypatch)
+    engine = create_engine("sqlite://")
+    try:
+        tracing.instrument_engine(engine)
+
+        class Usecase:
+            def execute(self, batch):
+                _select_one(engine)
+
+        queue = FakeMessageQueue()
+        queue.enqueue([ReportBatch(items=[]).to_json()])
+        consumer = SqsReportConsumer(queue, Usecase(), receive_max=10, wait_seconds=0, probe=lambda: None)
+        consumer.run_once()
+        consumer.run_once()  # 빈 바퀴는 트레이스를 남기지 않는다
+        tracing.flush()
+
+        spans = exporter.get_finished_spans()
+        (root,) = [s for s in spans if s.name == "store_worker.batch"]
+        assert root.parent is None
+        assert root.attributes["tempio.store.messages"] == 1
+        assert root.attributes["tempio.db.query_count"] == 1
+        (select,) = [s for s in spans if s.name == "SELECT"]
+        assert select.parent.span_id == root.context.span_id
+    finally:
+        handle.shutdown()
+
+
+def _runner(prefix, handle_fn):
+    from app.entrypoints.sqs_lambda import SqsLambdaRunner
+
+    return SqsLambdaRunner(
+        parse=lambda body: SimpleNamespace(kind="bucket"), handle=handle_fn, event_prefix=prefix
+    )
+
+
+def _sqs_event(*message_ids):
+    return {
+        "Records": [
+            {"messageId": m, "body": "{}", "attributes": {}, "eventSourceARN": "arn:aws:sqs:r:0:q"}
+            for m in message_ids
+        ]
+    }
+
+
+def test_lambda_message_is_a_root_span_named_by_path_and_flushed_before_returning(monkeypatch):
+    # 배치 프로세서는 5초마다 내보낸다 — 호출이 돌아온 직후 exporter 에 있으면 핸들러가 flush 한 것이다.
+    handle, exporter = _process_tracing(monkeypatch, ratio="1")
+    engine = create_engine("sqlite://")
+    try:
+        tracing.instrument_engine(engine)
+
+        async def handle_job(job):
+            _select_one(engine)
+
+        result = _runner("schedule", handle_job)(_sqs_event("m1", "m2"), None)
+
+        assert result == {"batchItemFailures": []}
+        spans = exporter.get_finished_spans()
+        roots = [s for s in spans if s.name == "lambda.schedule.bucket"]
+        assert len(roots) == 2 and all(s.parent is None for s in roots)
+        assert all(s.attributes["tempio.db.query_count"] == 1 for s in roots)
+        assert sorted(s.attributes["messaging.message.id"] for s in roots) == ["m1", "m2"]
+        selects = [s for s in spans if s.name == "SELECT"]
+        assert {s.parent.span_id for s in selects} == {s.context.span_id for s in roots}
+    finally:
+        handle.shutdown()
+
+
+def test_lambda_flushes_even_when_the_handler_fails_and_keeps_the_failed_span(monkeypatch):
+    handle, exporter = _process_tracing(monkeypatch, ratio="1")
+    try:
+
+        async def boom(job):
+            raise RuntimeError("boom")
+
+        result = _runner("control", boom)(_sqs_event("m1"), None)
+
+        assert result == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+        assert [s.name for s in exporter.get_finished_spans()] == ["lambda.control.bucket"]
+    finally:
+        handle.shutdown()
+
+
+ONCE_PER_TICK = ("zone_schedule_tick", "lambda.schedule.trigger")
+PER_MESSAGE = (
+    "lambda.schedule.bucket",
+    "lambda.control.auto",
+    "lambda.control.manual",
+    "lambda.watchdog.check",
+    "store_worker.batch",
+    "mqtt.receive",
+)
+
+
+def _kept_names(monkeypatch, ratio):
+    handle, exporter = _process_tracing(monkeypatch, ratio=ratio)
+    try:
+        for name in (*ONCE_PER_TICK, *PER_MESSAGE):
+            with span(name):
+                pass
+        tracing.flush()
+        return sorted(s.name for s in exporter.get_finished_spans())
+    finally:
+        handle.shutdown()
+
+
+def test_sampler_always_keeps_only_the_once_per_tick_roots(monkeypatch):
+    assert _kept_names(monkeypatch, "0") == sorted(ONCE_PER_TICK)
+
+
+def test_sampler_keeps_per_message_roots_when_ratio_is_one(monkeypatch):
+    assert _kept_names(monkeypatch, "1") == sorted((*ONCE_PER_TICK, *PER_MESSAGE))
+
+
+def test_flush_with_no_sampled_span_does_not_touch_the_exporter(monkeypatch):
+    class CountingExporter(InMemorySpanExporter):
+        exports = 0
+
+        def export(self, spans):
+            type(self).exports += 1
+            return super().export(spans)
+
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "0")
+    handle = setup_tracing(Settings(tracing_enabled=True), span_exporter=CountingExporter())
+    try:
+        with span("lambda.control.auto"):
+            pass
+        tracing.flush()
+        assert CountingExporter.exports == 0
+    finally:
+        handle.shutdown()
+
+
+def test_disabled_workers_and_lambda_runner_do_not_load_opentelemetry():
+    code = (
+        "import sys, asyncio\n"
+        "from types import SimpleNamespace\n"
+        "from app.entrypoints.sqs_lambda import SqsLambdaRunner\n"
+        "import app.entrypoints.store_worker.consumer, app.entrypoints.store_worker.build\n"
+        "async def h(job): pass\n"
+        "r = SqsLambdaRunner(parse=lambda b: SimpleNamespace(kind='k'), handle=h, event_prefix='schedule')\n"
+        "r({'Records': [{'messageId': 'm', 'body': '{}'}]}, None)\n"
+        "from app.entrypoints.store_worker.build import build\n"
+        "from app.common.config import Settings\n"
+        "from tests.conftest import FakeMessageQueue\n"
+        "build(Settings(database_url='sqlite://'), FakeMessageQueue())\n"
+        "loaded = sorted(m for m in sys.modules if m.startswith('opentelemetry'))\n"
+        "print(loaded)\n"
+        "sys.exit(1 if loaded else 0)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env={"PATH": "", "TEMPIO_TRACING_ENABLED": "false"},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

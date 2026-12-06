@@ -13,7 +13,7 @@ HUB_B = "9E:1F:00:00:09:02"
 
 
 class SeedSource:
-    """`DeviceCommandRepository.latest_cmd_ids` 대역. 허브마다 DB 에 남은 가장 최근 번호."""
+    """`DeviceCommandLogRepository.latest_cmd_ids` 대역. 허브마다 DB 에 남은 가장 최근 번호."""
 
     def __init__(self, latest: dict[str, int] | None = None) -> None:
         self.latest = latest or {}
@@ -25,7 +25,7 @@ class SeedSource:
 
 
 def _service(seed: SeedSource | None = None) -> CommandNumberService:
-    return CommandNumberService(cache=InMemoryCache(), device_command_repository=seed or SeedSource())
+    return CommandNumberService(cache=InMemoryCache(), device_command_log_repository=seed or SeedSource())
 
 
 def test_the_first_number_of_a_fresh_hub_is_one() -> None:
@@ -57,5 +57,5 @@ def test_after_65535_comes_1() -> None:
 
 def test_the_key_is_per_hub_mac() -> None:
     cache = InMemoryCache()
-    CommandNumberService(cache=cache, device_command_repository=SeedSource()).next(hub_mac=HUB_A)
+    CommandNumberService(cache=cache, device_command_log_repository=SeedSource()).next(hub_mac=HUB_A)
     assert cache.exists(command_number_key(HUB_A)) is True

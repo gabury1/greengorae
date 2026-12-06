@@ -101,6 +101,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repos
     PostgresFeedbackRepository,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import PostgresInsightsQueries
+from app.core.adapters.outbound.device_command_store import build_device_command_repository
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
@@ -464,7 +465,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     unit_of_work = SqlAlchemyUnitOfWork(session_factory)
     # device_commands(수동 · 틱 · 설정 명령 기록·ACK 갱신·명령 로그 조회) 전용 저장소 — 원자적
     # 트랜잭션 경계가 필요한 CRUD라 다른 session_factory 저장소와 동형이다.
-    device_command_repo = PostgresDeviceCommandRepository(
+    # 진행 중 명령은 설정이 고른 저장소에, 끝난 명령의 로그 조회 · 번호 시드는 늘 Postgres 에 둔다.
+    device_command_repo = build_device_command_repository(settings, session_factory)
+    device_command_log_repo = PostgresDeviceCommandRepository(
         session_factory,
         command_ttl_seconds=settings.command_ttl_seconds,
     )
@@ -623,7 +626,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 겹치므로 운영 · 발표에는 캐시 주소를 반드시 둔다.
     cache = ValkeyCache.from_url(settings.cache_url) if settings.cache_url else InMemoryCache()
     # 명령 번호는 행을 넣을 때 허브별로 매긴다.
-    command_number_service = CommandNumberService(cache=cache, device_command_repository=device_command_repo)
+    command_number_service = CommandNumberService(
+        cache=cache, device_command_log_repository=device_command_log_repo
+    )
     # 앱은 명령을 직접 내보내지 않는다. 기록 → 커밋 → 작업 큐에 넣고, 보내는 일은 제어 워커의
     # 라우터가 한다. SQS 작업 큐면 수동 명령 큐에 넣고 제어 워커 프로세스가 꺼내 보낸다. 같은 프로세스
     # 큐면 그 라우터를 앱 안에서 바로 부른다 — 그때만 앱이 발행기로 명령을 내보낸다.
@@ -772,17 +777,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         schedule_job_router = ScheduleJobRouter(
             fan_out_buckets_usecase=FanOutBucketsUsecase(job_queue, max_age=tick_period),
             dispatch_zone_schedule_usecase=DispatchZoneScheduleUsecase(
-                store_repo,
-                zone_queries,
-                zone_operation_mode_repo,
-                zone_mode_service,
-                zone_schedule_service,
-                device_command_queries,
-                device_command_repo,
-                store_queries,
-                zone_temperature_service,
-                zone_schedule_rule_judgement_service,
-                StoreBusinessHoursService(),
+                store_repository=store_repo,
+                zone_queries=zone_queries,
+                zone_operation_mode_repository=zone_operation_mode_repo,
+                zone_mode_service=zone_mode_service,
+                zone_schedule_service=zone_schedule_service,
+                device_command_queries=device_command_queries,
+                device_command_repository=device_command_repo,
+                store_queries=store_queries,
+                zone_temperature_service=zone_temperature_service,
+                zone_schedule_rule_judgement_service=zone_schedule_rule_judgement_service,
+                store_business_hours_service=StoreBusinessHoursService(),
                 command_number_service=command_number_service,
                 job_queue=job_queue,
                 period=tick_period,
@@ -889,7 +894,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_queries),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repository),
-        get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
+        get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_log_repo),
         manual_control_usecase=ManualControlUsecase(
             device_command_queries, command_number_service, command_dispatch_service
         ),
@@ -1040,7 +1045,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             command_number_service=command_number_service,
             command_dispatch_service=command_dispatch_service,
         ),
-        get_hub_command_logs_usecase=GetHubCommandLogsUsecase(hub_service, device_command_repo),
+        get_hub_command_logs_usecase=GetHubCommandLogsUsecase(hub_service, device_command_log_repo),
         api_key=settings.api_key or None,
         get_store_schedule_usecase=GetStoreScheduleUsecase(store_queries),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),

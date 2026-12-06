@@ -90,6 +90,14 @@ class DeviceCommandRow(Base):
             "created_at",
             postgresql_where=text("status = 'PENDING'"),
         ),
+        # 이번 틱 명령 조회(`find_scheduled_since`)가 `aircon_id IN (…) AND tick_at >= …` 로 읽는다
+        # (20261205_0001). 틱이 찍힌 자동 명령만 담는다.
+        Index(
+            "ix_device_commands_aircon_tick_at",
+            "aircon_id",
+            "tick_at",
+            postgresql_where=text("tick_at is not null"),
+        ),
         # 시간 칸이 기본 키에 있어야 하이퍼테이블이 된다(20261103_0001).
         PrimaryKeyConstraint("id", "created_at", name="pk_device_commands"),
         CheckConstraint(

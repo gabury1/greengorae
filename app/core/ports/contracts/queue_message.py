@@ -16,6 +16,7 @@ class QueueMessage(BaseModel):
     body: str
     handle: str
     received_count: int  # 이 메시지를 꺼낸 횟수(이번 포함). 2 이상이면 앞선 처리가 지우지 못한 것이다
+    sent_at_ms: int | None = None  # 큐가 받은 시각(epoch ms). 큐가 알려 주지 않으면 None
 
 
 class ReportItem(BaseModel):

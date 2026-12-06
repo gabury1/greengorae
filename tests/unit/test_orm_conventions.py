@@ -572,12 +572,13 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     # 자동 제어가 만든 명령을 판단 이력에 잇는 필드인데 저장되지 않는다(오늘 그 경로가
     # 이 슬롯을 안 탄다). 선언 안 하면 컬럼↔필드 1:1 이 영영 안 맞아 이 저장소가 등록부
     # 밖으로 도망간다.
+    # `hub_mac` 도 같은 처지다 — 캐시가 ACK 짝을 찾는 데만 쓰는 값이라 DB 에는 칸이 없다.
     (
         "postgres_device_command_repository",
         DeviceCommandRow.__table__,
         DeviceCommand,
         frozenset({"create", "update"}),
-        frozenset({"decision_id"}),
+        frozenset({"decision_id", "hub_mac"}),
         # `created_at` 만 DB 가 정한다(`server_default now()`). `expires_at` 은 어댑터가
         # `now() + TTL` 로 **명시**하므로 여기 없다 — 값을 안 넣는 것과 DB 시계로 넣는
         # 것은 다르고, 이 칸이 재는 것은 앞엣것이다.
@@ -1934,7 +1935,7 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 #   사람이 이유만 적으면 통과한다. 지켜야 할 것은 「인자가 빠지면 남의 매장·허브 것을 건드린다」는
 #   동작이니, 슬롯마다 그 동작을 재는 테스트로 바꿔야 맞다.
 #   **지금 두는 이유**: 슬롯 69개를 동작 테스트로 옮기는 일은 이 판 밖이다. 그때 이 숫자째로 걷어 낸다.
-_EXPECTED_BOUNDARY_SLOTS = 69
+_EXPECTED_BOUNDARY_SLOTS = 71
 
 
 def test_the_boundary_argument_comes_first() -> None:

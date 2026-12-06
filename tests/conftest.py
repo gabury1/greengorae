@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from decimal import Decimal
 from time import monotonic as time_monotonic
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 from uuid import UUID, uuid4
 
 import pytest
@@ -395,6 +395,9 @@ class FakeNodeRepository(NodeRepository):
         # `FOR UPDATE` 를 발행하는지는 어댑터 계약 테스트가 잰다.
         return self.nodes.get(node_id)
 
+    def find_many(self, node_ids: Sequence[UUID]) -> list[Node]:
+        return [self.nodes[node_id] for node_id in node_ids if node_id in self.nodes]
+
     def find_by(self, *, mac_address: str, for_update: bool = False) -> Optional[Node]:
         for node in self.nodes.values():
             if node.mac_address == mac_address:
@@ -550,6 +553,12 @@ class FakeHubRepository(HubRepository):
         if store_id is ANY_STORE or hub.store_id == store_id:
             return hub
         return None
+
+    def find_many(self, *, store_id: UUID | AnyStore, hub_ids: Sequence[UUID]) -> list[Hub]:
+        found = [self.hubs[hub_id] for hub_id in hub_ids if hub_id in self.hubs]
+        if store_id is ANY_STORE:
+            return found
+        return [hub for hub in found if hub.store_id == store_id]
 
     def find_by(self, *, mac_address: str, for_update: bool = False) -> Optional[Hub]:
         hub_id = self.state._hub_mac_index.get(mac_address)
@@ -1428,5 +1437,5 @@ class _NoStoredNumbers:
 def make_command_number_service(seed_source=None) -> CommandNumberService:
     """메모리 캐시를 쥔 진짜 번호 서비스. 시드를 안 주면 허브마다 1 부터 매긴다."""
     return CommandNumberService(
-        cache=InMemoryCache(), device_command_repository=seed_source or _NoStoredNumbers()
+        cache=InMemoryCache(), device_command_log_repository=seed_source or _NoStoredNumbers()
     )

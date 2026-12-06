@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -698,6 +698,16 @@ class PostgresNodeRepository(NodeRepository):
             return None
         # 저장값 그대로 — 이 결과가 페어링·작업서 검증의 판정 입력이다.
         return self._node(row)
+
+    def find_many(self, node_ids: Sequence[UUID]) -> list[Node]:
+        """id 묶음 한 문장. 포트 docstring 참조."""
+        if not node_ids:
+            return []
+        nodes = NodeRow.__table__
+        statement = select(nodes).where(nodes.c.id.in_(list(node_ids)))
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._node(row) for row in rows]
 
     def find_by(self, *, mac_address: str, for_update: bool = False) -> Optional[Node]:
         nodes = NodeRow.__table__

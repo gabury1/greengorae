@@ -11,6 +11,7 @@ app.entrypoints.scheduler.lambda_handler.handler`. 트리거는 계산 시작 �
 
 from app.common.config import Settings
 from app.common.logging import setup_logging
+from app.common.tracing import setup_tracing
 from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, make_sqs_client
 from app.core.ports.contracts.schedule_job import ScheduleJob
 from app.entrypoints.scheduler.build import build_router
@@ -20,6 +21,8 @@ settings = Settings()
 # 실행 환경이 사는 동안 켜 둔다. 람다는 stdout 을 CloudWatch 로 보낸다.
 logging_handle = setup_logging(settings)
 logging_handle.start()
+# 꺼져 있으면(기본) 아무것도 안 한다. 엔진은 조립기가 만들 때 붙이므로 조립보다 먼저 켠다.
+tracing_handle = setup_tracing(settings)
 
 missing = [
     name

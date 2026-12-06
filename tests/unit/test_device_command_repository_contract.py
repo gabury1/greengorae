@@ -27,6 +27,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
+from app.core.ports.repositories.device_command_log_repository import DeviceCommandLogRepository
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 
@@ -137,7 +138,7 @@ class TestForUpdateActuallyReachesTheStatement:
 class TestTheListingSlotDoesNotTakeALock:
     """목록 조회는 잠글 대상이 "이 행"이 아니라 페이지 한 장이다 — 인자를 안 판다."""
 
-    @pytest.mark.parametrize("owner", [DeviceCommandRepository, PostgresDeviceCommandRepository])
+    @pytest.mark.parametrize("owner", [DeviceCommandLogRepository, PostgresDeviceCommandRepository])
     def test_find_all_has_no_for_update(self, owner):
         params = inspect.signature(getattr(owner, "find_all")).parameters
         assert "for_update" not in params, (

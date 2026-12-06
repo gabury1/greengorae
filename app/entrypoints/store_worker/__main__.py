@@ -12,6 +12,7 @@ from typing import Any
 
 from app.common.bootstrap import runtime
 from app.common.config import Settings
+from app.common.tracing import setup_tracing
 from app.core.adapters.outbound.queue.sqs_message_queue import SqsMessageQueue, make_sqs_client
 from app.entrypoints.store_worker.build import build
 from app.entrypoints.store_worker.consumer import DatabaseUnavailable, SqsReportConsumer
@@ -99,39 +100,50 @@ def main() -> int:
     """
     settings = Settings()
     with runtime(settings):
-        if not settings.report_queue_url:
-            logger.error(
-                "TEMPIO_REPORT_QUEUE_URL 이 비어 있어 저장 워커를 띄우지 않는다",
-                extra={
-                    "_obs": {
-                        "event": "store_worker_config_invalid",
-                        "log_group": "system",
-                        "payload": {"missing": "TEMPIO_REPORT_QUEUE_URL"},
-                    }
-                },
-            )
-            return 2
+        # 엔진은 조립기가 만들 때 붙이므로 조립보다 먼저 켠다. 꺼져 있으면 None.
+        tracing = setup_tracing(settings)
+        try:
+            return _run(settings)
+        finally:
+            if tracing is not None:
+                tracing.shutdown()
 
-        # 읽기 상한은 long poll 대기보다 커야 한다. 같으면 빈 큐에서 기다리다 `ReadTimeoutError` 가 난다.
-        client = make_sqs_client(
-            endpoint_url=settings.sqs_endpoint_url,
-            region=settings.aws_region,
-            read_timeout_seconds=settings.store_worker_wait_seconds + 5,
+
+def _run(settings: Settings) -> int:
+    """큐를 붙여 조립하고 멈춤 신호가 설 때까지 돈다. 큐 URL 이 비면 2."""
+    if not settings.report_queue_url:
+        logger.error(
+            "TEMPIO_REPORT_QUEUE_URL 이 비어 있어 저장 워커를 띄우지 않는다",
+            extra={
+                "_obs": {
+                    "event": "store_worker_config_invalid",
+                    "log_group": "system",
+                    "payload": {"missing": "TEMPIO_REPORT_QUEUE_URL"},
+                }
+            },
         )
-        consumer = build(settings, SqsMessageQueue(client=client, queue_url=settings.report_queue_url))
-        stopping = threading.Event()
+        return 2
 
-        def on_signal(signum: int, frame: Any) -> None:
-            logger.info("store worker got signal %s, stopping after this round", signal.Signals(signum).name)
-            stopping.set()
+    # 읽기 상한은 long poll 대기보다 커야 한다. 같으면 빈 큐에서 기다리다 `ReadTimeoutError` 가 난다.
+    client = make_sqs_client(
+        endpoint_url=settings.sqs_endpoint_url,
+        region=settings.aws_region,
+        read_timeout_seconds=settings.store_worker_wait_seconds + 5,
+    )
+    consumer = build(settings, SqsMessageQueue(client=client, queue_url=settings.report_queue_url))
+    stopping = threading.Event()
 
-        signal.signal(signal.SIGTERM, on_signal)
-        signal.signal(signal.SIGINT, on_signal)
+    def on_signal(signum: int, frame: Any) -> None:
+        logger.info("store worker got signal %s, stopping after this round", signal.Signals(signum).name)
+        stopping.set()
 
-        logger.info("store worker started")
-        serve(consumer, stopping, retry_max_seconds=settings.store_worker_db_retry_max_seconds)
-        logger.info("store worker stopped")
-        return 0
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
+    logger.info("store worker started")
+    serve(consumer, stopping, retry_max_seconds=settings.store_worker_db_retry_max_seconds)
+    logger.info("store worker stopped")
+    return 0
 
 
 if __name__ == "__main__":

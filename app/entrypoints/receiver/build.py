@@ -31,6 +31,7 @@ def build(settings: Settings) -> tuple[PahoReportSubscriber, ReportBatchForwarde
         max_items=settings.receiver_batch_max,
         max_bytes=settings.receiver_batch_max_bytes,
         max_wait_seconds=settings.receiver_batch_ms / 1000,
+        log_flushes=settings.throughput_log_enabled,
     )
     subscriber = PahoReportSubscriber(
         host=settings.mqtt_broker_host,

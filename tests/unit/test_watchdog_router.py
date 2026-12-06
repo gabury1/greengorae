@@ -49,3 +49,52 @@ async def test_a_failed_check_is_logged_and_not_raised(caplog) -> None:
         "at": AT.isoformat(),
         "error_type": "RuntimeError",
     }
+
+
+class _DrainSettledCommandsUsecase:
+    def __init__(self, *, fails: bool = False) -> None:
+        self.fails = fails
+        self.ats: list[datetime] = []
+
+    async def execute(self, *, at: datetime) -> None:
+        self.ats.append(at)
+        if self.fails:
+            raise RuntimeError("cache down")
+
+
+@pytest.mark.asyncio
+async def test_the_drain_check_runs_after_the_requeue_check() -> None:
+    requeue, drain = _RequeueUnsentCommandsUsecase(), _DrainSettledCommandsUsecase()
+    router = WatchdogJobRouter(requeue_unsent_commands_usecase=requeue, drain_settled_commands_usecase=drain)
+
+    await router.handle(WatchdogJob(at=AT))
+
+    assert requeue.ats == [AT]
+    assert drain.ats == [AT]
+
+
+@pytest.mark.asyncio
+async def test_the_drain_check_still_runs_when_the_first_check_fails() -> None:
+    drain = _DrainSettledCommandsUsecase()
+    router = WatchdogJobRouter(
+        requeue_unsent_commands_usecase=_RequeueUnsentCommandsUsecase(fails=True),
+        drain_settled_commands_usecase=drain,
+    )
+
+    await router.handle(WatchdogJob(at=AT))
+
+    assert drain.ats == [AT]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_drain_check_is_logged_and_not_raised(caplog) -> None:
+    router = WatchdogJobRouter(
+        requeue_unsent_commands_usecase=_RequeueUnsentCommandsUsecase(),
+        drain_settled_commands_usecase=_DrainSettledCommandsUsecase(fails=True),
+    )
+
+    with caplog.at_level(logging.ERROR):
+        await router.handle(WatchdogJob(at=AT))
+
+    [record] = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "watchdog_check_failed"]
+    assert record._obs["payload"]["check"] == "drain_settled_commands"

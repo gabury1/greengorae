@@ -77,7 +77,7 @@ class SqsMessageQueue(MessageQueue):
             QueueUrl=self.queue_url,
             MaxNumberOfMessages=min(max_messages, SQS_MAX_BATCH),
             WaitTimeSeconds=wait_seconds,
-            AttributeNames=["ApproximateReceiveCount"],
+            AttributeNames=["ApproximateReceiveCount", "SentTimestamp"],
         )
         # 비어 있으면 SQS 는 `Messages` 키 자체를 빼고 돌려준다.
         return [
@@ -85,6 +85,7 @@ class SqsMessageQueue(MessageQueue):
                 body=message["Body"],
                 handle=message["ReceiptHandle"],
                 received_count=int(message["Attributes"]["ApproximateReceiveCount"]),
+                sent_at_ms=_sent_at_ms(message["Attributes"]),
             )
             for message in response.get("Messages", [])
         ]
@@ -95,3 +96,9 @@ class SqsMessageQueue(MessageQueue):
             chunk = handles[start : start + SQS_MAX_BATCH]
             entries = [{"Id": str(i), "ReceiptHandle": handle} for i, handle in enumerate(chunk)]
             self.client.delete_message_batch(QueueUrl=self.queue_url, Entries=entries)
+
+
+def _sent_at_ms(attributes: dict) -> int | None:
+    """`SentTimestamp`(epoch ms 문자열)를 정수로. 없으면 None."""
+    raw = attributes.get("SentTimestamp")
+    return None if raw is None else int(raw)

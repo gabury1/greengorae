@@ -420,3 +420,201 @@ def test_ping_leaves_one_line(monkeypatch, caplog) -> None:
 
     [rec] = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "schedule_ping"]
     assert rec._obs["payload"] == {"hold_ms": 1000}
+
+
+# --- 직접 이어 받기 ---
+
+_ARN = "arn:aws:sqs:ap-northeast-2:000000000000:stage3-schedule-bucket"
+
+
+class _Context:
+    def __init__(self, *remaining_ms: int) -> None:
+        self.remaining = list(remaining_ms)
+
+    def get_remaining_time_in_millis(self) -> int:
+        return self.remaining.pop(0) if len(self.remaining) > 1 else self.remaining[0]
+
+
+class _FakeSqs:
+    def __init__(self, *responses: list[dict]) -> None:
+        self.responses = list(responses)
+        self.received: list[dict] = []
+        self.deleted: list[dict] = []
+
+    def receive_message(self, **kwargs) -> dict:
+        self.received.append(kwargs)
+        return {"Messages": self.responses.pop(0)} if self.responses else {}
+
+    def delete_message_batch(self, **kwargs) -> dict:
+        self.deleted.append(kwargs)
+        return {"Successful": [], "Failed": []}
+
+
+def _message(message_id: str, n: int) -> dict:
+    return {
+        "MessageId": message_id,
+        "ReceiptHandle": f"rh-{message_id}",
+        "Body": json.dumps({"n": n}),
+        "Attributes": {
+            "SentTimestamp": "1000",
+            "ApproximateFirstReceiveTimestamp": "2000",
+            "ApproximateReceiveCount": "1",
+        },
+    }
+
+
+def _draining(
+    router: _Router, sqs: _FakeSqs, *, enabled: bool = True, margin_ms: int = 15000, batch: int = 5
+):
+    return SqsLambdaRunner(
+        parse=_parse,
+        handle=router.handle,
+        event_prefix="schedule",
+        self_receive=enabled,
+        self_receive_margin_ms=margin_ms,
+        self_receive_batch=batch,
+        sqs_client=sqs,
+    )
+
+
+def test_self_receive_asks_for_the_configured_batch_even_when_the_mapping_handed_one() -> None:
+    """틱 첫머리에 매핑이 메시지 하나만 넘겨도, 이어 받기는 정한 개수만큼 한 번에 받는다."""
+    router = _Router()
+    sqs = _FakeSqs([_message("x", 2)])
+    runner = _draining(router, sqs, batch=5)
+
+    runner({"Records": [_record("a", '{"n": 1}')]}, _Context(60000))
+
+    assert [call["MaxNumberOfMessages"] for call in sqs.received] == [5, 5]
+
+
+@pytest.mark.parametrize(("batch", "asked"), [(0, 1), (5, 5), (10, 10), (25, 10)])
+def test_self_receive_batch_is_clamped_to_what_sqs_accepts(batch: int, asked: int) -> None:
+    """SQS 한 번에 받을 수 있는 수는 1 ~ 10 이다."""
+    sqs = _FakeSqs()
+    runner = _draining(_Router(), sqs, batch=batch)
+
+    runner({"Records": [_record("a", '{"n": 1}')]}, _Context(60000))
+
+    assert sqs.received[0]["MaxNumberOfMessages"] == asked
+
+
+def test_self_receive_deletes_only_the_succeeded_and_stops_on_an_empty_response() -> None:
+    router = _Router(fail_on={3})
+    sqs = _FakeSqs([_message("x", 2), _message("y", 3)], [_message("z", 4)])
+    runner = _draining(router, sqs)
+
+    result = runner({"Records": [_record("a", '{"n": 1}'), _record("b", '{"n": 5}')]}, _Context(60000))
+
+    assert result == {"batchItemFailures": []}
+    assert [job["n"] for job in router.handled] == [1, 5, 2, 3, 4]
+    assert len(sqs.received) == 3  # 둘째 응답 뒤 셋째가 빈 응답
+    assert sqs.received[0] == {
+        "QueueUrl": "https://sqs.ap-northeast-2.amazonaws.com/000000000000/stage3-schedule-bucket",
+        "MaxNumberOfMessages": 5,
+        "WaitTimeSeconds": 0,
+        "AttributeNames": ["All"],
+        "MessageAttributeNames": ["All"],
+    }
+    assert [e["ReceiptHandle"] for e in sqs.deleted[0]["Entries"]] == ["rh-x"]  # y(n=3)는 실패라 남긴다
+    assert [e["ReceiptHandle"] for e in sqs.deleted[1]["Entries"]] == ["rh-z"]
+    assert all(len({e["Id"] for e in d["Entries"]}) == len(d["Entries"]) for d in sqs.deleted)
+
+
+def test_self_receive_does_not_delete_when_every_message_fails() -> None:
+    router = _Router(fail_on={2})
+    sqs = _FakeSqs([_message("x", 2)])
+    _draining(router, sqs)({"Records": [_record("a", '{"n": 1}')]}, _Context(60000))
+    assert sqs.deleted == []
+
+
+def test_self_receive_does_not_receive_when_time_is_short() -> None:
+    router = _Router()
+    sqs = _FakeSqs([_message("x", 2)])
+    _draining(router, sqs)({"Records": [_record("a", '{"n": 1}')]}, _Context(15000))
+    assert sqs.received == []
+
+
+def test_self_receive_stops_when_time_runs_short_between_rounds(caplog) -> None:
+    router = _Router()
+    sqs = _FakeSqs([_message("x", 2)], [_message("y", 3)])
+    with caplog.at_level(logging.INFO, logger="app.entrypoints.sqs_lambda"):
+        _draining(router, sqs)({"Records": [_record("a", '{"n": 1}')]}, _Context(60000, 20000, 1000))
+    assert len(sqs.received) == 2
+    summary = _timing_payloads(caplog, "schedule_self_receive_done")[0]
+    assert summary == {
+        "queue": "stage3-schedule-bucket",
+        "received": 2,
+        "failed": 0,
+        "iterations": 2,
+        "stop": "low_time",
+    }
+
+
+def test_self_receive_off_never_calls_receive() -> None:
+    router = _Router()
+    sqs = _FakeSqs([_message("x", 2)])
+    result = _draining(router, sqs, enabled=False)({"Records": [_record("a", '{"n": 1}')]}, _Context(60000))
+    assert result == {"batchItemFailures": []}
+    assert sqs.received == [] and sqs.deleted == []
+
+
+def test_self_receive_skipped_without_records_arn_or_context() -> None:
+    router = _Router()
+    sqs = _FakeSqs([_message("x", 2)])
+    runner = _draining(router, sqs)
+    runner({"Records": []}, _Context(60000))
+    no_arn = _record("a", '{"n": 1}')
+    del no_arn["eventSourceARN"]
+    runner({"Records": [no_arn]}, _Context(60000))
+    runner({"Records": [_record("b", '{"n": 1}')]}, None)
+    assert sqs.received == []
+
+
+def test_self_received_message_logs_the_same_times_and_marks_its_source(caplog) -> None:
+    router = _Router()
+    sqs = _FakeSqs([_message("x", 2)])
+    with caplog.at_level(logging.INFO, logger="app.entrypoints.sqs_lambda"):
+        _draining(router, sqs)({"Records": [_record("a", '{"n": 1}')]}, _Context(60000))
+    received = _timing_payloads(caplog, "schedule_message_received")
+    done = _timing_payloads(caplog, "schedule_message_done")
+    assert [p["source"] for p in received] == ["mapping", "self"]
+    assert [p["source"] for p in done] == ["mapping", "self"]
+    assert received[1]["sent_at_ms"] == 1000 and received[1]["first_received_at_ms"] == 2000
+    assert received[1]["queue"] == "stage3-schedule-bucket"
+    assert {"started_at_ms", "finished_at_ms", "ok"} <= done[1].keys()
+
+
+def test_receive_error_keeps_the_mapping_result_and_stops(caplog) -> None:
+    class _Broken(_FakeSqs):
+        def receive_message(self, **kwargs):
+            raise RuntimeError("boom")
+
+    router = _Router(fail_on={1})
+    with caplog.at_level(logging.INFO, logger="app.entrypoints.sqs_lambda"):
+        result = _draining(router, _Broken())({"Records": [_record("a", '{"n": 1}')]}, _Context(60000))
+    assert result == {"batchItemFailures": [{"itemIdentifier": "a"}]}
+    assert _timing_payloads(caplog, "schedule_self_receive_done")[0]["stop"] == "receive_error"
+
+
+@pytest.mark.parametrize(
+    ("arn", "endpoint", "expected"),
+    [
+        (
+            "arn:aws:sqs:ap-northeast-2:123456789012:q-1",
+            "",
+            "https://sqs.ap-northeast-2.amazonaws.com/123456789012/q-1",
+        ),
+        (
+            "arn:aws:sqs:elasticmq:000000000000:q",
+            "http://localhost:9324/",
+            "http://localhost:9324/000000000000/q",
+        ),
+        ("arn:aws:sqs:r:0", "", None),
+        ("not-an-arn", "", None),
+    ],
+)
+def test_queue_url_is_built_from_the_arn(arn, endpoint, expected) -> None:
+    from app.entrypoints.sqs_lambda import queue_url_from_arn
+
+    assert queue_url_from_arn(arn, endpoint) == expected

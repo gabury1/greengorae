@@ -44,7 +44,7 @@ class ScheduleJobRouter:
             case ScheduleTriggerJob():
                 await self.fan_out_buckets_usecase.execute(job)
             case ScheduleBucketJob():
-                result = await self.dispatch_zone_schedule_usecase.execute_bucket(
+                result = await self.dispatch_zone_schedule_usecase.execute(
                     k=job.k, buckets=job.buckets, tick_at=job.tick_at
                 )
                 logger.info(

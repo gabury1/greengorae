@@ -8,7 +8,7 @@ from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.application.device.result.command_log_result import CommandLogResult
 from app.core.domain.services.device.hub_service import HubService
-from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
+from app.core.ports.repositories.device_command_log_repository import DeviceCommandLogRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
 
 
@@ -22,11 +22,11 @@ class GetHubCommandLogsUsecase:
     def __init__(
         self,
         hub_service: HubService,
-        device_command_repository: DeviceCommandRepository,
+        device_command_log_repository: DeviceCommandLogRepository,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.hub_service = hub_service
-        self.device_command_repository = device_command_repository
+        self.device_command_log_repository = device_command_log_repository
         self.clock = clock
 
     def execute(self, *, hub_id: UUID, limit: int) -> list[CommandLogResult]:
@@ -44,7 +44,7 @@ class GetHubCommandLogsUsecase:
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # 2
-        commands = self.device_command_repository.find_all(store_id=ANY_STORE, hub_id=hub.id, limit=limit)
+        commands = self.device_command_log_repository.find_all(store_id=ANY_STORE, hub_id=hub.id, limit=limit)
         # 3. 항목마다 시계를 읽으면 같은 목록 안에서 만료 기준이 조금씩 달라진다.
         now = self.clock()
         return [CommandLogResult.of(command, now=now) for command in commands]

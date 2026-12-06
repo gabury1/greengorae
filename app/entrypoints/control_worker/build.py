@@ -11,11 +11,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
+from app.common.tracing import instrument_engine
 from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
-    PostgresDeviceCommandRepository,
-)
+from app.core.adapters.outbound.device_command_store import build_device_command_repository
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
     PostgresNodeRepository,
@@ -64,6 +63,7 @@ def build_router(settings: Settings, *, publisher: CommandPublisher) -> ControlJ
         publisher: MQTT 발행기. 연결되어 있지 않으면 첫 발행 때 붙는다(`MqttPublisher`).
     """
     engine = create_engine(settings.database_url, pool_pre_ping=True)
+    instrument_engine(engine)  # 꺼져 있으면 아무것도 안 한다
     session_factory = sessionmaker(engine)
 
     hub_repo = PostgresHubRepository(
@@ -92,10 +92,7 @@ def build_router(settings: Settings, *, publisher: CommandPublisher) -> ControlJ
     command_service = CommandService(
         publisher=publisher, hub_service=hub_service, whitelist_publisher=publisher
     )
-    device_command_repo = PostgresDeviceCommandRepository(
-        session_factory,
-        command_ttl_seconds=settings.command_ttl_seconds,
-    )
+    device_command_repo = build_device_command_repository(settings, session_factory)
     return ControlJobRouter(
         send_command_usecase=SendCommandUsecase(
             device_command_repository=device_command_repo,

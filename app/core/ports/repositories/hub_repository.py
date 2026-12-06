@@ -1,7 +1,7 @@
 """ports · Repository — 허브(`hubs`) 한 행의 알림·되찾기·전이 계약."""
 
 from datetime import datetime
-from typing import Callable, Optional, Protocol, runtime_checkable
+from typing import Callable, Optional, Protocol, Sequence, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.device.hub import Hub
@@ -104,6 +104,15 @@ class HubRepository(Protocol):
         자기 읽기 세션(`session_factory()`)을 열기 때문이다 — 그 세션이 닫히는 순간 락이
         풀린다. 인자를 미리 판 것은 "R 정본이 락 여부를 인자로 받는다"는 레포 전체 결정
         때문이고, 실제로 잠그려면 어댑터의 세션 배선을 먼저 바꿔야 한다(어댑터 docstring).
+        """
+        ...
+
+    def find_many(self, *, store_id: UUID | AnyStore, hub_ids: Sequence[UUID]) -> list[Hub]:
+        """허브 id 묶음으로 행들을 한 번에 찾는다. 없는 id(경계 밖 포함)는 빠지고, 순서는 약속하지 않는다.
+
+        `store_id` 의 뜻은 `find` 와 같고 기본값이 없는 것도 같다. 제어 워커가 자동 명령 묶음의 대상
+        허브를 `ANY_STORE` 로 조회 한 번에 읽는 슬롯이다. 저장값 그대로이고, 잠그지 않는다. 빈 목록이면
+        조회 없이 빈 목록을 준다.
         """
         ...
 

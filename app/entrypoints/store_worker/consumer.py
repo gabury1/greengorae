@@ -5,11 +5,13 @@ HTTP 라우터와 같은 자리(밖에서 안으로 부르는 쪽)다. 큐를 �
 """
 
 import logging
+import time
 from typing import Callable
 
 from sqlalchemy.exc import DataError, IntegrityError, InterfaceError, OperationalError
 
-from app.core.ports.contracts.queue_message import ReportBatch, ReportItem
+from app.common.tracing import span
+from app.core.ports.contracts.queue_message import QueueMessage, ReportBatch, ReportItem
 from app.core.ports.external.message_queue import MessageQueue
 from app.entrypoints.store_worker.report_parser import ReportParser
 from app.entrypoints.store_worker.store_report_batch_usecase import IngestBatch, StoreReportBatchUsecase
@@ -35,6 +37,7 @@ class SqsReportConsumer:
         receive_max: int,
         wait_seconds: int,
         probe: Callable[[], None],
+        log_batches: bool = True,
     ):
         self.queue = queue
         self.usecase = usecase
@@ -43,6 +46,8 @@ class SqsReportConsumer:
         # DB 에 `SELECT 1` 을 한 번 친다. 멈춰 있으면 예외를 낸다. 조립기가 엔진으로 만든다.
         self.probe = probe
         self.parser = ReportParser()
+        # 성공한 바퀴마다 `store_batch_stored` 한 줄을 남긴다.
+        self.log_batches = log_batches
 
     def run_once(self) -> None:
         """한 바퀴 — 꺼내기 → 가르기 → usecase → 지우기.
@@ -67,7 +72,12 @@ class SqsReportConsumer:
         messages = self.queue.dequeue(self.receive_max, self.wait_seconds)
         if not messages:
             return
+        # 빈 바퀴는 트레이스로 남기지 않는다. 일이 있는 바퀴 하나가 트레이스 하나다.
+        with span("store_worker.batch", {"tempio.store.messages": len(messages)}, count_queries=True):
+            self._store(messages)
 
+    def _store(self, messages: list[QueueMessage]) -> None:
+        """꺼낸 통을 가르고 넣고 지운다 — `run_once` 의 2 ~ 5."""
         # 2 · 3
         handles: list[str] = []
         items: list[ReportItem] = []
@@ -97,13 +107,38 @@ class SqsReportConsumer:
         batch = self.parser.parse(items)
 
         # 4 · 5
+        stored_at = time.perf_counter()
         try:
             self.usecase.execute(batch)
         except _UNAVAILABLE as exc:
             raise DatabaseUnavailable from exc
         except _BAD_ROW as exc:
             self._store_one_by_one(batch, exc)
+        store_ms = (time.perf_counter() - stored_at) * 1000
+        completed_at = time.perf_counter()
         self.queue.complete(handles)
+        if self.log_batches:
+            self._log_stored(messages, batch, store_ms, (time.perf_counter() - completed_at) * 1000)
+
+    def _log_stored(
+        self, messages: list[QueueMessage], batch: IngestBatch, store_ms: float, complete_ms: float
+    ) -> None:
+        """성공한 바퀴 한 번의 처리량 줄. 숫자는 숫자 필드로 두어 LogQL unwrap 으로 합계 · 분위수를 뽑는다."""
+        payload = {
+            "queue_messages": len(messages),
+            "reports": len(batch.reports),
+            "hub_statuses": len(batch.hub_statuses),
+            "acks": len(batch.acks),
+            "store_ms": round(store_ms, 1),
+            "complete_ms": round(complete_ms, 1),
+        }
+        sent = [m.sent_at_ms for m in messages if m.sent_at_ms is not None]
+        if sent:
+            payload["oldest_age_ms"] = max(0, int(time.time() * 1000) - min(sent))
+        logger.info(
+            "store batch stored",
+            extra={"_obs": {"event": "store_batch_stored", "log_group": "system", "payload": payload}},
+        )
 
     def database_ready(self) -> bool:
         """DB 가 다시 받는가 — `probe` 가 멈춤 오류를 내면 아니다."""

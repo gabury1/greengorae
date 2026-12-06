@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy import BigInteger, column, func, or_, select, table, update
@@ -231,6 +231,19 @@ class PostgresHubRepository(HubRepository):
             return None
         # 저장값 그대로 — 이 결과가 페어링·작업서 검증의 판정 입력이다.
         return self._hub(row)
+
+    def find_many(self, *, store_id: UUID | AnyStore, hub_ids: Sequence[UUID]) -> list[Hub]:
+        """id 묶음 한 문장. 경계 규칙은 `find` 와 같다. 포트 docstring 참조."""
+        if not hub_ids:
+            return []
+        hubs = HubRow.__table__
+        criteria = [hubs.c.id.in_(list(hub_ids))]
+        if store_id is not ANY_STORE:
+            criteria.append(hubs.c.store_id == store_id)
+        statement = select(hubs, self._node_count()).where(*criteria)
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._hub(row) for row in rows]
 
     def find_by(self, *, mac_address: str, for_update: bool = False) -> Optional[Hub]:
         hubs = HubRow.__table__

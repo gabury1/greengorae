@@ -12,6 +12,7 @@ app.entrypoints.control_worker.lambda_handler.handler`. 트리거는 수동 명�
 
 from app.common.config import Settings
 from app.common.logging import setup_logging
+from app.common.tracing import setup_tracing
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.ports.contracts.control_job import ControlJob
 from app.entrypoints.control_worker.build import build_router
@@ -21,6 +22,8 @@ settings = Settings()
 # 실행 환경이 사는 동안 켜 둔다. 람다는 stdout 을 CloudWatch 로 보낸다.
 logging_handle = setup_logging(settings)
 logging_handle.start()
+# 꺼져 있으면(기본) 아무것도 안 한다. 엔진은 조립기가 만들 때 붙이므로 조립보다 먼저 켠다.
+tracing_handle = setup_tracing(settings)
 
 publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
 router = build_router(settings, publisher=publisher)

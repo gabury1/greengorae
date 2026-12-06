@@ -120,6 +120,7 @@ class ManualControlUsecase:
             member_id=UUID(admin.member_id),
             store_id=UUID(store_id),
             cmd_id=self.command_number_service.next(hub_mac=target.hub_mac),
+            hub_mac=target.hub_mac,
         )
 
         # 4. 기록하고 제어 워커에게 넘긴다

@@ -97,6 +97,7 @@ class SendDeviceSettingUsecase:
             member_id=UUID(admin.member_id),
             store_id=hub.store_id,
             cmd_id=self.command_number_service.next(hub_mac=hub.mac_address),
+            hub_mac=hub.mac_address,
         )
 
         # 4

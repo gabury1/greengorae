@@ -1018,7 +1018,7 @@ def test_센서가_없으면_rule_status가_NO_READING이다(world, store_id):
 
 def test_MANUAL_존은_규칙이_걸려도_rule_status가_없다(world, store_id):
     """2026-09-21 검수 — 발사기는 `AUTO` 인 존만 규칙을 판정한다
-    (`DispatchZoneScheduleUsecase.execute_bucket` 5번 게이트). `MANUAL` 로 돌려 둔 존까지
+    (`DispatchZoneScheduleUsecase.execute` 5번 게이트). `MANUAL` 로 돌려 둔 존까지
     `rule_status` 를 채우면 화면이 "지금 규칙으로 23℃ 냉방 중이에요" 라고 말하는데
     발사기는 그 존을 건너뛰어 아무것도 안 쏜 상태다 — 화면과 실제가 갈린다.
     `rule`(규칙 정의 자체)은 그대로 실린다, 지금 판정만 비운다.
@@ -1039,7 +1039,7 @@ def test_MANUAL_존은_규칙이_걸려도_rule_status가_없다(world, store_id
 
 def test_INACTIVE_존은_규칙이_걸려도_rule_status가_없다(world, store_id):
     """게이트 검수 2번 — 발사기는 매장 `ACTIVE` → 존 `ACTIVE` → 모드 `AUTO` 셋을 다 지나야
-    규칙을 판정한다(`DispatchZoneScheduleUsecase.execute_bucket` 1·2·5번 게이트,
+    규칙을 판정한다(`DispatchZoneScheduleUsecase.execute` 1·2·5번 게이트,
     `Zone.is_controllable`). 존 목록은 모드(`AUTO`) 게이트만 봤으므로, `INACTIVE`(접힌)
     존이 규칙 구간이면 화면은 "지금 규칙으로 23℃ 냉방 중" 이라 말하는데 발사기는 그 존을
     건너뛴다 — `MANUAL` 과 같은 화면·실제 어긋남이 존 축에서도 난다.

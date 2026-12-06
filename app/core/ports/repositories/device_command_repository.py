@@ -1,12 +1,20 @@
 """ports · Repository — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Optional, Protocol, Sequence
 from uuid import UUID
 
-from app.core.ports.repositories.store_scope import UNSET, AnyStore, Unset
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_type import CommandType
+
+
+@dataclass(frozen=True)
+class SettledCommand:
+    """끝났지만 아직 DB 로 내려가지 않은 명령과, 내려간 뒤 지울 때 내미는 영수증."""
+
+    command: DeviceCommand
+    receipt: str
 
 
 class DeviceCommandRepository(Protocol):
@@ -56,14 +64,6 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
-    def latest_cmd_ids(self, hub_macs: Sequence[str]) -> dict[str, int]:
-        """허브마다 가장 최근 행의 명령 번호를 준다. 번호가 없거나 행이 없는 허브는 빠진다.
-
-        캐시 카운터를 잃었을 때 시드를 정하는 조회라, 키가 없을 때만 돈다. 번호는 1~65535 를
-        돌아 MAX 가 아니라 가장 최근 것이다.
-        """
-        ...
-
     def find_latest(self, *, hub_mac: str, cmd_id: int, for_update: bool = False) -> Optional[DeviceCommand]:
         """허브 MAC 과 명령 번호(`cmd_id` 칸)로 살아 있는 명령 하나를 되찾는다. 없으면 `None`.
 
@@ -96,48 +96,6 @@ class DeviceCommandRepository(Protocol):
         **0행을 매치한 `SELECT … FOR UPDATE` 는 아무것도 잠그지 않는다**(2026-08-06 실 DB
         반증: A 가 없는 키를 `FOR UPDATE` 로 잡아도 B 의 같은 키 INSERT 가 0.00s 로 통과,
         대조군은 5초 대기). 행이 있는 갈래에서 켤 값어치는 호출부가 판단한다.
-        """
-        ...
-
-    def find_all(
-        self,
-        *,
-        store_id: str | AnyStore,
-        hub_id: UUID | Unset = UNSET,
-        limit: int = 50,
-        after: tuple[datetime, str] | Unset = UNSET,
-    ) -> list[DeviceCommand]:
-        """매장의 명령을 최신순으로 준다. **저장값 그대로다.**
-
-        `store_id=ANY_STORE` 면 매장 경계 없이 고른다(플랫폼 관리자의 허브 명령 로그). 그때는
-        에어컨이 없는 설정 명령도 담긴다. `hub_id` 를 주면 그 허브의 명령만 고른다.
-
-        NOTE **`after` 는 정렬 키 한 지점이다**(`(created_at, id)`). 그 지점보다 **과거**인
-        행만 준다 — 정렬이 `created_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.
-        `offset` 이 아니라 keyset 인 이유: 그 사이 새 명령이 들어와도 지점이 안 움직여
-        페이지 경계에서 행이 겹치거나 빠지지 않는다. 클라이언트는 이 지점을 불투명 토큰으로
-        받아 되돌려준다(`common/pagination.CursorCodec`).
-
-        NOTE **정렬 튜플의 순서가 계약이다.** keyset 비교가 같은 순서를 쓰므로 한쪽만 바꾸면
-        페이지가 조용히 어긋난다. `id` 가 타이브레이커라 같은 시각의 행도 유일하게 갈린다.
-
-        NOTE **표시 상태를 담지 않는다.** 이 슬롯은 `status` 를 저장값 그대로 준다.
-        만료 표시가 필요한 호출자는 엔티티에게 묻는다: `command.effective_status(now)` —
-        `Hub`/`Node` 가 `effective_status` 를 쓰는 것과 같은 모양이다("물어보되 담지 않는다").
-        여기서 `case(… expires_at < now() → 'EXPIRED')` 로 판정해 담으면 만료 경계가
-        엔티티와 SQL 두 곳에 생기고, 둘이 갈려도 조회 결과만 봐서는 안 보인다.
-
-        NOTE **매장 경계는 조인으로 진다.** `device_commands` 에 `store_id` 컬럼이 없어서
-        에어컨·(노드→에어컨)·허브 셋 중 하나로 매장에 닿는다. 그래서 이 슬롯의 `store_id`
-        는 다른 정본 포트처럼 한 컬럼 술어가 아니다.
-
-        NOTE **잠그지 않는다 — `for_update` 를 받지 않는다.** 목록 조회라 잠글 대상이
-        "이 행"이 아니라 페이지 한 장이고, 다음 페이지는 다른 행 집합이라 락이 무엇을
-        보장하는지 말할 수 없다. 고칠 행이 정해진 자리는 `find_latest` 다.
-
-        Raises:
-            AppException(StoreErrorCode.STORE_NOT_FOUND): store_id에
-                해당하는 매장이 없으면.
         """
         ...
 
@@ -229,5 +187,23 @@ class DeviceCommandRepository(Protocol):
             AppException: 대상이 없으면 DeviceErrorCode.COMMAND_NOT_FOUND.
                 갈 수 없는 전이면 콜백이 던진 것을 그대로 올린다
                 (DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN).
+        """
+        ...
+
+    def read_settled(self, *, limit: int) -> list[SettledCommand]:
+        """끝났지만 아직 DB 로 내려가지 않은 명령을 최대 `limit` 개 줍는다. 꺼낸다고 지워지지 않는다.
+
+        같은 명령은 몇 번을 끝내려 해도 한 번만 나온다. 순서는 약속하지 않는다.
+        """
+        ...
+
+    def forget_settled(self, receipts: Sequence[str]) -> None:
+        """DB 에 넣은 것을 확인한 항목을 영수증으로 지운다. 없는 항목은 조용히 넘어간다."""
+        ...
+
+    def find_overdue(self, *, expired_before: datetime, limit: int) -> list[DeviceCommand]:
+        """아직 안 끝난 명령 중 `expires_at` 이 `expired_before` 보다 앞인 것을 최대 `limit` 개 줍는다.
+
+        만료를 적을지는 엔티티 전이(`expire`)가 정한다. 여기서는 고르기만 한다. 순서는 약속하지 않는다.
         """
         ...

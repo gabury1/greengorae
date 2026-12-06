@@ -430,21 +430,21 @@ class _Bench:
         self.job_queue = FakeJobQueue(fails=queue_fails)
         # 규칙 판정의 재료 — 심지 않으면 빈 목록이라(FakeStoreQueries 기본값) 기존
         # 시나리오(SETPOINT·OFF)는 이 자리를 아예 안 건드린다. 존 목록과 같은 포트
-        # (`StoreQueries`)를 쓴다(2번 검수 수선) — 위치 인자 순서가 바뀌었으니 여기를
+        # (`StoreQueries`)를 쓴다(2번 검수 수선). 여기를
         # 고칠 때 `container.py` 의 배선도 함께 본다.
         self.reading_queries = FakeStoreQueries(readings)
         self.usecase = DispatchZoneScheduleUsecase(
-            self.store_repository,
-            self.zone_queries,
-            self.mode_repository,
-            ZoneModeService(),
-            ZoneScheduleService(self.schedule_repository),
-            self.command_queries,
-            self.command_repository,
-            self.reading_queries,
-            ZoneTemperatureService(),
-            ZoneScheduleRuleJudgementService(),
-            business_hours_service or StoreBusinessHoursService(),
+            store_repository=self.store_repository,
+            zone_queries=self.zone_queries,
+            zone_operation_mode_repository=self.mode_repository,
+            zone_mode_service=ZoneModeService(),
+            zone_schedule_service=ZoneScheduleService(self.schedule_repository),
+            device_command_queries=self.command_queries,
+            device_command_repository=self.command_repository,
+            store_queries=self.reading_queries,
+            zone_temperature_service=ZoneTemperatureService(),
+            zone_schedule_rule_judgement_service=ZoneScheduleRuleJudgementService(),
+            store_business_hours_service=business_hours_service or StoreBusinessHoursService(),
             clock=lambda: now,
             command_number_service=make_command_number_service(),
             job_queue=self.job_queue,
@@ -456,7 +456,7 @@ class _Bench:
         now = self.usecase.clock()
         seconds = PERIOD.total_seconds()
         boundary = datetime.fromtimestamp(now.timestamp() // seconds * seconds, tz=timezone.utc)
-        return await self.usecase.execute_bucket(k=0, buckets=1, tick_at=boundary)
+        return await self.usecase.execute(k=0, buckets=1, tick_at=boundary)
 
     @property
     def sent(self) -> list[DeviceCommand]:
@@ -500,7 +500,7 @@ class TestBucket:
         even, odd = _store(store_id=UUID(int=10)), _store(store_id=UUID(int=11))
         bench = _Bench(stores=[even, odd], now=BOUNDARY)
 
-        result = await bench.usecase.execute_bucket(k=1, buckets=2, tick_at=BOUNDARY)
+        result = await bench.usecase.execute(k=1, buckets=2, tick_at=BOUNDARY)
 
         assert bench.store_repository.buckets == [Bucket(k=1, buckets=2)]
         assert bench.zone_queries.asked == [odd.id]
@@ -514,7 +514,7 @@ class TestBucket:
             now=BOUNDARY + timedelta(minutes=2),
         )
 
-        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert bench.payloads[0] == {"power": True, "temp": 23, "mode": 1}
 
@@ -523,7 +523,7 @@ class TestBucket:
         bench = _Bench(now=BOUNDARY + PERIOD + timedelta(seconds=1))
 
         with caplog.at_level("INFO"):
-            result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+            result = await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert bench.store_repository.buckets == []
         assert bench.payloads == []
@@ -535,7 +535,7 @@ class TestBucket:
     async def test_딱_한_주기_된_버킷은_계산한다(self):
         bench = _Bench(now=BOUNDARY + PERIOD)
 
-        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        result = await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert result.zones_dispatched == 1
 
@@ -717,24 +717,24 @@ class TestOperationMode:
         job_queue = FakeJobQueue()
 
         usecase = DispatchZoneScheduleUsecase(
-            FakeStoreRepository([_store()]),
-            zone_queries,
-            mode_repository,
-            ZoneModeService(),
-            ZoneScheduleService(schedule_repository),
-            command_queries,
-            command_repository,
-            FakeStoreQueries(),
-            ZoneTemperatureService(),
-            ZoneScheduleRuleJudgementService(),
-            StoreBusinessHoursService(),
+            store_repository=FakeStoreRepository([_store()]),
+            zone_queries=zone_queries,
+            zone_operation_mode_repository=mode_repository,
+            zone_mode_service=ZoneModeService(),
+            zone_schedule_service=ZoneScheduleService(schedule_repository),
+            device_command_queries=command_queries,
+            device_command_repository=command_repository,
+            store_queries=FakeStoreQueries(),
+            zone_temperature_service=ZoneTemperatureService(),
+            zone_schedule_rule_judgement_service=ZoneScheduleRuleJudgementService(),
+            store_business_hours_service=StoreBusinessHoursService(),
             clock=lambda: NOW,
             command_number_service=make_command_number_service(),
             job_queue=job_queue,
             period=PERIOD,
         )
 
-        result = await usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        result = await usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert result.zones_examined == 2
         # AUTO 존만 발사되고 MANUAL 존은 건너뛴다 — 한쪽 게이트 판정이 다른 존으로 안 샌다.
@@ -1477,8 +1477,11 @@ class TestBatchReads:
         assert result.commands_recorded == 3
 
     @pytest.mark.asyncio
-    async def test_이벤트_차례가_매장_존_차례_그대로다(self, caplog):
-        """쉬는 매장 · 수동 존 · 규칙 존 · 시간표 존이 섞여도 이벤트가 매장 → 존 차례로 나간다."""
+    async def test_이벤트가_존마다_빠짐없이_차례대로_나간다(self, caplog):
+        """쉬는 매장 · 수동 존 · 규칙 존 · 시간표 존이 섞여도 존마다 이벤트가 빠짐없이, 그 존 안에서는 차례대로 나간다.
+
+        존끼리의 차례는 묶음 처리 단계(존 고르기 → 명령 정하기 → 기록)를 따르므로 보지 않는다.
+        """
         closed_store = _store(store_id=uuid4(), business_hours=_business_hours(closed_days=("tue",)))
         open_store = _store(store_id=uuid4())
         manual_zone, rule_zone, plain_zone = (
@@ -1511,15 +1514,16 @@ class TestBatchReads:
         with caplog.at_level("INFO"):
             result = await bench.run()
 
-        assert [(e, p.get("store_id"), p.get("zone_id")) for e, p in _events(caplog)] == [
-            ("zone_schedule_dispatch_store_closed", str(closed_store.id), None),
-            ("zone_schedule_dispatch_skipped", str(open_store.id), str(manual_zone.id)),
-            ("zone_rule_fired", str(open_store.id), str(rule_zone.id)),
-            ("zone_schedule_dispatch_run_missing", str(open_store.id), str(plain_zone.id)),
-            # 기록은 판정이 끝난 뒤 묶음으로 한 번이라 판정 이벤트 뒤에 같은 차례로 나간다.
-            ("zone_schedule_dispatch", str(open_store.id), str(rule_zone.id)),
-            ("zone_schedule_dispatch", str(open_store.id), str(plain_zone.id)),
-        ]
+        events = [(e, p.get("store_id"), p.get("zone_id")) for e, p in _events(caplog)]
+        zone_events = {
+            zone.id: [e for e, _, zone_id in events if zone_id == str(zone.id)]
+            for zone in (manual_zone, rule_zone, plain_zone)
+        }
+        assert len(events) == 6
+        assert ("zone_schedule_dispatch_store_closed", str(closed_store.id), None) in events
+        assert zone_events[manual_zone.id] == ["zone_schedule_dispatch_skipped"]
+        assert zone_events[rule_zone.id] == ["zone_rule_fired", "zone_schedule_dispatch"]
+        assert zone_events[plain_zone.id] == ["zone_schedule_dispatch_run_missing", "zone_schedule_dispatch"]
         assert result.stores_skipped_closed == 1
         assert result.zones_examined == 3
         assert result.zones_skipped_manual == 1
@@ -1576,7 +1580,7 @@ class TestRecordAndQueue:
         aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(2)]
         bench = _Bench(aircons=aircons, now=BOUNDARY)
 
-        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         (job,) = bench.job_queue.jobs
         assert (job.tick_at, job.k, job.part) == (BOUNDARY, 0, 0)
@@ -1586,7 +1590,7 @@ class TestRecordAndQueue:
     async def test_명령에_신호의_경계_시각을_적는다(self):
         bench = _Bench(now=BOUNDARY + timedelta(seconds=40))
 
-        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert bench.command_repository.created[0].tick_at == BOUNDARY
 
@@ -1615,8 +1619,8 @@ class TestRecordAndQueue:
         # 아직 대기인 행은 두 번째 묶음에 다시 싣는다.
         bench = _Bench(now=BOUNDARY)
 
-        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
-        again = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
+        again = await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         (command,) = bench.command_repository.created
         assert [job.command_ids for job in bench.job_queue.jobs] == [[command.id], [command.id]]
@@ -1629,7 +1633,7 @@ class TestRecordAndQueue:
             aircons=[waiting, fresh], existing=[_auto_row(waiting.id, tick_at=BOUNDARY)], now=BOUNDARY
         )
 
-        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         (created,) = bench.command_repository.created
         assert (created.aircon_id, created.cmd_id) == (fresh.id, 1)
@@ -1641,7 +1645,7 @@ class TestRecordAndQueue:
         sent.mark_sent(now=BOUNDARY)
         bench = _Bench(aircons=[aircon], existing=[sent], now=BOUNDARY)
 
-        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        result = await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert bench.command_repository.created == []
         assert bench.job_queue.jobs == []
@@ -1654,7 +1658,7 @@ class TestRecordAndQueue:
         newer = _auto_row(aircon.id, tick_at=BOUNDARY + PERIOD)
         bench = _Bench(aircons=[aircon], existing=[newer], now=BOUNDARY + PERIOD)
 
-        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        result = await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert bench.command_repository.created == []
         assert bench.job_queue.jobs == []
@@ -1666,7 +1670,7 @@ class TestRecordAndQueue:
         older = _auto_row(aircon.id, tick_at=BOUNDARY - PERIOD)
         bench = _Bench(aircons=[aircon], existing=[older], now=BOUNDARY)
 
-        result = await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        result = await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert len(bench.command_repository.created) == 1
         assert result.commands_recorded == 1
@@ -1686,7 +1690,7 @@ class TestRecordAndQueue:
         aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(3)]
         bench = _Bench(aircons=aircons, now=BOUNDARY)
 
-        await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+        await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         created = [command.id for command in bench.command_repository.created]
         assert [(job.part, job.command_ids) for job in bench.job_queue.jobs] == [
@@ -1701,7 +1705,7 @@ class TestRecordAndQueue:
         bench = _Bench(queue_fails=True, now=BOUNDARY)
 
         with pytest.raises(RuntimeError):
-            await bench.usecase.execute_bucket(k=0, buckets=1, tick_at=BOUNDARY)
+            await bench.usecase.execute(k=0, buckets=1, tick_at=BOUNDARY)
 
         assert len(bench.command_repository.created) == 1
 

@@ -27,7 +27,7 @@ class _DispatchZoneScheduleUsecase:
     def __init__(self) -> None:
         self.buckets: list[tuple[int, int, datetime]] = []
 
-    async def execute_bucket(self, *, k: int, buckets: int, tick_at: datetime) -> ZoneScheduleDispatchResult:
+    async def execute(self, *, k: int, buckets: int, tick_at: datetime) -> ZoneScheduleDispatchResult:
         self.buckets.append((k, buckets, tick_at))
         return ZoneScheduleDispatchResult(
             tick_at=tick_at,

@@ -8,12 +8,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
+from app.common.tracing import instrument_engine
 from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
-    PostgresDeviceCommandRepository,
-)
+from app.core.adapters.outbound.device_command_store import build_device_command_repository
 from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
     PostgresDeviceRepository,
 )
@@ -40,6 +39,7 @@ def build(settings: Settings, queue: MessageQueue) -> SqsReportConsumer:
         queue: 보고 큐. 운영은 `SqsMessageQueue`, 테스트는 `FakeMessageQueue`.
     """
     engine = create_engine(settings.database_url, pool_pre_ping=True)
+    instrument_engine(engine)  # 꺼져 있으면 아무것도 안 한다
     session_factory = sessionmaker(engine)
     unit_of_work = SqlAlchemyUnitOfWork(session_factory)
 
@@ -62,10 +62,7 @@ def build(settings: Settings, queue: MessageQueue) -> SqsReportConsumer:
         unit_of_work=unit_of_work,
     )
     command_ack_service = CommandAckService(
-        device_command_repository=PostgresDeviceCommandRepository(
-            session_factory,
-            command_ttl_seconds=settings.command_ttl_seconds,
-        ),
+        device_command_repository=build_device_command_repository(settings, session_factory),
     )
     usecase = StoreReportBatchUsecase(
         report_service=report_service,
@@ -79,6 +76,7 @@ def build(settings: Settings, queue: MessageQueue) -> SqsReportConsumer:
         receive_max=settings.store_worker_receive_max,
         wait_seconds=settings.store_worker_wait_seconds,
         probe=lambda: _ping(engine),
+        log_batches=settings.throughput_log_enabled,
     )
 
 

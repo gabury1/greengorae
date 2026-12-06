@@ -1,7 +1,7 @@
 """ports · Repository — 노드(`nodes`) 한 행의 알림·슬롯 점유·되찾기·전이 계약."""
 
 from datetime import datetime
-from typing import Callable, Optional, Protocol, runtime_checkable
+from typing import Callable, Optional, Protocol, Sequence, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.device.enums.node_type import NodeType
@@ -407,6 +407,14 @@ class NodeRepository(Protocol):
         키를 `FOR UPDATE` 로 잡은 뒤 B 가 같은 키를 INSERT 해도 막히지 않는다. 0.00s,
         대조군은 5초 대기). 노드의 생성 경로는 `announce` 하나뿐이고 그 경쟁을 하나로
         고정하는 것은 이 인자가 아니라 `uq_nodes_mac_address` 다.
+        """
+        ...
+
+    def find_many(self, node_ids: Sequence[UUID]) -> list[Node]:
+        """노드 id 묶음으로 행들을 한 번에 찾는다. 없는 id 는 빠지고, 순서는 약속하지 않는다. 저장값 그대로다.
+
+        제어 워커가 자동 명령 묶음의 대상 노드를 조회 한 번으로 읽는 슬롯이다. `find` 와 같이 매장 경계
+        인자가 없고, 잠그지 않는다. 빈 목록이면 조회 없이 빈 목록을 준다.
         """
         ...
 

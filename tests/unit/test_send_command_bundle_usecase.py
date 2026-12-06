@@ -14,7 +14,11 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.application.control.send_command_bundle_usecase import SendCommandBundleUsecase
-from app.core.application.control.send_command_usecase import ROUTE_CHANGED_REASON, SUPERSEDED_REASON
+from app.core.application.control.send_command_usecase import (
+    HUB_GONE_REASON,
+    ROUTE_CHANGED_REASON,
+    SUPERSEDED_REASON,
+)
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums import CommandSource, CommandStatus, CommandType
 
@@ -56,16 +60,36 @@ class _Commands:
 
 
 class _Hubs:
+    """허브 저장소 대역. 묶음 조회와 한 건 조회를 따로 센다. HUB_ID 만 있는 허브다."""
+
+    def __init__(self) -> None:
+        self.find_calls = 0
+        self.find_many_calls = 0
+
     def find(self, *, store_id, hub_id: UUID, for_update: bool = False):
+        self.find_calls += 1
         return SimpleNamespace(id=hub_id, mac_address=HUB_MAC) if hub_id == HUB_ID else None
+
+    def find_many(self, *, store_id, hub_ids):
+        self.find_many_calls += 1
+        return [SimpleNamespace(id=hub_id, mac_address=HUB_MAC) for hub_id in hub_ids if hub_id == HUB_ID]
 
 
 class _Nodes:
+    """노드 저장소 대역. 묶음 조회와 한 건 조회를 따로 센다."""
+
     def __init__(self, nodes: dict | None = None) -> None:
         self.nodes = nodes or {}
+        self.find_calls = 0
+        self.find_many_calls = 0
 
     def find(self, node_id: UUID, *, for_update: bool = False):
+        self.find_calls += 1
         return self.nodes.get(node_id)
+
+    def find_many(self, node_ids):
+        self.find_many_calls += 1
+        return [self.nodes[node_id] for node_id in node_ids if node_id in self.nodes]
 
 
 class _Sender:
@@ -104,10 +128,12 @@ def _node(hub_id: UUID = HUB_ID):
     return SimpleNamespace(id=uuid4(), hub_id=hub_id, aircon_id=uuid4(), mac_address="9E:1F:00:00:0B:01")
 
 
-def _usecase(commands: _Commands, sender: _Sender, nodes: _Nodes, *, now: datetime = NOW):
+def _usecase(
+    commands: _Commands, sender: _Sender, nodes: _Nodes, *, now: datetime = NOW, hubs: _Hubs | None = None
+):
     return SendCommandBundleUsecase(
         device_command_repository=commands,
-        hub_repository=_Hubs(),
+        hub_repository=hubs or _Hubs(),
         node_repository=nodes,
         command_service=sender,
         clock=lambda: now,
@@ -191,3 +217,52 @@ async def test_nothing_left_to_send_marks_nothing() -> None:
 
     assert sender.sent == []
     assert commands.marked == []
+
+
+@pytest.mark.asyncio
+async def test_nodes_and_hubs_are_read_once_each_however_many_commands_the_bundle_has() -> None:
+    rows, nodes = _bundle(20)
+    commands, sender, hubs = _Commands(*rows), _Sender(), _Hubs()
+
+    await _usecase(commands, sender, nodes, hubs=hubs).execute([row.id for row in rows])
+
+    assert sender.sent == list(range(1, 21))
+    assert (nodes.find_many_calls, hubs.find_many_calls) == (1, 1)
+    assert (nodes.find_calls, hubs.find_calls) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_hub_that_is_gone_is_settled_from_the_preloaded_hubs() -> None:
+    node = _node(hub_id=OTHER_HUB_ID)
+    gone = _auto(1, node=node, hub_id=OTHER_HUB_ID)
+    kept_node = _node()
+    kept = _auto(2, node=kept_node)
+    commands, sender, hubs = _Commands(gone, kept), _Sender(), _Hubs()
+    nodes = _Nodes({node.id: node, kept_node.id: kept_node})
+
+    await _usecase(commands, sender, nodes, hubs=hubs).execute([gone.id, kept.id])
+
+    assert sender.sent == [2]
+    assert (gone.status, gone.error_message) == (CommandStatus.FAILED, HUB_GONE_REASON)
+    assert (hubs.find_many_calls, hubs.find_calls) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_command_without_a_hub_id_goes_through_its_nodes_hub() -> None:
+    node = _node()
+    row = _auto(1, node=node, hub_id=None)
+    commands, sender, hubs = _Commands(row), _Sender(), _Hubs()
+
+    await _usecase(commands, sender, _Nodes({node.id: node}), hubs=hubs).execute([row.id])
+
+    assert sender.sent == [1]
+    assert (hubs.find_many_calls, hubs.find_calls) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_bundle_with_nothing_pending_reads_no_nodes_or_hubs() -> None:
+    nodes, hubs = _Nodes(), _Hubs()
+
+    await _usecase(_Commands(), _Sender(), nodes, hubs=hubs).execute([uuid4()])
+
+    assert (nodes.find_many_calls, hubs.find_many_calls) == (0, 0)

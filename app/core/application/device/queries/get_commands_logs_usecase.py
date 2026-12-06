@@ -8,7 +8,7 @@ from app.common.error import DashboardErrorCode
 from app.common.pagination import CursorCodec
 from app.core.ports.repositories.store_scope import UNSET
 from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
-from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
+from app.core.ports.repositories.device_command_log_repository import DeviceCommandLogRepository
 
 # 순서가 계약이다 — SQL 의 `ORDER BY created_at DESC, id DESC` 와 같은 순서로 적는다.
 COMMAND_LOGS_CURSOR = CursorCodec(
@@ -28,10 +28,10 @@ class GetCommandsLogsUsecase:
 
     def __init__(
         self,
-        device_command_repository: DeviceCommandRepository,
+        device_command_log_repository: DeviceCommandLogRepository,
         clock: Callable[[], datetime] = utc_now,
     ):
-        self.device_command_repository = device_command_repository
+        self.device_command_log_repository = device_command_log_repository
         self.clock = clock
 
     def execute(self, *, store_id: str, limit: int, cursor: str | None) -> CommandLogsPageResult:
@@ -60,7 +60,7 @@ class GetCommandsLogsUsecase:
         after = COMMAND_LOGS_CURSOR.decode_key(cursor) if cursor else UNSET
 
         # 2 **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
-        rows = self.device_command_repository.find_all(store_id=store_id, limit=limit + 1, after=after)
+        rows = self.device_command_log_repository.find_all(store_id=store_id, limit=limit + 1, after=after)
         has_more = len(rows) > limit
         page = rows[:limit]
 

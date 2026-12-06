@@ -3,7 +3,7 @@
 from app.core.domain.models.device.device_command import CMD_ID_MAX
 from app.core.ports.external.cache import Cache
 from app.core.ports.external.cache_keys import command_number_key
-from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
+from app.core.ports.repositories.device_command_log_repository import DeviceCommandLogRepository
 
 # 카운터를 잃었을 때 DB 의 최근 번호보다 이만큼 앞에서 다시 시작한다. 잃기 직전에 매겼지만 아직
 # DB 에 안 들어간 번호를 넘어서려는 여유다.
@@ -18,10 +18,10 @@ class CommandNumberService:
     다시 시작한다(허브가 번호로 옛 명령을 거르기 때문이다).
     """
 
-    def __init__(self, *, cache: Cache, device_command_repository: DeviceCommandRepository):
+    def __init__(self, *, cache: Cache, device_command_log_repository: DeviceCommandLogRepository):
         self.cache = cache
         # 카운터를 잃었을 때 다시 시작할 자리를 읽는 곳(`latest_cmd_ids`).
-        self.device_command_repository = device_command_repository
+        self.device_command_log_repository = device_command_log_repository
 
     def next(self, *, hub_mac: str) -> int:
         """그 허브의 다음 번호 하나를 준다. 명령 행을 넣는 트랜잭션에 들어가기 전에 부른다.
@@ -32,7 +32,7 @@ class CommandNumberService:
         key = command_number_key(hub_mac)
         # 1
         if not self.cache.exists(key):
-            latest = self.device_command_repository.latest_cmd_ids([hub_mac]).get(hub_mac)
+            latest = self.device_command_log_repository.latest_cmd_ids([hub_mac]).get(hub_mac)
             self.cache.set_if_absent(key, latest + SEED_GAP if latest is not None else 0)
         # 2
         return fold(self.cache.incr(key))

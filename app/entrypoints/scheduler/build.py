@@ -14,6 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
+from app.common.tracing import instrument_engine
 from app.core.adapters.outbound.cache.in_memory_cache import InMemoryCache
 from app.core.adapters.outbound.cache.valkey_cache import ValkeyCache
 from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
@@ -21,6 +22,7 @@ from app.core.adapters.outbound.persistence.queries.postgres_device_command_quer
 )
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
+from app.core.adapters.outbound.device_command_store import build_device_command_repository
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
@@ -89,34 +91,36 @@ def build_router(
         auto_command: 자동 명령 큐. 버킷 하나가 기록한 명령 id 를 묶어 넣는다.
     """
     engine = create_engine(settings.database_url, pool_pre_ping=True)
+    instrument_engine(engine)  # 꺼져 있으면 아무것도 안 한다
     session_factory = sessionmaker(engine)
     # 한 주기가 지난 신호 · 버킷은 다음 신호가 이미 와 있다.
     period = timedelta(seconds=settings.zone_schedule_tick_seconds)
 
-    device_command_repo = PostgresDeviceCommandRepository(
+    device_command_repo = build_device_command_repository(settings, session_factory)
+    device_command_log_repo = PostgresDeviceCommandRepository(
         session_factory,
         command_ttl_seconds=settings.command_ttl_seconds,
     )
     # 앱과 같은 캐시를 써야 허브별 번호가 겹치지 않는다. 주소가 없으면(로컬) 프로세스 안 캐시다.
     cache = ValkeyCache.from_url(settings.cache_url) if settings.cache_url else InMemoryCache()
     dispatch_zone_schedule_usecase = DispatchZoneScheduleUsecase(
-        PostgresStoreRepository(session_factory),
-        PostgresZoneQueries(session_factory),
-        PostgresZoneOperationModeRepository(session_factory),
-        ZoneModeService(),
-        ZoneScheduleService(PostgresZoneScheduleRepository(session_factory)),
-        PostgresDeviceCommandQueries(session_factory),
-        device_command_repo,
-        PostgresStoreQueries(
+        store_repository=PostgresStoreRepository(session_factory),
+        zone_queries=PostgresZoneQueries(session_factory),
+        zone_operation_mode_repository=PostgresZoneOperationModeRepository(session_factory),
+        zone_mode_service=ZoneModeService(),
+        zone_schedule_service=ZoneScheduleService(PostgresZoneScheduleRepository(session_factory)),
+        device_command_queries=PostgresDeviceCommandQueries(session_factory),
+        device_command_repository=device_command_repo,
+        store_queries=PostgresStoreQueries(
             session_factory,
             device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
             hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
         ),
-        ZoneTemperatureService(),
-        ZoneScheduleRuleJudgementService(),
-        StoreBusinessHoursService(),
+        zone_temperature_service=ZoneTemperatureService(),
+        zone_schedule_rule_judgement_service=ZoneScheduleRuleJudgementService(),
+        store_business_hours_service=StoreBusinessHoursService(),
         command_number_service=CommandNumberService(
-            cache=cache, device_command_repository=device_command_repo
+            cache=cache, device_command_log_repository=device_command_log_repo
         ),
         job_queue=wrap_auto_queue(SqsJobQueue(auto_command=auto_command), device_command_repo),
         period=period,

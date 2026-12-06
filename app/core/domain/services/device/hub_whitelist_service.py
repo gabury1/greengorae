@@ -196,6 +196,7 @@ class HubWhitelistService:
             store_id=hub.store_id,
             member_id=UUID(actor_member_id),
             cmd_id=self.command_number_service.next(hub_mac=hub.mac_address),
+            hub_mac=hub.mac_address,
         )
         await self.command_dispatch_service.dispatch(command)
 

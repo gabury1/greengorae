@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Callable, Optional, Sequence
 
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy import literal, tuple_, exists, func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -24,10 +26,13 @@ from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
-from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
+from app.core.ports.repositories.device_command_log_repository import DeviceCommandLogRepository
+from app.core.ports.repositories.device_command_repository import DeviceCommandRepository, SettledCommand
+
+logger = logging.getLogger(__name__)
 
 
-class PostgresDeviceCommandRepository(DeviceCommandRepository):
+class PostgresDeviceCommandRepository(DeviceCommandRepository, DeviceCommandLogRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
@@ -309,6 +314,61 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND) from exc
         return [self._command(row) for row in rows]
 
+    def add_settled_many(self, commands: Sequence[DeviceCommand]) -> int:
+        """`INSERT … ON CONFLICT (id, created_at) DO NOTHING` 한 문장. 시각은 엔티티 값 그대로다.
+
+        대상이 사라져 외래 키에 걸리면 묶음 전체가 들어가지 않으므로 한 행씩 다시 넣고, 그래도 안 되는
+        행은 로그만 남기고 넘긴다. 끝난 기록 하나 때문에 내려보내기 전체가 멈추면 안 된다.
+        """
+        if not commands:
+            return 0
+        try:
+            return self._insert_settled(commands)
+        except IntegrityError:
+            logger.warning("끝난 명령 묶음이 외래 키에 걸려 한 건씩 다시 넣는다: %d건", len(commands))
+        added = 0
+        for command in commands:
+            try:
+                added += self._insert_settled([command])
+            except IntegrityError:
+                logger.warning("대상이 없어 끝난 명령을 넣지 못하고 넘긴다: command_id=%s", command.id)
+        return added
+
+    def _insert_settled(self, commands: Sequence[DeviceCommand]) -> int:
+        """칸 전부를 엔티티 값으로 넣고 새로 들어간 행 수를 준다. `hub_mac` · `decision_id` 는 칸이 없다."""
+        device_commands = DeviceCommandRow.__table__
+        statement = (
+            pg_insert(device_commands)
+            .values(
+                [
+                    {
+                        "id": command.id,
+                        "aircon_id": command.aircon_id,
+                        "node_id": command.node_id,
+                        "hub_id": command.hub_id,
+                        "member_id": command.member_id,
+                        "command_type": command.command_type,
+                        "payload": command.payload,
+                        "source": command.source,
+                        "status": command.status,
+                        "created_at": command.created_at,
+                        "sent_at": command.sent_at,
+                        "acked_at": command.acked_at,
+                        "expires_at": command.expires_at,
+                        "error_message": command.error_message,
+                        "cmd_id": command.cmd_id,
+                        "tick_at": command.tick_at,
+                        "store_id": command.store_id,
+                    }
+                    for command in commands
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=["id", "created_at"])
+            .returning(device_commands.c.id)
+        )
+        with write_tx(self.session_factory) as session:
+            return len(session.execute(statement).all())
+
     def find_scheduled_since(self, *, aircon_ids: Sequence[UUID], tick_at: datetime) -> list[DeviceCommand]:
         """`aircon_id IN (…) AND tick_at >= :tick_at` 한 문장. 포트 docstring 참조."""
         if not aircon_ids:
@@ -338,6 +398,17 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         with self.session_factory() as session:
             rows = session.execute(statement).mappings().all()
         return [self._command(row) for row in rows]
+
+    def read_settled(self, *, limit: int) -> list[SettledCommand]:
+        """DB 에서는 끝난 명령이 이미 제자리에 있어 내려보낼 것이 없다."""
+        return []
+
+    def forget_settled(self, receipts: Sequence[str]) -> None:
+        """내려보낼 것이 없으므로 지울 것도 없다."""
+
+    def find_overdue(self, *, expired_before: datetime, limit: int) -> list[DeviceCommand]:
+        """DB 에서는 만료를 조회 시점의 판정(`effective_status`)이 맡아 따로 고를 것이 없다."""
+        return []
 
     @staticmethod
     def _command(row: RowMapping) -> DeviceCommand:

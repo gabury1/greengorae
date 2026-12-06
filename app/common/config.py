@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     # 명령 번호 카운터를 둔 캐시. 운영 · 발표는 ElastiCache 서버리스(Valkey, `rediss://`), 로컬 · CI 는
     # compose 의 valkey. 비어 있으면 앱 프로세스 안 카운터를 쓴다(앱 하나일 때만 맞다).
     cache_url: str = ""  # TEMPIO_CACHE_URL
+    # 진행 중인 기기 명령을 어디에 두나. `postgres` 는 지금처럼 DB 에만 두고, `valkey` 는 캐시에 두고 끝난
+    # 명령만 조금씩 DB 로 내린다(와치독이 한다). `valkey` 는 `cache_url` 이 있어야 한다.
+    command_store: str = "postgres"  # TEMPIO_COMMAND_STORE
+    # 끝난 명령을 DB 로 내리는 한 바퀴의 최대 수 · 한 번 깨어나 도는 시간 · 바퀴 사이 간격. 도는 시간은
+    # 와치독 한 번의 제한 시간(점검 간격)보다 짧아야 한다.
+    command_drain_batch: int = 250  # TEMPIO_COMMAND_DRAIN_BATCH
+    command_drain_seconds: int = 50  # TEMPIO_COMMAND_DRAIN_SECONDS
+    command_drain_interval_seconds: float = 1.0  # TEMPIO_COMMAND_DRAIN_INTERVAL_SECONDS
+    # 유효 시각이 지난 명령을 만료로 확정하기까지의 여유. 늦게 도착한 ACK 가 먼저 닿을 틈을 준다.
+    command_expire_grace_seconds: int = 300  # TEMPIO_COMMAND_EXPIRE_GRACE_SECONDS
     # 노드 오프라인 판정 임계 — 실펌웨어 센서 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
     # 짝 — `Node.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(정본은 도메인).
     # `common` 은 `core` 보다 아래 층이라 참조할 수 없어 합칠 수 없다.
@@ -89,6 +99,10 @@ class Settings(BaseSettings):
     # (OTEL_EXPORTER_OTLP_ENDPOINT·OTEL_TRACES_SAMPLER·OTEL_TRACES_SAMPLER_ARG)에서 읽는다.
     tracing_enabled: bool = False  # TEMPIO_TRACING_ENABLED
 
+    # 수신 · 저장 워커가 성공한 묶음마다 처리량 로그 한 줄(`receiver_batch_flushed` · `store_batch_stored`)을
+    # 남긴다. Loki 에서 처리량을 보려는 것이라 기본은 켬이고, 로그가 부담이면 끈다.
+    throughput_log_enabled: bool = True  # TEMPIO_THROUGHPUT_LOG_ENABLED
+
     # --- 수신 워커 큐(SQS) ---
     # SQS 호환 endpoint. 빈 문자열이면 실제 SQS, 로컬은 ElasticMQ(예: http://localhost:9324).
     sqs_endpoint_url: str = ""  # TEMPIO_SQS_ENDPOINT_URL
@@ -118,6 +132,13 @@ class Settings(BaseSettings):
     receiver_batch_max: int = 200  # TEMPIO_RECEIVER_BATCH_MAX
     receiver_batch_max_bytes: int = 200_000  # TEMPIO_RECEIVER_BATCH_MAX_BYTES
     receiver_batch_ms: int = 500  # TEMPIO_RECEIVER_BATCH_MS
+
+    # 람다가 넘겨받은 묶음을 끝낸 뒤 큐에 메시지가 남아 있으면 함수가 직접 SQS 에서 받아 이어 처리한다
+    # (스케줄러 · 제어 워커 · 와치독 람다 공통). 이벤트 소스 매핑이 다음 묶음을 넘겨줄 때까지 비는 칸을 줄인다.
+    # 남은 시간이 여유 밀리초보다 적으면 더 받지 않는다 — 묶음 하나의 최악 처리 시간보다 커야 한다.
+    lambda_self_receive_enabled: bool = True  # TEMPIO_LAMBDA_SELF_RECEIVE_ENABLED
+    lambda_self_receive_margin_ms: int = 15_000  # TEMPIO_LAMBDA_SELF_RECEIVE_MARGIN_MS
+    lambda_self_receive_batch: int = 5  # TEMPIO_LAMBDA_SELF_RECEIVE_BATCH — 이어 받을 때 한 번에 받는 수(SQS 상한 10). 매핑 묶음 크기와 같게 둔다
 
     # --- 스케줄러 워커(scheduler) ---
     # 스케줄 큐 두 개의 URL. 계산 시작 신호는 5분마다 하나 들어오고, 버킷 큐에는 그것을 펼친 작업이 들어간다.

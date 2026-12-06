@@ -47,6 +47,7 @@ class ReportBatchForwarder:
         retry_delays: 넣지 못한 통을 다시 넣기 전에 쉬는 초. 길이가 재시도 횟수다.
         monotonic: 단조 시계.
         sleep: 재시도 사이에 쉬는 함수.
+        log_flushes: 성공한 flush 마다 `receiver_batch_flushed` 한 줄을 남긴다.
     """
 
     def __init__(
@@ -59,6 +60,7 @@ class ReportBatchForwarder:
         retry_delays: Sequence[float] = (0.2, 0.5, 1.0),
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        log_flushes: bool = True,
     ) -> None:
         self.queue = queue
         self.max_items = max_items
@@ -67,6 +69,7 @@ class ReportBatchForwarder:
         self.retry_delays = tuple(retry_delays)
         self.monotonic = monotonic
         self.sleep = sleep
+        self.log_flushes = log_flushes
         self.lock = threading.Lock()
         self.buffer: list[_Buffered] = []
         self.buffered_bytes = 0
@@ -119,13 +122,23 @@ class ReportBatchForwarder:
         """
         with self.lock:
             taken = self.buffer
+            waited_ms = (self.monotonic() - self.first_added_at) * 1000 if taken else 0.0
             self.buffer = []
             self.buffered_bytes = 0
             self.first_added_at = 0.0
         if not taken:
             return []
         bodies = [batch.to_json() for batch in self._pack(taken)]
-        self._enqueue_with_retries(bodies)
+        enqueue_started = self.monotonic()
+        retries = self._enqueue_with_retries(bodies)
+        if self.log_flushes:
+            self._log_flushed(
+                items=len(taken),
+                bodies=bodies,
+                waited_ms=waited_ms,
+                enqueue_ms=(self.monotonic() - enqueue_started) * 1000,
+                retries=retries,
+            )
         return [entry.token for entry in taken]
 
     def discard(self) -> int:
@@ -162,7 +175,30 @@ class ReportBatchForwarder:
         batches.append(ReportBatch(items=current))
         return batches
 
-    def _enqueue_with_retries(self, bodies: list[str]) -> None:
+    def _log_flushed(
+        self, *, items: int, bodies: list[str], waited_ms: float, enqueue_ms: float, retries: int
+    ) -> None:
+        """성공한 flush 한 번의 처리량 줄. 숫자는 숫자 필드로 두어 LogQL unwrap 으로 합계 · 분위수를 뽑는다."""
+        logger.info(
+            "report batch flushed",
+            extra={
+                "_obs": {
+                    "event": "receiver_batch_flushed",
+                    "log_group": "system",
+                    "payload": {
+                        "items": items,
+                        "queue_messages": len(bodies),
+                        "bytes": sum(len(body.encode("utf-8")) for body in bodies),
+                        "buffer_wait_ms": round(waited_ms, 1),
+                        "enqueue_ms": round(enqueue_ms, 1),
+                        "retries": retries,
+                    },
+                }
+            },
+        )
+
+    def _enqueue_with_retries(self, bodies: list[str]) -> int:
+        """통을 넣고 쓴 재시도 횟수를 돌려준다."""
         pending = bodies
         for attempt, delay in enumerate((0.0, *self.retry_delays)):  # 첫 시도 + 재시도
             if delay:
@@ -180,7 +216,7 @@ class ReportBatchForwarder:
                 )
                 failed = list(range(len(pending)))
             if not failed:
-                return
+                return attempt
             pending = [pending[index] for index in failed]
         raise FlushFailed(
             f"{len(pending)} report batch bodies not enqueued after {len(self.retry_delays)} retries"

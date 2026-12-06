@@ -79,6 +79,9 @@ class DeviceCommand(BaseModel):
     cmd_id: Optional[int] = None
     tick_at: Optional[datetime] = None
     store_id: Optional[UUID] = None
+    # 경유 허브의 MAC. 칸이 없는 엔티티 전용 값이다 — ACK 는 허브 MAC 과 `cmd_id` 만 들고 와서,
+    # 캐시가 짝을 찾으려면 명령이 MAC 을 들고 있어야 한다.
+    hub_mac: Optional[str] = None
     created_at: datetime
 
     @classmethod
@@ -98,6 +101,7 @@ class DeviceCommand(BaseModel):
         cmd_id: int,
         store_id: UUID | None = None,
         tick_at: datetime | None = None,
+        hub_mac: str | None = None,
     ) -> DeviceCommand:
         """명령을 발행한다. **대기 상태로 태어난다.**
 
@@ -119,6 +123,7 @@ class DeviceCommand(BaseModel):
                 칸과 payload 의 `mqtt_cmd_id` 키 둘에 적는다 — 키는 옛 코드로 되돌렸을 때 ACK 가 찾게 남긴다.
             store_id: 기록하는 순간의 매장.
             tick_at: 자동 틱이 만든 명령이면 그 틱 시각.
+            hub_mac: 경유 허브의 MAC. 번호를 받은 허브와 같은 값이다.
         Returns:
             대기 상태의 새 명령.
         Raises:
@@ -149,6 +154,7 @@ class DeviceCommand(BaseModel):
             cmd_id=cmd_id,
             store_id=store_id,
             tick_at=tick_at,
+            hub_mac=hub_mac,
             created_at=now,
         )
 

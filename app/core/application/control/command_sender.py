@@ -5,12 +5,14 @@
 
 import logging
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Sequence
 from uuid import UUID
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_type import CommandType
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.command_service import CommandService
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 from app.core.ports.repositories.hub_repository import HubRepository
@@ -23,6 +25,29 @@ logger = logging.getLogger(__name__)
 HUB_GONE_REASON = "명령을 보낼 허브를 찾을 수 없습니다"
 SUPERSEDED_REASON = "더 새 명령이 있어 보내지 않았습니다"
 ROUTE_CHANGED_REASON = "기록한 뒤 장치 연결이 바뀌어 보내지 않았습니다"
+
+
+class PreloadedTargets:
+    """묶음을 보내기 전에 한 번에 읽어 둔 노드와 허브. 없는 id 는 `None` 이다.
+
+    `CommandSender.send` 가 명령마다 저장소를 부르지 않고 여기서 찾는다. 묶음을 시작할 때의 값이라,
+    보내는 사이에 바뀐 노드 · 허브는 반영하지 않는다.
+    """
+
+    def __init__(self, nodes: Sequence[Node], hubs: Sequence[Hub]):
+        self.nodes_by_id = {node.id: node for node in nodes}
+        self.hubs_by_id = {hub.id: hub for hub in hubs}
+
+    def node(self, node_id: UUID) -> Node | None:
+        return self.nodes_by_id.get(node_id)
+
+    def hub(self, hub_id: UUID) -> Hub | None:
+        return self.hubs_by_id.get(hub_id)
+
+
+def target_hub_id(command: DeviceCommand, node: Node | None) -> UUID | None:
+    """명령이 지나갈 허브 id. 명령에 기록한 것이 먼저고, 없으면 대상 노드가 속한 허브다."""
+    return command.hub_id or (node.hub_id if node else None)
 
 
 class CommandSender:
@@ -40,13 +65,21 @@ class CommandSender:
         self.node_repository = node_repository
         self.command_service = command_service
 
-    async def send(self, command: DeviceCommand, *, now: datetime, mark_sent: bool = True) -> bool:
+    async def send(
+        self,
+        command: DeviceCommand,
+        *,
+        now: datetime,
+        mark_sent: bool = True,
+        targets: PreloadedTargets | None = None,
+    ) -> bool:
         """명령을 보낼 것이면 허브로 보낸다. 보냈으면 참이다.
 
         1. 유효 시간이 지났으면 보내지 않고 EXPIRED 로 끝낸다
         2. 같은 대상 · 같은 종류에 더 새 명령이 있으면 보내지 않고 FAILED 로 끝낸다. 큐는 순서를
            지키지 않아, 연달아 누른 22도 → 23도 중 22도가 나중에 올 수 있다
-        3. 지나갈 허브와 대상 노드를 찾는다. 허브가 없거나, 기록한 뒤 노드가 다른 허브로 옮겼거나,
+        3. 지나갈 허브와 대상 노드를 찾는다. `targets` 가 있으면 미리 읽어 둔 것에서, 없으면 저장소에서
+           명령마다 읽는다. 허브가 없거나, 기록한 뒤 노드가 다른 허브로 옮겼거나,
            IR 명령인데 노드가 다른 에어컨에 붙었으면 보내지 않고 FAILED 로 끝낸다
         4. 발행한다. 번호는 기록할 때 정해진 행의 것 그대로다. 다시 보내도 같은 번호다. 화이트리스트는
            명령 묶음이 아니라 화이트리스트 메시지로 보낸다. 펌웨어가 둘을 한 메시지에 받지 않는다
@@ -57,6 +90,7 @@ class CommandSender:
             command: PENDING 인 명령. 부르는 쪽이 이미 골랐다.
             now: 지금 시각.
             mark_sent: 보낸 뒤 이 명령의 SENT 를 여기서 적을지.
+            targets: 묶음이 미리 읽어 둔 노드와 허브. 한 건씩 보내는 호출은 주지 않는다.
         Raises:
             브로커에 닿지 못하면 발행 예외를 그대로 올린다. 행은 PENDING 그대로다.
         """
@@ -73,9 +107,9 @@ class CommandSender:
             return False
 
         # 3
-        node = self.node_repository.find(command.node_id) if command.node_id else None
-        hub_id = command.hub_id or (node.hub_id if node else None)
-        hub = self.hub_repository.find(store_id=ANY_STORE, hub_id=hub_id) if hub_id else None
+        node = self._find_node(command.node_id, targets)
+        hub_id = target_hub_id(command, node)
+        hub = self._find_hub(hub_id, targets)
         if hub is None:
             settle(self.device_command_repository, command.id, lambda row: row.fail(HUB_GONE_REASON, now=now))
             return False
@@ -105,6 +139,20 @@ class CommandSender:
         if mark_sent:
             settle(self.device_command_repository, command.id, lambda row: row.mark_sent(now=now))
         return True
+
+    def _find_node(self, node_id: UUID | None, targets: PreloadedTargets | None) -> Node | None:
+        if node_id is None:
+            return None
+        if targets is not None:
+            return targets.node(node_id)
+        return self.node_repository.find(node_id)
+
+    def _find_hub(self, hub_id: UUID | None, targets: PreloadedTargets | None) -> Hub | None:
+        if hub_id is None:
+            return None
+        if targets is not None:
+            return targets.hub(hub_id)
+        return self.hub_repository.find(store_id=ANY_STORE, hub_id=hub_id)
 
 
 def settle(
