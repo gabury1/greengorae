@@ -11,7 +11,7 @@ name: _deploy (공용)
 #    (운영: IAM 신뢰 정책이 `…:ref:refs/heads/main` 하나만 받는다 — 운영은 반드시 빈 값).
 #    값을 주면 sub 가 `…:environment:<이름>` 이 된다(개발: development).
 #
-# 시크릿: AWS_GHA_ROLE_ARN 은 레포 시크릿(운영 역할)이라 호출 쪽이 `secrets: inherit` 로 넘긴다.
+# 시크릿: AWS_GHA_ROLE_ARN · AWS_ACCOUNT_ID(ECR 계정 번호) 는 레포 시크릿이라 호출 쪽이 `secrets: inherit` 로 넘긴다.
 #         TEMPIO_EC2_* 는 environment 시크릿이라 deploy 잡의 `environment:` 로 읽힌다
 #         (workflow_call 은 environment 시크릿을 넘겨받지 못한다 — 불린 잡이 직접 읽어야 한다).
 #         ⚠️ 잡에 environment 가 붙으면 같은 이름의 environment 시크릿이 넘겨받은 값을 이긴다
@@ -90,8 +90,9 @@ on:
         value: ${{ jobs.build.outputs.tag }}
 
 env:
-  ECR: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/${{ inputs.ecr_repository }}
+  ECR: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.ap-northeast-2.amazonaws.com/${{ inputs.ecr_repository }}
   AWS_REGION: ap-northeast-2
+  AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
 
 jobs:
   # ── 빌드: QEMU arm64 크로스빌드 → ECR push ─────────────────────────────
@@ -202,7 +203,7 @@ jobs:
 
           # 원격으로 넘길 값 — printf %q 로 따옴표 처리(URL·목록에 공백이 있어도 안전).
           remote_env=""
-          for v in TAG ECR AWS_REGION EC2_DIR CONFIG_FILES COMPOSE_FILE PREPARE RESET_DB SERVICES ROLLBACK SMOKE_URLS SMOKE_WS_URLS; do
+          for v in TAG ECR AWS_REGION AWS_ACCOUNT_ID EC2_DIR CONFIG_FILES COMPOSE_FILE PREPARE RESET_DB SERVICES ROLLBACK SMOKE_URLS SMOKE_WS_URLS; do
             remote_env+="$(printf '%s=%q ' "$v" "${!v}")"
           done
 

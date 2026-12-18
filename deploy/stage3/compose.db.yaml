@@ -140,7 +140,7 @@ services:
   # 스키마 올리기. 배포가 새 이미지 태그를 앞에 붙여 부른다(.env 에는 태그가 없다).
   # DB 주소는 db.stage3.internal 이라 이 기계가 주가 아니어도 주에 올린다.
   migrate:
-    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:-}
+    image: ${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID 필요 — ECR 계정 번호}.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:-}
     container_name: tempio-migrate
     profiles: [migrate]
     network_mode: host

@@ -25,7 +25,7 @@ async def run_shadow(predictor, request):
 async def demo():
     torch.set_num_threads(1)
     logging.basicConfig(level=logging.INFO)
-    for site in ["bonjuk", "center"]:
+    for site in ["store_a", "center"]:
         predictor = ForecastPredictor(site)
         request = json.loads((Path(__file__).parent/f"{site}.json").read_text())
         await run_shadow(predictor, request)

@@ -19,30 +19,30 @@
   },
   "scope": "Frozen bounded-sigmoid-rate reference; shadow forecasting, no controller",
   "sites": {
-    "bonjuk": {
+    "store_a": {
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "checkpoints": [
         {
           "seed": 11,
-          "file": "bonjuk/seed-11.pt",
-          "source_run": "v2-bonjuk-trend-direct-M1-F1-s11-p0",
+          "file": "store_a/seed-11.pt",
+          "source_run": "v2-store_a-trend-direct-M1-F1-s11-p0",
           "sha256": "28538e3e515a0020791963009c98fd6e6b7a7de7346a41fde5ff9f8a24aba63b",
           "bytes": 76135
         },
         {
           "seed": 23,
-          "file": "bonjuk/seed-23.pt",
-          "source_run": "v2-bonjuk-trend-direct-M1-F1-s23-p0",
+          "file": "store_a/seed-23.pt",
+          "source_run": "v2-store_a-trend-direct-M1-F1-s23-p0",
           "sha256": "701394978555460ac5620e56dab03d52427593498930b9199bbb31ca23ff0dca",
           "bytes": 76135
         },
         {
           "seed": 37,
-          "file": "bonjuk/seed-37.pt",
-          "source_run": "v2-bonjuk-trend-direct-M1-F1-s37-p0",
+          "file": "store_a/seed-37.pt",
+          "source_run": "v2-store_a-trend-direct-M1-F1-s37-p0",
           "sha256": "483efc9d36e657d2d0802acf626a3e919736dc9e3ad8646ef03f07f589960716",
           "bytes": 76135
         }
@@ -81,10 +81,10 @@
     }
   },
   "source_sha256": {
-    "forecast-horizons-2026-11-04/bonjuk-catalog.json": "fd3e45eb9f58e761378b3dff05010f72cf30949c7b0051ae5647d0bb499808be",
-    "forecast-horizons-2026-11-04/data/bonjuk.npz": "459148312ee0a6181b582554e710c1d71d751506b693c2ad1bbd9329229e1925",
-    "trend-input-study-2026-11-04/data/bonjuk-common.npz": "7bf95dda59e56cd5e5ba2170ffe6a854252c553948bdb37ac9b219b9b87474f8",
-    "forecast-horizons-2026-11-04/predictions/bonjuk/020.npz": "9047cd64e2d941a8c8339c70d0b9d013c151179d1570bd587aece7c0d4b2bdc3",
+    "forecast-horizons-2026-11-04/store_a-catalog.json": "fd3e45eb9f58e761378b3dff05010f72cf30949c7b0051ae5647d0bb499808be",
+    "forecast-horizons-2026-11-04/data/store_a.npz": "459148312ee0a6181b582554e710c1d71d751506b693c2ad1bbd9329229e1925",
+    "trend-input-study-2026-11-04/data/store_a-common.npz": "7bf95dda59e56cd5e5ba2170ffe6a854252c553948bdb37ac9b219b9b87474f8",
+    "forecast-horizons-2026-11-04/predictions/store_a/020.npz": "9047cd64e2d941a8c8339c70d0b9d013c151179d1570bd587aece7c0d4b2bdc3",
     "forecast-horizons-2026-11-04/center-catalog.json": "de6dfbad1738c9e960e10eb5e188a6e5869ca5c076ad453bae976a3acd8463b9",
     "forecast-horizons-2026-11-04/data/center.npz": "009e3fbe4cdd59bada211ad94ac992ae026ec864d996dbd0b62f298a7f7f14f8",
     "trend-input-study-2026-11-04/data/center-common.npz": "8c26bdd98a162cae0376af7248d02429de42b90e2dfc0c7a1147fbd7990b3d44",

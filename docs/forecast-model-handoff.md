@@ -2,7 +2,7 @@
 
 원본 final reference의 코드와 weight는 [`packages/greengorae-forecast`](../packages/greengorae-forecast/README.md)에 있다. 해당 README의 설치 명령·실행 예제·입출력 계약부터 사용한다.
 
-- 모델: `M-322100-2212-5.25`, 본죽/센터별 3 seed, checkpoint 6개 포함.
+- 모델: `M-322100-2212-5.25`, 매장 A/센터별 3 seed, checkpoint 6개 포함.
 - Python 3.12 / PyTorch 2.11.0 / NumPy 2.5.4, CPU inference.
 - source와 원본 saved prediction 대조: package의 `verification.json` 및 replay fixture.
 - `ForecastPredictor(site)`를 프로세스 초기화에서 한 번 만들고 `predict(request)`로 +5~30분 모든 sensor 온도를 받는다.

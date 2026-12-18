@@ -33,7 +33,7 @@ def main():
         "source_sha256": {},
     }
     fixtures = []
-    for site in ["bonjuk", "center"]:
+    for site in ["store_a", "center"]:
         catalog = json.loads((forecast / f"{site}-catalog.json").read_text())
         group = next(g for g in catalog["groups"] if g["id"] == manifest["original_group"])
         records = []

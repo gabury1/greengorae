@@ -7,7 +7,7 @@
   "retrained": false,
   "sites": [
     {
-      "site": "bonjuk",
+      "site": "store_a",
       "origins_checked": 4508,
       "sensors": 2,
       "horizons_checked": [
@@ -53,7 +53,7 @@
     "outside_checkout": true,
     "isolated_python": true,
     "tests_passed": 34,
-    "cli_bonjuk": "passed",
+    "cli_store_a": "passed",
     "shadow_example_both_sites": "passed",
     "linux_arm64_cpu_dependency_resolution": "torch 2.11.0+cpu resolved; target execution not performed"
   },

@@ -549,7 +549,7 @@ LATER_AT = time(16, 0)
 
 
 def _weekday_schedules(open_c: int | None = 23) -> list[ZoneSchedule]:
-    """본죽 평일 한 벌 — 07:00 켜기 · 14:30 끄기 · 16:00 켜기 · 20:00 끄기."""
+    """고객 매장 평일 한 벌 — 07:00 켜기 · 14:30 끄기 · 16:00 켜기 · 20:00 끄기."""
     return [
         ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=open_c),
         ZoneSchedule.of_value(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
@@ -711,7 +711,7 @@ def test_a_press_with_nothing_left_today_plants_just_the_one_switch():
 
 
 def test_a_press_over_an_off_run_says_the_stretch_is_broken():
-    """본죽 평일에 12시 누름 — **끝나는 시각은 20:00 이고, 그 사이가 한 번 끊긴다.**
+    """고객 매장 평일에 12시 누름 — **끝나는 시각은 20:00 이고, 그 사이가 한 번 끊긴다.**
 
     14:30~16:00 이 꺼진 구간이라, 끝나는 시각 하나만 내면 화면이 *"밤 8시까지 22℃"* 라고
     말하게 되고 그 문장은 꺼져 있는 90분까지 켜는 것으로 읽힌다. 끊김을 함께 내야 화면이

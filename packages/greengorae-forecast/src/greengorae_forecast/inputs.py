@@ -3,7 +3,7 @@ import numpy as np
 
 from .features import calendar, trends
 
-SENSORS = {"bonjuk": ["bonjuk.hall", "bonjuk.kitchen"],
+SENSORS = {"store_a": ["store_a.hall", "store_a.kitchen"],
            "center": ["center.s1", "center.s2", "center.s3", "center.s4"]}
 FIELDS = ["power", "temp", "mode", "fan"]
 

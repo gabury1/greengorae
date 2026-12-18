@@ -24,7 +24,7 @@ name: tempio
 #     토큰 응답 홉 제한(기본 1)에 막힌다.
 services:
   server:
-    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
+    image: ${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID 필요 — ECR 계정 번호}.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
     container_name: tempio-server
     restart: unless-stopped
     network_mode: host
@@ -46,7 +46,7 @@ services:
     stop_grace_period: 30s
 
   receiver:
-    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
+    image: ${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID 필요 — ECR 계정 번호}.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
     container_name: tempio-receiver
     restart: unless-stopped
     network_mode: host
@@ -62,7 +62,7 @@ services:
     stop_grace_period: 30s
 
   store-worker:
-    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
+    image: ${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID 필요 — ECR 계정 번호}.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(stage3-<sha>) 가 필요하다}
     container_name: tempio-store-worker
     restart: unless-stopped
     network_mode: host

@@ -10,7 +10,7 @@ from . import ForecastPredictor
 
 def main():
     parser = argparse.ArgumentParser(description="Frozen GreenGorae shadow forecast; no network or control actions")
-    parser.add_argument("input", type=Path, help="Encoded request JSON, e.g. examples/bonjuk.json")
+    parser.add_argument("input", type=Path, help="Encoded request JSON, e.g. examples/store_a.json")
     args = parser.parse_args()
     torch.set_num_threads(1)
     try:

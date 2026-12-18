@@ -642,9 +642,9 @@
           "id": "",
           "logGroups": [
             {
-              "arn": "arn:aws:logs:ap-northeast-2:615894662111:log-group:/aws/lambda/stage3-scheduler",
+              "arn": "arn:aws:logs:ap-northeast-2:<AWS_ACCOUNT_ID>:log-group:/aws/lambda/stage3-scheduler",
               "name": "/aws/lambda/stage3-scheduler",
-              "accountId": "615894662111"
+              "accountId": "<AWS_ACCOUNT_ID>"
             }
           ],
           "expression": "filter @type = \"REPORT\" | stats count(*) as scheduler_calls, sum(ispresent(@initDuration)) as scheduler_cold by bin(1m)",
@@ -663,9 +663,9 @@
           "id": "",
           "logGroups": [
             {
-              "arn": "arn:aws:logs:ap-northeast-2:615894662111:log-group:/aws/lambda/stage3-control-worker",
+              "arn": "arn:aws:logs:ap-northeast-2:<AWS_ACCOUNT_ID>:log-group:/aws/lambda/stage3-control-worker",
               "name": "/aws/lambda/stage3-control-worker",
-              "accountId": "615894662111"
+              "accountId": "<AWS_ACCOUNT_ID>"
             }
           ],
           "expression": "filter @type = \"REPORT\" | stats count(*) as control_calls, sum(ispresent(@initDuration)) as control_cold by bin(1m)",

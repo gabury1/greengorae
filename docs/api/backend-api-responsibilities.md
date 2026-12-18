@@ -568,7 +568,7 @@ Savings estimate 기준:
 
 역할: 허브/디바이스 통신 확인, 명령 테스트, MQTT/Postgres E2E 확인을 담당한다.
 
-담당: 은수.
+담당: 디바이스 API 담당.
 
 Device API는 제품 화면용 API가 아니라 디바이스 연동 확인 API다. 모바일/대시보드가 사용자 화면 데이터를 만들 때 이 API를 직접 호출하는 구조로 설계하지 않는다.
 
@@ -662,4 +662,4 @@ Device API는 제품 화면용 API가 아니라 디바이스 연동 확인 API�
 3. Mobile home: `GET /api/v1/mobile/home`.
 4. Dashboard savings estimate.
 
-`/api/v1/devices/*` 구현/확장은 은수 담당이므로 위 우선순위에서 제외한다.
+`/api/v1/devices/*` 구현/확장은 디바이스 API 담당이므로 위 우선순위에서 제외한다.

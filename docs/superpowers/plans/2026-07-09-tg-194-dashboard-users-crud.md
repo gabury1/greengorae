@@ -371,7 +371,7 @@ Mobile:
 ### BE
 
 ```bash
-cd /Users/junhyeong/Documents/greengorae/be
+cd ~/greengorae/be
 uv run pytest tests/unit/test_dashboard_auth.py -q
 uv run pytest tests/unit/test_dashboard_user_usecases.py -q
 uv run pytest tests/unit/test_dashboard_user_router.py -q
@@ -383,7 +383,7 @@ uv run pytest tests/integration -q
 Migration이 없으면 `alembic upgrade`는 실행하지 않는다. P1 index migration을 추가할 때만 아래 smoke를 별도 수행한다.
 
 ```bash
-cd /Users/junhyeong/Documents/greengorae/be
+cd ~/greengorae/be
 uv run alembic history | head -5
 uv run python -m py_compile migrations/versions/<revision>_tg194_dashboard_user_indexes.py
 ```
@@ -391,7 +391,7 @@ uv run python -m py_compile migrations/versions/<revision>_tg194_dashboard_user_
 ### Dashboard
 
 ```bash
-cd /Users/junhyeong/Documents/greengorae/web-dashboard
+cd ~/greengorae/web-dashboard
 npm run typecheck
 npm run test -- src/lib/auth.test.ts
 npm run test -- src/lib/api/mappers.test.ts src/lib/dashboard-api.test.ts
@@ -403,7 +403,7 @@ npm run build
 ### Mobile
 
 ```bash
-cd /Users/junhyeong/Documents/greengorae/mobile-app
+cd ~/greengorae/mobile-app
 flutter analyze
 flutter test
 ```
@@ -411,12 +411,12 @@ flutter test
 ### Manual smoke
 
 ```bash
-cd /Users/junhyeong/Documents/greengorae/be
+cd ~/greengorae/be
 TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true uv run uvicorn app.main:app --reload --port 8000
 ```
 
 ```bash
-cd /Users/junhyeong/Documents/greengorae/web-dashboard
+cd ~/greengorae/web-dashboard
 TEMPIO_API_BASE_URL=http://localhost:8000/api/v1 npm run dev
 ```
 

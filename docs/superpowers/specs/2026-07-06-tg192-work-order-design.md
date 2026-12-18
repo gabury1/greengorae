@@ -1,6 +1,6 @@
 # TG-192 설치 작업(work order) 관리 — 설계 스펙
 
-- 날짜: 2026-07-06 / 작성: leejhy 세션
+- 날짜: 2026-07-06 / 작성: 개발 세션
 - 근거: 설치 프로세스 SOP(`tgates-team/memory/product/greengorae/ops/install-process-sop.md`), Linear TG-192
 - 범위: DB 신규 엔티티 + BE CRUD + web-dashboard 화면
 

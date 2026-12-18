@@ -24,7 +24,7 @@ LATER = NOW + timedelta(days=1)
 def _store(status: StoreStatus = StoreStatus.ACTIVE) -> Store:
     return Store(
         id=uuid4(),
-        name="본죽 안양성원점",
+        name="매장 A",
         address="경기도 안양시",
         region="안양",
         store_type="한식",

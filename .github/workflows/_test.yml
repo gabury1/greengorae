@@ -127,6 +127,7 @@ jobs:
       - name: pytest (unit + integration)
         run: uv run pytest -q
 
+  # ⚠️ 공개 사본에는 모델 가중치(.pt)가 없어 이 잡은 checkpoint 로드 단계에서 실패한다(비공개).
   forecast:
     name: forecast package
     runs-on: ubuntu-latest
@@ -148,5 +149,5 @@ jobs:
       - name: Test installed model and checkpoint package
         run: |
           .venv/bin/python -I -m pytest -o pythonpath= tests -q
-          .venv/bin/python -I -m greengorae_forecast examples/bonjuk.json > /tmp/bonjuk-forecast.json
+          .venv/bin/python -I -m greengorae_forecast examples/store_a.json > /tmp/store_a-forecast.json
           .venv/bin/python -I examples/shadow_scheduler.py

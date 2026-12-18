@@ -21,7 +21,8 @@ STAGE3_KNOWN_HOSTS=${STAGE3_KNOWN_HOSTS:-$HOME/.ssh/known_hosts.stage3}
 STAGE3_REMOTE_DIR=${STAGE3_REMOTE_DIR:-/home/ubuntu/tempio}
 STAGE3_HEALTH_PATH=${STAGE3_HEALTH_PATH:-/api/v1/health/ready}
 STAGE3_LOG_DIR=${STAGE3_LOG_DIR:-$HOME/.local/state/stage3}
-STAGE3_ECR_REGISTRY=615894662111.dkr.ecr.ap-northeast-2.amazonaws.com
+# ECR 계정 번호는 레포에 두지 않는다 — AWS_ACCOUNT_ID 환경변수(또는 STAGE3_ECR_REGISTRY 통째)로 준다
+STAGE3_ECR_REGISTRY=${STAGE3_ECR_REGISTRY:-${AWS_ACCOUNT_ID:-<AWS_ACCOUNT_ID>}.dkr.ecr.ap-northeast-2.amazonaws.com}
 # 역할마다 배포가 올리는 서비스(compose.app.yaml). 앱 EC2 는 server, 수집 EC2 는 수신 · 저장. DB 는 compose.db.yaml
 STAGE3_APP_SERVICES="server"
 STAGE3_APP_CONTAINERS="tempio-server"

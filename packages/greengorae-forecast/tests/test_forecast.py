@@ -10,7 +10,7 @@ from greengorae_forecast import ForecastInputError, ForecastPredictor
 CASES = json.loads((Path(__file__).parent / "fixtures/replay.json").read_text())
 
 
-@pytest.fixture(scope="module", params=["bonjuk", "center"])
+@pytest.fixture(scope="module", params=["store_a", "center"])
 def predictor(request):
     return ForecastPredictor(request.param)
 

@@ -178,7 +178,7 @@ def test_slack_notifier_posts_hot_feedback_with_kst_timestamp():
 
     notifier = SlackFeedbackNotifier(
         token="test-bot-token",
-        channel_id="C0BC35SMA4E",
+        channel_id="C0XXXXXXXXX",
         http_client=httpx.Client(transport=httpx.MockTransport(handler)),
     )
 
@@ -187,7 +187,7 @@ def test_slack_notifier_posts_hot_feedback_with_kst_timestamp():
     payload = json.loads(requests[0].content)
     assert requests[0].url == "https://slack.com/api/chat.postMessage"
     assert requests[0].headers["authorization"] == "Bearer test-bot-token"
-    assert payload["channel"] == "C0BC35SMA4E"
+    assert payload["channel"] == "C0XXXXXXXXX"
     assert "🔥 고객 피드백 · 더워요" in payload["text"]
     assert "2026-07-10 15:42 KST" in payload["text"]
 ```
@@ -301,12 +301,12 @@ Expected: all tests pass and the response contract is unchanged.
 ```python
 def test_slack_settings_use_tempio_prefixed_environment(monkeypatch):
     monkeypatch.setenv("TEMPIO_SLACK_BOT_TOKEN", "bot-token")
-    monkeypatch.setenv("TEMPIO_SLACK_FEEDBACK_CHANNEL_ID", "C0BC35SMA4E")
+    monkeypatch.setenv("TEMPIO_SLACK_FEEDBACK_CHANNEL_ID", "C0XXXXXXXXX")
 
     settings = Settings(_env_file=None)
 
     assert settings.slack_bot_token == "bot-token"
-    assert settings.slack_feedback_channel_id == "C0BC35SMA4E"
+    assert settings.slack_feedback_channel_id == "C0XXXXXXXXX"
 
 
 def test_notifier_builder_disables_incomplete_configuration():
@@ -319,7 +319,7 @@ def test_notifier_builder_enables_complete_configuration():
     notifier = _build_feedback_notifier(
         Settings(
             slack_bot_token="bot-token",
-            slack_feedback_channel_id="C0BC35SMA4E",
+            slack_feedback_channel_id="C0XXXXXXXXX",
             _env_file=None,
         )
     )
@@ -384,7 +384,7 @@ Expected: exit 0. Placeholder `xoxb-your-bot-token` is not matched.
 
 - [ ] **Step 3: Run the local HTTP-to-real-Slack smoke**
 
-Source `/Users/junhyeong/Documents/greengorae/landing/.env.local` only in the process environment, set `TEMPIO_SLACK_FEEDBACK_CHANNEL_ID=C0BC35SMA4E`, and create a temporary FastAPI TestClient with:
+Source `~/greengorae/landing/.env.local` only in the process environment, set `TEMPIO_SLACK_FEEDBACK_CHANNEL_ID=C0XXXXXXXXX`, and create a temporary FastAPI TestClient with:
 
 - the real `mobile_router`,
 - a fake persistence usecase returning `ComfortFeedback`,

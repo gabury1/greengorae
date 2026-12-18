@@ -91,10 +91,10 @@ networks:
 ### (C) 호스트 IP로 붙기 (네트워크 공유 없이)
 
 ```
-TEMPIO_LOKI_URL=http://192.168.0.37:3100/loki/api/v1/push
+TEMPIO_LOKI_URL=http://<LOKI_HOST_IP>:3100/loki/api/v1/push
 ```
 
-(이 파이의 현재 IP는 `192.168.0.37` — 바뀔 수 있으니 `hostname -I`로 확인.)
+(이 파이의 현재 IP는 `<LOKI_HOST_IP>` — 바뀔 수 있으니 `hostname -I`로 확인.)
 
 ---
 

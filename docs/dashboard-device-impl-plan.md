@@ -1,21 +1,21 @@
 # 디바이스 관리 구현 계획
 
 브랜치: `feat/dashboard-device-management` (main 기반)
-담당: 은수
+담당: 디바이스 API 담당
 API 설계: `docs/api/dashboard-api.md` §2 + `docs/api/device-api.md`
 
 ---
 
 ## 현재 상태
 
-### 이미 있는 것 (준형 feat/backend-api-implementation)
+### 이미 있는 것 (백엔드 담당 feat/backend-api-implementation)
 - `dashboard_router.py` — 6 endpoints (stores, readings, commands, savings-estimate). usecase 위임.
 - `dashboard_response.py` — `DashboardAirconResponse`, `DashboardHubResponse` 등 DTO (store detail 전용).
 - `dashboard_request.py` — `ManualControlRequest`만 존재.
 - `domain/models/device.py` — `Aircon`, `Hub`, `Node` Pydantic 모델. `store_id`/`aircon_id` 필수(비nullable).
 - `PostgresRepository` — `runtime.*` 테이블만 (sensor_reports, command_logs).
 
-### 이미 있는 것 (은수 main)
+### 이미 있는 것 (디바이스 API 담당 main)
 - `device_router.py` — 5 endpoints (reports, command, status, commands history, test).
 - `CommandService` — cmd_id 채번 + CommandLog 저장 + MQTT 발행. 노드 설정 명령에 재사용 가능.
 - `MqttSubscriber` — 센서 리포트 + cmd_ack 처리만. 허브/노드 자동 등록 로직 없음.
@@ -236,11 +236,11 @@ Usecase는 Domain Service를 조합만 한다. 로직 없음.
 - `UnassignedNode` — id, hub_id, mac_address, node_type, status, last_seen_at
 - `PairResult` — aircon_id, aircon_name, sensor_node?, ir_node?
 
-준형 기존 DTO (store detail 전용)는 수정하지 않음.
+백엔드 담당 기존 DTO (store detail 전용)는 수정하지 않음.
 
 ### Layer 7: Router
 
-- `dashboard_router.py`에 12개 endpoint 추가 (준형 기존 6개 미수정)
+- `dashboard_router.py`에 12개 endpoint 추가 (백엔드 담당 기존 6개 미수정)
 - `device_router.py`에 4개 endpoint 추가 (기존 5개 미수정)
 
 ### Layer 8: DI Wiring
@@ -505,7 +505,7 @@ Phase 5 → commit: "feat: 노드 설정/리셋 서비스 구현"
 
 ## 테스트 전략
 
-준형 패턴 따름: DB 없는 단위 테스트 (`tests/unit/`).
+백엔드 담당 패턴 따름: DB 없는 단위 테스트 (`tests/unit/`).
 
 **원칙**: Service 테스트(비즈니스 규칙) + Router 테스트(HTTP 계약)가 핵심.
 Usecase 테스트는 **복잡한 오케스트레이션만** — 단순 서비스 위임(list, get_detail 등)은 service + router 테스트로 충분.
@@ -554,8 +554,8 @@ Usecase 테스트 대상 (복잡 오케스트레이션만):
 
 ## 안 하는 것
 
-- 준형 기존 6 dashboard endpoint 수정
-- 준형 기존 5 device endpoint 수정
+- 백엔드 담당 기존 6 dashboard endpoint 수정
+- 백엔드 담당 기존 5 device endpoint 수정
 - Supabase Auth / JWT 미들웨어
 - 에어컨/허브 수정(PATCH) — 등록+삭제만 우선
 - Overview endpoint

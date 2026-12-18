@@ -214,7 +214,7 @@ MEMBERSHIP = MembershipResult(
     id=MEMBERSHIP_UUID,
     member_id=MEMBER_UUID,
     store_id=STORE_UUID,
-    store_name="본죽 안양성원점",
+    store_name="매장 A",
     store_status="ACTIVE",
     store_role="owner",
     status="active",
@@ -350,7 +350,7 @@ WORK_ORDER_DETAIL = WorkOrderDetailView(
     completed_at=None,
     canceled_at=None,
     created_at=DT,
-    store_name="본죽 안양성원점",
+    store_name="매장 A",
     devices=[
         WorkOrderDeviceView(
             id=WORK_ORDER_DEVICE_UUID,
@@ -495,12 +495,12 @@ def test_wire_dashboard_transfer_store_owner(wire_app, client):
 
 
 def test_wire_dashboard_create_store_without_invitation(wire_app, client):
-    stub(wire_app, get_create_store_usecase, StoreCreatedResult(id=STORE_ID, name="본죽 안양성원점"))
+    stub(wire_app, get_create_store_usecase, StoreCreatedResult(id=STORE_ID, name="매장 A"))
     stub(wire_app, get_create_store_invitation_usecase, None)
 
     response = client.post(
         f"{BASE}/stores",
-        json={"name": "본죽 안양성원점", "store_type": "restaurant", "address": "경기도 안양시"},
+        json={"name": "매장 A", "store_type": "restaurant", "address": "경기도 안양시"},
     )
 
     # response_model_exclude_none=True — owner_invitation 키가 아예 빠지는지 확인.
@@ -515,7 +515,7 @@ def test_wire_dashboard_create_store_with_invitation(wire_app, client):
         get_create_store_usecase,
         StoreCreatedResult(
             id=STORE_ID,
-            name="본죽 안양성원점",
+            name="매장 A",
             owner_invitation=OwnerInvitationResult(
                 store_id=STORE_UUID,
                 connection_key="ABCD1234",
@@ -528,7 +528,7 @@ def test_wire_dashboard_create_store_with_invitation(wire_app, client):
     response = client.post(
         f"{BASE}/stores",
         json={
-            "name": "본죽 안양성원점",
+            "name": "매장 A",
             "store_type": "restaurant",
             "address": "경기도 안양시",
             "issue_owner_invitation": True,
@@ -547,7 +547,7 @@ def test_wire_dashboard_list_stores(wire_app, client):
                 StoreSummaryResult.of(
                     StoreSummaryView(
                         id=STORE_ID,
-                        name="본죽 안양성원점",
+                        name="매장 A",
                         region="경기",
                         status="ACTIVE",
                         latest_metric=MetricView(
@@ -584,7 +584,7 @@ def test_wire_dashboard_list_stores_uuid_case_passthrough(wire_app, client):
                 StoreSummaryResult.of(
                     StoreSummaryView(
                         id=STORE_ID.upper(),
-                        name="본죽 안양성원점",
+                        name="매장 A",
                         region="경기",
                         status="ACTIVE",
                         latest_metric=None,
@@ -611,7 +611,7 @@ def test_wire_dashboard_get_store_detail(wire_app, client):
         get_dashboard_store_detail_usecase,
         StoreDetailView(
             id=STORE_ID,
-            name="본죽 안양성원점",
+            name="매장 A",
             address="경기도 안양시",
             region="경기",
             store_type="restaurant",
@@ -1342,7 +1342,7 @@ def test_wire_dashboard_list_devices(wire_app, client):
         wire_app,
         get_list_devices_usecase,
         DeviceListResult(
-            items=[DeviceResult.of(DEVICE, store_id=STORE_UUID, store_name="본죽 안양성원점")],
+            items=[DeviceResult.of(DEVICE, store_id=STORE_UUID, store_name="매장 A")],
             total=1,
         ),
     )
@@ -1437,7 +1437,7 @@ def test_wire_dashboard_list_work_orders(wire_app, client):
                     completed_at=None,
                     canceled_at=None,
                     created_at=DT,
-                    store_name="본죽 안양성원점",
+                    store_name="매장 A",
                     device_count=1,
                 )
             )

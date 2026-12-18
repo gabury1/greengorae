@@ -123,14 +123,14 @@ POST /api/v1/dashboard/... (manual control)
 
 ## 4. 제어 루프 — 삭제됨, 판정 로직만 재작성 자산으로 보존 (TG-222)
 
-이 절은 예전엔 "자동제어 루프 설계"였다. **TG-222(2026-07-14)에서 qp 제어 알고리즘·프로빙(probe)·자동제어 스케줄러·rule 실행부(orchestration)·junhy 병렬 구현을 전부 삭제**했으므로, 지금 시점의 사실만 남긴다.
+이 절은 예전엔 "자동제어 루프 설계"였다. **TG-222(2026-07-14)에서 qp 제어 알고리즘·프로빙(probe)·자동제어 스케줄러·rule 실행부(orchestration)·<개발자명> 병렬 구현을 전부 삭제**했으므로, 지금 시점의 사실만 남긴다.
 
 **없어진 것 (~2,450 LOC, 18파일):**
 
-- **자동제어 usecase 4종** — `AutoControlUsecase`(QP 최적화, 외부 패키지 `greengorae_control.decide()`에 위임), `RuleAutoControlUsecase`(규칙 기반 v1), `JunhyRuleAutoControlUsecase`(규칙 기반 병렬 실험, §6.4가 지적하던 바로 그 코드), `ScheduledAutoControlUsecase`(전매장 순회 오케스트레이션).
+- **자동제어 usecase 4종** — `AutoControlUsecase`(QP 최적화, 외부 패키지 `greengorae_control.decide()`에 위임), `RuleAutoControlUsecase`(규칙 기반 v1), `<개발자명>RuleAutoControlUsecase`(규칙 기반 병렬 실험, §6.4가 지적하던 바로 그 코드), `ScheduledAutoControlUsecase`(전매장 순회 오케스트레이션).
 - **`ControlScheduler`**(inbound adapter) — 벽시계 tick 타이머. 삭제 전에도 `app/main.py`에서 이미 미기동 상태였다 — 실물 에어컨을 건드리는 기능이라 "끄는 것"을 env 플래그가 아니라 코드 삭제(런타임 배선 제거)로 먼저 처리해뒀던 운영 안전 조치의 연장선이 이번 전삭제다.
 - **qp 코어** — `control_mapping.py`(greengorae 매핑), `ControllerStateRepository` 포트/Postgres/InMemory 구현, `ControlInfluenceRepository` 포트/Postgres 구현.
-- **rule 상태저장 인프라 + junhy 전부** — `RuleControlStateRepository`, `postgres_rule_control_repository.py`, junhy 전용 서비스·포트·리포지토리.
+- **rule 상태저장 인프라 + <개발자명> 전부** — `RuleControlStateRepository`, `postgres_rule_control_repository.py`, <개발자명> 전용 서비스·포트·리포지토리.
 - **외부 의존성** `greengorae-control`(private git 패키지, `pyproject.toml`) 자체도 제거.
 - **DB 테이블 3개 drop** — `controller_state_snapshots`·`rule_control_state`·`aircon_zone_influence` (마이그레이션 `20260714_0001`).
 - **API** — `GET /control`의 `phase`는 이제 항상 `"controlling"` 고정(다른 값이 존재하지 않음). override `kind`에서 `"probe"` 제거(off/on/setpoint만).
@@ -191,14 +191,14 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 
 ### 6.4 병렬 구현 혼재 — ✅ 해소됨 (TG-222)
 
-한때 규칙 제어에 개발자 이름이 붙은 병렬 파일들(`junhy_rule_auto_control_usecase.py`, `domain/services/junhy_rule_control.py`, `ports/junhy_rule_control_state_repository.py`, outbound의 `junhy_*` repo 2종)이 커밋돼 있었다. "어느 게 canonical인지" 코드가 말해주지 않는 문제였는데, TG-222에서 qp·rule 실행부 전체를 삭제하며 junhy 구현도 통째로 함께 제거해 해소됐다(§4). canonical을 가릴 필요 자체가 없어졌다 — 살아남은 건 rule 판정 순수함수 4개뿐이고 병렬 버전이 없다.
+한때 규칙 제어에 개발자 이름이 붙은 병렬 파일들(`<개발자명>_rule_auto_control_usecase.py`, `domain/services/<개발자명>_rule_control.py`, `ports/<개발자명>_rule_control_state_repository.py`, outbound의 `<개발자명>_*` repo 2종)이 커밋돼 있었다. "어느 게 canonical인지" 코드가 말해주지 않는 문제였는데, TG-222에서 qp·rule 실행부 전체를 삭제하며 <개발자명> 구현도 통째로 함께 제거해 해소됐다(§4). canonical을 가릴 필요 자체가 없어졌다 — 살아남은 건 rule 판정 순수함수 4개뿐이고 병렬 버전이 없다.
 
 ### 6.5 요약 — TG-222가 고친 것 / 남은 것
 
 | 부채 | 상태 |
 |---|---|
-| qp/probe/자동제어 스케줄러/junhy 전체 | ✅ 삭제 완료 (§4) — rule 판정 순수함수만 재작성 자산으로 보존 |
-| junhy_* 병렬 구현 | ✅ 삭제 완료 (§6.4) |
+| qp/probe/자동제어 스케줄러/<개발자명> 전체 | ✅ 삭제 완료 (§4) — rule 판정 순수함수만 재작성 자산으로 보존 |
+| <개발자명>_* 병렬 구현 | ✅ 삭제 완료 (§6.4) |
 | 위임-only 래퍼 | 남음 — 순수 위임 통폐합 |
 | ~~`postgres_repo.py` God 저장소~~ | ✅ **해체 완료 (2026-07-27)** — telemetry·명령 저장소로 분리, 남은 스키마 프로브는 개명, `SensorRepository` 포트 삭제 |
 | `dashboard_router.py` 43라우트 | 남음 — 도메인별 서브라우터 분리 |
@@ -232,4 +232,4 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 
 ---
 
-*문서 이력: 2026-07-14 초판 (TG-217, feature/tg-222 워크트리 기준). 같은 날 TG-222 qp/probe/자동제어 스케줄러/junhy 삭제에 맞춰 §1·§2·§4·§6.4·§6.5 갱신(§4는 전면 재작성 — 대상 코드 자체가 삭제됨). 코드가 리팩토링되면 인용 라인은 어긋날 수 있다 — 구조 변경 PR에서 이 문서도 함께 갱신할 것.*
+*문서 이력: 2026-07-14 초판 (TG-217, feature/tg-222 워크트리 기준). 같은 날 TG-222 qp/probe/자동제어 스케줄러/<개발자명> 삭제에 맞춰 §1·§2·§4·§6.4·§6.5 갱신(§4는 전면 재작성 — 대상 코드 자체가 삭제됨). 코드가 리팩토링되면 인용 라인은 어긋날 수 있다 — 구조 변경 PR에서 이 문서도 함께 갱신할 것.*

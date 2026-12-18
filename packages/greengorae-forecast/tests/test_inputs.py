@@ -11,8 +11,8 @@ import pytest
 from greengorae_forecast import ForecastInputError, ForecastPredictor, build_input, encode_commands
 
 
-def records(site="bonjuk"):
-    nodes = ["bonjuk.hall", "bonjuk.kitchen"] if site == "bonjuk" else [f"center.s{k}" for k in range(1, 5)]
+def records(site="store_a"):
+    nodes = ["store_a.hall", "store_a.kitchen"] if site == "store_a" else [f"center.s{k}" for k in range(1, 5)]
     origin = 1_700_000_000.
     observations = {node: [{"at_unix_s": origin+(k-12)*300-60, "temperature_c": 23+j+k*.01,
                            "board_id": f"board-{j}", "period_id": "period"} for k in range(13)] for j, node in enumerate(nodes)}
@@ -23,7 +23,7 @@ def records(site="bonjuk"):
                 weather={"at_unix_s": origin-60, "temperature_c": 18})
 
 
-@pytest.mark.parametrize("site", ["bonjuk", "center"])
+@pytest.mark.parametrize("site", ["store_a", "center"])
 def test_raw_records_current_request_and_feature_clock(site):
     source = records(site)
     request = build_input(**source)
@@ -41,9 +41,9 @@ def test_raw_records_current_request_and_feature_clock(site):
 def test_future_records_do_not_change_origin_input():
     source = records()
     expected = build_input(**source)
-    source["observations"]["bonjuk.hall"].append({"at_unix_s": source["origin_unix_s"]+1,
+    source["observations"]["store_a.hall"].append({"at_unix_s": source["origin_unix_s"]+1,
         "temperature_c": 1000, "board_id": "changed", "period_id": "other"})
-    source["commands"].append({"sensor_id": "bonjuk.hall", "period_id": "period",
+    source["commands"].append({"sensor_id": "store_a.hall", "period_id": "period",
         "at_unix_s": source["origin_unix_s"]+1, "temp": 99})
     assert build_input(**source) == expected
 
@@ -51,11 +51,11 @@ def test_future_records_do_not_change_origin_input():
 @pytest.mark.parametrize("change", ["board", "period", "missing_sensor", "missing_weather", "duplicate", "simultaneous"])
 def test_raw_record_boundaries_are_rejected(change):
     source = records()
-    if change == "board": source["observations"]["bonjuk.hall"][-1]["board_id"] = "new"
-    elif change == "period": source["observations"]["bonjuk.hall"][-1]["period_id"] = "new"
-    elif change == "missing_sensor": del source["observations"]["bonjuk.kitchen"]
+    if change == "board": source["observations"]["store_a.hall"][-1]["board_id"] = "new"
+    elif change == "period": source["observations"]["store_a.hall"][-1]["period_id"] = "new"
+    elif change == "missing_sensor": del source["observations"]["store_a.kitchen"]
     elif change == "missing_weather": source["weather"] = None
-    elif change == "duplicate": source["observations"]["bonjuk.hall"].append(source["observations"]["bonjuk.hall"][-1])
+    elif change == "duplicate": source["observations"]["store_a.hall"].append(source["observations"]["store_a.hall"][-1])
     elif change == "simultaneous": source["commands"].append(copy.deepcopy(source["commands"][-1]))
     with pytest.raises(ForecastInputError):
         build_input(**source)
@@ -77,18 +77,18 @@ def test_corrupted_checkpoint_rejected_before_loading(tmp_path):
     import greengorae_forecast
     artifact = Path(greengorae_forecast.__file__).parent/"artifacts"
     shutil.copytree(artifact, tmp_path/"artifacts")
-    checkpoint = tmp_path/"artifacts/bonjuk/seed-11.pt"
+    checkpoint = tmp_path/"artifacts/store_a/seed-11.pt"
     content = bytearray(checkpoint.read_bytes())
     content[-1] ^= 1
     checkpoint.write_bytes(content)
     with pytest.raises(ValueError, match="checksum"):
-        ForecastPredictor("bonjuk", artifacts_dir=tmp_path/"artifacts")
+        ForecastPredictor("store_a", artifacts_dir=tmp_path/"artifacts")
 
 
 def test_predict_is_repeatable_and_does_not_mutate_input():
     request = build_input(**records())
     before = copy.deepcopy(request)
-    predictor = ForecastPredictor("bonjuk")
+    predictor = ForecastPredictor("store_a")
     first = predictor.predict(request)
     assert predictor.predict(request) == first
     assert request == before
@@ -111,7 +111,7 @@ def test_inconsistent_repeated_raw_observation_rejected():
     request = build_input(**records())
     request["history_time"][1][0] = request["history_time"][0][0]
     with pytest.raises(ForecastInputError, match="identical"):
-        ForecastPredictor("bonjuk").predict(request)
+        ForecastPredictor("store_a").predict(request)
 
 
 def test_shadow_failure_is_observable_and_does_not_escape(caplog):
@@ -122,7 +122,7 @@ def test_shadow_failure_is_observable_and_does_not_escape(caplog):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     class FailedPredictor:
-        site = "bonjuk"
+        site = "store_a"
         def predict(self, request):
             raise RuntimeError("synthetic prediction failure")
     assert asyncio.run(module.run_shadow(FailedPredictor(), {})) is None

@@ -21,7 +21,7 @@ def main():
     report = {"platform": f"{platform.system()} {platform.machine()}",
               "python": platform.python_version(), "torch": torch.__version__, "numpy": np.__version__,
               "threads": torch.get_num_threads(), "retrained": False, "sites": []}
-    for site in ["bonjuk", "center"]:
+    for site in ["store_a", "center"]:
         root = args.assets/"forecast-horizons-2026-11-04"
         original = args.assets/"trend-input-study-2026-11-04"
         catalog = json.loads((root/f"{site}-catalog.json").read_text())

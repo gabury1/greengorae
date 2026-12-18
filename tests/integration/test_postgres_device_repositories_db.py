@@ -267,7 +267,7 @@ def test_manual_control_target_carries_status_instead_of_filtering_on_it(engine)
     """상태를 **걸러 주지 않고 실어 나른다** — 쏠 수 있는지는 부르는 쪽이 판정한다.
 
     IR 노드가 없는 에어컨도 행이 온다(전에는 안쪽조인이라 사라졌고, 그래서 "노드 미배정"이
-    "에어컨 없음"과 구별되지 않았다). 2026-08-03 실측: 본죽&비빔밥 두 대가 이 상태다.
+    "에어컨 없음"과 구별되지 않았다). 2026-08-03 실측: 고객 매장 두 대가 이 상태다.
     """
     from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
         PostgresDeviceCommandQueries,

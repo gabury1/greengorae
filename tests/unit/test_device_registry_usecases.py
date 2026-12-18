@@ -202,7 +202,7 @@ def test_목록이_봉투를_씌우고_필터를_그대로_넘긴다():
     queries = FakeDeviceQueries(
         DeviceInventoryPageView(
             items=[
-                DeviceInventoryView(device=_device(), store_id=store_id, store_name="본죽 안양성원점"),
+                DeviceInventoryView(device=_device(), store_id=store_id, store_name="매장 A"),
                 DeviceInventoryView(device=_device("AA:BB:CC:DD:EE:02", "IR_NODE")),
             ],
             total=7,
@@ -213,7 +213,7 @@ def test_목록이_봉투를_씌우고_필터를_그대로_넘긴다():
 
     # 봉투 — `total` 이 `len(items)` 와 갈린다. 그 차이가 곧 "잘렸다"는 신호다.
     assert result.total == 7 and len(result.items) == 2
-    assert (result.items[0].store_id, result.items[0].store_name) == (store_id, "본죽 안양성원점")
+    assert (result.items[0].store_id, result.items[0].store_name) == (store_id, "매장 A")
     # 미배치 줄은 두 칸이 함께 빈다 — `bool` 한 칸으로 접지 않은 이유다(D9).
     assert result.items[1].store_id is None and result.items[1].store_name is None
     # 어휘를 그대로 넘긴다 — 문자열로 접으면 조회 포트의 타입 선언이 거짓이 된다.

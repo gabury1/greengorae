@@ -2,7 +2,7 @@
 
 예측 결과는 판정에도 발송에도 쓰지 않는다. 운영 스케줄러 안에서 모델이 실제로 뜨고 도는지, 한 번에
 얼마나 걸리는지만 관측 로그로 본다. 입력은 진짜 매장 데이터가 아니라 예측 패키지의 예제 입력을 지금
-시각으로 옮긴 것이고, 매장 id 로 본죽 · 센터 모델을 번갈아 고른다. 모델이 터져도 큐 넣기는 그대로 한다.
+시각으로 옮긴 것이고, 매장 id 로 매장 A · 센터 모델을 번갈아 고른다. 모델이 터져도 큐 넣기는 그대로 한다.
 
 켜고 끄기는 환경 변수 `TEMPIO_SCHEDULER_FORECAST` 하나다(참이면 감싼다, 기본 끔). `Settings` 에 넣지
 않았다 — 떼어 낼 때 이 파일 · `build.py` 의 두 줄 · Dockerfile 의 설치 줄만 지우면 되게 한다.
@@ -34,7 +34,7 @@ FLAG_ENV = "TEMPIO_SCHEDULER_FORECAST"
 SCHEDULER_FORECAST_STAND_IN_OUTDOOR_C = 25.0
 
 # 매장 id 를 2 로 나눈 나머지로 고른다. 예측 패키지의 모델 이름이지 매장이 아니다.
-SITES = ("bonjuk", "center")
+SITES = ("store_a", "center")
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[3] / "packages" / "greengorae-forecast" / "examples"
 
@@ -58,7 +58,7 @@ class _Model(Protocol):
 
 
 class ForecastModel:
-    """예측 패키지의 `ForecastPredictor` 두 벌(본죽 · 센터)을 쥔다. 처음 `predict` 할 때 한 번만 로드한다.
+    """예측 패키지의 `ForecastPredictor` 두 벌(매장 A · 센터)을 쥔다. 처음 `predict` 할 때 한 번만 로드한다.
 
     로드가 실패하면 쥐지 않고 예외를 올린다 — 다음 부름에서 다시 로드한다.
     """

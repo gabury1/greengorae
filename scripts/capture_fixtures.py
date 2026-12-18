@@ -61,7 +61,7 @@ def build_client() -> TestClient:
 
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
         member_id=MEMBER_ID,
-        email="gabury1@gmail.com",
+        email="admin@example.com",
     )
     return TestClient(app, raise_server_exceptions=False)
 

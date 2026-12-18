@@ -413,7 +413,7 @@ class TestWhyUnreachable:
 
     NOTE 이 판정은 2026-08-04 이전에 **조회의 `WHERE` 절**에 있었다. 그래서 못 보내는 이유
     다섯이 행 부재 하나로 뭉개졌고, 부르는 쪽은 원인이 무엇이든 "에어컨을 찾을 수 없습니다"
-    하나만 답했다. 실측(2026-08-03): 본죽&비빔밥 안양성원점 두 대가 IR 노드 미배정으로
+    하나만 답했다. 실측(2026-08-03): 매장 A 두 대가 IR 노드 미배정으로
     걸리는데 화면에는 그 에어컨이 보인다.
 
     **엔티티를 못 세우는 자리를 위해 원시값으로 받는다** — `SensorReading.judge_stale` 과
@@ -456,7 +456,7 @@ class TestWhyUnreachable:
             (
                 dict(aircon_found=True, aircon_status="ACTIVE", ir_node_status=None, hub_status=None),
                 CommandUnreachableReason.IR_NODE_NOT_PAIRED,
-                "에어컨은 있는데 IR 노드가 안 붙었다 — 본죽 두 대가 이 상태",
+                "에어컨은 있는데 IR 노드가 안 붙었다 — 고객 매장 두 대가 이 상태",
             ),
             (
                 dict(

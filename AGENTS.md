@@ -63,7 +63,7 @@ tempio-server/
 
 ```
 FastAPI ←─ MQTT ─→ Mosquitto 브로커 ←─ MQTT over WSS ─→ 허브(ESP32)
-(RPi)                (RPi)         Cloudflare tunnel       (매장)
+(서버)               (서버)        TLS 종단(프록시)        (매장)
 ```
 
 ## 실행
@@ -80,11 +80,9 @@ make up
 Docker Compose의 Postgres host port 기본값은 `5432`다. 로컬 직접 실행 기본값
 `postgresql+psycopg://tempio:tempio@localhost:5432/tempio`와 맞추기 위한 설정이다.
 
-## Cloudflare 터널
-| 도메인 | 대상 | 용도 |
-|--------|------|------|
-| `api.yuumi.wiki` | localhost:8000 | FastAPI 서버 |
-| `mqtt.yuumi.wiki` | localhost:9001 | Mosquitto WebSocket |
+## 외부 노출
+
+API 와 MQTT WebSocket 은 리버스 프록시(TLS 종단) 뒤에서 노출한다. 도메인·터널 같은 배포 정보는 공개 사본에 싣지 않는다(`deploy/` 참고).
 
 ## 인증
 

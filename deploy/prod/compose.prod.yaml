@@ -40,7 +40,7 @@ services:
 
   server:
     # 태그는 CI 배포가 TEMPIO_IMAGE_TAG=<git-sha>로 주입한다. 미지정 시 latest.
-    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server:${TEMPIO_IMAGE_TAG:-latest}
+    image: ${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID 필요 — ECR 계정 번호}.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server:${TEMPIO_IMAGE_TAG:-latest}
     container_name: tempio-server
     restart: unless-stopped
     # 앱 연결 · DB 풀 대기 연결이 쌓이면 1024 에서 accept 가 실패한다. 파이썬은 한도를 스스로 올리지 않는다.

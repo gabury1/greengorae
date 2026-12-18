@@ -16,7 +16,7 @@ MEMBER_ID="019700aa-0000-7000-8000-000000000002"
 HUB_ID="019700aa-0000-7000-8000-000000000011"
 SENSOR_NODE_ID="019700aa-0000-7000-8000-000000000021"
 IR_NODE_ID="019700aa-0000-7000-8000-000000000022"
-ADMIN_EMAIL="gabury1@gmail.com"
+ADMIN_EMAIL="${ADMIN_EMAIL:?ADMIN_EMAIL 환경변수로 관리자 이메일을 준다}"
 
 if [[ "${1:-}" == "--reset" ]]; then
   "${PSQL[@]}" <<SQL
@@ -50,7 +50,7 @@ on conflict (id) do nothing;
 
 -- oauth_subject를 'pending:<email>'로 두면 Supabase 구글 첫 로그인 시 자동 바인딩된다
 insert into members (id, email, name, oauth_provider, oauth_subject, is_platform_admin, status)
-values ('${MEMBER_ID}', '${ADMIN_EMAIL}', '장은수', 'google', 'pending:${ADMIN_EMAIL}', true, 'active')
+values ('${MEMBER_ID}', '${ADMIN_EMAIL}', '관리자', 'google', 'pending:${ADMIN_EMAIL}', true, 'active')
 on conflict (id) do nothing;
 
 -- 기기 대장. 배치(hubs·nodes)보다 먼저 들어가야 한다 — 복합 FK가 (mac_address, 종류) 쌍을

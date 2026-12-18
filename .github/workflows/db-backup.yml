@@ -30,9 +30,9 @@ permissions:
 
 env:
   AWS_REGION: ap-northeast-2
-  # 비밀이 아니다(계정 번호·이름뿐). 레포 시크릿을 늘리지 않으려고 상수로 둔다.
+  # 계정 번호는 레포 시크릿(AWS_ACCOUNT_ID)에서 읽는다 — 공개 사본에 두지 않는다.
   # infra `terraform output db_backup` 과 같아야 한다
-  BACKUP_ROLE_ARN: arn:aws:iam::615894662111:role/tempio-gha-db-backup
+  BACKUP_ROLE_ARN: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/tempio-gha-db-backup
   BACKUP_BUCKET: greengorae-db-backups
   # 이보다 작으면 실패로 본다. 2026-10-05 실측 덤프는 7.2MB(DB 73MB)
   MIN_DUMP_BYTES: "1048576"

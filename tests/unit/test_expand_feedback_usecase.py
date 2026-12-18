@@ -368,7 +368,7 @@ def _feedback(feedback_id: UUID, *, zone_id: UUID | None = ZONE_ID, store_id: UU
     )
 
 
-# 평일 셋이 같은 모양을 든 시간표 — 본죽 실측이 이 모양이라 확장이 실제로 번질 자리다.
+# 평일 셋이 같은 모양을 든 시간표 — 고객 매장 실측이 이 모양이라 확장이 실제로 번질 자리다.
 def _weekday_schedules() -> list[ZoneSchedule]:
     return [
         _switch(weekday, at, setpoint_c)

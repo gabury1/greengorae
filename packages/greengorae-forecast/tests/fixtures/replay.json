@@ -1,14 +1,14 @@
 [
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 1154,
     "split": 0,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1790746800.004025,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -827,15 +827,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 3377,
     "split": 0,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1791475500.003935,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -1654,15 +1654,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 5119,
     "split": 0,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1791944700.0,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -2481,15 +2481,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 5120,
     "split": 1,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1791950700.0,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -3308,15 +3308,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 6416,
     "split": 1,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1792259400.0,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -4135,15 +4135,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 7401,
     "split": 1,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1792545300.0,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -4962,15 +4962,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 7402,
     "split": 2,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1792557000.0,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -5789,15 +5789,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 8612,
     "split": 2,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1792865700.0,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [
@@ -6616,15 +6616,15 @@
     ]
   },
   {
-    "site": "bonjuk",
+    "site": "store_a",
     "source_index": 9296,
     "split": 2,
     "request": {
-      "site": "bonjuk",
+      "site": "store_a",
       "origin_unix_s": 1793081700.0,
       "sensor_ids": [
-        "bonjuk.hall",
-        "bonjuk.kitchen"
+        "store_a.hall",
+        "store_a.kitchen"
       ],
       "history": [
         [

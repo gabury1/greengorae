@@ -23,7 +23,7 @@ LATER = NOW + timedelta(days=1)
 def _store(**overrides) -> Store:
     defaults = dict(
         id=uuid4(),
-        name="본죽 안양성원점",
+        name="매장 A",
         address="경기도 안양시",
         region="안양",
         store_type="한식",
@@ -39,8 +39,8 @@ def _store(**overrides) -> Store:
 class TestChangeProfile:
     def test_준_필드만_바뀐다(self):
         s = _store()
-        s.change_profile(name="본죽 평촌점", now=LATER)
-        assert s.name == "본죽 평촌점"
+        s.change_profile(name="매장 B", now=LATER)
+        assert s.name == "매장 B"
         assert s.address == "경기도 안양시"  # 안 준 것은 그대로
         assert s.updated_at == LATER
 
@@ -53,7 +53,7 @@ class TestChangeProfile:
         # 같은 값으로 덮는 것은 수정이 아니다 — Member.change_profile 과 같은 기준.
         s = _store()
         with pytest.raises(AppException) as exc:
-            s.change_profile(name="본죽 안양성원점", now=LATER)
+            s.change_profile(name="매장 A", now=LATER)
         assert exc.value.error_code is StoreErrorCode.STORE_PROFILE_NOT_CHANGED
 
     def test_아무것도_안_주면_거부한다(self):
@@ -77,8 +77,8 @@ class TestChangeProfile:
 
     def test_앞뒤_공백은_다듬는다(self):
         s = _store()
-        s.change_profile(name="  본죽 평촌점  ", now=LATER)
-        assert s.name == "본죽 평촌점"
+        s.change_profile(name="  매장 B  ", now=LATER)
+        assert s.name == "매장 B"
 
 
 class TestChangeFloorArea:
@@ -248,8 +248,8 @@ class TestMinLengths:
 
     def test_두글자부터_통과한다(self):
         s = _store()
-        s.change_profile(name="본죽", now=LATER)
-        assert s.name == "본죽"
+        s.change_profile(name="매장", now=LATER)
+        assert s.name == "매장"
 
     def test_주소는_하한이_없다(self):
         # 전에는 최소 3자였고 근거가 "시·구 정도는 있어야 주소다" 였다. 선택 필드에

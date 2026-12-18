@@ -1084,7 +1084,7 @@ def test_search_finds_a_member_by_the_phone_number_as_typed(db_client):
     """사용자가 치는 대로 찾는다 — 구분자를 넣든 안 넣든 같은 회원이 나온다.
 
     저장은 `Phone` 값객체 표기(숫자만)이고 화면도 그 표기를 보여준다. 그런데 사람은
-    `010-5555-1996` 처럼 친다 — 검색어를 값객체로 접지 않으면 `LIKE` 가 안 맞아 0건이다.
+    `010-9876-5432` 처럼 친다 — 검색어를 값객체로 접지 않으면 `LIKE` 가 안 맞아 0건이다.
 
     NOTE 정규화의 소유자는 값객체 하나여야 한다. 여기서 SQL 로 컬럼을 접으면 같은 규칙이
     두 벌이 되고, 그 둘이 갈리는 날 화면과 검색이 다시 어긋난다.
@@ -1098,13 +1098,13 @@ def test_search_finds_a_member_by_the_phone_number_as_typed(db_client):
     with engine.begin() as conn:
         conn.execute(
             text("update members set phone = :p where id = :id"),
-            {"p": "01055551996", "id": EXTRA_ID},
+            {"p": "01098765432", "id": EXTRA_ID},
         )
 
-    plain = _response_member_ids(client.get("/api/v1/dashboard/users?q=01055551996&limit=200"))
+    plain = _response_member_ids(client.get("/api/v1/dashboard/users?q=01098765432&limit=200"))
     assert str(EXTRA_ID) in plain, "저장 표기 그대로 쳐도 못 찾는다"
 
-    typed = _response_member_ids(client.get("/api/v1/dashboard/users?q=010-5555-1996&limit=200"))
+    typed = _response_member_ids(client.get("/api/v1/dashboard/users?q=010-9876-5432&limit=200"))
     assert str(EXTRA_ID) in typed, "구분자를 넣어 친 번호로 못 찾는다"
 
 

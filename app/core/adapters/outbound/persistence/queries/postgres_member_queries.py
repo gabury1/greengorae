@@ -94,7 +94,7 @@ class PostgresMemberQueries(MemberQueries):
                 func.lower(MemberRow.name).like(pattern),
                 func.lower(func.coalesce(MemberRow.phone, "")).like(pattern),
             ]
-            # 응용이 값객체로 접어 준 표기. 사용자가 `010-5555-1996` 처럼 쳐도 저장 표기
+            # 응용이 값객체로 접어 준 표기. 사용자가 `010-9876-5432` 처럼 쳐도 저장 표기
             # (숫자만)와 맞는다. 정규화 규칙을 여기 다시 적지 않는 이유는 그 소유자가
             # `Phone` 하나여야 하기 때문이다.
             if phone_query:

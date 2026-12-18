@@ -79,7 +79,7 @@ jobs:
               "TEMPIO_APPLE_TEAM_ID": os.environ["TEMPIO_APPLE_TEAM_ID"],
               "TEMPIO_APPLE_KEY_ID": os.environ["TEMPIO_APPLE_KEY_ID"],
               "TEMPIO_APPLE_PRIVATE_KEY": "",
-              "TEMPIO_APPLE_PRIVATE_KEY_PATH": ".secrets/AuthKey_K9PC4N354A.p8",
+              "TEMPIO_APPLE_PRIVATE_KEY_PATH": ".secrets/apple-auth-key.p8",
               "TEMPIO_KAKAO_APP_ID": os.environ["TEMPIO_KAKAO_APP_ID"],
               "TEMPIO_APP_ENV": "prod",
               "TEMPIO_LOKI_URL": os.environ["TEMPIO_LOKI_URL"],
@@ -104,8 +104,8 @@ jobs:
             "set -euo pipefail
              cd '$TEMPIO_EC2_REMOTE_DIR'
              install -m 700 -d .secrets
-             base64 -d apple-private-key.b64 > .secrets/AuthKey_K9PC4N354A.p8
-             chmod 600 server.env .secrets/AuthKey_K9PC4N354A.p8
+             base64 -d apple-private-key.b64 > .secrets/apple-auth-key.p8
+             chmod 600 server.env .secrets/apple-auth-key.p8
              rm -f apple-private-key.b64"
 
       - name: Recreate server
@@ -113,6 +113,7 @@ jobs:
           TEMPIO_EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
           TEMPIO_EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
           TEMPIO_EC2_REMOTE_DIR: ${{ secrets.TEMPIO_EC2_REMOTE_DIR }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           : "${TEMPIO_EC2_USER:=ubuntu}"
@@ -121,6 +122,7 @@ jobs:
           # ECR에서 pull해 재생성한다 — stale 로컬 이미지(:latest)로 흐르는 드리프트를 막는다.
           ssh -i ~/.ssh/tempio-deploy.pem "$TEMPIO_EC2_USER@$TEMPIO_EC2_HOST" \
             "cd '$TEMPIO_EC2_REMOTE_DIR' \
+             && export AWS_ACCOUNT_ID='$AWS_ACCOUNT_ID' \
              && export TEMPIO_IMAGE_TAG=\"\$(cat .deployed_tag 2>/dev/null || echo latest)\" \
              && docker compose -f compose.prod.yaml pull server \
              && docker compose -f compose.prod.yaml up -d --no-deps --force-recreate server"
@@ -155,7 +157,7 @@ jobs:
               missing=1
             fi
           done
-          if docker exec tempio-server sh -lc '[ -f /app/.secrets/AuthKey_K9PC4N354A.p8 ]'; then
+          if docker exec tempio-server sh -lc '[ -f /app/.secrets/apple-auth-key.p8 ]'; then
             echo "APPLE_KEY_FILE=SET"
           else
             echo "APPLE_KEY_FILE=MISSING"

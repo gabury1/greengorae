@@ -1,9 +1,9 @@
 {
-  "site": "bonjuk",
+  "site": "store_a",
   "origin_unix_s": 1792557000.0,
   "sensor_ids": [
-    "bonjuk.hall",
-    "bonjuk.kitchen"
+    "store_a.hall",
+    "store_a.kitchen"
   ],
   "history": [
     [

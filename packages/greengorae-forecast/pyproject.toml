@@ -20,7 +20,7 @@ greengorae-forecast = "greengorae_forecast.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-greengorae_forecast = ["artifacts/manifest.json", "artifacts/bonjuk/*.pt", "artifacts/center/*.pt"]
+greengorae_forecast = ["artifacts/manifest.json", "artifacts/store_a/*.pt", "artifacts/center/*.pt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

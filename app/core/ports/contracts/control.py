@@ -34,7 +34,7 @@ class ManualControlTargetView(BaseModel):
     aircon_id: str
     aircon_status: str  # ACTIVE 가 아니면 철거·교체된 에어컨이다
     # 아래 넷은 **IR 노드가 아직 안 붙었으면 전부 None** 이다. 노드 없이 에어컨만 등록된
-    # 상태가 실재한다(2026-08-03 실측: 본죽&비빔밥 안양성원점 두 대).
+    # 상태가 실재한다(2026-08-03 실측: 매장 A 두 대).
     ir_node_id: Optional[str] = None  # FK용 UUID (device_commands 기록)
     ir_node_status: Optional[str] = None
     ir_node_mac: Optional[str] = None  # BLE target용 — 허브가 MAC으로 노드를 찾는다

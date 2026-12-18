@@ -111,7 +111,7 @@ def _kst(*, day: int, hour: int, minute: int = 0) -> datetime:
 
 
 def _weekday_schedule() -> list[ZoneSchedule]:
-    """본죽 평일 한 벌 — 이관이 실제로 만드는 네 전환점이고 순서가 섞여 있다."""
+    """고객 매장 평일 한 벌 — 이관이 실제로 만드는 네 전환점이고 순서가 섞여 있다."""
     return [
         _switch(time(20, 0), None),
         _switch(time(7, 0), 23),

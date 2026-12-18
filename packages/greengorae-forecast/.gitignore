@@ -4,3 +4,7 @@ __pycache__/
 build/
 dist/
 .venv/
+# 매장 데이터로 학습한 모델 가중치 — 공개 사본에 싣지 않는다
+*.pt
+src/greengorae_forecast/artifacts/store_a/
+src/greengorae_forecast/artifacts/center/

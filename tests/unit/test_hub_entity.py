@@ -98,9 +98,9 @@ class TestStoreAssignment:
     def test_매장에_붙이면_할당된_것이다(self):
         store_id, later = uuid4(), NOW + timedelta(minutes=1)
         hub = _hub()
-        hub.assign_to_store(store_id, name="본죽 안양성원점 허브", now=later)
+        hub.assign_to_store(store_id, name="매장 A 허브", now=later)
         assert hub.store_id == store_id
-        assert hub.name == "본죽 안양성원점 허브"
+        assert hub.name == "매장 A 허브"
         assert hub.is_assigned() is True
         assert hub.updated_at == later
 

@@ -11,3 +11,8 @@ __pycache__/
 backups/
 apple_key
 .tmp/
+
+# 매장 데이터로 학습한 모델 가중치(비공개)
+*.pt
+packages/greengorae-forecast/src/greengorae_forecast/artifacts/store_a/
+packages/greengorae-forecast/src/greengorae_forecast/artifacts/center/

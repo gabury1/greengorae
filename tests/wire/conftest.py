@@ -96,7 +96,7 @@ MOBILE_SESSION = MobileSession(
             "display_name": "홍길동",
             "provider": "kakao",
         },
-        "store": {"id": STORE_ID, "name": "본죽 안양성원점", "address": "경기도 안양시 ..."},
+        "store": {"id": STORE_ID, "name": "매장 A", "address": "경기도 안양시 ..."},
         "membership": {"role": "owner", "status": "active"},
     },
 )

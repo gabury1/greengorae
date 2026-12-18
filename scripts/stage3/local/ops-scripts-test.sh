@@ -46,7 +46,7 @@ trap cleanup EXIT
 cat >"$work/outputs.json" <<EOF
 {
   "alb_name": "stage3-alb", "alb_dns_name": "stage3-alb-1.ap-northeast-2.elb.amazonaws.com",
-  "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-2:615894662111:targetgroup/stage3-app/abc",
+  "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-2:123456789012:targetgroup/stage3-app/abc",
   "api_host": "api-stage3.greengorae.com",
   "apps": {
     "1": {"instance_id": "i-app1", "public_ip": "198.51.100.1", "private_ip": "10.233.0.1"},
@@ -70,16 +70,16 @@ cat >"$work/outputs.json" <<EOF
   "mqtt_host": "mqtt-stage3.greengorae.com", "broker_tls_bucket": "stage3-greengorae-broker-tls",
   "private_zone_id": "ZTEST", "db_host": "db.stage3.internal", "mqtt_private_host": "mqtt.stage3.internal",
   "queue_urls": {
-    "stage3-report": "https://sqs.ap-northeast-2.amazonaws.com/615894662111/stage3-report",
-    "stage3-manual": "https://sqs.ap-northeast-2.amazonaws.com/615894662111/stage3-manual",
-    "stage3-auto": "https://sqs.ap-northeast-2.amazonaws.com/615894662111/stage3-auto",
-    "stage3-schedule-trigger": "https://sqs.ap-northeast-2.amazonaws.com/615894662111/stage3-schedule-trigger",
-    "stage3-schedule-bucket": "https://sqs.ap-northeast-2.amazonaws.com/615894662111/stage3-schedule-bucket",
-    "stage3-watchdog-check": "https://sqs.ap-northeast-2.amazonaws.com/615894662111/stage3-watchdog-check"
+    "stage3-report": "https://sqs.ap-northeast-2.amazonaws.com/123456789012/stage3-report",
+    "stage3-manual": "https://sqs.ap-northeast-2.amazonaws.com/123456789012/stage3-manual",
+    "stage3-auto": "https://sqs.ap-northeast-2.amazonaws.com/123456789012/stage3-auto",
+    "stage3-schedule-trigger": "https://sqs.ap-northeast-2.amazonaws.com/123456789012/stage3-schedule-trigger",
+    "stage3-schedule-bucket": "https://sqs.ap-northeast-2.amazonaws.com/123456789012/stage3-schedule-bucket",
+    "stage3-watchdog-check": "https://sqs.ap-northeast-2.amazonaws.com/123456789012/stage3-watchdog-check"
   },
   "cache_url": "rediss://stage3-cache-xyz.serverless.apn2.cache.amazonaws.com:6379",
   "lambdas": ["stage3-scheduler", "stage3-control-worker", "stage3-watchdog"],
-  "ecr_repository_url": "615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio"
+  "ecr_repository_url": "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/stage3-tempio"
 }
 EOF
 touch "$work/fake-key"

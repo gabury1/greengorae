@@ -119,6 +119,7 @@ render_service_env() { # $1 역할(app|ingest) $2 자리
   cat <<EOF
 # scripts/stage3/bootstrap.sh 가 만들었다($(date '+%Y-%m-%d %H:%M %z')) — $role-$n. 모양은 deploy/stage3/app.env.example
 TEMPIO_IMAGE_TAG=$TAG
+AWS_ACCOUNT_ID=${AWS_ACCOUNT_ID:-}
 TEMPIO_ENVIRONMENT=dev
 TEMPIO_APP_ENV=stage3
 TEMPIO_DATABASE_URL=postgresql+psycopg://tempio:$DB_PASSWORD@$(out .db_host):5432/tempio
@@ -146,7 +147,7 @@ TEMPIO_ENABLE_DEV_AUTH_TOKEN=false
 TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true
 TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS=90
 TEMPIO_ZONE_SCHEDULE_TICK_SECONDS=300
-TEMPIO_LOKI_URL=${STAGE3_LOKI_URL:-http://172.31.6.217:3100/loki/api/v1/push}
+TEMPIO_LOKI_URL=${STAGE3_LOKI_URL:-http://<LOKI_PRIVATE_IP>:3100/loki/api/v1/push}
 STAGE3_HEALTH_PATH=$STAGE3_HEALTH_PATH
 EOF
 }
@@ -164,7 +165,7 @@ PG_SELF_IP=$(db_private_ip "$n")
 PG_REPLICATION_PASSWORD=$REPL_PASSWORD
 PG_REPLICATION_PEERS=$(db_private_ip 1) $(db_private_ip 2)
 PG_CLIENT_CIDR=$VPC_CIDR
-TEMPIO_LOKI_URL=${STAGE3_LOKI_URL:-http://172.31.6.217:3100/loki/api/v1/push}
+TEMPIO_LOKI_URL=${STAGE3_LOKI_URL:-http://<LOKI_PRIVATE_IP>:3100/loki/api/v1/push}
 EOF
 }
 

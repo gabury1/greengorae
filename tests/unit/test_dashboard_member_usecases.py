@@ -337,16 +337,16 @@ def test_list_users_passes_filters_to_repository():
 def test_list_users_folds_a_phone_shaped_query_with_the_value_object():
     """전화번호로 읽히는 검색어는 값객체 표기로 접어 함께 넘긴다.
 
-    사용자는 `010-5555-1996` 처럼 치는데 저장은 숫자만이라, 접지 않으면 자기 눈에 보이는
+    사용자는 `010-9876-5432` 처럼 치는데 저장은 숫자만이라, 접지 않으면 자기 눈에 보이는
     번호로 못 찾는다. **정규화의 소유자는 `Phone` 하나여야 하므로** 유스케이스가 값객체로
     접고, SQL 은 컬럼을 건드리지 않는다.
     """
     fakes = Fakes()
 
-    ListMembersUsecase(fakes.member_queries).execute(query="010-5555-1996")
+    ListMembersUsecase(fakes.member_queries).execute(query="010-9876-5432")
 
-    assert fakes.calls[0][1]["query"] == "010-5555-1996"  # 이름·이메일 항은 원문 그대로
-    assert fakes.calls[0][1]["phone_query"] == "01055551996"
+    assert fakes.calls[0][1]["query"] == "010-9876-5432"  # 이름·이메일 항은 원문 그대로
+    assert fakes.calls[0][1]["phone_query"] == "01098765432"
 
 
 def test_get_user_not_found_maps_to_dashboard_error():

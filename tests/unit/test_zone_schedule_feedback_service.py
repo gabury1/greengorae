@@ -12,7 +12,7 @@
    안내가 거짓말이 된다.
 4. **확장이 지금 구간을 안 집는가 · 꺼진 구간에서 아무것도 안 집는가** — 지금 구간은 이미 민
    자리이고, 꺼진 구간까지 집으면 *"안 켜는 시간대를 한꺼번에 켜자"* 가 된다.
-5. **확장이 요일을 안 넘어 좁혀지지 않는가** — 본죽 평일이 월~금 같은 값을 드는 모양이라,
+5. **확장이 요일을 안 넘어 좁혀지지 않는가** — 고객 매장 평일이 월~금 같은 값을 드는 모양이라,
    요일로 좁히면 확장이 번져야 할 자리의 대부분을 못 찾는다.
 6. **기준값을 목록에서 읽지 않고 인자로 받는가** — 확장은 피드백이 이미 조정한 **뒤**에
    오므로, 목록에서 그 구간의 값을 읽으면 조정 후 값이 나와 형제 구간이 하나도 안 잡힌다.
@@ -115,7 +115,7 @@ def _switch(at: time, setpoint_c: int | None, *, iso_weekday: int = MONDAY) -> Z
 
 
 def _weekday_schedule(iso_weekday: int = MONDAY) -> list[ZoneSchedule]:
-    """본죽 평일 한 벌 — 이관이 실제로 만드는 네 전환점이고 순서가 섞여 있다."""
+    """고객 매장 평일 한 벌 — 이관이 실제로 만드는 네 전환점이고 순서가 섞여 있다."""
     return [
         _switch(time(20, 0), None, iso_weekday=iso_weekday),
         _switch(time(7, 0), 23, iso_weekday=iso_weekday),
@@ -222,7 +222,7 @@ class TestExpandableRuns:
         assert _expandable_runs(schedules, setpoint_c=23, origin=(MONDAY, time(7, 0))) == []
 
     def test_요일을_넘어_같은_값을_집는다(self):
-        # 본죽 평일은 월~금이 같은 값을 든다 — 요일로 좁히면 번져야 할 자리를 대부분 못 찾는다.
+        # 고객 매장 평일은 월~금이 같은 값을 든다 — 요일로 좁히면 번져야 할 자리를 대부분 못 찾는다.
         schedules = _weekday_schedule(MONDAY) + _weekday_schedule(TUESDAY)
         runs = _expandable_runs(schedules, setpoint_c=23, origin=(MONDAY, time(7, 0)))
         assert [(run.iso_weekday, run.at) for run in runs] == [

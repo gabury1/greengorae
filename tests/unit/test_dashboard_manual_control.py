@@ -280,7 +280,7 @@ async def test_temperature_on_the_safe_boundary_is_accepted(target_temp_c):
                 hub_status=None,
                 hub_mac=None,
             ),
-            "IR 노드가 아직 안 붙었다 — 2026-08-03 실측: 본죽&비빔밥 두 대가 이 상태",
+            "IR 노드가 아직 안 붙었다 — 2026-08-03 실측: 고객 매장 두 대가 이 상태",
         ),
         (reachable_target(ir_node_status="OFFLINE"), "노드가 응답을 끊었다"),
         (reachable_target(hub_status="OFFLINE"), "허브가 죽어 명령이 나갈 길이 없다"),

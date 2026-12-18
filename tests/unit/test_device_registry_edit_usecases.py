@@ -323,7 +323,7 @@ def test_전환_감사는_수정_감사와_다른_이벤트다(caplog):
 
 def test_배치_줄이_있으면_삭제도_폐기도_409_고_감사가_안_남는다(caplog):
     placement = DevicePlacementView(
-        hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="본죽 안양성원점"
+        hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="매장 A"
     )
     repository = FakeDeviceRepository(existing=_device())
     queries = FakeDeviceQueries(placement)
@@ -337,7 +337,7 @@ def test_배치_줄이_있으면_삭제도_폐기도_409_고_감사가_안_남�
     for raised in (deleting, retiring):
         assert raised.value.error_code is DeviceErrorCode.DEVICE_DEPLOYED
         # 다음에 할 일(거기서 먼저 떼기)을 알 수 있어야 한다(설계 결정 Q3).
-        assert "본죽 안양성원점" in raised.value.message and "1층 허브" in raised.value.message
+        assert "매장 A" in raised.value.message and "1층 허브" in raised.value.message
     assert repository.deleted == []
     assert repository.existing.retired_at is None
     assert audit_records(caplog, "device_deleted") == []
@@ -352,7 +352,7 @@ def test_세_창구가_같은_배치에_같은_409_를_내고_행위_단어만_�
     맞대 본다 — 한 곳에서 나온 문장이면 나머지 글자가 같다.
     """
     placement = DevicePlacementView(
-        hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="본죽 안양성원점"
+        hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="매장 A"
     )
 
     def _refusal(call) -> AppException:
@@ -390,7 +390,7 @@ def test_세_창구가_같은_배치에_같은_409_를_내고_행위_단어만_�
 def test_배치_게이트가_창구마다_배치를_한_번씩만_묻는다():
     """게이트 한 호출이 조회와 거절을 함께 진다 — 갈리면 술어가 창구마다 자란다."""
     queries = FakeDeviceQueries(
-        DevicePlacementView(hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="본죽")
+        DevicePlacementView(hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="매장")
     )
 
     with pytest.raises(AppException):

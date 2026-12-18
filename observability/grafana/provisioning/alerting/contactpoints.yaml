@@ -19,8 +19,8 @@ contactPoints:
           token: ${SLACK_BOT_TOKEN}
           # bot token 방식은 채널 ID 로 지정하는 게 안전하다(이름 변경에도 안 깨짐).
           # 이 채널은 원래 "critical" 이었다가 "9-critical" 로 rename 됨 → #critical 은 channel_not_found.
-          # C0BF8LQEQJZ = 그 채널의 ID.
-          recipient: "C0BF8LQEQJZ"
+          # C0XXXXXXXXX = 그 채널의 ID.
+          recipient: "C0XXXXXXXXX"
           # 메시지 제목/본문 — templates.yaml 의 커스텀 템플릿 사용.
           title: '{{ template "slack.critical.title" . }}'
           text: '{{ template "slack.critical.text" . }}'

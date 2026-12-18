@@ -206,7 +206,7 @@ Constraints:
 
 ### nodes
 
-에어컨별 센서 노드와 IR 노드다. 은수 Device 설계 기준으로 `COMBO` 노드는 두지 않고, `1 에어컨 = SENSOR_NODE 1개 + IR_NODE 1개`를 기본 모델로 한다.
+에어컨별 센서 노드와 IR 노드다. 디바이스 담당의 Device 설계 기준으로 `COMBO` 노드는 두지 않고, `1 에어컨 = SENSOR_NODE 1개 + IR_NODE 1개`를 기본 모델로 한다.
 
 | Column | Type | Required | Notes |
 | --- | --- | --- | --- |

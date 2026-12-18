@@ -51,7 +51,7 @@ FastAPI router 구조와 URL prefix 기준은 `docs/api/backend-api-routing.md`�
 
 ```
 FastAPI ←─ MQTT ─→ Mosquitto 브로커 ←─ MQTT over WSS ─→ 허브(ESP32)
-(RPi)                (RPi)         Cloudflare tunnel       (매장)
+(서버)               (서버)        TLS 종단(프록시)        (매장)
 ```
 
 ## 실행
@@ -65,11 +65,9 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 make up
 ```
 
-## Cloudflare 터널
-| 도메인 | 대상 | 용도 |
-|--------|------|------|
-| `api.yuumi.wiki` | localhost:8000 | FastAPI 서버 |
-| `mqtt.yuumi.wiki` | localhost:9001 | Mosquitto WebSocket |
+## 외부 노출
+
+API 와 MQTT WebSocket 은 리버스 프록시(TLS 종단) 뒤에서 노출한다. 도메인·터널 같은 배포 정보는 공개 사본에 싣지 않는다(`deploy/` 참고).
 
 ## 인증
 

@@ -2,16 +2,16 @@
 
 > Implement each task in order. Check a step only after its verification passes.
 
-**Goal:** 은수가 scheduler에서 호출할 수 있는 최종 reference 모델 코드·checkpoint·예제·검증을 서버 레포에 제공한다.
+**Goal:** 담당자가 scheduler에서 호출할 수 있는 최종 reference 모델 코드·checkpoint·예제·검증을 서버 레포에 제공한다.
 
-**Architecture:** `packages/greengorae-forecast`는 DB/MQTT/server import가 없는 독립 Python package다. 본죽/센터별 원본 PyTorch checkpoint 세 벌을 CPU에 한 번 로드하고 origin 입력으로 6 step을 rollout한 후 seed 평균의 ΔT에 gain 5.25를 한 번 적용한다. 서버 조립·데이터 조회·외기 수집은 은수의 scheduler branch에서 연결하며 기존 rule judgement를 바꾸지 않는다.
+**Architecture:** `packages/greengorae-forecast`는 DB/MQTT/server import가 없는 독립 Python package다. 매장 A/센터별 원본 PyTorch checkpoint 세 벌을 CPU에 한 번 로드하고 origin 입력으로 6 step을 rollout한 후 seed 평균의 ΔT에 gain 5.25를 한 번 적용한다. 서버 조립·데이터 조회·외기 수집은 은수의 scheduler branch에서 연결하며 기존 rule judgement를 바꾸지 않는다.
 
 **Tech Stack:** Python 3.12, PyTorch 2.11.0, NumPy 2.5.4, pytest. 원 실험의 실제 설치 버전으로 먼저 검증한다.
 
 ## Global Constraints
 
 - Final: `M-322100-2212-5.25`, Tmulti/Event/M1/F1/direct/trend, seeds 11/23/37. 새 softplus R/C 대조군 제외.
-- Site/sensor 축 고정: bonjuk.hall, bonjuk.kitchen / center.s1–s4.
+- Site/sensor 축 고정: store_a.hall, store_a.kitchen / center.s1–s4.
 - 13개 5분 history grid, 각 grid 이전 관측, history/weather age 최대 600초, board/period 경계 금지.
 - 원본 16-channel command encoding, 17-channel trend와 KST calendar를 그대로 재현한다.
 - 외기 누락·미래·stale 입력은 명시적 오류. 임의 값으로 보충하지 않는다.
@@ -20,7 +20,7 @@
 
 ## Task 1 — Package contract and frozen artifacts
 
-Files: `pyproject.toml`, `src/greengorae_forecast/{__init__,predictor}.py`, `src/greengorae_forecast/artifacts/{manifest.json,bonjuk/*.pt,center/*.pt}`, `examples/{bonjuk,center}.json`, `tests/fixtures/replay.json`, `tests/test_forecast.py` (all under package).
+Files: `pyproject.toml`, `src/greengorae_forecast/{__init__,predictor}.py`, `src/greengorae_forecast/artifacts/{manifest.json,store_a/*.pt,center/*.pt}`, `examples/{store_a,center}.json`, `tests/fixtures/replay.json`, `tests/test_forecast.py` (all under package).
 
 Interface:
 ```python
@@ -66,4 +66,4 @@ Files: package README, `examples/shadow_scheduler.py`, `verification.json` and s
 
 Handoff: https://github.com/T-Gates/greengorae-server/pull/96
 
-작업공유: https://t-gates.slack.com/archives/C0B8GJTSKGE/p1794070440641159
+작업공유: (Slack 스레드 링크 — 공개 사본에서 뺐다)

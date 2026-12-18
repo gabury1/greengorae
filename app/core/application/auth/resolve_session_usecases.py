@@ -108,7 +108,7 @@ class ResolveDashboardSessionUsecase:
 
     TODO 대시보드 API 무인증 노출 — 정식 오픈 전에 반드시 닫는다.
     아래 `dev_mode` 분기는 **토큰 검증을 통째로 건너뛴다.** 그런데 운영 컨테이너
-    (EC2 15.164.32.197)에 `TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true` 와
+    (EC2 <EC2_PUBLIC_IP>)에 `TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true` 와
     `TEMPIO_ENVIRONMENT=local` 이 함께 들어가 있어, 생성자의 fail-fast 가드가 열려 버린다.
     실측(2026-07-28): `GET https://api.greengorae.com/api/v1/dashboard/users` 를
     Authorization 헤더 없이 호출해 HTTP 200 + 회원 7명 전체를 받았다. 노출 범위는 대시보드

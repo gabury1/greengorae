@@ -1,5 +1,5 @@
 {
-	email gabury1@gmail.com
+	# ACME 연락 이메일은 공개 사본에서 뺐다(없어도 발급된다).
 	auto_https ignore_loaded_certs
 }
 

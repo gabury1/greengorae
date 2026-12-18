@@ -47,7 +47,7 @@ class _Model:
         self.fail = fail
 
     def site_for(self, store_id: UUID) -> str:
-        return "bonjuk" if store_id.int % 2 == 0 else "center"
+        return "store_a" if store_id.int % 2 == 0 else "center"
 
     def predict(self, store_id: UUID, now: datetime) -> dict:
         self.calls.append(("predict", store_id))
@@ -100,7 +100,7 @@ async def test_runs_the_model_once_per_store_before_putting_the_job_in(caplog) -
         ("enqueue", job),
     ]
     ran = _events(caplog, "scheduler_forecast_ran")
-    assert [(p["store_id"], p["site"]) for p in ran] == [(str(STORE_A), "bonjuk"), (str(STORE_B), "center")]
+    assert [(p["store_id"], p["site"]) for p in ran] == [(str(STORE_A), "store_a"), (str(STORE_B), "center")]
     for payload in ran:
         assert payload["tick_at"] == TICK_AT.isoformat()
         assert (payload["k"], payload["part"]) == (2, 1)
@@ -119,7 +119,7 @@ async def test_a_broken_model_is_logged_and_the_job_still_goes_in(caplog) -> Non
     assert [c for c in calls if c[0] == "predict"] == [("predict", STORE_A), ("predict", STORE_B)]
     failed = _events(caplog, "scheduler_forecast_failed")
     assert [(p["phase"], p["store_id"], p["site"]) for p in failed] == [
-        ("predict", str(STORE_A), "bonjuk"),
+        ("predict", str(STORE_A), "store_a"),
         ("predict", str(STORE_B), "center"),
     ]
     assert _events(caplog, "scheduler_forecast_ran") == []
@@ -201,7 +201,7 @@ def test_the_real_model_runs_once_for_each_site() -> None:
     pytest.importorskip("greengorae_forecast")
     model = forecast.ForecastModel()
 
-    for store_id, site in ((UUID(int=10), "bonjuk"), (UUID(int=11), "center")):
+    for store_id, site in ((UUID(int=10), "store_a"), (UUID(int=11), "center")):
         assert model.site_for(store_id) == site
         result = model.predict(store_id, datetime.now(UTC))
         assert result["site"] == site

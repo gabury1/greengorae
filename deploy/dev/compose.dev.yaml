@@ -52,7 +52,7 @@ services:
 
   server:
     # 태그는 deploy-dev 가 TEMPIO_IMAGE_TAG=dev-<sha> 로 주입한다. 기본값 없음(위 설명).
-    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server-dev:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(dev-<sha>) 가 필요하다 — 손으로 다룰 땐 TEMPIO_IMAGE_TAG=$(cat .deployed_tag)}
+    image: ${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID 필요 — ECR 계정 번호}.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server-dev:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(dev-<sha>) 가 필요하다 — 손으로 다룰 땐 TEMPIO_IMAGE_TAG=$(cat .deployed_tag)}
     container_name: tempio-server
     restart: unless-stopped
     # 운영과 같은 한도(compose.prod.yaml 참조).
@@ -83,7 +83,7 @@ services:
   # 대장에 없으면 서버가 보고를 버린다 — 등록은 deploy/dev/README.md 「모커」.
   # 바깥 모커는 각자 wss://mqtt-dev.greengorae.com/mqtt 로 붙는다.
   mock-hub:
-    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server-dev:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(dev-<sha>) 가 필요하다}
+    image: ${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID 필요 — ECR 계정 번호}.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server-dev:${TEMPIO_IMAGE_TAG:?TEMPIO_IMAGE_TAG(dev-<sha>) 가 필요하다}
     container_name: tempio-mock-hub
     restart: unless-stopped
     command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--broker-port", "1883"]

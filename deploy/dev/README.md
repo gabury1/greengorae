@@ -5,7 +5,7 @@
 지우고, 백업·알림·리포트에 쓰지 않는다. 운영 자격(DB·시크릿)을 여기 두지 않는다.
 
 **개발은 자기 ECR·역할·키를 쓴다(판 문서 C5)** — 저장소 `tempio-server-dev` · GHA 역할 `tempio-gha-ecr-push-dev` ·
-EC2 프로파일 `tempio-dev-ec2-profile` · SSH 키 `tempio-dev-deploy`. 운영 저장소·역할·키에는 닿지 않는다.
+EC2 프로파일 `tempio-dev-ec2-profile` · SSH 키 `<SSH_KEY_NAME>`. 운영 저장소·역할·키에는 닿지 않는다.
 
 판 문서: 팀 레포 `memory/desk/euns/greengorae/개발 서버와 기기 차고지 (TG-284·TG-307).md`
 
@@ -60,8 +60,9 @@ EC2 프로파일 `tempio-dev-ec2-profile` · SSH 키 `tempio-dev-deploy`. 운영
 ## 서버에서 손으로 볼 때
 
 ```bash
-ssh -i ~/.ssh/tempio-dev-deploy ubuntu@3.35.189.106
+ssh -i ~/.ssh/<SSH_KEY_FILE> ubuntu@<EC2_PUBLIC_IP>
 cd ~/tempio
+export AWS_ACCOUNT_ID=<AWS_ACCOUNT_ID>        # compose 의 ECR 주소가 보간한다
 export TEMPIO_IMAGE_TAG=$(cat .deployed_tag)   # compose 파일에 태그 기본값이 없다 — 없으면 compose 가 멈춘다
 docker compose -f compose.dev.yaml ps
 docker compose -f compose.dev.yaml logs -f server mock-hub
@@ -77,9 +78,9 @@ docker compose -f compose.dev.yaml logs -f server mock-hub
 
 ```bash
 # 내 컴퓨터에서
-scp -i ~/.ssh/tempio-dev-deploy scripts/seed-live.sh ubuntu@3.35.189.106:~/tempio/
+scp -i ~/.ssh/<SSH_KEY_FILE> scripts/seed-live.sh ubuntu@<EC2_PUBLIC_IP>:~/tempio/
 # 개발 서버에서
-cd ~/tempio && bash seed-live.sh        # 매장 1 · 관리자 1 · 위 MAC 셋 대장 등록
+cd ~/tempio && ADMIN_EMAIL=<관리자 이메일> bash seed-live.sh        # 매장 1 · 관리자 1 · 위 MAC 셋 대장 등록
 ```
 
 seed 가 넣는 관리자가 있어야 대시보드 인증 우회(`TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true`, 운영과 같은
