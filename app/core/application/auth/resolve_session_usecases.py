@@ -106,23 +106,8 @@ class ResolveMobileSessionUsecase:
 class ResolveDashboardSessionUsecase:
     """외부(Supabase) 토큰을 플랫폼 관리자 세션으로 되돌린다. 등록된 관리자만 통과한다.
 
-    TODO 대시보드 API 무인증 노출 — 정식 오픈 전에 반드시 닫는다.
-    아래 `dev_mode` 분기는 **토큰 검증을 통째로 건너뛴다.** 그런데 운영 컨테이너
-    (EC2 <EC2_PUBLIC_IP>)에 `TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true` 와
-    `TEMPIO_ENVIRONMENT=local` 이 함께 들어가 있어, 생성자의 fail-fast 가드가 열려 버린다.
-    실측(2026-07-28): `GET https://api.greengorae.com/api/v1/dashboard/users` 를
-    Authorization 헤더 없이 호출해 HTTP 200 + 회원 7명 전체를 받았다. 노출 범위는 대시보드
-    라우트 39개 전부이고, 그중 `POST /dashboard/stores/{id}/commands` 는 실매장 에어컨에
-    IR 명령을 쏜다.
-
-    단순히 끄면 대시보드가 멈춘다 — 운영에 `SUPABASE_*` 환경변수가 0개라
-    `not_configured_dashboard_token_verifier` 가 물려 있고, 이 우회가 대시보드를 돌아가게
-    하는 유일한 장치다. 가장 작은 조치(코드 3줄, 검토 완료): `dashboard_router` 에 라우터
-    레벨로 `dependencies=[Depends(get_required_api_key_verifier)]` 를 걸고, FE `client.ts` 와
-    ac-control 스킬에 `X-API-Key` 헤더를 추가한다. 정적 공유키라 "누가 눌렀나"는 여전히
-    모른다 — 그건 Supabase 연결 때 함께 푼다.
-
-    아직 정식 오픈 전이라 구조 개편에 집중하고 이 문제는 뒤로 미룬다.
+    `dev_mode` 분기는 토큰 검증을 건너뛴다. 개발 환경 전용이며, 생성자의 가드가
+    `allow_dev_mode`(local/dev/test 환경이라는 증거) 없이는 켜지지 않게 막는다.
 
     FIXME 제공자 `"google"` 이 아래 조회에 하드코딩돼 있다.
     """

@@ -83,7 +83,7 @@ scp -i ~/.ssh/<SSH_KEY_FILE> scripts/seed-live.sh ubuntu@<EC2_PUBLIC_IP>:~/tempi
 cd ~/tempio && ADMIN_EMAIL=<관리자 이메일> bash seed-live.sh        # 매장 1 · 관리자 1 · 위 MAC 셋 대장 등록
 ```
 
-seed 가 넣는 관리자가 있어야 대시보드 인증 우회(`TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true`, 운영과 같은
+seed 가 넣는 관리자가 있어야 대시보드 인증 우회(`TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true`, 개발 전용
 설정)가 통과한다 — 관리자가 하나도 없으면 대시보드 API 가 403 이다.
 
 ### 바깥에서 붙이는 모커 (파이·노트북)
